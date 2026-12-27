@@ -30,7 +30,9 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -253,6 +255,51 @@ class RuleManageScreenTest {
         details.performClick()
         compose.onNodeWithText("需授权通知权限", substring = true).assertDoesNotExist()
         assertEquals(2, repo.updated.size)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    fun localSwitchesMatchCloudControlsAndClearFiltersPreservesTheSegment() {
+        val repo = FakeRuleRepo()
+        val vm = DataRulesViewModel(repo, debounceMs = 0).apply { refresh() }
+        val category = CategoryRulesViewModel(repo)
+        compose.setContent { TestTheme { RuleManageScreen(vm, category, {}, {}, {}) } }
+        val cloud = compose.onNodeWithTag(RuleTags.enable(3)).getUnclippedBoundsInRoot()
+        compose.onNodeWithTag(RuleTags.chip("creatoruser")).performClick()
+        val enable = compose.onNodeWithTag(RuleTags.enable(1)).assertTextEquals("启用")
+        val auto = compose.onNodeWithTag(RuleTags.auto(1)).assertTextEquals("自动记账")
+        val a = enable.getUnclippedBoundsInRoot()
+        val b = auto.getUnclippedBoundsInRoot()
+        assertEquals(cloud.height, a.height)
+        assertEquals(a.top, b.top)
+        assertTrue(a.right <= b.left && a.height >= 48.dp && b.height >= 48.dp)
+        assertTrue(compose.onNodeWithTag(RuleTags.delete(1)).getUnclippedBoundsInRoot().bottom <= b.top)
+        auto.performTouchInput { click() }
+        auto.assertIsOn()
+        compose.onNodeWithTag(RuleTags.app("a")).performClick()
+        compose.onNodeWithTag(RuleTags.chip("typeOCR")).performClick()
+        compose.onNodeWithText("当前条件下没有规则").assertIsDisplayed()
+        compose.onNodeWithText("清除筛选").performClick()
+        compose.onNodeWithTag(RuleTags.edit(2)).assertExists()
+        assertFalse(vm.hasFilters)
+        assertEquals("user", vm.creator)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h680dp")
+    fun lastCategoryRuleCanBeMovedAboveTheFloatingButton() {
+        val repo = FakeRuleRepo().apply { cats.addAll((13L..24L).map { catRule(it) }) }
+        val vm = CategoryRulesViewModel(repo).apply { reload() }
+        val data = DataRulesViewModel(repo)
+        var added = false
+        compose.setContent { TestTheme { RuleManageScreen(data, vm, null, {}, { added = true }, 1) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(repo.cats.lastIndex)
+        val bottom = compose.onNodeWithTag(RuleTags.catDown(24), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+        val add = compose.onNodeWithTag(RuleTags.ADD, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val up = compose.onNodeWithTag(RuleTags.catUp(24), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performTouchInput { click(up.center) }
+        compose.waitForIdle()
+        assertFalse(added)
+        assertEquals(23L, vm.list.items.last().id)
+        assertTrue(bottom <= add.top)
     }
 
     @Test fun compactRailRendersAnInstalledDrawableAndKeepsMissingAppSelectable() {

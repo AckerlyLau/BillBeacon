@@ -212,7 +212,7 @@ textarea::-webkit-scrollbar-thumb:horizontal {
 
 .CodeMirror {
     font-family: monospace;
-    height: 300px;
+    height: auto;
     color: #000;
     direction: ltr
 }
@@ -465,7 +465,8 @@ div.CodeMirror span.CodeMirror-nonmatchingbracket {
     margin-bottom: -30px;
     margin-right: -30px;
     padding-bottom: 30px;
-    height: 100%;
+    height: auto;
+    max-height: min(40vh, 22em);
     outline: 0;
     position: relative
 }
@@ -767,12 +768,13 @@ span.CodeMirror-selectedtext {
     padding: 10PX;
 }
 
-.regex-wrapper .CodeMirror {
-    height: 350px
+/* CodeMirror 在 textarea 后插入编辑器。短文本保留 4 / 3 行，长文本在编辑器内滚动。 */
+#regex + .CodeMirror .CodeMirror-lines {
+    min-height: 6em;
 }
 
-.str-wrapper .CodeMirror {
-    height: 350px
+#testData + .CodeMirror .CodeMirror-lines {
+    min-height: 4.5em;
 }
 
 .cm-s-default .highlight-blue {

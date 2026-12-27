@@ -15,13 +15,21 @@
 package net.ankio.auto.ui.screen.billselect
 
 import android.app.Application
+import android.content.Context
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.testing.TestTheme
+import net.ankio.auto.ui.screen.common.billColorRes
+import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BookBillModel
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -64,5 +72,26 @@ class BillSelectorScreenTest {
         compose.onNodeWithTag(BillSelectorTags.row("a")).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(BillSelectorTags.OK).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf("c", "a"), got)
+    }
+
+    @Test fun originalExpenseUsesLedgerRed() = checkExpenseColor(true)
+    @Test fun originalExpenseUsesLedgerGreen() = checkExpenseColor(false)
+
+    private fun checkExpenseColor(red: Boolean) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("selector", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(Setting.IS_EXPENSE_RED, red).commit()
+        PrefManager.useForTest(prefs)
+        try {
+            val state = BillSelectorState(false, emptyList()) { listOf(bill("original")) }
+            runBlocking { state.refresh() }
+            compose.setContent { TestTheme { BillSelector(state) {} } }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("-1.50", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(Color(app.getColor(billColorRes(BillType.Expend, red))), layouts.single().layoutInput.style.color)
+        } finally {
+            PrefManager.useForTest(null)
+        }
     }
 }

@@ -59,6 +59,8 @@ class ChoicePref(
     override val enabled: () -> Boolean = { true },
     @StringRes val summaryRes: Int? = null,
     val dynamicSummary: ((Context) -> String)? = null,
+    /** 只缩短收起时的标签，弹层仍展示 options 中的完整说明。 */
+    val compactLabels: Map<String, Int> = emptyMap(),
 ) : Pref {
     constructor(
         key: String, icon: Int, title: Int, @ArrayRes entries: Int, @ArrayRes values: Int,

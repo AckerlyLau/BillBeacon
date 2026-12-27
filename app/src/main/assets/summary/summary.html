@@ -1070,19 +1070,26 @@
                 textStyle: { color: '#1e293b' }
             },
             grid: {
-                left: '3%',
-                right: '4%',
-                bottom: '3%',
+                left: 10,
+                right: 12,
+                bottom: 12,
                 containLabel: true
             },
             xAxis: {
                 type: 'category',
                 data: labels,
                 axisLine: { lineStyle: { color: '#e2e8f0' } },
-                axisLabel: { color: '#64748b' }
+                axisLabel: {
+                    color: '#64748b',
+                    interval: 0,
+                    fontSize: 11,
+                    lineHeight: 16,
+                    formatter: (label, index) => index % 2 ? '\n' + label : label
+                }
             },
             yAxis: {
                 type: 'value',
+                minInterval: 1,
                 name: '消费次数',
                 nameTextStyle: { color: '#64748b' },
                 axisLabel: { color: '#64748b' },

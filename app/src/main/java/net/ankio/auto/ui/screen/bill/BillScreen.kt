@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,11 +40,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionTone
@@ -56,6 +60,7 @@ import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SearchField
+import net.ankio.auto.ui.screen.common.StatusTag
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
@@ -134,21 +139,30 @@ fun BillScreen(
             }
         }
         val groups = vm.groups
-        var expanded by remember(vm, vm.pending.isEmpty()) { mutableStateOf(true) }
+        // 本地模式的分组还含待提交单。只让真正的历史记录改变默认值，刷新不覆盖手动选择。
+        var expansion by rememberSaveable(vm) { mutableStateOf<Boolean?>(null) }
+        val hasHistory = remember(groups) { groups.any { group -> group.bills.any { it.state == BillState.Synced } } }
+        val expanded = expansion ?: (vm.loaded && !hasHistory)
         if (vm.loaded && groups.isEmpty() && vm.pending.isEmpty()) EmptyHint(
             title = stringResource(R.string.empty_bill_title), hint = stringResource(R.string.empty_bill_hint),
             icon = Icons.Outlined.ReceiptLong,
         )
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (vm.pending.isNotEmpty()) {
-                item("pending") {
+            // 两个查询独立返回。固定首项的 key，避免历史先到时列表锚定日期，把随后加载的摘要推到屏外。
+            item("pending") {
+                if (vm.pending.isNotEmpty()) {
                     DesignCard {
                         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).testTag("bill.pending.toggle").clickable { expanded = !expanded }
-                                .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                ThemeText(stringResource(R.string.buffer_count, vm.pending.size), AnkioTheme.design.type.rowTitle,
-                                    colors.onSurface, Modifier.weight(1f))
+                            val toggle = stringResource(if (expanded) R.string.bill_pending_collapse else R.string.bill_pending_expand)
+                            Row(Modifier.weight(1f).testTag("bill.pending.toggle")
+                                .clickable(onClickLabel = toggle, role = Role.Button) { expansion = !expanded }
+                                .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    ThemeText(stringResource(R.string.buffer_count, vm.pending.size),
+                                        AnkioTheme.design.type.rowTitle, colors.onSurface)
+                                    if (!expanded) PendingStatus(vm.pending)
+                                }
                                 ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                                     null, tint = colors.onSurface)
                             }
@@ -156,9 +170,9 @@ fun BillScreen(
                         }
                     }
                 }
-                if (expanded) items(vm.pending, key = { "pending_${it.bill.id}" }) { row ->
-                    DesignCard { PendingBillRow(row, vm.submitting == null, onEditPending, vm::submit, onReview, prefs) }
-                }
+            }
+            if (expanded) items(vm.pending, key = { "pending_${it.bill.id}" }) { row ->
+                DesignCard { PendingBillRow(row, vm.submitting == null, onEditPending, vm::submit, onReview, prefs) }
             }
             // 设计稿：按日期分组，每天一张卡片，行间细分隔线
             groups.forEach { g ->
@@ -184,6 +198,25 @@ fun BillScreen(
             vm::confirmDeletePending, vm::cancelDelete)
     }
     if (vm.confirmClear) {
-        ConfirmSheet(stringResource(R.string.delete_data), stringResource(R.string.delete_msg), vm::clearAll, vm::cancelClear)
+        val count = vm.pending.size
+        val scope = stringResource(R.string.bill_clear_local_scope)
+        ConfirmSheet(
+            stringResource(R.string.bill_clear_local_title),
+            if (count == 0) scope else scope + "\n" + stringResource(R.string.bill_clear_local_pending, count),
+            vm::clearAll, vm::cancelClear,
+            confirmText = stringResource(R.string.bill_clear_all), cancelText = stringResource(R.string.btn_cancel),
+        )
+    }
+}
+
+@Composable
+private fun PendingStatus(rows: List<PendingBill>) {
+    val failed = rows.count { !it.duplicate && it.bill.syncError.isNotBlank() }
+    val reviews = rows.count { it.duplicate }
+    if (failed == 0 && reviews == 0) return
+    val colors = AnkioTheme.design.colors
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (failed > 0) StatusTag(stringResource(R.string.bill_pending_failed, failed), colors.warning, colors.warningSoft)
+        if (reviews > 0) StatusTag(stringResource(R.string.bill_pending_review, reviews), colors.accent, colors.accentSoft)
     }
 }

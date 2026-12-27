@@ -30,15 +30,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.EmptyHint
+import net.ankio.auto.ui.screen.common.billColorRes
+import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeText
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BookBillModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -84,6 +88,7 @@ class BillSelectorState(
 fun BillSelector(state: BillSelectorState, onConfirm: (List<String>) -> Unit) {
     val c = AnkioTheme.colorScheme
     val t = AnkioTheme.textStyles
+    val expenseColor = colorResource(billColorRes(BillType.Expend, PrefManager.isExpenseRed))
     val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
@@ -103,7 +108,7 @@ fun BillSelector(state: BillSelectorState, onConfirm: (List<String>) -> Unit) {
                             ThemeText(fmt.format(Date(b.time)), t.footnote1, c.onSurfaceVariant)
                             if (b.remark.isNotEmpty()) ThemeText(b.remark, t.footnote1, c.onSurfaceVariant)
                         }
-                        ThemeText(String.format(Locale.getDefault(), "-%.2f", b.money), t.body1, c.error)
+                        ThemeText(String.format(Locale.getDefault(), "-%.2f", b.money), t.body1, expenseColor)
                         ThemeCheckbox(checked = b.remoteId in state.selected, onCheckedChange = { state.toggle(b.remoteId) })
                     }
                 }

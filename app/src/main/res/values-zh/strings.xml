@@ -167,8 +167,8 @@
     <string name="save_rule_success">规则保存成功</string>
     <string name="rule_enabled_successfully">规则启用成功</string>
     <string name="rule_disabled_successfully">规则禁用成功</string>
-    <string name="auto_record_enabled_successfully">自动记录启用成功</string>
-    <string name="auto_record_disabled_successfully">自动记录禁用成功</string>
+    <string name="auto_record_enabled_successfully">已启用自动记账</string>
+    <string name="auto_record_disabled_successfully">已关闭自动记账</string>
     <string name="delete_rule_title">删除规则</string>
     <string name="delete_rule_message">您确定要删除规则 \"%s\" 吗？此操作无法撤销。</string>
     <string name="rule_deleted_successfully">规则删除成功</string>
@@ -259,8 +259,6 @@
     <string name="filter_type_all">全部</string>
     <string name="filter_time_all">全部时间</string>
     <string name="filter_time_month">按月</string>
-    <string name="filter_type_data">数据</string>
-    <string name="filter_type_notify">通知</string>
 
     <!-- Creator filter options -->
     <string name="filter_creator_all">全部</string>
@@ -288,10 +286,9 @@
     <string name="type_creditor">债权人</string>
     <string name="empty_text">空</string>
     <string name="error_text">发生了一些错误</string>
-    <string name="auto_record_label">自动记录</string>
     <string name="rule_type_cloud">云端</string>
     <string name="rule_type_local">本地</string>
-    <string name="data_type_app">数据</string>
+    <string name="data_type_app">应用</string>
     <string name="data_type_notice">通知</string>
     <string name="data_type_ocr">OCR</string>
     <string name="rule_desc_wechat_notice">%1$s - 需关注对应的公众号以接收通知</string>
@@ -1172,7 +1169,7 @@
     <string name="intro_step">第 %1$d 步 / 共 %2$d 步</string>
     <string name="intro_ai_on">AI 已开启</string>
     <string name="intro_ai_off">AI 未开启</string>
-    <string name="empty_rule_search_title">没有匹配的规则</string>
+    <string name="empty_rule_search_title">当前条件下没有规则</string>
     <string name="empty_rule_search_hint">换个关键词，或从数据页创建规则</string>
     <string name="empty_rule_title">暂无规则</string>
     <string name="empty_rule_hint">可在「数据」页从一条数据创建规则，或更新云端规则</string>
@@ -1334,7 +1331,7 @@
     <string name="yimu_sentinel_note">合并 2 秒内的新通知，需要通知读取权限</string>
     <string name="yimu_sentinel_pay">收到支付通知时拉取</string>
     <string name="yimu_pay_note">仅检查白名单内的有效通知。5 秒后拉取，未匹配时第 15 秒再试一次</string>
-    <string name="yimu_open">打开应用时补拉（每 2 分钟最多一次）</string>
+    <string name="yimu_open">打开时补拉（每 2 分钟限一次）</string>
     <string name="yimu_work">后台定期补拉</string>
     <string name="yimu_period">后台同步周期</string>
     <string name="yimu_hours">%1$d 小时</string>
@@ -1350,7 +1347,7 @@
     <string name="yimu_merge_off_note">只自动关联完全一致的账单，其余请在缓冲区对比确认。</string>
     <string name="yimu_merge_conservative_note">只补齐空缺或兜底字段，保留一木已有的明确分类和具体账户。</string>
     <string name="yimu_merge_standard_note">先合并各渠道信息，再应用烽火分类规则。可自动关联 AI 识账和转账、还款，AI 不覆盖一木已有的明确分类。</string>
-    <string name="yimu_merge_aggressive_note">在标准档基础上，账本冲突时保留一木账本。规则未命中时允许 AI 补齐未分类账单。卡尾号等关键冲突仍需确认。</string>
+    <string name="yimu_merge_aggressive_note">账本冲突时保留一木账本。规则未命中可由 AI 补分类。卡尾号等关键冲突仍需确认。</string>
     <string name="yimu_reviews">账单缓冲区 · 待复核</string>
     <string name="yimu_notice_body">有新账单待复核，点此查看</string>
     <string name="yimu_pending_count">%1$d 笔待处理</string>
@@ -1461,7 +1458,7 @@
     <string name="agent_reconcile">正在对账并巡检账单…</string>
     <string name="agent_samples">正在查找近期账单样本…</string>
     <string name="agent_dry_run">正在试跑近 30 天账单…</string>
-    <string name="agent_placeholder">记账、查账或调整规则</string>
+    <string name="agent_placeholder">记账、查账、调规则</string>
     <string name="agent_stop">停止</string>
     <string name="agent_send">发送</string>
     <string name="agent_voice">语音输入</string>

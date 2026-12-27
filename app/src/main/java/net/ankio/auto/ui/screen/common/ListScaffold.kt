@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.theme.AnkioTheme
@@ -108,6 +109,7 @@ fun <T> PagedLazyColumn(
     list: PagedList<T>,
     modifier: Modifier = Modifier,
     empty: (@Composable () -> Unit)? = null,
+    bottomPadding: Dp = 16.dp,
     content: LazyListScope.(List<T>) -> Unit,
 ) {
     if (list.loaded && list.items.isEmpty()) {
@@ -125,7 +127,7 @@ fun <T> PagedLazyColumn(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         state = state,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { content(list.items) }
 }

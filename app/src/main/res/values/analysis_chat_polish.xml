@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="report_total_expense">Total spending</string>
+    <string name="report_expense">Spending</string>
+    <string name="report_income">Income</string>
+    <string name="report_balance">Balance</string>
+    <string name="report_identity">Spending style</string>
+    <string name="report_less_than_one_percent" formatted="false">&lt;1%</string>
+    <string name="agent_clear_title">Clear this conversation?</string>
+    <string name="agent_clear_body">This will remove all messages and the current draft from this conversation. Other conversations will stay intact.</string>
+    <string name="agent_clear_confirm">Clear</string>
+    <string name="agent_write_none">Select an action</string>
+    <string name="agent_write_adds">Confirm · %1$d to add</string>
+    <string name="agent_write_updates">Confirm · %1$d to update</string>
+    <string name="agent_write_undos">Confirm · %1$d to undo</string>
+    <string name="agent_write_changes">Confirm %1$d changes</string>
+    <string name="agent_write_deletes">Confirm %1$d · %2$d to delete</string>
+    <string name="agent_table_swipe">Swipe to see more columns ↔</string>
+</resources>

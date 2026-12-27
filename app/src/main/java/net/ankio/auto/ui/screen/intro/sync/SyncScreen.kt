@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -80,7 +81,6 @@ fun SyncScreen(
     SyncScreenContent(
         syncSupported = syncVm.syncSupported.value,
         syncState = syncState,
-        appName = syncVm.appName,
         onBack = onBack,
         onNext = onNext,
         onTriggerSync = { syncVm.triggerSync() }
@@ -89,10 +89,9 @@ fun SyncScreen(
 
 /** 无状态内容层，主 Screen 与 Preview 复用 */
 @Composable
-private fun SyncScreenContent(
+internal fun SyncScreenContent(
     syncSupported: Boolean,
     syncState: SyncState,
-    appName: String,
     onBack: () -> Unit,
     onNext: () -> Unit,
     onTriggerSync: () -> Unit
@@ -105,13 +104,13 @@ private fun SyncScreenContent(
             .padding(24.dp)
     ) {
         ThemeText(
-            text = stringResource(R.string.sync_title),
+            text = stringResource(if (syncSupported) R.string.sync_title else R.string.pref_sync_local_title),
             style = AnkioTheme.textStyles.title1,
             color = AnkioTheme.colorScheme.onBackground
         )
         Spacer(Modifier.height(8.dp))
         ThemeText(
-            text = stringResource(R.string.sync_subtitle),
+            text = stringResource(if (syncSupported) R.string.sync_subtitle else R.string.pref_sync_local_note),
             style = AnkioTheme.textStyles.body1,
             color = AnkioTheme.colorScheme.onSurface.copy(alpha = 0.72f)
         )
@@ -177,18 +176,14 @@ private fun SyncScreenContent(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         ThemeIcon(
-                            imageVector = Icons.Filled.Warning,
+                            imageVector = Icons.Filled.Info,
                             contentDescription = null,
-                            modifier = Modifier.size(56.dp),
-                            tint = AnkioTheme.colorScheme.primary
+                            modifier = Modifier.size(32.dp),
+                            tint = AnkioTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
                         ThemeText(
-                            text = stringResource(
-                                R.string.sync_not_supported,
-                                appName,
-                                stringResource(R.string.local_mode_title)
-                            ),
+                            text = stringResource(R.string.pref_sync_local_setup),
                             style = AnkioTheme.textStyles.body1,
                             color = AnkioTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                         )
@@ -243,7 +238,6 @@ private fun SyncScreenPreview(
         SyncScreenContent(
             syncSupported = false,
             syncState = SyncState.NOT_SYNCED,
-            appName = "随手记",
             onBack = {},
             onNext = {},
             onTriggerSync = {}

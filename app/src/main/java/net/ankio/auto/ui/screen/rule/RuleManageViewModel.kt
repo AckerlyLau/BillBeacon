@@ -159,6 +159,14 @@ class DataRulesViewModel(
         current.reload()
     }
 
+    val hasFilters get() = app.isNotEmpty() || type.isNotEmpty() || search.isNotEmpty()
+
+    fun clearFilters() {
+        current.filters = Filters()
+        current.searching = false
+        current.reload()
+    }
+
     fun openSearch() { current.searching = true }
     fun closeSearch() {
         current.searching = false

@@ -194,7 +194,15 @@ class YiMuMcpPage : PrefsPage() {
                     ctx.getString(R.string.yimu_suggest) to "suggest",
                     ctx.getString(R.string.yimu_auto) to "auto_apply",
                 ) }, { if (PrefManager.yimuReviewMode == "auto_apply") "auto_apply" else "suggest" },
-                    { PrefManager.yimuReviewMode = it }, mcp, summaryRes = R.string.yimu_mode_note),
+                    { PrefManager.yimuReviewMode = it }, mcp,
+                    dynamicSummary = { ctx ->
+                        ctx.getString(if (PrefManager.yimuReviewMode == "auto_apply") R.string.pref_review_auto_note
+                            else R.string.yimu_mode_note)
+                    },
+                    compactLabels = mapOf(
+                        "suggest" to R.string.pref_review_suggest,
+                        "auto_apply" to R.string.pref_review_auto,
+                    )),
                 ChoicePref("mergeLevel", icon, R.string.yimu_merge_level, { ctx -> listOf(
                     ctx.getString(R.string.yimu_merge_off) to YiMuMergeLevel.OFF.value,
                     ctx.getString(R.string.yimu_merge_conservative) to YiMuMergeLevel.CONSERVATIVE.value,
@@ -208,7 +216,12 @@ class YiMuMcpPage : PrefsPage() {
                             YiMuMergeLevel.STANDARD -> R.string.yimu_merge_standard_note
                             YiMuMergeLevel.AGGRESSIVE -> R.string.yimu_merge_aggressive_note
                         })
-                    }),
+                    }, compactLabels = mapOf(
+                        YiMuMergeLevel.OFF.value to R.string.pref_merge_off,
+                        YiMuMergeLevel.CONSERVATIVE.value to R.string.pref_merge_conservative,
+                        YiMuMergeLevel.STANDARD.value to R.string.pref_merge_standard,
+                        YiMuMergeLevel.AGGRESSIVE.value to R.string.pref_merge_aggressive,
+                    )),
                 ClickPref("reviews", R.drawable.ic_receipt_long, R.string.yimu_reviews,
                     { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.billBufferPage, BillBufferPage.pendingArgs()) }, available),
                 ClickPref("pull", icon, R.string.yimu_pull, { it.getString(R.string.yimu_pull_note) }, ::pull, mcp),
@@ -219,7 +232,14 @@ class YiMuMcpPage : PrefsPage() {
                 ChoicePref("strategy", icon, R.string.yimu_strategy, { ctx -> listOf(
                     ctx.getString(R.string.yimu_strategy_b) to "strategy_b",
                     ctx.getString(R.string.yimu_strategy_a) to "strategy_a",
-                ) }, { PrefManager.yimuRefundStrategy }, { PrefManager.yimuRefundStrategy = it }, mcp),
+                ) }, { PrefManager.yimuRefundStrategy }, { PrefManager.yimuRefundStrategy = it }, mcp,
+                    dynamicSummary = { ctx ->
+                        ctx.getString(if (PrefManager.yimuRefundStrategy == "strategy_a") R.string.yimu_strategy_a
+                            else R.string.yimu_strategy_b)
+                    }, compactLabels = mapOf(
+                        "strategy_b" to R.string.pref_refund_record,
+                        "strategy_a" to R.string.pref_refund_reduce,
+                    )),
                 TextPref("done", icon, R.string.yimu_done_tag, { PrefManager.yimuRefundDoneTag },
                     { PrefManager.yimuRefundDoneTag }, { PrefManager.yimuRefundDoneTag = it.trim().ifBlank { "已退款" }; true }, enabled = mcp),
                 TextPref("partial", icon, R.string.yimu_partial_tag, { PrefManager.yimuPartialRefundTag },

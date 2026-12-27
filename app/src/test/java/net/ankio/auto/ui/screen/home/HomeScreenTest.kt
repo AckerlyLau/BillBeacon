@@ -33,6 +33,7 @@ import net.ankio.auto.ui.screen.agent.AgentChatViewModel
 import net.ankio.auto.ui.screen.agent.AgentSessions
 import net.ankio.auto.ui.screen.aisummary.AiSummaryTags
 import net.ankio.auto.ui.screen.common.BackTopBarTags
+import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.common.DesignTags
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
 import net.ankio.auto.ui.screen.mapping.MappingTab
@@ -207,7 +208,7 @@ class HomeScreenTest : AppServerTestBase() {
         val title = app.getString(R.string.agent_title)
         compose.onNodeWithTag(DesignTags.PAGE_TITLE).assertTextEquals(title)
         compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
-        compose.onNodeWithTag("agent:clear").assertHasClickAction()
+        compose.onNodeWithTag("agent:clear").assertIsNotEnabled()
         compose.onNodeWithTag("agent:history").assertDoesNotExist()
         compose.onNodeWithTag("agent:drawer").performClick()
         compose.onNodeWithTag("agent:history").assertIsDisplayed().assertHasClickAction()
@@ -223,6 +224,12 @@ class HomeScreenTest : AppServerTestBase() {
         compose.field("agent:input").assertTextContains(app.getString(R.string.agent_mapping_prompt,
             app.getString(MappingTab.Category.title)))
         compose.onNodeWithTag("agent:clear").performClick()
+        compose.onNodeWithTag(ConfirmTags.CANCEL).performClick()
+        compose.field("agent:input").assertTextContains(app.getString(R.string.agent_mapping_prompt,
+            app.getString(MappingTab.Category.title)))
+        compose.onNodeWithTag("agent:clear").performClick()
+        compose.onNodeWithTag(ConfirmTags.OK).performClick()
+        compose.onNodeWithTag("agent:clear").assertIsNotEnabled()
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
         compose.onNodeWithText(app.getString(R.string.agent_tune)).assertExists()
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
@@ -269,7 +276,7 @@ class HomeScreenTest : AppServerTestBase() {
         compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(tab.title))
         checkEntry(RuleTags.ASSISTANT)
         compose.runOnIdle { navigator.navigate(R.id.mappingPage, MappingPage.args(tab)) }
-        compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(R.string.title_mapping))
+        compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(R.string.mapping_and_rules))
         compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
         checkEntry(MappingTags.ASSISTANT)
         assertEquals(0, license.requestCount)

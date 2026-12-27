@@ -60,7 +60,7 @@ fun <T> FilterDropdown(
                 .clickable { onOpen(); open = true }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ThemeText(label, AnkioTheme.textStyles.body2, c.onSurface)
+            ThemeText(label, AnkioTheme.textStyles.body2, c.onSurface, Modifier.weight(1f, fill = false))
             ThemeIcon(Icons.Filled.ArrowDropDown, null, tint = c.onSurfaceVariant)
         }
         ThemeSuperListPopup(show = open, onDismissRequest = { open = false }) {

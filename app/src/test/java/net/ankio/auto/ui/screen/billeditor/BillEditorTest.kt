@@ -20,9 +20,12 @@ import org.ezbook.server.db.model.BookBillModel
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -362,5 +365,46 @@ class BillEditorScreenTest {
         assertEquals(ref.height.value, tr.height.value, 0.5f)
         assertEquals(ref.width.value, tr.width.value, 1.5f)
         assertEquals(ref.top.value, tr.top.value, 0.5f)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun transferStacksAt320dp() = checkTransferAccounts(stackShortNames = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h840dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun transferOnlyStacksLongNamesAt390dp() = checkTransferAccounts(stackShortNames = false)
+
+    private fun checkTransferAccounts(stackShortNames: Boolean) {
+        val state = BillEditorState(bill(BillType.Transfer), BillEditorFeatures(), false, false)
+        val host = FakeHost()
+        compose.setContent { TestTheme { BillEditor(state, host) } }
+        val from = compose.onNodeWithTag(BillEditorTags.ACCOUNT1)
+        val to = compose.onNodeWithTag(BillEditorTags.ACCOUNT2)
+        val swap = compose.onNodeWithTag(BillEditorTags.SWAP)
+        val first = from.getUnclippedBoundsInRoot()
+        val second = to.getUnclippedBoundsInRoot()
+        if (stackShortNames) assertTrue(first.bottom <= second.top)
+        else assertTrue(first.right <= second.left && first.top == second.top)
+
+        val bank = "示例银行储蓄卡 1234"
+        val card = "测试银行信用卡 6789"
+        compose.runOnIdle { state.edit { accountNameFrom = bank; accountNameTo = card } }
+        val top = from.performScrollTo().assertTextContains("转出").getUnclippedBoundsInRoot()
+        val bottom = to.assertTextContains("转入").getUnclippedBoundsInRoot()
+        assertTrue(top.bottom <= bottom.top && top.right <= swap.getUnclippedBoundsInRoot().left)
+        for (name in listOf(bank, card)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(name, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+            assertFalse(layouts.single().isLineEllipsized(0))
+        }
+        swap.assertContentDescriptionEquals("互换转出和转入账户").performClick()
+        from.assertTextContains(card).performClick()
+        to.assertTextContains(bank).performClick()
+        assertEquals(listOf("assettrue", "assetfalse"), host.calls)
+        assertEquals(card, state.bill.accountNameFrom)
+        assertEquals(bank, state.bill.accountNameTo)
     }
 }

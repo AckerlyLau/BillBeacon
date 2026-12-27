@@ -30,9 +30,9 @@ object BackupStatusTags {
     const val NOW = "backup_status_now"
 }
 
-/** 设计稿「备份与恢复」头部：上次备份状态 + 本地备份 / 立即备份 两个按钮 */
+/** 备份状态和手动备份入口。每个按钮只对应一个目标。 */
 @Composable
-fun BackupStatusCard(lastBackup: Long, webdav: Boolean, onLocal: () -> Unit, onNow: () -> Unit) {
+fun BackupStatusCard(lastBackup: Long, webdav: Boolean, onLocal: () -> Unit, onWebdav: () -> Unit) {
     val d = AnkioTheme.design
     Column(Modifier.padding(horizontal = d.dimens.pageMargin, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DesignCard(Modifier.fillMaxWidth().testTag(BackupStatusTags.CARD)) {
@@ -44,15 +44,23 @@ fun BackupStatusCard(lastBackup: Long, webdav: Boolean, onLocal: () -> Unit, onN
                         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastBackup)))
                     else stringResource(R.string.backup_status_never)
                     ThemeText(title, d.type.rowTitle, d.colors.text)
-                    ThemeText(if (webdav) "WebDAV" else stringResource(R.string.backup_status_local_only), d.type.rowSub, d.colors.muted)
+                    val target = if (webdav) R.string.pref_backup_webdav_target else R.string.pref_backup_local_target
+                    ThemeText(stringResource(target), d.type.rowSub, d.colors.muted)
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ThemeSecondaryButton(onClick = onLocal, text = stringResource(R.string.setting_backup_to_local),
-                modifier = Modifier.weight(1f).testTag(BackupStatusTags.LOCAL))
-            ThemePrimaryButton(onClick = onNow, text = stringResource(R.string.backup_status_now),
-                modifier = Modifier.weight(1f).testTag(BackupStatusTags.NOW))
+        val local = stringResource(R.string.pref_backup_local)
+        if (webdav) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeSecondaryButton(onClick = onLocal, modifier = Modifier.weight(1f).testTag(BackupStatusTags.LOCAL)) {
+                    ThemeText(local, d.type.body, d.colors.text)
+                }
+                ThemePrimaryButton(onClick = onWebdav, modifier = Modifier.weight(1.25f).testTag(BackupStatusTags.NOW)) {
+                    ThemeText(stringResource(R.string.pref_backup_webdav), d.type.body, AnkioTheme.colorScheme.onPrimary)
+                }
+            }
+        } else {
+            ThemePrimaryButton(onClick = onLocal, text = local, modifier = Modifier.fillMaxWidth().testTag(BackupStatusTags.LOCAL))
         }
     }
 }

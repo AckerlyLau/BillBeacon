@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.prefs
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,28 +33,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.Chevron
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.ResIcon
 import net.ankio.auto.ui.screen.common.positionOf
 import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeListPopupColumn
+import net.ankio.theme.compat.ThemeListPopupItem
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
+import net.ankio.theme.compat.ThemeSuperListPopup
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
+import net.ankio.theme.settings.SettingCard
 import net.ankio.theme.settings.SettingCardPosition
 import net.ankio.theme.settings.ThemeSectionHeader
 import net.ankio.theme.settings.ThemeSettingClick
-import net.ankio.theme.settings.ThemeSettingDropdown
 import net.ankio.theme.settings.ThemeSettingSwitch
 import net.ankio.theme.sheet.ThemeBottomSheet
 
@@ -96,18 +103,41 @@ private fun PrefItem(p: Pref, c: PrefsController, pos: SettingCardPosition) {
             startAction = icon, modifier = m, summary = p.dynamicSummary?.invoke(ctx) ?: p.summary?.let { stringResource(it) }, position = pos,
         )
         is ChoicePref -> {
-            val opts = remember(p.key) { p.options(ctx) }
-            val entries = opts.map { it.first }
-            val values = opts.map { it.second }
-            ThemeSettingDropdown(
-                items = entries, selectedIndex = values.indexOf(p.get()).coerceAtLeast(0),
-                onSelectedIndexChange = { c.choose(p, values[it]) }, title = stringResource(p.title),
-                summary = p.dynamicSummary?.invoke(ctx) ?: p.summaryRes?.let { stringResource(it) },
-                startAction = icon, position = pos, enabled = on, modifier = m,
-            )
+            val options = remember(p, ctx) { p.options(ctx) }
+            val value = p.get()
+            val selected = options.firstOrNull { it.second == value } ?: options.firstOrNull()
+            val label = selected?.let { (text, key) -> p.compactLabels[key]?.let { ctx.getString(it) } ?: text }.orEmpty()
+            val title = stringResource(p.title)
+            val summary = p.dynamicSummary?.invoke(ctx) ?: p.summaryRes?.let { stringResource(it) }
+            var expanded by remember(p, on) { mutableStateOf(false) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // 标题与当前值先分配宽度，长说明只在左侧换行。放不下时把值移到标题下方。
+                val measure = rememberTextMeasurer()
+                val textWidth = measure.measure(title, AnkioTheme.design.type.rowTitle).size.width +
+                    measure.measure(label, AnkioTheme.textStyles.footnote1).size.width
+                val inline = with(LocalDensity.current) { textWidth.toDp() + 64.dp <= maxWidth }
+                SettingCard(
+                    icon, title, m, position = pos,
+                    subtitle = if (inline) summary else listOfNotNull(label, summary).joinToString("\n"),
+                    trailingValue = if (inline) label else "",
+                    onClick = if (on && options.isNotEmpty()) ({ expanded = true }) else null,
+                )
+                ThemeSuperListPopup(show = expanded, onDismissRequest = { expanded = false }, maxHeight = 300.dp) {
+                    ThemeListPopupColumn {
+                        options.forEach { (text, key) ->
+                            ThemeListPopupItem(text) {
+                                expanded = false
+                                c.choose(p, key)
+                            }
+                        }
+                    }
+                }
+            }
         }
         is ClickPref -> ThemeSettingClick(stringResource(p.title), { c.click(p) }, icon, m, p.summary(ctx), pos)
-        is TextPref -> ThemeSettingClick(stringResource(p.title), { c.click(p) }, icon, m, p.summary(ctx), pos)
+        is TextPref -> SettingCard(icon, stringResource(p.title), m, p.summary(ctx),
+            onClick = if (on) ({ c.click(p) }) else null, position = pos,
+            trailing = if (p.numeric) ({ Chevron() }) else null)
     }
 }
 

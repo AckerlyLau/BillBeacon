@@ -35,17 +35,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -187,9 +191,11 @@ fun BillEditor(
                 RowDivider(0.dp)
             }
             if (f.assetManage) {
+                val stackTransfer = b.type == BillType.Transfer && (LocalConfiguration.current.screenWidthDp < 360 ||
+                    b.accountNameFrom.length > 6 || b.accountNameTo.length > 6)
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ThemeText(stringResource(R.string.be_label_account), d.type.body, d.colors.muted, Modifier.width(64.dp))
-                    Box(Modifier.weight(1f)) { Accounts(s, host, personSuggestions) }
+                    if (!stackTransfer) ThemeText(stringResource(R.string.be_label_account), d.type.body, d.colors.muted, Modifier.width(64.dp))
+                    Box(Modifier.weight(1f)) { Accounts(s, host, personSuggestions, stackTransfer) }
                 }
                 RowDivider(0.dp)
             }
@@ -272,11 +278,27 @@ private fun AccountChip(name: String, tag: String, onClick: () -> Unit, modifier
 }
 
 @Composable
-private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List<String>) {
+private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List<String>, stackTransfer: Boolean) {
     // 强跳过模式下 s 实例不变会跳过重组，这里显式读取版本号订阅账单变化
     @Suppress("UNUSED_VARIABLE") val v = s.version
     val b = s.bill
     val c = AnkioTheme.colorScheme
+    if (stackTransfer) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                TransferAccount(stringResource(R.string.bill_transfer_from), b.accountNameFrom, BillEditorTags.ACCOUNT1) {
+                    host.pickAsset(true)
+                }
+                TransferAccount(stringResource(R.string.bill_transfer_to), b.accountNameTo, BillEditorTags.ACCOUNT2) {
+                    host.pickAsset(false)
+                }
+            }
+            ThemeIconButton(onClick = s::swap, modifier = Modifier.testTag(BillEditorTags.SWAP)) {
+                ThemeIcon(Icons.Filled.SwapVert, stringResource(R.string.bill_swap_accounts), tint = c.primary)
+            }
+        }
+        return
+    }
     val swap: @Composable () -> Unit = {
         ThemeIconButton(onClick = s::swap, modifier = Modifier.testTag(BillEditorTags.SWAP)) {
             ThemeText(stringResource(R.string.transfer_direction_arrow), AnkioTheme.textStyles.body1, c.primary)
@@ -319,6 +341,19 @@ private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List
                 if (b.type == BillType.IncomeLending) R.string.float_income_debt else R.string.float_expend_debt, Modifier.weight(1f)); swap()
             AccountChip(b.accountNameTo, BillEditorTags.ACCOUNT2, { host.pickAsset(false) }, Modifier.weight(1f))
         }
+    }
+}
+
+@Composable
+private fun TransferAccount(label: String, name: String, tag: String, onClick: () -> Unit) {
+    val d = AnkioTheme.design
+    Row(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ThemeText(label, d.type.rowSub, d.colors.muted)
+        AssetIconByName(name, Modifier.size(20.dp))
+        // 让长卡名均衡换行，银行名和尾号都可见。
+        ThemeText(name.ifEmpty { "-" }, d.type.body.copy(lineBreak = LineBreak.Heading),
+            d.colors.text, Modifier.weight(1f))
     }
 }
 

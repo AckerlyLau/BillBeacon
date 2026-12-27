@@ -1,15 +1,20 @@
 package net.ankio.auto.ui.page
 
 import android.app.LocaleManager
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Bundle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.http.license.ActivateAPI
 import net.ankio.auto.storage.CacheManager
@@ -21,6 +26,8 @@ import net.ankio.auto.ui.nav.NavDest
 import net.ankio.auto.ui.nav.NavRegistry
 import net.ankio.auto.ui.page.settings.AIAssistantPreferencePage
 import net.ankio.auto.ui.page.settings.AiConfigPage
+import net.ankio.auto.ui.page.settings.DataManagementPreferencePage
+import net.ankio.auto.ui.page.settings.RecordingPreferencePage
 import net.ankio.auto.ui.page.settings.SystemPreferencePage
 import net.ankio.auto.ui.page.settings.UiSettingsPage
 import net.ankio.auto.ui.page.settings.YiMuMcpPage
@@ -32,6 +39,9 @@ import net.ankio.auto.ui.screen.intro.ai.AiFormTags
 import net.ankio.auto.ui.screen.intro.ai.AiScreen
 import net.ankio.auto.ui.screen.intro.ai.AiTestResult
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
+import net.ankio.auto.ui.screen.intro.sync.SyncScreenContent
+import net.ankio.auto.ui.screen.intro.sync.SyncState
+import net.ankio.auto.ui.screen.prefs.BackupStatusTags
 import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.ui.screen.setting.SettingViewModel
@@ -46,7 +56,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers.getField
 
 @RunWith(RobolectricTestRunner::class)
@@ -120,7 +132,7 @@ class SettingsLifecycleTest : AppServerTestBase() {
         compose.runOnIdle { vm.updateModel("tested") }
         license.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"""))
-        compose.onNodeWithText(app.getString(R.string.ai_test_text)).performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.pref_ai_test_text)).performScrollTo().performClick()
         awaitLoad()
         assertTrue(vm.testResult is AiTestResult.Success)
         compose.runOnIdle { vm.updateModel("untested") }
@@ -166,29 +178,118 @@ class SettingsLifecycleTest : AppServerTestBase() {
     }
 
     @Config(qualifiers = "zh-rCN-w390dp-h850dp")
-    @Test fun mergeLevelPickerExplainsEachChoiceSeparatelyFromUnmatchedBills() {
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun mergeLevelPickerExplainsEachChoiceSeparatelyFromUnmatchedBills() = checkYiMuChoices()
+
+    @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun narrowYiMuChoicesKeepShortLabelsAndCompleteMenuOptions() = checkYiMuChoices()
+
+    private fun checkYiMuChoices() {
         PrefManager.yimuMcpEnabled = true
         PrefManager.yimuMcpSilentWrite = false
         val page = YiMuMcpPage()
         compose.setContent { CompositionLocalProvider(LocalUiMode provides UiMode.Material) { page.Render(nav) } }
         compose.onNodeWithText(app.getString(R.string.yimu_mode_note)).assertExists()
         compose.onNodeWithText(app.getString(R.string.yimu_merge_standard_note)).assertExists()
-        fun choose(label: Int, note: Int, level: String) {
+        fun singleLine(key: String, value: String) {
+            val lines = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasText(value) and hasAnyAncestor(hasTestTag(PrefsTags.item(key))), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+            val text = lines.single()
+            assertEquals(value, 1, text.lineCount)
+            assertEquals(value, value.length, text.getLineEnd(0))
+            assertFalse(value, text.isLineEllipsized(0))
+            assertTrue(value, text.getLineRight(0) - text.getLineLeft(0) <= text.size.width + 1f)
+        }
+        fun choose(label: Int, note: Int, level: String, short: String) {
             item("mergeLevel").performScrollTo().performTouchInput { click() }
             compose.onNodeWithText(app.getString(label)).performClick()
             compose.onNodeWithText(app.getString(note)).assertExists()
+            singleLine("mergeLevel", short)
             assertEquals(level, PrefManager.yimuConfig().mergeLevel)
             assertEquals("suggest", PrefManager.yimuReviewMode)
         }
-        choose(R.string.yimu_merge_off, R.string.yimu_merge_off_note, "off")
-        choose(R.string.yimu_merge_conservative, R.string.yimu_merge_conservative_note, "conservative")
-        choose(R.string.yimu_merge_aggressive, R.string.yimu_merge_aggressive_note, "aggressive")
-        choose(R.string.yimu_merge_standard, R.string.yimu_merge_standard_note, "standard")
+        choose(R.string.yimu_merge_off, R.string.yimu_merge_off_note, "off", "关闭")
+        choose(R.string.yimu_merge_conservative, R.string.yimu_merge_conservative_note, "conservative", "保守")
+        choose(R.string.yimu_merge_aggressive, R.string.yimu_merge_aggressive_note, "aggressive", "激进")
+        choose(R.string.yimu_merge_standard, R.string.yimu_merge_standard_note, "standard", "标准")
+        singleLine("mode", "仅建议")
         item("mode").performScrollTo().performTouchInput { click() }
         compose.onNodeWithText(app.getString(R.string.yimu_auto)).performClick()
+        singleLine("mode", "自动修改")
+        compose.onNodeWithText(app.getString(R.string.pref_review_auto_note)).assertExists()
         assertEquals("auto_apply", PrefManager.yimuConfig().reviewMode)
         assertEquals("standard", PrefManager.yimuAutoMergeLevel)
         assertFalse(PrefManager.yimuMcpSilentWrite)
+        singleLine("strategy", "标记并记退款")
+        item("strategy").performScrollTo().performTouchInput { click() }
+        compose.onNodeWithText(app.getString(R.string.yimu_strategy_a)).performClick()
+        singleLine("strategy", "冲减原单")
+        assertEquals("strategy_a", PrefManager.yimuRefundStrategy)
+        compose.onNodeWithText(app.getString(R.string.yimu_strategy_a)).assertExists()
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    @Test fun recordingTargetShowsLocalAndAdapterNamesAndFallsBackToUnknownPackage() {
+        fun expectLabel(label: String) {
+            compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag(PrefsTags.item("bookApp"))),
+                useUnmergedTree = true).assertExists()
+        }
+        shadowOf(app.packageManager).installPackage(PackageInfo().apply {
+            packageName = "demo.test.ledger"
+            applicationInfo = ApplicationInfo().apply {
+                packageName = "demo.test.ledger"
+                nonLocalizedLabel = "示例账本"
+            }
+        })
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val page = RecordingPreferencePage()
+        compose.setContent { page.Render(nav) }
+        expectLabel("仅烽火识账")
+        compose.runOnIdle { PrefManager.bookApp = "com.wangc.bill"; page.onResume() }
+        expectLabel("一木记账")
+        compose.runOnIdle { PrefManager.bookApp = "demo.test.ledger"; page.onResume() }
+        expectLabel("示例账本")
+        compose.runOnIdle { PrefManager.bookApp = "unknown.test.book"; page.onResume() }
+        expectLabel("unknown.test.book")
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    @Test fun dataManagementReflectsWebdavToggleWithoutDuplicateActions() {
+        PrefManager.useWebdav = false
+        val page = DataManagementPreferencePage()
+        compose.setContent { page.Render(nav) }
+        val dav = compose.onNodeWithTag(BackupStatusTags.NOW)
+        dav.assertDoesNotExist()
+        item("setting_use_webdav").performScrollTo().performClick()
+        dav.performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(app.getString(R.string.pref_backup_local)).assertCountEquals(1)
+        compose.onAllNodesWithText(app.getString(R.string.pref_backup_webdav)).assertCountEquals(1)
+        item("setting_use_webdav").performScrollTo().performClick()
+        dav.assertDoesNotExist()
+        compose.onNodeWithTag(BackupStatusTags.LOCAL).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun localSetupSkipsSyncWhileSupportedLedgersKeepTheirSyncAction() {
+        val supported = mutableStateOf(false)
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            TestTheme {
+                SyncScreenContent(supported.value, SyncState.NOT_SYNCED, onBack = {},
+                    onNext = { actions += "next" }, onTriggerSync = { actions += "sync" })
+            }
+        }
+        compose.onNodeWithText(app.getString(R.string.pref_sync_local_title)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.sync_subtitle)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.action_sync)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.action_next)).performClick()
+        assertEquals(listOf("next"), actions)
+        compose.runOnIdle { supported.value = true }
+        compose.onNodeWithText(app.getString(R.string.pref_sync_local_title)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.sync_subtitle)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.action_sync)).performScrollTo().performClick()
+        assertEquals(listOf("next", "sync"), actions)
     }
 
     @Test fun bufferIsAlwaysAvailableAndClearFollowsLedgerCapabilities() {

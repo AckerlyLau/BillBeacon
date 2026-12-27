@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -137,7 +139,7 @@ internal fun AiSettingsFormContent(
                     onExpandRequest = onProviderDropdownOpen,
                 )
                 RowDivider(0.dp)
-                FormRow(stringResource(R.string.setting_bill_one_api_uri), tag(AiFormTags.URI, "agentUri")) {
+                FormRow(stringResource(R.string.setting_bill_one_api_uri), tag(AiFormTags.URI, "agentUri"), longValue = true) {
                     InlineField(apiUri, onApiUriChange, "https://", keyboard = KeyboardType.Uri, label = R.string.setting_bill_one_api_uri)
                 }
                 RowDivider(0.dp)
@@ -157,7 +159,7 @@ internal fun AiSettingsFormContent(
                         Modifier.fillMaxWidth().padding(bottom = 6.dp))
                 }
                 RowDivider(0.dp)
-                FormRow(stringResource(R.string.ai_model_hint), tag(AiFormTags.MODEL, "agentModel")) {
+                FormRow(stringResource(R.string.ai_model_hint), tag(AiFormTags.MODEL, "agentModel"), longValue = true) {
                     InlineField(model, onModelChange, "model", modifier = Modifier.weight(1f), label = R.string.ai_model_hint)
                     var showModels by remember { mutableStateOf(false) }
                     if (models.isNotEmpty()) {
@@ -185,9 +187,9 @@ internal fun AiSettingsFormContent(
         }
         if (!assistant) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ThemeSecondaryButton(onClick = onTestTextAi, text = stringResource(R.string.ai_test_text),
+                ThemeSecondaryButton(onClick = onTestTextAi, text = stringResource(R.string.pref_ai_test_text),
                     modifier = Modifier.weight(1f), enabled = !loading)
-                ThemePrimaryButton(onClick = onTestVisionAi, text = stringResource(R.string.ai_test_vision),
+                ThemePrimaryButton(onClick = onTestVisionAi, text = stringResource(R.string.pref_ai_test_vision),
                     modifier = Modifier.weight(1f), enabled = !loading)
             }
             if (testResult != null) {
@@ -236,16 +238,23 @@ internal fun AiResultCard(title: String, message: String, success: Boolean?, mod
 
 @Composable
 internal fun FormRow(
-    label: String, tag: String, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit,
+    label: String, tag: String, modifier: Modifier = Modifier, longValue: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val d = AnkioTheme.design
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 52.dp).testTag(tag).semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ThemeText(label, d.type.body, d.colors.muted, Modifier.width(88.dp))
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically, content = content)
+    BoxWithConstraints(modifier.fillMaxWidth().testTag(tag).semantics(mergeDescendants = true) {}) {
+        if (longValue && maxWidth < 300.dp * LocalDensity.current.fontScale) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                ThemeText(label, d.type.rowSub, d.colors.muted)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                ThemeText(label, d.type.body, d.colors.muted, Modifier.width(88.dp))
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically, content = content)
+            }
+        }
     }
 }
 

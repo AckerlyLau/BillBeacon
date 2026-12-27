@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="bill_clear_local_title">Clear all local bills</string>
+    <string name="bill_clear_local_scope">All local bills will be permanently deleted, including those outside the current filters.</string>
+    <string name="bill_clear_local_pending">Pending bills included: %1$d.</string>
+    <string name="bill_clear_all">Clear all</string>
+    <string name="bill_pending_failed">Failed %1$d</string>
+    <string name="bill_pending_review">Review %1$d</string>
+    <string name="bill_pending_expand">Show pending bills</string>
+    <string name="bill_pending_collapse">Hide pending bills</string>
+    <string name="buffer_decide_update">Update YiMu</string>
+    <string name="buffer_decide_keep">Keep original</string>
+    <string name="buffer_decide_both">Keep both</string>
+    <string name="buffer_decide_apply">Apply to YiMu</string>
+    <string name="buffer_effect_update">Update the YiMu bill with the captured details.</string>
+    <string name="buffer_effect_linked">Keep the captured bill. The YiMu duplicate may be deleted.</string>
+    <string name="buffer_effect_keep">Keep the YiMu bill without adding another.</string>
+    <string name="buffer_effect_correct">Apply edits to the original YiMu bill.</string>
+    <string name="buffer_effect_both">Keep the YiMu bill and submit another.</string>
+    <string name="buffer_effect_existing">Keep both existing bills.</string>
+    <string name="buffer_effect_existing_edit">Keep both and update the linked bill.</string>
+    <string name="buffer_effect_category">Apply this category to the YiMu bill.</string>
+    <string name="buffer_process_selected">Use suggestions (%1$d)</string>
+    <string name="buffer_merge_candidates">Auto-merge all candidates (%1$d)</string>
+    <string name="buffer_delete_pending">Delete pending bills</string>
+    <string name="buffer_ignore_reviews">Ignore reviews</string>
+    <string name="buffer_discard_mixed">Delete and ignore</string>
+    <string name="buffer_delete_count">Permanently delete pending local bills (%1$d).</string>
+    <string name="buffer_ignore_count">Ignore the selected reviews (%1$d) and keep the original YiMu bills.</string>
+    <string name="buffer_empty_reviews">No bills to review</string>
+    <string name="buffer_empty_records">No records</string>
+    <string name="bill_transfer_from">From</string>
+    <string name="bill_transfer_to">To</string>
+    <string name="bill_swap_accounts">Swap source and destination accounts</string>
+    <string name="bill_merged_title">Merged bills (%1$d)</string>
+    <string name="bill_merged_actions">Tap to edit or press and hold to split.</string>
+</resources>

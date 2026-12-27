@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="pref_review_suggest">仅建议</string>
+    <string name="pref_review_auto">自动修改</string>
+    <string name="pref_review_auto_note">仅对未匹配本地来源的一木新账单自动应用高置信分类规则。</string>
+    <string name="pref_merge_off">关闭</string>
+    <string name="pref_merge_conservative">保守</string>
+    <string name="pref_merge_standard">标准</string>
+    <string name="pref_merge_aggressive">激进</string>
+    <string name="pref_refund_record">标记并记退款</string>
+    <string name="pref_refund_reduce">冲减原单</string>
+
+    <string name="pref_ai_test_text">测试文本</string>
+    <string name="pref_ai_test_vision">测试视觉</string>
+    <string name="pref_sync_local_title">在本机管理账本</string>
+    <string name="pref_sync_local_note">无需同步，直接点「下一步」即可。</string>
+    <string name="pref_sync_local_setup">稍后可在首页的「快捷入口」中管理本机分类。</string>
+
+    <string name="pref_backup_local_target">默认备份目标 · 本地</string>
+    <string name="pref_backup_webdav_target">默认备份目标 · WebDAV</string>
+    <string name="pref_backup_local">@string/setting_backup_to_local</string>
+    <string name="pref_backup_webdav">@string/setting_backup_to_webdav</string>
+    <string name="pref_rule_version">规则版本</string>
+    <string name="pref_rules_unavailable">尚未获取 · 点此检查更新</string>
+    <string name="pref_book_local">仅烽火识账</string>
+</resources>

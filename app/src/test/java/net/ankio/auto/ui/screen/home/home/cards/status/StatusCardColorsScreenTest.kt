@@ -1,6 +1,7 @@
 package net.ankio.auto.ui.screen.home.home.cards.status
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -59,9 +60,32 @@ class StatusCardColorsScreenTest {
                     onCheckAppUpdate = { events += "app" }, onCheckRuleUpdate = { events += "rule" })
             }
         }
+        compose.onNodeWithText("Rules v2026.03").assertExists()
+        compose.onNodeWithText("2026-03-16").assertExists()
         compose.onNodeWithTag(StatusCardTags.APP).performClick()
         compose.onNodeWithTag(StatusCardTags.RULE).performClick()
         assertEquals(listOf("app", "rule"), events)
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    @Test fun missingRuleVersionOffersUpdateWithoutShowingSentinels() {
+        val version = mutableStateOf("none")
+        var checked = 0
+        compose.setContent {
+            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+                StatusCardContent(true, "1.0", false, version.value, "none", "Stable",
+                    onCheckAppUpdate = {}, onCheckRuleUpdate = { checked++ })
+            }
+        }
+        for (value in listOf("none", "")) {
+            compose.runOnIdle { version.value = value }
+            compose.onNodeWithText("none", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("尚未获取 · 点此检查更新").performClick()
+        }
+        assertEquals(2, checked)
+        compose.runOnIdle { version.value = "v2026.03" }
+        compose.onNodeWithText("规则版本 v2026.03").assertExists()
+        compose.onNodeWithText("none", substring = true).assertDoesNotExist()
     }
 
     @Test fun monthlyCardShowsBigExpenseAndPills() {

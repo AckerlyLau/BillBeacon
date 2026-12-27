@@ -17,6 +17,7 @@ package net.ankio.auto.ui.page
 
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
+import net.ankio.auto.R
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BookSelectorDialog
@@ -40,9 +41,11 @@ class CategoryMapPage : ComposePage() {
         model = vm
         CategoryMapScreen(vm, onBack = ::navigateUp, onEdit = { item ->
             BaseSheetDialog.create<BookSelectorDialog>(requireActivity())
+                .setTitle(getString(R.string.map_pick_book, item.name))
                 .setShowSelect(true)
                 .setCallback { book, type ->
                     BaseSheetDialog.create<CategorySelectorDialog>(requireActivity())
+                        .setTitle(getString(R.string.map_pick_category, item.name))
                         .setBook(book.remoteId)
                         .setType(type)
                         .setCallback { c1, c2 ->

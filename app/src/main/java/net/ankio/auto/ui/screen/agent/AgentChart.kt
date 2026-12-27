@@ -199,8 +199,11 @@ private fun TrendChart(chart: ChartData, palette: List<Color>) {
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = if (line) maxWidth else maxOf(maxWidth, 76.dp * count)
-        Column(Modifier.horizontalScroll(rememberScrollState()).width(width)) {
+        // 短周期在当前卡片内等分；长周期让柱、标签和数值随同一内容区滚动。
+        val wide = !line && count > 5 && 76.dp * count > maxWidth
+        val plot = if (wide) Modifier.horizontalScroll(rememberScrollState()).width(76.dp * count)
+            else Modifier.fillMaxWidth()
+        Column(Modifier.testTag("agent:chart:plot").then(plot)) {
             Canvas(Modifier.fillMaxWidth().height(144.dp).padding(vertical = 6.dp)) {
                 val slot = size.width / count
                 fun y(value: Double) = size.height * ((upper - value) / range).toFloat()

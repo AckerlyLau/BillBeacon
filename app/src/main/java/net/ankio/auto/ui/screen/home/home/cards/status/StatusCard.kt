@@ -89,6 +89,8 @@ fun StatusCardContent(
 /** 首页状态：运行中 / 运行中但缺少权限（设计稿「缺少悬浮窗…· 点击修复」）/ 未运行 */
 internal enum class HomeStatus { RUNNING, MISSING_PERMISSION, INACTIVE }
 
+private fun String.ruleInfo() = trim().takeUnless { it.isEmpty() || it.equals("none", ignoreCase = true) }
+
 internal fun homeStatus(isActive: Boolean, missingOverlay: Boolean): HomeStatus = when {
     !isActive -> HomeStatus.INACTIVE
     missingOverlay -> HomeStatus.MISSING_PERMISSION
@@ -152,9 +154,11 @@ internal fun StatusCardContent(
             onClick = onCheckAppUpdate,
         )
         RowDivider()
+        val version = ruleVersion.ruleInfo()
         DesignRow(
-            title = stringResource(R.string.home_status_rule_version, ruleVersion),
-            subtitle = ruleUpdate,
+            title = if (version == null) stringResource(R.string.pref_rule_version)
+                else stringResource(R.string.home_status_rule_version, version),
+            subtitle = if (version == null) stringResource(R.string.pref_rules_unavailable) else ruleUpdate.ruleInfo(),
             modifier = Modifier.testTag(StatusCardTags.RULE),
             trailing = { Chevron() },
             onClick = onCheckRuleUpdate,

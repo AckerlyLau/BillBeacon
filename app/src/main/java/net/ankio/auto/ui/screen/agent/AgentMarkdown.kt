@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -33,12 +36,14 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.net.URI
+import net.ankio.auto.R
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeText
 
@@ -203,29 +208,65 @@ internal fun AgentMarkdownText(
     }
 }
 
+private fun isNumericCell(value: String): Boolean =
+    value.filterNot { it.isWhitespace() || it in ",¥￥\$€£元%" }.toDoubleOrNull() != null
+
 @Composable
 private fun MarkdownTable(table: MarkdownBlock.Table) {
     val d = AnkioTheme.design
-    // 各行共用列宽，长文在单元格内换行。整张表共用一个水平滚动位置。
-    val widths = remember(table) {
-        table.alignments.indices.map { col ->
-            (table.rows.maxOf { it[col].length } * 14 + 24).coerceIn(88, 224).dp
+    val body = d.type.body.copy(fontWeight = FontWeight.Normal)
+    val header = body.copy(fontWeight = FontWeight.Bold)
+    val rows = remember(table, d.colors) {
+        table.rows.map { row -> row.map { markdownInline(it, d.colors.accent, d.colors.accentSoft) } }
+    }
+    val alignments = remember(rows, table.alignments) {
+        table.alignments.mapIndexed { col, alignment ->
+            val values = rows.drop(1).map { it[col].text }.filter { it.isNotBlank() }
+            if (alignment == TextAlign.Start && values.isNotEmpty() && values.all(::isNumericCell)) TextAlign.End
+            else alignment
         }
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .testTag("agent:table").horizontalScroll(rememberScrollState()).width(widths.sumOf { it.value.toInt() }.dp)) {
-        table.rows.forEachIndexed { index, row ->
-            val background = when {
-                index == 0 -> d.colors.accentSoft
-                index % 2 == 1 -> d.colors.card
-                else -> d.colors.bg
+    val measurer = rememberTextMeasurer()
+    // 以实际渲染的富文本而非 Markdown 源码长度分配列宽。过长的正文在单元格内换行。
+    val measured = remember(rows, measurer, body, header) {
+        alignments.indices.map { col ->
+            rows.indices.maxOf { i ->
+                measurer.measure(rows[i][col], if (i == 0) header else body, softWrap = false).size.width
             }
-            if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(d.colors.line))
-            Row(Modifier.fillMaxWidth().background(background)) {
-                row.forEachIndexed { column, text ->
-                    val style = d.type.body.copy(textAlign = table.alignments[column],
-                        fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Normal)
-                    RichText(text, style, d.colors.text, Modifier.width(widths[column]).padding(10.dp))
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val widths = with(density) { measured.map { it.coerceIn(24.dp.roundToPx(), 224.dp.roundToPx()) } }
+        val padding = with(density) {
+            if (widths.sum() + 2 * 8.dp.roundToPx() * widths.size <= constraints.maxWidth) 8.dp else 4.dp
+        }
+        val paddingPx = with(density) { padding.roundToPx() }
+        val padded = widths.map { it + 2 * paddingPx }
+        val minimum = padded.sum()
+        val wide = minimum > constraints.maxWidth
+        Column {
+            if (wide) ThemeText(
+                stringResource(R.string.agent_table_swipe), d.type.caption.copy(textAlign = TextAlign.End),
+                d.colors.muted, Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("agent:table:hint"),
+            )
+            val scroll = if (wide) Modifier.horizontalScroll(rememberScrollState())
+                .width(with(density) { minimum.toDp() }) else Modifier
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("agent:table").then(scroll)) {
+                rows.forEachIndexed { index, row ->
+                    val background = when {
+                        index == 0 -> d.colors.accentSoft
+                        index % 2 == 1 -> d.colors.card
+                        else -> d.colors.bg
+                    }
+                    if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(d.colors.line))
+                    Row(Modifier.fillMaxWidth().background(background)) {
+                        row.forEachIndexed { col, text ->
+                            val style = if (index == 0) header else body
+                            ThemeText(text, style.copy(textAlign = alignments[col]), d.colors.text,
+                                Modifier.weight(padded[col].toFloat()).padding(horizontal = padding, vertical = 8.dp))
+                        }
+                    }
                 }
             }
         }

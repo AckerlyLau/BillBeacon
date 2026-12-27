@@ -84,7 +84,7 @@ fun AiSummaryScreen(viewModel: AiSummaryViewModel, onBack: () -> Unit, onOpen: (
             if (viewModel.list.items.isEmpty()) {
                 AnalyzeWithAgent("ai_summary:analyze") { AnalysisRequest.month() }
             }
-            PagedLazyColumn(viewModel.list) { rows ->
+            PagedLazyColumn(viewModel.list, bottomPadding = 96.dp) { rows ->
                 items(rows, key = { it.id }) { TaskCard(it, onOpen = { onOpen(it.id) }, onLong = { viewModel.requestDelete(it) }) }
             }
         }

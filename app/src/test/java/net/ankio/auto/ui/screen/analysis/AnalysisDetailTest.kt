@@ -16,11 +16,22 @@
 package net.ankio.auto.ui.screen.analysis
 
 import android.app.Application
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.R
@@ -30,6 +41,7 @@ import org.ezbook.server.db.model.AnalysisTaskModel
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 private val B = ReportBranding("LOGO", "AA", "2026-10-15 10:00")
 private fun task(result: String?) = AnalysisTaskModel().apply { id = 1; title = "T"; resultHtml = result }
@@ -152,6 +165,67 @@ class AnalysisReportScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "zh-rCN-w320dp-h900dp-xhdpi")
+    fun narrowReportKeepsCentsAndReflowsAtLargerFontSize() = checkReportAmounts(checkLargeFont = true)
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "zh-rCN-w390dp-h850dp-xhdpi")
+    fun normalReportKeepsCentsAndDistinguishesSmallSharesFromZero() = checkReportAmounts(checkLargeFont = false)
+
+    private fun checkReportAmounts(checkLargeFont: Boolean) {
+        val report = AnalysisReport(
+            "本月", 358259.89, 125424.67, null, "稳健储蓄型", "", emptyList(),
+            listOf(ReportSlice("住房", 125424.66, 99.999), ReportSlice("交通", 0.01, 0.001), ReportSlice("其他", 0.0, 0.0)),
+            emptyList(), emptyList(), emptyList(),
+        )
+        val masked = mutableStateOf(false)
+        val scale = mutableStateOf(1f)
+        compose.setContent {
+            TestTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                    AnalysisReportContent(report, "本月", masked.value, "", Modifier.verticalScroll(rememberScrollState()))
+                }
+            }
+        }
+        val amounts = mapOf(
+            ReportTags.EXPENSE to "¥125,424.67",
+            ReportTags.INCOME to "¥358,259.89",
+            ReportTags.BALANCE to "¥232,835.22",
+            ReportTags.DONUT_AMOUNT to "¥125,424.67",
+        )
+        fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        fun assertAmountsFit() {
+            for ((tag, amount) in amounts) {
+                val node = compose.onNodeWithTag(tag, useUnmergedTree = true).assertTextEquals(amount)
+                val results = mutableListOf<TextLayoutResult>()
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                val line = results.single()
+                assertEquals(tag, 1, line.lineCount)
+                assertEquals(tag, amount.length, line.getLineEnd(0))
+                assertFalse(tag, line.isLineEllipsized(0))
+                // 语义层按整段可用宽度排版，居中时字形起点不在 0。检查末位相对行首的实际宽度。
+                val end = line.getBoundingBox(amount.lastIndex).right - line.getLineLeft(0)
+                assertTrue("$tag: $end > ${line.size.width}", end <= line.size.width + 1f)
+            }
+            val income = bounds(ReportTags.INCOME)
+            val balance = bounds(ReportTags.BALANCE)
+            assertTrue(income.right <= balance.left || income.bottom <= balance.top)
+        }
+        assertAmountsFit()
+        compose.onNodeWithText("<1%", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("0%", useUnmergedTree = true).assertIsDisplayed()
+        if (checkLargeFont) {
+            assertTrue(bounds(ReportTags.IDENTITY).top > bounds(ReportTags.INCOME).top)
+            compose.runOnIdle { scale.value = 1.75f }
+            assertAmountsFit()
+            assertTrue(bounds(ReportTags.BALANCE).top > bounds(ReportTags.INCOME).top)
+        }
+        compose.runOnIdle { masked.value = true }
+        amounts.keys.forEach { compose.onNodeWithTag(it, useUnmergedTree = true).assertTextEquals("¥****") }
+        amounts.values.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertDoesNotExist() }
+    }
+
     @Test fun nativeReportRendersSections() {
         val vm = AnalysisDetailViewModel(1, { task(AI) }, { _, _, _ -> com.google.gson.JsonParser.parseString(SUMMARY).asJsonObject }) { B }.also { it.load() }
         var img = 0
@@ -161,7 +235,7 @@ class AnalysisReportScreenTest {
             compose.onNodeWithTag(it, useUnmergedTree = true).assertExists()
         }
         assertTrue(compose.onAllNodesWithTag(ReportTags.INSIGHT, useUnmergedTree = true).fetchSemanticsNodes().size >= 4)
-        compose.onNodeWithText("¥229.00", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("¥229.00", useUnmergedTree = true).assertCountEquals(2)
         compose.onNodeWithTag(AnalysisTags.PRIVACY).performSemanticsAction(SemanticsActions.OnClick)
         compose.onAllNodesWithText("¥****", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty().let(::assertTrue)
     }

@@ -17,18 +17,23 @@ package net.ankio.auto.ui.screen.bill
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
+import kotlinx.coroutines.CompletableDeferred
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.models.OrderGroup
 import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.BillRowTags
+import net.ankio.auto.ui.screen.common.ConfirmTags
+import org.ezbook.server.constant.BillState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +46,23 @@ import org.robolectric.annotation.Config
 class BillScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test @Config(qualifiers = "w320dp-h680dp")
+    fun latePendingRowsStayAboveVisibleHistory() {
+        val history = (1L..12L).map { bill(it).apply { state = BillState.Synced } }
+        val pending = CompletableDeferred<List<PendingBill>>()
+        val repo = object : BillRepository by FakeBillRepository(listOf(OrderGroup("2026-03-05", history))) {
+            override suspend fun uncommitted() = pending.await()
+        }
+        val vm = BillViewModel(repo).apply { reload() }
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
+        compose.setContent { TestTheme { BillScreen(vm, null, {}, {}, {}, {}, prefs) } }
+        compose.onNodeWithTag(BillRowTags.row(1)).assertIsDisplayed()
+        compose.runOnIdle { pending.complete(listOf(PendingBill(bill(13), false))) }
+        compose.onNodeWithTag("bill.pending.toggle").assertIsDisplayed()
+        compose.onNodeWithTag(BillRowTags.row(1)).assertIsDisplayed()
+        compose.onNodeWithTag("bill.submit:13").assertDoesNotExist()
+    }
 
     @Test fun editMoreDeleteSearchClear() {
         val repo = FakeBillRepository(listOf(OrderGroup("2026-03-05", listOf(bill(1), bill(2)))))
@@ -61,6 +83,9 @@ class BillScreenTest {
         assertTrue(vm.searching)
         compose.onNodeWithTag(BillTags.CLEAR).performClick()
         assertTrue(vm.confirmClear)
+        compose.onNodeWithTag(ConfirmTags.CANCEL).performClick()
+        assertFalse(vm.confirmClear)
+        assertFalse(repo.cleared)
         // 设计稿胶囊筛选：同步状态可切换
         compose.onNodeWithTag(BillTags.chip(org.ezbook.server.constant.BillState.Synced.name)).performClick()
         assertEquals(org.ezbook.server.constant.BillState.Synced, vm.state)

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="report_total_expense">总支出</string>
+    <string name="report_expense">支出</string>
+    <string name="report_income">收入</string>
+    <string name="report_balance">结余</string>
+    <string name="report_identity">身份</string>
+    <string name="report_less_than_one_percent" formatted="false">&lt;1%</string>
+    <string name="agent_clear_title">清空当前对话</string>
+    <string name="agent_clear_body">将清除当前对话的全部消息和当前草稿，不影响其他对话。</string>
+    <string name="agent_clear_confirm">清空</string>
+    <string name="agent_write_none">请先勾选要执行的操作</string>
+    <string name="agent_write_adds">确认执行（新增 %1$d 项）</string>
+    <string name="agent_write_updates">确认执行（修改 %1$d 项）</string>
+    <string name="agent_write_undos">确认执行（撤销 %1$d 项）</string>
+    <string name="agent_write_changes">确认执行（变更 %1$d 项）</string>
+    <string name="agent_write_deletes">确认 %1$d 项（含删除 %2$d 笔）</string>
+    <string name="agent_table_swipe">左右滑动查看更多列 ↔</string>
+</resources>

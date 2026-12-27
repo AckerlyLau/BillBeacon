@@ -33,6 +33,8 @@ import org.ezbook.server.db.model.CategoryModel
 
 /** 分类选择弹窗（Compose 内容）；API 与旧版一致 */
 class CategorySelectorDialog internal constructor(context: Context) : ComposeSheetDialog(context) {
+    private var title: String? = null
+    fun setTitle(title: String) = apply { this.title = title }
     private var book: String = ""
     private var type: BillType = BillType.Expend
     private var callback: ((CategoryModel?, CategoryModel?) -> Unit)? = null
@@ -58,7 +60,7 @@ class CategorySelectorDialog internal constructor(context: Context) : ComposeShe
             if (n != null) { bookId = net.ankio.auto.http.api.BookNameAPI.getBook(n).remoteId; resolved = true }
         }
         LaunchedEffect(state) { if (resolved) state.refresh() }
-        CategorySelector(state, title = stringResource(R.string.title_category), type = cur, onTypeChange = { cur = it }) { p, c ->
+        CategorySelector(state, title = title ?: stringResource(R.string.title_category), type = cur, onTypeChange = { cur = it }) { p, c ->
             if (p == null) { ToastUtils.error(R.string.useless_category); return@CategorySelector }
             net.ankio.auto.ui.screen.categoryselect.changedType(type, cur)?.let { typeCallback?.invoke(it) }
             callback?.invoke(p, c); dismiss()

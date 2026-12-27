@@ -9,6 +9,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.graphics.Insets
@@ -177,7 +178,7 @@ class AgentChatPageTest : AppServerTestBase() {
             compose.onNodeWithText("本地缓存").assertExists()
             assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains(app.getString(resource)))
             assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains("local_cache"))
-            compose.onNodeWithTag("agent:clear").performClick()
+            clearCurrentConversation()
         }
     }
 
@@ -277,7 +278,7 @@ class AgentChatPageTest : AppServerTestBase() {
         assertTrue(fourth.first().contains("融合意图"))
         assertEquals(listOf("第三问", "第三答", "第四问"), fourth.drop(1))
 
-        compose.onNodeWithTag("agent:clear").performClick()
+        clearCurrentConversation()
         compose.onNodeWithTag("agent:summary").assertDoesNotExist()
         compose.onNodeWithTag("agent:usage").assertContentDescriptionEquals(initial)
         compact.assertIsNotEnabled()
@@ -323,7 +324,8 @@ class AgentChatPageTest : AppServerTestBase() {
             tap("agent:scrim")
             awaitDrawerClosed()
             compose.onNodeWithTag("agent:stop").assertIsDisplayed()
-            compose.onNodeWithTag(action).assertIsDisplayed().performClick()
+            if (action == "agent:clear") clearCurrentConversation()
+            else compose.onNodeWithTag(action).assertIsDisplayed().performClick()
             waitUntil { exists("agent:send") }
             sentMessages()
             compose.onNodeWithTag("agent:summary").assertDoesNotExist()
@@ -496,7 +498,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:write:danger:1").assertTextContains(app.getString(R.string.agent_write_delete_warning))
         compose.onNodeWithText("示例原单", substring = true).assertExists()
         compose.onNodeWithTag("agent:write:select:1").assertIsOff()
-        compose.onNodeWithTag("agent:write:execute").assertTextContains(app.getString(R.string.agent_write_execute, 1))
+        compose.onNodeWithTag("agent:write:execute").assertTextContains(app.getString(R.string.agent_write_adds, 1))
         assertEquals(listOf(before), rows())
         click("agent:write:select:0")
         compose.onNodeWithTag("agent:write:execute").assertIsNotEnabled()
@@ -507,6 +509,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:write:execute").assertIsNotEnabled()
         assertEquals(setOf("示例原单", "示例新增"), rows().map { it.remark }.toSet())
         click("agent:write:select:1")
+        compose.onNodeWithTag("agent:write:execute").assertTextContains(app.getString(R.string.agent_write_deletes, 1, 1))
         click("agent:write:execute")
         waitUntil { enabled("agent:write:undo:1") }
         compose.onNodeWithTag("agent:write:execute").assertDoesNotExist()
@@ -524,11 +527,42 @@ class AgentChatPageTest : AppServerTestBase() {
         }
     }
 
+    @Test fun writeRowTogglesOnceAndExecutesJustTheCheckedTarget() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val keep = existingBill()
+        val remove = existingBill()
+        open()
+        proposeWrites(
+            """{"action":"update_bill","args":{"id":"${keep.id}","amount":12}}""",
+            """{"action":"delete_bill","id":"${remove.id}"}""",
+        )
+        val update = compose.onNodeWithTag("agent:write:select:0")
+        val delete = compose.onNodeWithTag("agent:write:select:1")
+        val execute = compose.onNodeWithTag("agent:write:execute")
+        execute.assertTextContains(app.getString(R.string.agent_write_updates, 1))
+        update.assertIsOn().performScrollTo().performTouchInput { click(Offset(12f, center.y)) }
+        update.assertIsOff()
+        execute.assertIsNotEnabled().assertTextContains(app.getString(R.string.agent_write_none))
+        delete.assertIsOff().performScrollTo().performTouchInput { click(center) }
+        delete.assertIsOn()
+        execute.assertIsEnabled().assertTextContains(app.getString(R.string.agent_write_deletes, 1, 1))
+        update.performScrollTo().performTouchInput { click(center) }
+        update.assertIsOn()
+        execute.assertTextContains(app.getString(R.string.agent_write_deletes, 2, 1))
+        update.performClick()
+        click("agent:write:execute")
+        waitUntil { enabled("agent:write:undo:1") }
+        update.assertIsOff()
+        execute.assertIsNotEnabled()
+        assertEquals(listOf(keep), drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) })
+    }
+
     @Test fun staleUpdateShowsTheDiffAndErrorAndKeepsTheUnexecutedItem() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
         val before = existingBill()
         open()
         proposeWrites("""{"action":"update_bill","args":{"id":"${before.id}","amount":12}}""", addBill)
+        compose.onNodeWithTag("agent:write:execute").assertTextContains(app.getString(R.string.agent_write_changes, 2))
         compose.onNodeWithText("→", substring = true)
             .assertTextContains("9.0", substring = true).assertTextContains("12.0", substring = true)
         val manual = before.copy(money = 17.0)
@@ -540,6 +574,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:write:status:1").assertDoesNotExist()
         assertEquals(listOf(manual), drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) })
         compose.onNodeWithTag("agent:write:select:1").assertIsOn()
+        compose.onNodeWithTag("agent:write:execute").assertTextContains(app.getString(R.string.agent_write_adds, 1))
         click("agent:write:execute")
         waitUntil { enabled("agent:write:undo:1") }
         assertEquals(manual, drive { db.billInfoDao().queryId(before.id) })
@@ -600,7 +635,7 @@ class AgentChatPageTest : AppServerTestBase() {
         sendProposal()
         click("agent:apply")
         waitUntil { exists("agent:undo") }
-        compose.onNodeWithTag("agent:clear").performClick()
+        clearCurrentConversation()
         tap("agent:drawer")
         waitUntil { enabled("agent:history") }
         tap("agent:history")
@@ -923,6 +958,40 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
     }
 
+    private fun clearCurrentConversation() {
+        waitUntil { enabled("agent:clear") }
+        tap("agent:clear")
+        tap(ConfirmTags.OK)
+        waitUntil { !exists(ConfirmTags.OK) && !enabled("agent:clear") }
+    }
+
+    @Test fun clearRequiresConfirmationAndOnlyErasesTheActiveSession() {
+        val other = ChatSession(SessionInfo(title = "历史会话"), listOf(Exchange("上月", "上月答复")))
+        val active = ChatSession(SessionInfo(title = "本月"), listOf(Exchange("本月问题", "本月答复")))
+        drive { AgentSessions.access { save(other); save(active) } }
+        fun saved() = drive { AgentSessions.access { list().map { read(it) } } }
+        open()
+        compose.field("agent:input").performTextInput("未发送的草稿")
+        val clear = compose.onNodeWithTag("agent:clear")
+        val new = compose.onNodeWithTag("agent:top-new")
+        assertTrue(new.getUnclippedBoundsInRoot().right < clear.getUnclippedBoundsInRoot().left)
+        clear.performTouchInput { click() }
+        compose.onNodeWithText(app.getString(R.string.agent_clear_title)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.agent_clear_body)).assertIsDisplayed()
+        tap(ConfirmTags.CANCEL)
+        compose.field("agent:input").assertTextContains("未发送的草稿")
+        compose.onNodeWithText("本月答复").assertExists()
+        assertEquals(listOf(active, other), saved())
+
+        clearCurrentConversation()
+        clear.assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithTag(ConfirmTags.OK).assertDoesNotExist()
+        compose.onNodeWithText("本月答复").assertDoesNotExist()
+        assertEquals("", compose.field("agent:input").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals(listOf(ChatSession(SessionInfo(id = active.info.id)), other), saved())
+        assertEquals(0, license.requestCount)
+    }
+
     private fun seedSessions(count: Int) = drive {
         AgentSessions.access {
             repeat(count) { save(ChatSession(SessionInfo(title = "示例会话 $it"))) }
@@ -1109,7 +1178,7 @@ class AgentChatPageTest : AppServerTestBase() {
         tap("agent:session:${remaining.id}")
         awaitDrawerClosed()
         compose.onNodeWithText("回答乙").assertIsDisplayed()
-        tap("agent:clear")
+        clearCurrentConversation()
         val cleared = drive { AgentSessions.access { read(list().single()) } }
         assertTrue(cleared.messages.isEmpty() && cleared.summary.isBlank() && cleared.info.title.isBlank())
     }
@@ -1169,7 +1238,7 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(43, vm.turns.size)
         compose.onNodeWithTag("agent:list").performScrollToNode(hasText("回复0"))
         compose.onNodeWithText("回复0").assertIsDisplayed()
-        compose.onNodeWithTag("agent:clear").performClick()
+        clearCurrentConversation()
         assertTrue(vm.turns.isEmpty())
         assertTrue(ChatTurn("重复问题").id > ids.last())
     }
@@ -1187,7 +1256,7 @@ class AgentChatPageTest : AppServerTestBase() {
             example(R.string.agent_example_reconcile)
             compose.onNodeWithTag("agent:send").performClick()
             waitUntil { exists("agent:send") && compose.onAllNodesWithText(visible).fetchSemanticsNodes().size == 1 }
-            compose.onNodeWithTag("agent:clear").performClick()
+            clearCurrentConversation()
         }
         assertEquals(2, license.requestCount)
     }

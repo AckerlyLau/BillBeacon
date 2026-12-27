@@ -17,6 +17,7 @@ package net.ankio.auto.ui.screen.bill
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,9 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionRow
@@ -53,6 +57,7 @@ import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignChip
+import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.StatusTag
@@ -197,14 +202,17 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                     ActionTone.SECONDARY, "buffer:all", count > 0 && !vm.busy, vm::toggleAll)
                 ThemeText(stringResource(R.string.buffer_selected, vm.selected.size), d.type.rowSub, d.colors.muted)
             } else if (duplicateCount > 0) ActionRow(Modifier.padding(horizontal = 16.dp)) {
-                CompactActionButton(stringResource(R.string.buffer_auto_merge, duplicateCount),
+                CompactActionButton(stringResource(R.string.buffer_merge_candidates, duplicateCount),
                     ActionTone.PRIMARY, "buffer:auto_merge", !vm.busy, onClick = vm::autoMergeDuplicates)
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (rows.isEmpty() && !vm.failed) item {
-                    ThemeText(stringResource(R.string.empty_title_default), d.type.rowSub, d.colors.muted)
+            if (rows.isEmpty() && !vm.failed) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    EmptyHint(title = stringResource(
+                        if (vm.filter == BufferFilter.PENDING_REVIEW) R.string.buffer_empty_reviews else R.string.buffer_empty_records
+                    ))
                 }
+            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(rows, key = { it.key }) { row ->
                     val clickable = when {
                         vm.busy -> null
@@ -230,17 +238,34 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                 val chosen = vm.chosen
                 RowDivider(0.dp)
                 ActionRow(Modifier.background(d.colors.card).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    CompactActionButton(R.string.buffer_recommend, ActionTone.PRIMARY, "buffer:recommend", chosen.isNotEmpty()) { approve(chosen) }
-                    CompactActionButton(R.string.buffer_approve, ActionTone.SECONDARY, "buffer:approve", chosen.isNotEmpty()) { approve(chosen) }
-                    CompactActionButton(R.string.buffer_reject, ActionTone.DANGER, "buffer:reject", chosen.isNotEmpty()) { discard = chosen }
+                    CompactActionButton(discardLabel(chosen), ActionTone.DANGER, "buffer:reject", chosen.isNotEmpty()) { discard = chosen }
+                    CompactActionButton(stringResource(R.string.buffer_process_selected, chosen.size),
+                        ActionTone.PRIMARY, "buffer:recommend", chosen.isNotEmpty()) { approve(chosen) }
                 }
             }
         }
     }
-    if (discard.isNotEmpty()) ConfirmSheet(stringResource(R.string.delete_title), stringResource(R.string.buffer_discard),
-        onConfirm = { vm.process(discard, reject = true); discard = emptyList() }, onDismiss = { discard = emptyList() })
+    if (discard.isNotEmpty()) {
+        val locals = discard.count { it is BufferEntry.Local }
+        val reviews = discard.size - locals
+        val message = listOfNotNull(
+            if (locals > 0) stringResource(R.string.buffer_delete_count, locals) else null,
+            if (reviews > 0) stringResource(R.string.buffer_ignore_count, reviews) else null,
+        ).joinToString("\n")
+        ConfirmSheet(
+            stringResource(if (reviews == 0) R.string.buffer_delete_pending else discardLabel(discard)), message,
+            onConfirm = { vm.process(discard, reject = true); discard = emptyList() }, onDismiss = { discard = emptyList() },
+            confirmText = stringResource(when {
+                locals == 0 -> R.string.yimu_ignore
+                reviews == 0 -> R.string.delete
+                else -> R.string.btn_confirm
+            }),
+            cancelText = stringResource(R.string.btn_cancel),
+        )
+    }
     if (confirmRemote.isNotEmpty()) ConfirmSheet(stringResource(R.string.buffer_duplicate), stringResource(R.string.buffer_duplicate_synced),
-        onConfirm = { vm.process(confirmRemote); confirmRemote = emptyList() }, onDismiss = { confirmRemote = emptyList() })
+        onConfirm = { vm.process(confirmRemote); confirmRemote = emptyList() }, onDismiss = { confirmRemote = emptyList() },
+        confirmText = stringResource(R.string.btn_confirm), cancelText = stringResource(R.string.btn_cancel))
     compare?.let { row ->
         CompareSheet(row, prefs, onDismiss = { compare = null }) { choice, edits ->
             compare = null
@@ -255,12 +280,27 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
     }
 }
 
+@StringRes
+private fun discardLabel(rows: List<BufferEntry>) = when (rows.count { it is BufferEntry.Local }) {
+    0 -> R.string.buffer_ignore_reviews
+    rows.size -> R.string.delete
+    else -> R.string.buffer_discard_mixed
+}
+
 @Composable
 private fun EntryActions(
     row: BufferEntry, actions: BufferActions, accept: () -> Unit, reject: () -> Unit,
     compare: () -> Unit, correct: (BufferEntry.CategoryReview) -> Unit,
 ) {
     val key = row.key
+    if (row is BufferEntry.CategoryReview && row.actionable) {
+        CardActions {
+            CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
+            CompactActionButton(R.string.review_correct_category, ActionTone.SECONDARY, "buffer:correct:$key") { correct(row) }
+        }
+        ReviewDecisions(key, accept, reject)
+        return
+    }
     CardActions {
         if (!row.actionable) {
             // 360dp 下为英文 Category Mapping 留出空间。大字号仍按整颗按钮换行。
@@ -285,12 +325,30 @@ private fun EntryActions(
                 CompactActionButton(submitLabel(row.bill), ActionTone.PRIMARY, "buffer:submit:$key", onClick = accept)
                 CompactActionButton(R.string.delete, ActionTone.DANGER, "buffer:delete:$key", onClick = reject)
             }
-            row is BufferEntry.CategoryReview -> {
-                CompactActionButton(R.string.review_correct_category, ActionTone.SECONDARY, "buffer:correct:$key") { correct(row) }
-                CompactActionButton(R.string.yimu_apply, ActionTone.PRIMARY, "buffer:apply:$key", onClick = accept)
-                CompactActionButton(R.string.yimu_ignore, ActionTone.DANGER, "buffer:ignore:$key", onClick = reject)
-            }
             else -> CompactActionButton(R.string.buffer_compare, ActionTone.PRIMARY, "buffer:compare:$key", onClick = compare)
         }
+    }
+}
+
+/** 决策区不参与上方辅助按钮的换行。两侧的实际点击高度均不小于 48dp。 */
+@Composable
+private fun ReviewDecisions(key: String, accept: () -> Unit, reject: () -> Unit) {
+    val d = AnkioTheme.design
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        @Composable fun decision(@StringRes label: Int, primary: Boolean, tag: String, action: () -> Unit) {
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .background(if (primary) d.colors.accent else d.colors.dangerSoft)
+                    .testTag("buffer:$tag:$key").clickable(role = Role.Button, onClick = action)
+                    .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ThemeText(stringResource(label), d.type.body.copy(textAlign = TextAlign.Center),
+                    if (primary) d.colors.onAccent else d.colors.danger)
+            }
+        }
+        decision(R.string.yimu_ignore, false, "ignore", reject)
+        decision(R.string.buffer_decide_apply, true, "apply", accept)
     }
 }

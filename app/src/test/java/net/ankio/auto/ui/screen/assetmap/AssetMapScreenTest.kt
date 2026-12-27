@@ -16,7 +16,12 @@
 package net.ankio.auto.ui.screen.assetmap
 
 import android.app.Application
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -53,6 +58,28 @@ class AssetMapScreenTest {
         vm.cancelDelete()
         compose.onNodeWithTag(AssetMapTags.REAPPLY).performClick()
         assertTrue(vm.confirmReapply)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h850dp")
+    fun lastDeleteReceivesTheTouchAboveTheFab() = tapLastDelete()
+
+    @Test @Config(qualifiers = "w320dp-h680dp")
+    fun lastDeleteAlsoReceivesTheTouchOnNarrowScreens() = tapLastDelete()
+
+    private fun tapLastDelete() {
+        val repo = FakeAssetMapRepository(*Array(18) { amap(it + 1L, "A$it") })
+        val vm = AssetMapViewModel(repo)
+        var edits = 0
+        compose.setContent { TestTheme { AssetMapScreen(vm, {}) { edits++ } } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(17)
+        val delete = compose.onNodeWithTag(AssetMapTags.delete(18)).fetchSemanticsNode().boundsInRoot
+        val add = compose.onNodeWithTag(AssetMapTags.ADD).fetchSemanticsNode().boundsInRoot
+        // 派发到窗口坐标，避免语义 OnClick 绕过悬浮按钮。
+        compose.onRoot().performTouchInput { click(delete.center) }
+        compose.waitForIdle()
+        assertEquals(18L, vm.pendingDelete?.id)
+        assertEquals(0, edits)
+        assertTrue(delete.bottom <= add.top)
     }
 
     @Test fun iconButtonsHaveA11yLabels() {

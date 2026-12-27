@@ -71,11 +71,13 @@ class DataManagementPrefsTest {
     }
 
     @Test fun webdavGatingAndConfigured() {
-        c.click(c.find("backupToWebdav"))
+        // 手动备份只在状态卡出现，列内恢复操作仍由 WebDAV 开关控制。
+        assertTrue(c.sections.flatMap { it.items }.none { it.key == "backupToLocal" || it.key == "backupToWebdav" })
+        c.click(c.find("restoreFromWebdav"))
         assertTrue(log.isEmpty())
         store.setBool("setting_use_webdav", true)
-        c.click(c.find("backupToWebdav"))
-        assertEquals(listOf("backupDav"), log)
+        c.click(c.find("restoreFromWebdav"))
+        assertEquals(listOf("restoreDav"), log)
         assertFalse(DataManagementPrefs.isWebdavConfigured(store))
         listOf("setting_webdav_url", "setting_webdav_user", "setting_webdav_password").forEach { store.setStr(it, "x") }
         assertFalse(DataManagementPrefs.isWebdavConfigured(store))

@@ -159,13 +159,15 @@ class BillBufferPageTest : AppServerTestBase() {
         open()
         await { visible("buffer:$key") }
         node("buffer:multi").assert(buttonRole).performClick()
-        for (tag in listOf("buffer:approve", "buffer:recommend", "buffer:reject")) {
+        node("buffer:approve").assertDoesNotExist()
+        for (tag in listOf("buffer:recommend", "buffer:reject")) {
             node(tag).assert(buttonRole).assertIsNotEnabled()
         }
         val body = detail(BillRowTags.row(row.id))
         body.assertHasNoClickAction().performTouchInput { click(center) }
         node("buffer:select:$key").assertIsOn()
-        node("buffer:approve").assertIsEnabled().assertIsDisplayed().assertHeightIsEqualTo(28.dp)
+        node("buffer:recommend").assertIsEnabled().assertIsDisplayed().assertHeightIsEqualTo(28.dp)
+            .assertTextEquals(app.getString(R.string.buffer_process_selected, 1))
         node("buffer:select:$key").performClick()
         node("buffer:select:$key").assertIsOff()
         node("buffer:multi").performClick()
@@ -303,7 +305,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:all").performClick()
         node("buffer:select:local:${waiting.id}").assertIsOff()
         node("buffer:all").performClick()
-        node("buffer:approve").performClick()
+        node("buffer:recommend").assertTextEquals(app.getString(R.string.buffer_process_selected, 2)).performClick()
         await { drive { BillAPI.uncommitted().isEmpty() } }
         assertEquals(saved, drive { BillAPI.get(saved.id) })
         for (row in listOf(waiting, retry)) {
@@ -324,8 +326,11 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:multi").performClick()
         node("buffer:all").performClick()
         node("buffer:reject").performClick()
+        compose.onNodeWithText(app.getString(R.string.buffer_delete_count, 1) + "\n" +
+            app.getString(R.string.buffer_ignore_count, 1)).assertExists()
         node(ConfirmTags.CANCEL).performClick()
-        assertNotNull(drive { BillAPI.get(pending.id) })
+        assertEquals(pending, drive { BillAPI.get(pending.id) })
+        assertEquals("pending", drive { db.externalBillDao().byId(id)?.reviewState })
         assertEquals(setOf(7201, 7203, 7204, 7205), notices())
         node("buffer:reject").performClick()
         node(ConfirmTags.OK).performClick()
@@ -333,6 +338,88 @@ class BillBufferPageTest : AppServerTestBase() {
         await { notices() == setOf(7201) }
         assertEquals(saved, drive { BillAPI.get(saved.id) })
         assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun rejectingOneOfTwoOnlyAffectsThatSelectionAfterConfirmation() {
+        val id = review()
+        val local = bill(BillState.Wait2Edit, time = now - 1000)
+        open()
+        await { visible("buffer:review:$id") }
+        node("buffer:multi").performClick()
+        node("buffer:select:review:$id").performClick()
+        node("buffer:reject").assertTextEquals(app.getString(R.string.buffer_ignore_reviews)).performClick()
+        compose.onNodeWithText(app.getString(R.string.buffer_ignore_count, 1)).assertExists()
+        node(ConfirmTags.CANCEL).performClick()
+        assertEquals("pending", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        node("buffer:reject").performClick()
+        node(ConfirmTags.OK).performClick()
+        await { visible("buffer:source:review:$id") && drive { db.externalBillDao().byId(id)?.reviewState == "ignored" } }
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        node("buffer:filter:UNCOMMITTED").performScrollTo().performClick()
+        node("buffer:multi").performClick()
+        node("buffer:all").performClick()
+        node("buffer:reject").assertTextEquals(app.getString(R.string.delete)).performClick()
+        compose.onNodeWithText(app.getString(R.string.buffer_delete_count, 1)).assertExists()
+        node(ConfirmTags.CANCEL).performClick()
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        node("buffer:reject").performClick()
+        node(ConfirmTags.OK).performClick()
+        await { drive { BillAPI.get(local.id) == null } }
+        assertEquals("ignored", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun narrowReviewDecisionsHaveSeparateTouchTargetsAndIgnoreNeverWrites() {
+        val id = review()
+        open(pending = true)
+        await { visible("buffer:apply:review:$id") }
+        val apply = node("buffer:apply:review:$id").performScrollTo().assertIsDisplayed()
+        val ignore = node("buffer:ignore:review:$id").assertIsDisplayed()
+        val right = apply.fetchSemanticsNode().touchBoundsInRoot
+        val left = ignore.fetchSemanticsNode().touchBoundsInRoot
+        val minSize = with(compose.density) { 48.dp.roundToPx() }
+        for (bounds in listOf(left, right)) {
+            assertTrue("$bounds", bounds.height >= minSize && bounds.width >= minSize)
+        }
+        assertEquals(left.top, right.top, 1f)
+        assertTrue(left.right < right.left)
+        assertTrue(node("buffer:correct:review:$id").fetchSemanticsNode().touchBoundsInRoot.bottom <= right.top)
+        val card = node("buffer:review:$id")
+        val origin = card.fetchSemanticsNode().boundsInRoot.topLeft
+        card.performTouchInput { click((left.center + right.center) / 2f - origin) }
+        compose.waitForIdle()
+        assertEquals("pending", drive { db.externalBillDao().byId(id)?.reviewState })
+        ignore.performTouchInput { click(center) }
+        await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
+        assertEquals("ignored", drive { db.externalBillDao().byId(id)?.reviewState })
+        node("buffer:filter:UNCOMMITTED").performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.buffer_empty_records)).assertIsDisplayed()
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun syncedRecommendationStillRequiresConfirmationAndOnlyUpdatesTheChosenBill() {
+        val saved = bill(BillState.Synced)
+        val other = review(remoteId = "other")
+        val target = review("duplicate_suspected", """{"localBillId":${saved.id},"recommended":"local"}""")
+        open(pending = true)
+        await { visible("buffer:review:$target") }
+        node("buffer:multi").performClick()
+        node("buffer:select:review:$target").performClick()
+        node("buffer:recommend").assertTextEquals(app.getString(R.string.buffer_process_selected, 1)).performClick()
+        compose.onNodeWithText(app.getString(R.string.buffer_duplicate_synced)).assertExists()
+        node(ConfirmTags.CANCEL).performClick()
+        assertTrue(server.tools.isEmpty())
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(target)?.reviewState })
+        node("buffer:recommend").performClick()
+        node(ConfirmTags.OK).performClick()
+        await { drive { db.externalBillDao().byId(target)?.reviewState == "applied" } }
+        assertEquals(listOf("update_bill", "set_bill_tags"), server.tools)
+        assertEquals("R1", drive { db.mcpWriteAuditDao().activeForBill(saved.id).single().remoteBillId })
+        assertEquals("pending", drive { db.externalBillDao().byId(other)?.reviewState })
+        assertEquals(saved, drive { BillAPI.get(saved.id) })
     }
 
     @Test fun notificationFilterShowsReviewsAndRoutesAcceptedCategoryToItsOriginalTarget() {
@@ -351,7 +438,7 @@ class BillBufferPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithText("Morning", substring = true).fetchSemanticsNodes().size >= 2 }
         compose.onNodeWithText(app.getString(R.string.close)).performClick()
         await { compose.onAllNodesWithText(app.getString(R.string.close)).fetchSemanticsNodes().isEmpty() }
-        click("buffer:apply:review:$id")
+        node("buffer:apply:review:$id").performScrollTo().performTouchInput { click(center) }
         await { drive { db.externalBillDao().byId(id)?.reviewState == "applied" } }
         assertEquals(listOf("update_bill"), server.tools)
         assertTrue("R1" in server.updated && "Food" in server.updated)
@@ -403,14 +490,25 @@ class BillBufferPageTest : AppServerTestBase() {
         await { visible("buffer:review:$id") }
         detail(BillRowTags.row(remoteId)).assertHasNoClickAction().performTouchInput { click(center) }
         await { visible("buffer:compare:remote") }
+        node("buffer:effect").assertIsDisplayed()
         val remote = hasAnyAncestor(hasTestTag("buffer:compare:remote"))
         val captured = hasAnyAncestor(hasTestTag("buffer:compare:local"))
         compose.onNode(remote and hasText("Other"), true).performScrollTo().assertIsDisplayed()
         compose.onNode(captured and hasText("Food"), true).performScrollTo().assertIsDisplayed()
         compose.onNode(captured and hasText("Breakfast tag 10"), true).performScrollTo().assertIsDisplayed()
-        for (choice in DuplicateResolution.entries) {
-            node("buffer:resolve:$choice").performScrollTo().assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+        for ((choice, effect) in mapOf(
+            DuplicateResolution.KEEP_REMOTE to R.string.buffer_effect_keep,
+            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL to R.string.buffer_effect_update,
+            DuplicateResolution.KEEP_BOTH to R.string.buffer_effect_both,
+        )) {
+            node("buffer:resolve:$choice").performScrollTo().assertIsDisplayed().assertIsEnabled().assertHasClickAction().performClick()
+            node("buffer:effect").assertIsDisplayed().assertTextEquals(app.getString(effect))
+            val confirm = node("buffer:confirm").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val cancel = node("buffer:cancel").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertEquals(cancel.height, confirm.height)
+            assertTrue(cancel.right - cancel.left < confirm.right - confirm.left)
         }
+        node("buffer:cancel").performClick()
         assertEquals(local, drive { BillAPI.get(local.id) })
         assertEquals(external, drive { db.externalBillDao().byId(id) })
         assertTrue(server.tools.isEmpty())
@@ -489,7 +587,7 @@ class BillBufferPageTest : AppServerTestBase() {
         open()
         await { visible("buffer:auto_merge") }
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
-        node("buffer:auto_merge").assertTextEquals(app.getString(R.string.buffer_auto_merge, 101)).performClick()
+        node("buffer:auto_merge").assertTextEquals(app.getString(R.string.buffer_merge_candidates, 101)).performClick()
         assertEquals(app.getString(R.string.buffer_merge_yimu_only), ShadowToast.getTextOfLatestToast())
         assertEquals(101, drive { db.externalBillDao().pending().size })
         assertEquals(0, license.requestCount)
@@ -515,8 +613,13 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:multi").performClick()
         node(tag).assertDoesNotExist()
         node("buffer:multi").performClick()
-        node("buffer:filter:COMMITTED").performScrollTo().performClick()
-        node(tag).assert(buttonRole).assertTextEquals(app.getString(R.string.buffer_auto_merge, 2))
+        for (filter in listOf(BufferFilter.COMMITTED, BufferFilter.UNCOMMITTED)) {
+            node("buffer:filter:$filter").performScrollTo().performClick()
+            node(tag).assertDoesNotExist()
+        }
+        assertTrue(server.tools.isEmpty())
+        node("buffer:filter:ALL").performScrollTo().performClick()
+        node(tag).assert(buttonRole).assertTextEquals(app.getString(R.string.buffer_merge_candidates, 2))
         try {
             node(tag).performClick()
             await { "query_bills" in server.tools }
@@ -527,8 +630,12 @@ class BillBufferPageTest : AppServerTestBase() {
         }
         await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.buffer_merge_failed, 1, 1, 1) &&
             compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        node("buffer:filter:COMMITTED").performScrollTo().performClick()
         node("buffer:review:$first").assertExists()
-        node(tag).assertTextEquals(app.getString(R.string.buffer_auto_merge, 1)).assertIsEnabled()
+        node(tag).assertDoesNotExist()
+        node("buffer:filter:PENDING_REVIEW").performScrollTo().performClick()
+        node("buffer:review:$second").assertExists()
+        node(tag).assertTextEquals(app.getString(R.string.buffer_merge_candidates, 1)).assertIsEnabled()
         assertEquals(2, server.tools.count { it == "query_bills" })
         assertEquals(listOf("update_bill"), server.tools.filterNot { it == "query_bills" })
         assertTrue("R1" in server.updated && "Food" in server.updated && "amount" !in server.updated)
@@ -563,7 +670,7 @@ class BillBufferPageTest : AppServerTestBase() {
         open(pending = true)
         val tag = "buffer:auto_merge"
         await { visible(tag) }
-        node(tag).assertTextEquals(app.getString(R.string.buffer_auto_merge, 1)).performClick()
+        node(tag).assertTextEquals(app.getString(R.string.buffer_merge_candidates, 1)).performClick()
         await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.buffer_merge_empty) &&
             compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(local, drive { BillAPI.get(local.id) })
@@ -588,6 +695,7 @@ class BillBufferPageTest : AppServerTestBase() {
         postSyncNotices()
         val page = BillPage()
         compose.setContent { page.Render(nav) }
+        await { visible("bill.submit:${row.id}") }
         click("bill.pending.toggle")
         val tag = BillRowTags.row(row.id)
         await { visible(tag) }
@@ -598,18 +706,35 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(waiting, drive { BillAPI.get(waiting.id) })
     }
 
-    @Test fun clearingLocalLedgerRechecksSyncQueueAndPreservesResultNotice() {
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    fun clearingLocalLedgerRechecksSyncQueueAndPreservesResultNotice() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
-        val row = bill(BillState.Edited)
-        BillNotification.showResult(app, bill(BillState.Synced))
+        val row = bill(BillState.Edited, "Offline", time = 100L)
+        val hidden = bill(BillState.Wait2Edit, time = 1L)
+        val saved = bill(BillState.Synced)
+        BillNotification.showResult(app, saved)
         postSyncNotices()
         val page = BillPage()
         compose.setContent { page.Render(nav) }
-        await { visible("bill.submit:${row.id}") }
+        await { visible("bill.pending.toggle") && visible(BillRowTags.row(saved.id)) }
+        node(BillRowTags.row(saved.id)).assertIsDisplayed()
+        node("bill.pending.toggle").assertTextContains(app.getString(R.string.buffer_count, 2))
+            .assertTextContains(app.getString(R.string.bill_pending_failed, 1))
+        node("bill.submit:${row.id}").assertDoesNotExist()
+        node(BillRowTags.row(hidden.id)).assertDoesNotExist()
+        node(BillTags.chip(BillState.Synced.name)).performScrollTo().performClick()
+        node(BillTags.CLEAR).performClick()
+        compose.onNodeWithText(app.getString(R.string.bill_clear_local_title)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.bill_clear_local_scope) + "\n" +
+            app.getString(R.string.bill_clear_local_pending, 2)).assertIsDisplayed()
+        node(ConfirmTags.OK).assertTextEquals(app.getString(R.string.bill_clear_all))
+        node(ConfirmTags.CANCEL).assertTextEquals(app.getString(R.string.btn_cancel)).performClick()
+        for (bill in listOf(row, hidden, saved)) assertEquals(bill, drive { BillAPI.get(bill.id) })
+        assertEquals(setOf(7201, 7204, 7205), notices())
         node(BillTags.CLEAR).performClick()
         node(ConfirmTags.OK).performClick()
         await { notices() == setOf(7201) }
-        assertNull(drive { BillAPI.get(row.id) })
+        for (bill in listOf(row, hidden, saved)) assertNull(drive { BillAPI.get(bill.id) })
     }
 
     @Test fun failedBufferLoadNeverClearsNotifications() {
@@ -639,14 +764,24 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(setOf(7203, 7204, 7205), notices())
     }
 
-    @Test fun duplicateBeforeInsertOpensPendingRouteAndBlocksRepeatSubmission() {
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h840dp-xxhdpi")
+    fun duplicateBeforeInsertOpensPendingRouteAndBlocksRepeatSubmission() {
         PrefManager.yimuAutoMergeLevel = "off"
         runBlocking { db.settingDao().set(Setting.AUTO_GROUP, "true") }
         val pending = bill(BillState.Wait2Edit)
         server.rows = """[{"bill_id":"R1","time":$now,"amount":20,"type":"expense","category":"Other"}]"""
         val page = BillPage()
         compose.setContent { page.Render(nav) }
+        val remote = ExternalBillModel(remoteId = "R1").toDisplayBill()
+        await { visible("bill.pending.toggle") && visible(BillRowTags.row(remote.id)) }
+        node(BillRowTags.row(remote.id)).assertIsDisplayed()
+        node("bill.submit:${pending.id}").assertDoesNotExist()
+        click("bill.pending.toggle")
         click("bill.submit:${pending.id}")
+        await { visible("bill.review:${pending.id}") }
+        click("bill.pending.toggle")
+        node("bill.pending.toggle").assertTextContains(app.getString(R.string.bill_pending_review, 1))
+        click("bill.pending.toggle")
         click("bill.review:${pending.id}")
         assertEquals(R.id.billBufferPage, destination)
         assertEquals("pending_review", payload?.getString("filter"))
@@ -725,6 +860,7 @@ class BillBufferPageTest : AppServerTestBase() {
         open(pending = true)
         fun attempt() {
             click("buffer:correct:review:$id")
+            node("buffer:effect").assertIsDisplayed().assertTextEquals(app.getString(R.string.buffer_effect_category))
             compose.field("buffer:edit:category").assertTextContains("Food")
             correct("category", "餐饮 - 早餐")
             click("buffer:remember:category")
@@ -776,7 +912,9 @@ class BillBufferPageTest : AppServerTestBase() {
         correct("category", "仅本地草稿")
         click("buffer:resolve:KEEP_REMOTE")
         compose.field("buffer:edit:category").assertTextContains("Other")
+        node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_keep))
         correct("remark", "修正远端")
+        node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_correct))
         node("buffer:confirm").assertIsDisplayed().performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
         assertEquals(listOf("update_bill"), server.tools)

@@ -4,6 +4,7 @@
  */
 package net.ankio.auto.ui.screen.bill
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +78,24 @@ private class ReviewDraft(val original: BillInfoModel) {
         ReviewEdits(bill.withRecognition(original, parents), categoryRule, assetMap)
 }
 
+/** 摘要和确认键共用固定操作栏，选择项滚出屏幕后仍能核对写入结果。 */
+@Composable
+private fun ReviewActions(
+    @StringRes effect: Int, @StringRes submit: Int, tag: String, onDismiss: () -> Unit,
+    enabled: Boolean = true, onConfirm: () -> Unit,
+) {
+    val d = AnkioTheme.design
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThemeText(stringResource(effect), d.type.rowSub,
+            if (effect == R.string.buffer_effect_linked) d.colors.warning else d.colors.text,
+            Modifier.testTag("buffer:effect"))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ThemeSecondaryButton(onDismiss, stringResource(R.string.btn_cancel), Modifier.weight(.4f).testTag("buffer:cancel"))
+            ThemePrimaryButton(onConfirm, stringResource(submit), Modifier.weight(.6f).testTag(tag), enabled = enabled)
+        }
+    }
+}
+
 /** 两种本地决议共用本地草稿，切换为一木原单时不会把本地字段一并带过去。 */
 @Composable
 fun CompareSheet(
@@ -90,17 +109,24 @@ fun CompareSheet(
     val captured = remember(row) { local?.let(::ReviewDraft) }
     val remote = remember(row) { ReviewDraft(row.displayBill) }
     val draft = if (choice == DuplicateResolution.KEEP_REMOTE || captured == null) remote else captured
-    val submit = when (choice) {
-        DuplicateResolution.KEEP_REMOTE -> R.string.review_keep_remote
-        DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.review_use_local
-        DuplicateResolution.KEEP_BOTH -> R.string.buffer_keep_both
+    val edited = adjusting && draft.bill != draft.original
+    val (submit, effect) = when (choice) {
+        DuplicateResolution.KEEP_REMOTE -> if (edited) {
+            R.string.buffer_decide_apply to R.string.buffer_effect_correct
+        } else R.string.buffer_decide_keep to R.string.buffer_effect_keep
+        DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.buffer_decide_update to
+            if (local?.state == BillState.Synced) R.string.buffer_effect_linked else R.string.buffer_effect_update
+        DuplicateResolution.KEEP_BOTH -> R.string.buffer_decide_both to when {
+            local?.state != BillState.Synced -> R.string.buffer_effect_both
+            edited -> R.string.buffer_effect_existing_edit
+            else -> R.string.buffer_effect_existing
+        }
     }
     ThemeBottomSheet(onDismissRequest = onDismiss) {
         FormSheetLayout(actions = {
-            ThemeSecondaryButton(onDismiss, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag("buffer:cancel"))
-            ThemePrimaryButton({
+            ReviewActions(effect, submit, "buffer:confirm", onDismiss) {
                 onResolve(choice, if (adjusting) draft.edits(listOfNotNull(local)) else null)
-            }, stringResource(submit), Modifier.weight(1f).testTag("buffer:confirm"))
+            }
         }) {
             SheetTitle(stringResource(R.string.buffer_compare))
             val localBest = row.recommendation == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
@@ -198,9 +224,10 @@ internal fun CategoryReviewSheet(row: BufferEntry.CategoryReview, onDismiss: () 
     val parents by produceState(emptyList<BillInfoModel>(), row) { value = linkedParents(row.external.remoteId) }
     ThemeBottomSheet(onDismissRequest = onDismiss) {
         FormSheetLayout(actions = {
-            ThemeSecondaryButton(onDismiss, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag("buffer:cancel"))
-            ThemePrimaryButton({ onApply(draft.edits(parents)) }, stringResource(R.string.yimu_apply),
-                Modifier.weight(1f).testTag("buffer:category:apply"), enabled = draft.bill.cateName.isNotBlank())
+            ReviewActions(R.string.buffer_effect_category, R.string.buffer_decide_apply,
+                "buffer:category:apply", onDismiss, enabled = draft.bill.cateName.isNotBlank()) {
+                onApply(draft.edits(parents))
+            }
         }) {
             SheetTitle(stringResource(R.string.review_correct_category))
             BillRow(row.displayBill, prefs = BillRowPrefs(), container = false, detailed = true)

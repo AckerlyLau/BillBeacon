@@ -120,7 +120,7 @@ fun DataScreen(
             else ThemeIcon(R.drawable.menu_icon_search, stringResource(R.string.item_search), tint = c.onSurface)
         }
         ThemeIconButton(onClick = vm::requestClear, modifier = Modifier.testTag(DataTags.CLEAR)) {
-            ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.item_clear), tint = c.onSurface)
+            ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.data_clear_title), tint = c.onSurface)
         }
     }) {
         if (vm.searching) SearchField(vm.search, vm::onSearch)
@@ -161,7 +161,11 @@ fun DataScreen(
         ConfirmSheet(stringResource(R.string.delete_title), stringResource(R.string.delete_data_message), vm::confirmDelete, vm::cancelDelete)
     }
     if (vm.confirmClear) {
-        ConfirmSheet(stringResource(R.string.delete_data), stringResource(R.string.delete_msg), vm::clearAll, vm::cancelClear)
+        ConfirmSheet(
+            stringResource(R.string.data_clear_title), stringResource(R.string.data_clear_warning),
+            vm::clearAll, vm::cancelClear,
+            confirmText = stringResource(R.string.data_clear_confirm), cancelText = stringResource(R.string.btn_cancel),
+        )
     }
 }
 
@@ -239,19 +243,16 @@ private fun DataRow(
             if (matched) ThemeText(extractRuleName(item.rule), d.type.rowSub, d.colors.accent, maxLines = 1)
             RowDivider(0.dp)
             ActionRow {
-                if (item.image.isBlank()) CompactActionButton(R.string.data_view_raw, ActionTone.SECONDARY, DataTags.raw(item.id)) {
-                    actions.content(item)
+                CompactActionButton(R.string.data_view_raw, ActionTone.SECONDARY, DataTags.raw(item.id)) {
+                    if (item.image.isNotBlank()) actions.image(item) else actions.content(item)
                 }
+                CompactActionButton(R.string.btn_test_rule, if (matched) ActionTone.PRIMARY else ActionTone.SECONDARY,
+                    DataTags.test(item.id)) { actions.test(item) }
+                CompactActionButton(R.string.data_create_rule, if (matched) ActionTone.SECONDARY else ActionTone.PRIMARY,
+                    DataTags.create(item.id)) { actions.createRule(item) }
                 if (allowUpload) {
                     val upload = if (item.hasValidMatch()) R.string.btn_upload_feedback else R.string.btn_upload_adapter
                     CompactActionButton(upload, ActionTone.SECONDARY, DataTags.upload(item.id)) { actions.upload(item) }
-                }
-                if (matched) {
-                    CompactActionButton(R.string.data_create_rule, ActionTone.SECONDARY, DataTags.create(item.id)) { actions.createRule(item) }
-                    CompactActionButton(R.string.btn_test_rule, ActionTone.PRIMARY, DataTags.test(item.id)) { actions.test(item) }
-                } else {
-                    CompactActionButton(R.string.btn_test_rule, ActionTone.SECONDARY, DataTags.test(item.id)) { actions.test(item) }
-                    CompactActionButton(R.string.data_create_rule, ActionTone.PRIMARY, DataTags.create(item.id)) { actions.createRule(item) }
                 }
             }
         }

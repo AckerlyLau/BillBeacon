@@ -18,6 +18,7 @@ import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.runBlocking
 import androidx.compose.foundation.layout.Column
@@ -54,10 +55,13 @@ class BillMoreScreenTest {
         assertEquals(listOf(1.0, 9.0), s.bills.map { it.money })
     }
 
-    @Test fun clickEditsLongClickUngroups() {
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp")
+    fun clickEditsLongClickUngroups() {
         val s = BillMoreState { listOf(bill(1), bill(2)) }.also { runBlocking { it.refresh() } }
         val log = mutableListOf<String>()
         compose.setContent { TestTheme { BillMoreList(s, prefs, { log += "e${it.id}" }, { log += "u${it.id}" }) } }
+        compose.onNodeWithText("合并明细 (2)").assertExists()
+        compose.onNodeWithText("轻点编辑，长按拆分").assertExists()
         compose.onNodeWithTag(BillRowTags.row(2)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(BillRowTags.row(1)).performSemanticsAction(SemanticsActions.OnLongClick)
         assertEquals(listOf("e2", "u1"), log)

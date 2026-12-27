@@ -125,7 +125,6 @@ object DataManagementPrefs {
                     numeric = true),
             )),
             PrefSection(R.string.setting_category_local_backup, listOf(
-                click("backupToLocal", R.drawable.setting2_icon_to_local, R.string.setting_backup_to_local, R.string.setting_backup_to_local_summary, fx::backupLocal),
                 click("restoreFromLocal", R.drawable.setting2_icon_from_local, R.string.setting_restore_from_local, R.string.setting_restore_from_local_summary, fx::restoreLocal),
                 ClickPref("setting_local_backup_path", R.drawable.setting2_icon_dir, R.string.setting_local_backup_path, { ctx ->
                     val p = store.str("localBackupPath")
@@ -139,7 +138,6 @@ object DataManagementPrefs {
                     "https://dav.jianguoyun.com/dav/", false, davOn),
                 text("setting_webdav_user", R.drawable.ic_explore, R.string.setting_webdav_user, R.string.setting_webdav_user_summary, "", false, davOn),
                 text("setting_webdav_password", R.drawable.ic_lock, R.string.setting_webdav_password, R.string.setting_webdav_password_summary, "", true, davOn),
-                click("backupToWebdav", R.drawable.setting2_icon_to_local, R.string.setting_backup_to_webdav, R.string.setting_backup_to_webdav_summary, fx::backupWebdav, davOn),
                 click("restoreFromWebdav", R.drawable.setting2_icon_from_local, R.string.setting_restore_from_webdav, R.string.setting_restore_from_webdav_summary, fx::restoreWebdav, davOn),
             )),
             PrefSection(R.string.setting_bill_export_category, listOf(

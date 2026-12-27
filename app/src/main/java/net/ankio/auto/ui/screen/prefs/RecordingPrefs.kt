@@ -15,12 +15,26 @@
 
 package net.ankio.auto.ui.screen.prefs
 
+import android.content.Context
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
+import net.ankio.auto.adapter.AppAdapterManager
+import net.ankio.auto.utils.PackageManagerCompat
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.Currency
 
 /** 记账设置 */
 object RecordingPrefs {
+
+    private fun bookAppLabel(context: Context, pkg: String): String {
+        if (pkg.isBlank()) return context.getString(R.string.select_ledger_title)
+        if (pkg == BuildConfig.APPLICATION_ID) return context.getString(R.string.pref_book_local)
+        val pm = context.packageManager
+        return PackageManagerCompat.getApplicationInfo(pm, pkg)?.loadLabel(pm)?.toString()
+            ?.takeIf { it.isNotBlank() && it != pkg }
+            ?: AppAdapterManager.adapterList().firstOrNull { it.pkg == pkg }?.name
+            ?: pkg
+    }
 
     /** 需要旧 View 弹窗或导航的动作；完成后由宿主调用 controller.invalidate() */
     interface Effects {
@@ -87,7 +101,7 @@ object RecordingPrefs {
         return PrefsController(listOf(
             PrefSection(R.string.setting_category_book_app, listOf(
                 ClickPref("bookApp", R.drawable.ic_apps, R.string.setting_book_app,
-                    { store.str("bookApp").ifEmpty { it.getString(R.string.setting_book_app_summary) } }, fx::pickBookApp),
+                    { bookAppLabel(it, store.str("bookApp")) }, fx::pickBookApp),
                 ClickPref("yimuMcp", R.drawable.ic_sync, R.string.yimu_title,
                     { it.getString(R.string.yimu_entry) }, fx::openYiMuMcp),
                 sw("allowBackgroundUriLaunch", R.drawable.ic_sync, R.string.setting_allow_background_uri_launch,

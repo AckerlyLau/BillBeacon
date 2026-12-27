@@ -225,7 +225,7 @@ class DataManagementPreferencePage : PrefsPage() {
         net.ankio.auto.ui.screen.prefs.BackupStatusCard(
             PrefManager.lastBackupTime, PrefManager.useWebdav,
             onLocal = effects::backupLocal,
-            onNow = { if (PrefManager.useWebdav) effects.backupWebdav() else effects.backupLocal() },
+            onWebdav = effects::backupWebdav,
         )
     }
 

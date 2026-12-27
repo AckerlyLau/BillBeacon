@@ -29,6 +29,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
+import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.model.AppDataModel
@@ -159,9 +161,9 @@ class DataScreenTest {
         val raw = compose.onNodeWithTag(DataTags.raw(1))
         val test = compose.onNodeWithTag(DataTags.test(1))
         val rawBounds = raw.getUnclippedBoundsInRoot()
-        val testBounds = test.getUnclippedBoundsInRoot()
-        assertTrue("$testBounds should wrap below $rawBounds", testBounds.top >= rawBounds.bottom)
-        for (button in listOf(raw, compose.onNodeWithTag(DataTags.upload(1)), compose.onNodeWithTag(DataTags.create(1)), test)) {
+        val upload = compose.onNodeWithTag(DataTags.upload(1))
+        assertTrue(upload.getUnclippedBoundsInRoot().top >= rawBounds.bottom)
+        for (button in listOf(raw, test, compose.onNodeWithTag(DataTags.create(1)), upload)) {
             button.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .assertHeightIsAtLeast(28.dp).performScrollTo().assertIsDisplayed()
             val bounds = button.getUnclippedBoundsInRoot()
@@ -178,7 +180,7 @@ class DataScreenTest {
             assertTrue(!text.isLineEllipsized(0))
             button.performTouchInput { click() }
         }
-        assertEquals(listOf("raw", "upload", "create", "test"), calls)
+        assertEquals(listOf("raw", "test", "create", "upload"), calls)
     }
 
     @Test fun actions() {
@@ -210,6 +212,38 @@ class DataScreenTest {
         assertTrue(vm.confirmClear)
         compose.onNodeWithTag(DataTags.SEARCH).performSemanticsAction(SemanticsActions.OnClick)
         assertTrue(vm.searching)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h850dp")
+    fun stableOrderAndClearAllConfirmationIncludeFilteredOutRows() {
+        val repo = FakeDataRepo(data(1), data(2, type = DataType.DATA, rule = "[r]x"))
+        val vm = DataViewModel(repo, 0)
+        val actions = object : DataActions {
+            override fun test(item: AppDataModel) {}
+            override fun content(item: AppDataModel) {}
+            override fun image(item: AppDataModel) {}
+            override fun createRule(item: AppDataModel) {}
+            override fun upload(item: AppDataModel) {}
+        }
+        compose.setContent { TestTheme { DataScreen(vm, actions, allowUpload = false) } }
+        for (id in 1L..2L) {
+            val raw = compose.onNodeWithTag(DataTags.raw(id)).getUnclippedBoundsInRoot()
+            val test = compose.onNodeWithTag(DataTags.test(id)).getUnclippedBoundsInRoot()
+            val create = compose.onNodeWithTag(DataTags.create(id)).getUnclippedBoundsInRoot()
+            assertTrue(raw.right <= test.left && test.right <= create.left)
+            assertEquals(raw.top, create.top)
+        }
+        compose.onNodeWithTag(DataTags.chip("DATA")).assertTextEquals("应用").performClick()
+        compose.onNodeWithTag(DataTags.row(1)).assertDoesNotExist()
+        compose.onNodeWithTag(DataTags.CLEAR).performClick()
+        compose.onNodeWithText("包含当前筛选条件之外", substring = true).assertExists()
+        compose.onNodeWithTag(ConfirmTags.CANCEL).assertTextEquals("取消").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(1L, 2L), repo.items.map { it.id })
+        compose.onNodeWithTag(DataTags.CLEAR).performClick()
+        compose.onNodeWithTag(ConfirmTags.OK).assertTextEquals("清空全部").performClick()
+        compose.waitForIdle()
+        assertTrue(repo.items.isEmpty())
     }
 
     @Test fun chipsFilterByMatchAndType() {

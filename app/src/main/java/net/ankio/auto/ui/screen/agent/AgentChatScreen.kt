@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,9 +128,26 @@ private fun Conversation(
         enteringPeriod = false
         manualTurn = null
     }
+    val sessionId = vm.active.id
+    var confirmClear by remember(sessionId, editor) { mutableStateOf(false) }
+    val hasContent = vm.turns.isNotEmpty() || editor.value.isNotEmpty() ||
+        vm.analysis.isNotEmpty() || vm.conversationSummary.isNotEmpty()
+    if (confirmClear) {
+        ConfirmSheet(
+            title = stringResource(R.string.agent_clear_title),
+            message = stringResource(R.string.agent_clear_body),
+            onConfirm = {
+                confirmClear = false
+                if (vm.active.id == sessionId && hasContent) vm.clear(editor)
+            },
+            onDismiss = { confirmClear = false },
+            confirmText = stringResource(R.string.agent_clear_confirm),
+            cancelText = stringResource(R.string.btn_cancel),
+        )
+    }
     Column(Modifier.fillMaxSize().imePadding().background(color.surface)
         .semantics { if (drawerOpen) hideFromAccessibility() }) {
-        ChatHeader(vm, back, openDrawer) { vm.clear(editor) }
+        ChatHeader(vm, back, openDrawer, vm.canClear && hasContent) { confirmClear = true }
         ContextBar(vm, ready, settings) {
             manualTurn = last?.id
             vm.compactNow()
@@ -217,7 +237,13 @@ private fun Conversation(
 }
 
 @Composable
-private fun ChatHeader(vm: AgentChatViewModel, back: (() -> Unit)?, openDrawer: () -> Unit, clear: () -> Unit) {
+private fun ChatHeader(
+    vm: AgentChatViewModel,
+    back: (() -> Unit)?,
+    openDrawer: () -> Unit,
+    canClear: Boolean,
+    clear: () -> Unit,
+) {
     val d = AnkioTheme.design
     Row(Modifier.fillMaxWidth().heightIn(min = if (back == null) 64.dp else 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -231,13 +257,15 @@ private fun ChatHeader(vm: AgentChatViewModel, back: (() -> Unit)?, openDrawer: 
         ThemeText(stringResource(R.string.agent_title), if (back == null) d.type.pageTitle else d.type.subPageTitle,
             d.colors.text, Modifier.weight(1f).testTag(if (back == null) DesignTags.PAGE_TITLE else BackTopBarTags.TITLE),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        ThemeIconButton(vm::newSession, Modifier.testTag("agent:top-new"), enabled = vm.canManageSessions) {
+        ThemeIconButton(vm::newSession, Modifier.size(48.dp).testTag("agent:top-new"), enabled = vm.canManageSessions) {
             ThemeIcon(Icons.Filled.Add, stringResource(R.string.agent_session_new),
                 tint = if (vm.canManageSessions) d.colors.accent else d.colors.muted)
         }
-        ThemeIconButton(clear, Modifier.testTag("agent:clear"), enabled = vm.canClear) {
+        Spacer(Modifier.width(4.dp))
+        ThemeIconButton(clear, Modifier.size(48.dp).testTag("agent:clear")
+            .semantics { if (!canClear) disabled() }, enabled = canClear) {
             ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear),
-                tint = if (vm.canClear) d.colors.text else d.colors.muted)
+                tint = if (canClear) d.colors.text else d.colors.muted)
         }
     }
 }

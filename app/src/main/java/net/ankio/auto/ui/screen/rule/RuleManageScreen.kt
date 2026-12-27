@@ -57,7 +57,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionTone
@@ -66,6 +65,7 @@ import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignChip
 import net.ankio.auto.ui.screen.common.EmptyHint
+import net.ankio.auto.ui.screen.common.EmptyState
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.LocalEmbeddedList
 import net.ankio.auto.ui.screen.common.PagedLazyColumn
@@ -193,23 +193,27 @@ private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit) {
                 val showApp = !cloud || vm.app.isEmpty()
                 PagedLazyColumn(list, Modifier.testTag(RuleTags.RULES), empty = {
                     if (!list.loading) {
-                        val searching = vm.search.isNotEmpty()
+                        val filtered = vm.hasFilters
                         val hint = when {
-                            searching -> R.string.empty_rule_search_hint
+                            vm.search.isNotEmpty() -> R.string.empty_rule_search_hint
+                            filtered -> null
                             cloud -> R.string.empty_rule_hint
                             else -> R.string.recognition_rules_local_hint
                         }
-                        EmptyHint(
+                        EmptyState(
+                            title = stringResource(if (filtered) R.string.empty_rule_search_title else R.string.empty_rule_title),
                             modifier = Modifier.verticalScroll(rememberScrollState()),
-                            title = stringResource(if (searching) R.string.empty_rule_search_title else R.string.empty_rule_title),
-                            hint = stringResource(hint), icon = Icons.AutoMirrored.Outlined.Rule, compact = cloud,
+                            hint = hint?.let { stringResource(it) },
+                            actionLabel = if (filtered) stringResource(R.string.rule_clear_filters) else null,
+                            onAction = vm::clearFilters,
+                            icon = Icons.AutoMirrored.Outlined.Rule,
+                            compact = cloud,
                         )
                     }
                 }) { rows ->
                     items(rows, key = { it.id }) { rule ->
                         val app = if (showApp) names[rule.app] ?: rule.app else null
-                        if (cloud) CloudRuleCard(vm, rule, app)
-                        else DataRuleCard(vm, rule, app, onEdit)
+                        DataRuleCard(vm, rule, app, onEdit = if (cloud) null else onEdit)
                     }
                 }
             }
@@ -224,14 +228,14 @@ private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit) {
 @Composable
 private fun sourceLabel(type: String) = stringResource(when (type.uppercase()) {
     "" -> R.string.filter_type_all
-    "DATA" -> R.string.app
+    "DATA" -> R.string.data_type_app
     "OCR" -> R.string.data_type_ocr
-    else -> R.string.filter_type_notify
+    else -> R.string.data_type_notice
 })
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CloudRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?) {
+private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, onEdit: ((RuleModel) -> Unit)?) {
     val d = AnkioTheme.design
     val source = sourceLabel(rule.type)
     val subtitle = if (app.isNullOrEmpty()) source else "$source · $app"
@@ -243,25 +247,39 @@ private fun CloudRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?)
             onClickLabel = stringResource(if (expanded) R.string.rule_cloud_collapse else R.string.rule_cloud_expand),
         ) { expanded = !expanded }
         Row(
-            Modifier.fillMaxWidth().testTag(RuleTags.details(rule.id)).then(toggleHint).padding(horizontal = 12.dp, vertical = 9.dp),
+            Modifier.fillMaxWidth().padding(end = if (onEdit == null) 12.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                ThemeText(rule.name, d.type.rowTitle, d.colors.text)
-                ThemeText(if (hint != null && expanded) stringResource(hint, subtitle) else subtitle,
-                    d.type.rowSub, d.colors.muted)
+            Row(
+                Modifier.weight(1f).testTag(RuleTags.details(rule.id)).then(toggleHint)
+                    .padding(start = 12.dp, top = 9.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ThemeText(rule.name, d.type.rowTitle, d.colors.text)
+                    ThemeText(if (hint != null && expanded) stringResource(hint, subtitle) else subtitle,
+                        d.type.rowSub, d.colors.muted)
+                }
+                if (hint != null) ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    null, Modifier.size(18.dp), d.colors.muted)
             }
-            if (hint != null) ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                null, Modifier.size(18.dp), d.colors.muted)
+            if (onEdit != null && rule.creator == LOCAL_RULES) {
+                ThemeIconButton(onClick = { onEdit(rule) }, modifier = Modifier.testTag(RuleTags.edit(rule.id))) {
+                    ThemeIcon(R.drawable.icon_edit, stringResource(R.string.edit), tint = d.colors.accent)
+                }
+                ThemeIconButton(onClick = { vm.requestDelete(rule) }, modifier = Modifier.testTag(RuleTags.delete(rule.id))) {
+                    ThemeIcon(R.drawable.icon_delete, stringResource(R.string.delete_rule_title), tint = d.colors.danger)
+                }
+            }
         }
         Box(Modifier.padding(horizontal = 12.dp)) { RowDivider(0.dp) }
         FlowRow(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            CloudRuleSwitch(R.string.rule_cloud_enabled, stringResource(R.string.recognition_rules_enable, rule.name),
+            RuleSwitch(R.string.rule_switch_enable, stringResource(R.string.recognition_rules_enable, rule.name),
                 RuleTags.enable(rule.id), rule.enabled) { vm.setEnabled(rule, it) }
-            CloudRuleSwitch(R.string.rule_cloud_auto, stringResource(R.string.recognition_rules_auto, rule.name),
+            RuleSwitch(R.string.rule_switch_auto, stringResource(R.string.recognition_rules_auto, rule.name),
                 RuleTags.auto(rule.id), rule.autoRecord) { vm.setAutoRecord(rule, it) }
         }
     }
@@ -269,7 +287,7 @@ private fun CloudRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?)
 
 /** 只收小开关的视觉尺寸。文字和开关合用一个至少 48dp 高的触控区。 */
 @Composable
-private fun CloudRuleSwitch(label: Int, description: String, tag: String, checked: Boolean, change: (Boolean) -> Unit) {
+private fun RuleSwitch(label: Int, description: String, tag: String, checked: Boolean, change: (Boolean) -> Unit) {
     val d = AnkioTheme.design
     Row(
         Modifier.testTag(tag).semantics { contentDescription = description }
@@ -278,43 +296,6 @@ private fun CloudRuleSwitch(label: Int, description: String, tag: String, checke
     ) {
         ThemeText(stringResource(label), d.type.rowSub, d.colors.text)
         ThemeSwitch(checked, change, Modifier.scale(.72f).clearAndSetSemantics {})
-    }
-}
-
-@Composable
-private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, onEdit: (RuleModel) -> Unit) {
-    val d = AnkioTheme.design
-    val c = AnkioTheme.colorScheme
-    val enable = stringResource(R.string.recognition_rules_enable, rule.name)
-    val auto = stringResource(R.string.recognition_rules_auto, rule.name)
-    DesignCard {
-        @Suppress("UNUSED_VARIABLE") val version = vm.version
-        Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ThemeText(rule.name, d.type.rowTitle, d.colors.text, Modifier.weight(1f),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                ThemeSwitch(rule.enabled, { vm.setEnabled(rule, it) },
-                    Modifier.testTag(RuleTags.enable(rule.id)).semantics { contentDescription = enable })
-            }
-            val source = sourceLabel(rule.type)
-            val subtitle = if (app.isNullOrEmpty()) source else "$source · $app"
-            val detail = ruleDescriptionRes(rule)?.let { stringResource(it, subtitle) } ?: subtitle
-            ThemeText(detail, d.type.rowSub, d.colors.muted, Modifier.padding(bottom = 8.dp))
-            RowDivider(0.dp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ThemeText(stringResource(R.string.auto_record_label), d.type.rowSub, d.colors.text, Modifier.weight(1f))
-                ThemeSwitch(rule.autoRecord, { vm.setAutoRecord(rule, it) },
-                    Modifier.testTag(RuleTags.auto(rule.id)).semantics { contentDescription = auto })
-                if (rule.creator == LOCAL_RULES) {
-                    ThemeIconButton(onClick = { onEdit(rule) }, modifier = Modifier.testTag(RuleTags.edit(rule.id))) {
-                        ThemeIcon(R.drawable.icon_edit, stringResource(R.string.edit), tint = c.primary)
-                    }
-                    ThemeIconButton(onClick = { vm.requestDelete(rule) }, modifier = Modifier.testTag(RuleTags.delete(rule.id))) {
-                        ThemeIcon(R.drawable.icon_delete, stringResource(R.string.delete_rule_title), tint = c.error)
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -329,17 +310,17 @@ fun CategoryRuleSummary(spec: CategoryRuleSpec, modifier: Modifier = Modifier, o
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ThemeText(stringResource(R.string.if_condition_true), t.body1, c.onSurface, Modifier.align(Alignment.CenterVertically))
         spec.conditions.forEachIndexed { i, cond ->
-            if (i > 0) TagChip(stringResource(if (spec.isAnd(i)) R.string.and else R.string.or), Modifier.testTag("cond:join:$i"),
+            if (i > 0) TagChip(stringResource(if (spec.isAnd(i)) R.string.and else R.string.or), Modifier.testTag("cond:join:$i"), selected = onConnector != null,
                 onClick = onConnector?.let { { it(i) } })
-            TagChip(cond["text"]?.toString().orEmpty(), Modifier.testTag("cond:$i"), selected = true, onClick = onCondition?.let { { it(i) } })
+            TagChip(cond["text"]?.toString().orEmpty(), Modifier.testTag("cond:$i"), selected = onCondition != null, onClick = onCondition?.let { { it(i) } })
         }
         trailing()
         ThemeText(stringResource(R.string.condition_result_book), t.body1, c.onSurface, Modifier.align(Alignment.CenterVertically))
-        TagChip(spec.book, Modifier.testTag("cond:book"), selected = true, onClick = onBook)
+        TagChip(spec.book, Modifier.testTag("cond:book"), selected = onBook != null, onClick = onBook)
         ThemeText(stringResource(R.string.condition_result_category), t.body1, c.onSurface, Modifier.align(Alignment.CenterVertically))
-        TagChip(spec.category, Modifier.testTag("cond:category"), selected = true, onClick = onCategory)
+        TagChip(spec.category, Modifier.testTag("cond:category"), selected = onCategory != null, onClick = onCategory)
         ThemeText(stringResource(R.string.condition_result_remark), t.body1, c.onSurface, Modifier.align(Alignment.CenterVertically))
-        TagChip(spec.remark.ifEmpty { stringResource(R.string.remark_empty) }, Modifier.testTag("cond:remark"), selected = true, onClick = onRemark)
+        TagChip(spec.remark.ifEmpty { stringResource(R.string.remark_empty) }, Modifier.testTag("cond:remark"), selected = onRemark != null, onClick = onRemark)
     }
 }
 
@@ -359,7 +340,7 @@ private fun CategoryRulesTab(vm: CategoryRulesViewModel, onEdit: (CategoryRuleMo
             } else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
                 TagChip(stringResource(R.string.batch_delete), Modifier.testTag(RuleTags.BATCH), onClick = vm::enterSelection)
             }
-            PagedLazyColumn(vm.list, empty = {
+            PagedLazyColumn(vm.list, bottomPadding = 96.dp, empty = {
                 EmptyHint(title = stringResource(R.string.empty_rule_title), hint = stringResource(R.string.empty_rule_hint),
                     icon = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.Rule)
             }) { rows ->
@@ -369,13 +350,16 @@ private fun CategoryRulesTab(vm: CategoryRulesViewModel, onEdit: (CategoryRuleMo
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
                             if (vm.selecting) ThemeCheckbox(r.id in vm.selected, { vm.toggle(r.id) })
                             Column(Modifier.weight(1f)) {
-                                if (r.creator != "user") ThemeText(stringResource(R.string.auto_create), t.body2, c.primary)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    ThemeText(stringResource(if (r.enabled) R.string.rule_status_on else R.string.rule_status_off),
-                                        t.body2, if (r.enabled) c.primary else c.onSurfaceVariant)
-                                    if (!vm.selecting) {
-                                        Spacer(Modifier.weight(1f))
-                                        ThemeSwitch(r.enabled, { vm.setEnabled(r, it) }, Modifier.testTag(RuleTags.catEnable(r.id)))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (r.creator != "user") ThemeText(stringResource(R.string.auto_create), t.body2, c.primary)
+                                    Spacer(Modifier.weight(1f))
+                                    if (vm.selecting) {
+                                        ThemeText(stringResource(if (r.enabled) R.string.rule_status_on else R.string.rule_status_off),
+                                            t.body2, if (r.enabled) c.primary else c.onSurfaceVariant)
+                                    } else {
+                                        RuleSwitch(R.string.rule_switch_enable,
+                                            stringResource(R.string.recognition_rules_enable, spec.category),
+                                            RuleTags.catEnable(r.id), r.enabled) { vm.setEnabled(r, it) }
                                     }
                                 }
                                 CategoryRuleSummary(spec)

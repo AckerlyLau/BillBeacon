@@ -5,8 +5,11 @@
 package net.ankio.auto.ui.screen.agent
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import net.ankio.auto.R
 import net.ankio.auto.testing.TestTheme
@@ -35,6 +39,66 @@ class AgentMarkdownScreenTest {
     @get:Rule val compose = createComposeRule()
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
+    private fun layout(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
+    private fun assertFits(tag: String, vararg labels: String) {
+        val block = compose.onNodeWithTag(tag).assertIsDisplayed()
+        assertFalse(SemanticsProperties.HorizontalScrollAxisRange in block.fetchSemanticsNode().config)
+        val bounds = block.getUnclippedBoundsInRoot()
+        for (label in labels) {
+            val cell = compose.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(label, cell.left >= bounds.left && cell.right <= bounds.right)
+            val result = layout(label)
+            assertEquals(label, 1, result.lineCount)
+            assertFalse(label, result.isLineEllipsized(0) || result.didOverflowWidth)
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h800dp-mdpi")
+    fun shortComparisonTableRightAlignsNumbersAndFitsTheCard() {
+        val text = """
+            | 分类 | 上月 | 本月 | 环比 |
+            | --- | --- | --- | --- |
+            | 餐饮 | 420.00 | 504.00 | +20% |
+            | 交通 | 180.00 | 144.00 | -20% |
+        """.trimIndent()
+        compose.setContent {
+            TestTheme { AgentMarkdownText(text, modifier = Modifier.padding(horizontal = 24.dp)) }
+        }
+        assertFits("agent:table", "分类", "上月", "本月", "环比", "餐饮", "420.00", "504.00", "+20%")
+        compose.onNodeWithTag("agent:table:hint").assertDoesNotExist()
+        assertEquals(TextAlign.Start, layout("餐饮").layoutInput.style.textAlign)
+        assertEquals(TextAlign.End, layout("504.00").layoutInput.style.textAlign)
+        assertEquals(TextAlign.End, layout("-20%").layoutInput.style.textAlign)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h680dp-mdpi")
+    fun fourWeeklyBarsFitTheCardAndLongerSeriesStillScroll() {
+        val data = mutableStateOf(
+            """{"type":"bar","unit":"元","labels":["第一周","第二周","第三周","第四周"],"values":[120,196,142,190]}"""
+        )
+        compose.setContent {
+            TestTheme {
+                Box(Modifier.padding(horizontal = 16.dp)) { AgentChartCard(data.value, true) }
+            }
+        }
+        assertFits("agent:chart:plot", "第一周", "第二周", "第三周", "第四周", "120元", "142元", "190元")
+        compose.runOnIdle {
+            data.value = """{"type":"bar","unit":"元","labels":["周一","周二","周三","周四","周五","周六","周日"],"values":[120,196,142,190,152,80,99]}"""
+        }
+        val plot = compose.onNodeWithTag("agent:chart:plot")
+        val range = plot.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(range.maxValue() > 0)
+        plot.performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertTrue(range.value() > 0)
+        compose.onNodeWithText("99元").assertIsDisplayed()
+    }
+
     @Test fun nativeLinkOpensOnlyTheWebTargetAndWideBlocksScrollTogether() {
         val opened = mutableListOf<String>()
         val handler = object : UriHandler {
@@ -45,10 +109,10 @@ class AgentMarkdownScreenTest {
 
             [拒绝](javascript:bad)
 
-            | 分类 | 日期 | 账户 | 金额 |
-            | :--- | :---: | --- | ---: |
-            | 午餐 | 12-01 | 现金 | 18元 |
-            | 交通 | 12-02 | 现金 | 12元 |
+            | 分类 | 日期 | 账户 | 所属账本 | 交易说明 | 金额 |
+            | :--- | :---: | --- | --- | --- | ---: |
+            | 午餐 | 12-01 | 现金 | 家庭共同支出账本 | 周末聚餐的餐费和饮料 | 18元 |
+            | 交通 | 12-02 | 现金 | 城市出行 | 单次车票 | 12元 |
 
             ```
             ${"1234567890".repeat(10)}
@@ -63,11 +127,7 @@ class AgentMarkdownScreenTest {
         compose.onNodeWithText("[拒绝](javascript:bad)").performTouchInput { click() }
         assertEquals(listOf("https://example.org/details"), opened)
 
-        fun layout(text: String): TextLayoutResult {
-            val results = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            return results.single()
-        }
+        compose.onNodeWithTag("agent:table:hint").assertIsDisplayed()
         assertEquals(FontWeight.Bold, layout("分类").layoutInput.style.fontWeight)
         assertEquals(TextAlign.Center, layout("日期").layoutInput.style.textAlign)
         assertEquals(TextAlign.End, layout("18元").layoutInput.style.textAlign)

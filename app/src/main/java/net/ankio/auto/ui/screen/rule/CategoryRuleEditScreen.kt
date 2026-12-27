@@ -62,7 +62,7 @@ object CategoryRuleEditTags {
 @Composable
 fun CategoryRuleEditScreen(vm: CategoryRuleEditViewModel, onBack: () -> Unit, onPickBook: () -> Unit, onPickCategory: () -> Unit) {
     Column(Modifier.fillMaxSize().imePadding()) {
-        BackTopBar(stringResource(R.string.edit_category), onBack)
+        BackTopBar(stringResource(R.string.edit_category_rule), onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             ThemeCard(Modifier.fillMaxWidth()) {
                 CategoryRuleSummary(vm.spec, Modifier.padding(12.dp), onCondition = vm::openCondition, onConnector = vm::toggleConnector,

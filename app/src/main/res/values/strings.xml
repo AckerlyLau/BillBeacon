@@ -168,8 +168,8 @@
     <string name="save_rule_success">Rule saved successfully</string>
     <string name="rule_enabled_successfully">Rule enabled successfully</string>
     <string name="rule_disabled_successfully">Rule disabled successfully</string>
-    <string name="auto_record_enabled_successfully">Auto record enabled successfully</string>
-    <string name="auto_record_disabled_successfully">Auto record disabled successfully</string>
+    <string name="auto_record_enabled_successfully">Auto record enabled</string>
+    <string name="auto_record_disabled_successfully">Auto record disabled</string>
     <string name="delete_rule_title">Delete Rule</string>
     <string name="delete_rule_message">Are you sure you want to delete rule \"%s\"? This action cannot be undone.</string>
     <string name="rule_deleted_successfully">Rule deleted successfully</string>
@@ -272,8 +272,6 @@
     <string name="filter_type_all">All</string>
     <string name="filter_time_all">All time</string>
     <string name="filter_time_month">Monthly</string>
-    <string name="filter_type_data">Data</string>
-    <string name="filter_type_notify">Notification</string>
 
     <!-- Creator filter options -->
     <string name="filter_creator_all">All</string>
@@ -291,10 +289,9 @@
     <string name="unzip_finish">Extraction complete</string>
     <string name="unzip">Extracting: %s</string>
     <string name="auto_record">Auto</string>
-    <string name="auto_record_label">Auto Record</string>
     <string name="rule_type_cloud">Cloud</string>
     <string name="rule_type_local">Local</string>
-    <string name="data_type_app">Data</string>
+    <string name="data_type_app">App</string>
     <string name="data_type_notice">Notification</string>
     <string name="data_type_ocr">OCR</string>
     <string name="rule_desc_wechat_notice">%1$s - Follow the official account to receive notifications</string>
@@ -1362,7 +1359,7 @@
     <string name="yimu_sentinel_note">Combines alerts within 2 seconds. Requires notification access.</string>
     <string name="yimu_sentinel_pay">Sync after payment notifications</string>
     <string name="yimu_pay_note">Checks matching notifications from allowed apps after 5 seconds. Retries at 15 seconds if needed.</string>
-    <string name="yimu_open">Sync on app open, up to once every 2 minutes</string>
+    <string name="yimu_open">Sync on open (once per 2 min)</string>
     <string name="yimu_work">Schedule background sync</string>
     <string name="yimu_period">Background sync interval</string>
     <string name="yimu_hours">%1$d hours</string>
@@ -1378,7 +1375,7 @@
     <string name="yimu_merge_off_note">Only exact matches are linked automatically. Compare the rest in the buffer.</string>
     <string name="yimu_merge_conservative_note">Fill gaps and placeholders only. Keep specific YiMu categories and accounts.</string>
     <string name="yimu_merge_standard_note">Combine sources, then apply BillBeacon rules. AI entries, transfers and repayments can link automatically. AI preserves specific YiMu categories.</string>
-    <string name="yimu_merge_aggressive_note">Also keep the YiMu book on conflicts and let AI fill missing categories when no rule matches. Conflicting card numbers still require review.</string>
+    <string name="yimu_merge_aggressive_note">Keep the YiMu book and let AI fill missing categories if no rule matches. Card conflicts still need review.</string>
     <string name="yimu_reviews">Bill buffer · Review</string>
     <string name="yimu_notice_body">New bills need review. Tap to view.</string>
     <string name="yimu_pending_count">%1$d pending</string>
@@ -1489,7 +1486,7 @@
     <string name="agent_reconcile">Reconciling bills and checking categories…</string>
     <string name="agent_samples">Looking up recent samples…</string>
     <string name="agent_dry_run">Previewing the last 30 days…</string>
-    <string name="agent_placeholder">Record or find bills, or adjust rules</string>
+    <string name="agent_placeholder">Bills or rules</string>
     <string name="agent_stop">Stop</string>
     <string name="agent_send">Send</string>
     <string name="agent_voice">Dictate</string>

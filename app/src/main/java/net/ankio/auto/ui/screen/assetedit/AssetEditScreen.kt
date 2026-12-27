@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,10 +69,16 @@ fun AssetEditScreen(vm: AssetEditViewModel, onBack: () -> Unit, showCurrency: Bo
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         UrlIcon(vm.selected?.icon, R.drawable.default_asset, Modifier.size(48.dp))
-                        FilterDropdown(stringResource(R.string.asset_type_label) + "：" + stringResource(assetTypeName(vm.type)),
-                            vm.types.map { ctx.getString(assetTypeName(it)) to it }, { _, t -> vm.updateType(t) })
-                        if (showCurrency) FilterDropdown(vm.currency.name(ctx),
-                            Currency.entries.map { it.name(ctx) to it }, { _, v -> vm.updateCurrency(v) })
+                        FlowRow(
+                            Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterDropdown(stringResource(assetTypeName(vm.type)),
+                                vm.types.map { ctx.getString(assetTypeName(it)) to it }, { _, t -> vm.updateType(t) })
+                            if (showCurrency) FilterDropdown(vm.currency.name(ctx),
+                                Currency.entries.map { it.name(ctx) to it }, { _, v -> vm.updateCurrency(v) })
+                        }
                     }
                 }
                 item {

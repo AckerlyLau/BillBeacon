@@ -170,7 +170,11 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     var busy by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     private var loading: Job? = null
-    val duplicateCount get() = entries.count { it is BufferEntry.DuplicateReview }
+    // 自动合并会处理整个待复核队列，仅在能看到该队列的筛选下开放。
+    val duplicateCount get() = when (filter) {
+        BufferFilter.ALL, BufferFilter.PENDING_REVIEW -> entries.count { it is BufferEntry.DuplicateReview }
+        BufferFilter.UNCOMMITTED, BufferFilter.COMMITTED -> 0
+    }
     val visible get() = entries.filter { filter == BufferFilter.ALL || it.filter == filter }
     val selectable get() = visible.filter { it.actionable }
     val chosen get() = selectable.filter { it.key in selected }

@@ -105,7 +105,7 @@ fun LogScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            PagedLazyColumn(viewModel.list, empty = { EmptyHint(title = stringResource(R.string.empty_log_title), hint = stringResource(R.string.empty_log_hint)) }) { rows ->
+            PagedLazyColumn(viewModel.list, bottomPadding = 96.dp, empty = { EmptyHint(title = stringResource(R.string.empty_log_title), hint = stringResource(R.string.empty_log_hint)) }) { rows ->
                 items(rows, key = { it.id }) { LogRow(it, appName, onCopy) }
             }
         }

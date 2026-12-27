@@ -77,9 +77,9 @@
     <!-- Rule type filter options -->
     <string-array name="rule_type_options" translatable="false">
         <item>@string/filter_type_all</item>
-        <item>@string/filter_type_notify</item>
-        <item>@string/filter_type_data</item>
-        <item>@string/filter_type_ocr</item>
+        <item>@string/data_type_notice</item>
+        <item>@string/data_type_app</item>
+        <item>@string/data_type_ocr</item>
     </string-array>
 
     <!-- Creator filter options -->
@@ -160,6 +160,4 @@
         <item>preview</item>
     </string-array>
 
-
-    <string name="filter_type_ocr" translatable="false">Ocr</string>
 </resources>

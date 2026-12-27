@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="bill_clear_local_title">清空全部本地账单</string>
+    <string name="bill_clear_local_scope">将永久删除所有本地账单，包括当前筛选范围之外的记录。</string>
+    <string name="bill_clear_local_pending">其中有 %1$d 笔尚未提交。</string>
+    <string name="bill_clear_all">清空全部</string>
+    <string name="bill_pending_failed">失败 %1$d</string>
+    <string name="bill_pending_review">待复核 %1$d</string>
+    <string name="bill_pending_expand">展开待提交账单</string>
+    <string name="bill_pending_collapse">收起待提交账单</string>
+    <string name="buffer_decide_update">更新一木</string>
+    <string name="buffer_decide_keep">保留原单</string>
+    <string name="buffer_decide_both">两笔都留</string>
+    <string name="buffer_decide_apply">写回一木</string>
+    <string name="buffer_effect_update">用识别结果更新一木原单</string>
+    <string name="buffer_effect_linked">保留识别账单，可能删除一木重复单</string>
+    <string name="buffer_effect_keep">保留一木原单，不新增账单</string>
+    <string name="buffer_effect_correct">把修改写回一木原单</string>
+    <string name="buffer_effect_both">保留一木原单，再提交一笔</string>
+    <string name="buffer_effect_existing">保留两笔已提交的账单</string>
+    <string name="buffer_effect_existing_edit">保留两笔，更新已关联的识别账单</string>
+    <string name="buffer_effect_category">将所选分类写入一木原单</string>
+    <string name="buffer_process_selected">按推荐处理 (%1$d)</string>
+    <string name="buffer_merge_candidates">按规则自动合并全部候选 (%1$d)</string>
+    <string name="buffer_delete_pending">删除待提交账单</string>
+    <string name="buffer_ignore_reviews">忽略建议</string>
+    <string name="buffer_discard_mixed">删除并忽略</string>
+    <string name="buffer_delete_count">永久删除 %1$d 笔本地待提交账单。</string>
+    <string name="buffer_ignore_count">忽略 %1$d 条建议，保留原单。</string>
+    <string name="buffer_empty_reviews">暂无待复核</string>
+    <string name="buffer_empty_records">暂无记录</string>
+    <string name="bill_transfer_from">转出</string>
+    <string name="bill_transfer_to">转入</string>
+    <string name="bill_swap_accounts">互换转出和转入账户</string>
+    <string name="bill_merged_title">合并明细 (%1$d)</string>
+    <string name="bill_merged_actions">轻点编辑，长按拆分</string>
+</resources>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="pref_review_suggest">Suggest</string>
+    <string name="pref_review_auto">Auto-apply</string>
+    <string name="pref_review_auto_note">Apply high-confidence category rules only to new YiMu bills with no local match.</string>
+    <string name="pref_merge_off">Off</string>
+    <string name="pref_merge_conservative">Conservative</string>
+    <string name="pref_merge_standard">Standard</string>
+    <string name="pref_merge_aggressive">Aggressive</string>
+    <string name="pref_refund_record">Tag and record</string>
+    <string name="pref_refund_reduce">Reduce expense</string>
+
+    <string name="pref_ai_test_text">Test text</string>
+    <string name="pref_ai_test_vision">Test vision</string>
+    <string name="pref_sync_local_title">Manage books on this device</string>
+    <string name="pref_sync_local_note">No sync is needed. Tap Next to continue.</string>
+    <string name="pref_sync_local_setup">You can edit local categories anytime from the shortcuts on the home screen.</string>
+
+    <string name="pref_backup_local_target">Default destination · This device</string>
+    <string name="pref_backup_webdav_target">Default destination · WebDAV</string>
+    <string name="pref_backup_local">Local backup</string>
+    <string name="pref_backup_webdav">WebDAV backup</string>
+    <string name="pref_rule_version">Rule version</string>
+    <string name="pref_rules_unavailable">Not downloaded yet · Tap to check for updates</string>
+    <string name="pref_book_local">BillBeacon only</string>
+</resources>

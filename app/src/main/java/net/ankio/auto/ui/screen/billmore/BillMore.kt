@@ -17,6 +17,7 @@ package net.ankio.auto.ui.screen.billmore
 import net.ankio.auto.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,7 +32,10 @@ import androidx.compose.ui.unit.dp
 import net.ankio.auto.ui.screen.common.BillRow
 import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.EmptyHint
+import net.ankio.auto.ui.screen.common.SheetTitle
+import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
+import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.BillInfoModel
 
 const val BILL_MORE_EMPTY = "bm:empty"
@@ -53,12 +57,19 @@ class BillMoreState(private val load: suspend () -> List<BillInfoModel>) {
 
 @Composable
 fun BillMoreList(state: BillMoreState, prefs: BillRowPrefs, onEdit: (BillInfoModel) -> Unit, onUngroup: (BillInfoModel) -> Unit) {
-    when {
-        state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        // 空态限制高度：EmptyHint 默认 fillMaxSize，在底部弹窗中会撑满整屏
-        state.bills.isEmpty() -> EmptyHint(Modifier.testTag(BILL_MORE_EMPTY).fillMaxWidth().heightIn(max = 160.dp),
-            title = stringResource(R.string.empty_bill_more_title), compact = true)
-        else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (state.loading) {
+        ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        return
+    }
+    Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+        SheetTitle(stringResource(R.string.bill_merged_title, state.bills.size))
+        if (state.bills.isEmpty()) {
+            EmptyHint(Modifier.testTag(BILL_MORE_EMPTY).fillMaxWidth().heightIn(max = 160.dp),
+                title = stringResource(R.string.empty_bill_more_title), compact = true)
+            return@Column
+        }
+        ThemeText(stringResource(R.string.bill_merged_actions), AnkioTheme.design.type.rowSub, AnkioTheme.design.colors.muted)
+        LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.bills, key = { it.id }) { b ->
                 BillRow(b, onClick = { onEdit(b) }, onLongClick = { onUngroup(b) }, onMore = null, prefs = prefs.copy(showMore = false))
             }

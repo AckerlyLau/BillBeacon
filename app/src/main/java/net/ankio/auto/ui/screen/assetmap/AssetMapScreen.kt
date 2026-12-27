@@ -72,7 +72,7 @@ fun AssetMapScreen(vm: AssetMapViewModel, onBack: () -> Unit, onEdit: (AssetsMap
         }) {
             Column {
                 if (vm.reapplying) ThemeLinearProgressIndicator(Modifier.fillMaxWidth())
-                PagedLazyColumn(vm.list) { rows ->
+                PagedLazyColumn(vm.list, bottomPadding = 96.dp) { rows ->
                     itemsIndexed(rows, key = { _, it -> it.id }) { i, item ->
                         ThemeCard(Modifier.fillMaxWidth()) {
                             Row(

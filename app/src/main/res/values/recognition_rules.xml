@@ -13,8 +13,8 @@
     <string name="recognition_rules_enable">Enable %1$s</string>
     <string name="recognition_rules_auto">Auto record with %1$s</string>
     <string name="rule_app_sms">SMS</string>
-    <string name="rule_cloud_enabled">Enable</string>
-    <string name="rule_cloud_auto">Auto record</string>
+    <string name="rule_switch_enable">Enable</string>
+    <string name="rule_switch_auto">Auto record</string>
     <string name="rule_cloud_expand">Show rule details</string>
     <string name="rule_cloud_collapse">Hide rule details</string>
     <string name="rule_apps_all">All apps</string>
@@ -25,4 +25,12 @@
     <string name="rule_app_taobao">Taobao</string>
     <string name="rule_app_wechat">WeChat</string>
     <string name="rule_app_alipay">Alipay</string>
+    <string name="mapping_and_rules">Mappings &amp; Rules</string>
+    <string name="edit_category_rule">Edit Category Rule</string>
+    <string name="rule_clear_filters">Clear filters</string>
+    <string name="map_pick_book">Choose a book and transaction type for “%1$s”</string>
+    <string name="map_pick_category">Map “%1$s” to a category</string>
+    <string name="data_clear_title">Clear all raw data</string>
+    <string name="data_clear_warning">This deletes all raw data on this device, including records outside the current filters. This cannot be undone.</string>
+    <string name="data_clear_confirm">Clear all</string>
 </resources>

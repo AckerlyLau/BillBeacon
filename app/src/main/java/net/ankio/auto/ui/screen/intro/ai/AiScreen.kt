@@ -90,7 +90,7 @@ private fun AiScreenContent(
                 .fillMaxSize()
                 .background(colors.background)
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .padding(24.dp)
+                .padding(horizontal = 16.dp, vertical = 24.dp)
         ) {
             ThemeText(
                 text = stringResource(R.string.ai_settings_title),

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -32,10 +33,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.IconTile
 import net.ankio.auto.ui.screen.common.SectionLabel
@@ -43,9 +49,15 @@ import net.ankio.auto.ui.screen.common.StatusTag
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeText
 import java.util.Locale
+import kotlin.math.roundToInt
 
 object ReportTags {
     const val HERO = "report:hero"
+    const val EXPENSE = "report:expense"
+    const val INCOME = "report:income"
+    const val BALANCE = "report:balance"
+    const val IDENTITY = "report:identity"
+    const val DONUT_AMOUNT = "report:donut:amount"
     const val DONUT = "report:donut"
     const val TREND = "report:trend"
     const val MERCHANTS = "report:merchants"
@@ -106,13 +118,44 @@ private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
             r.healthScore?.let { ScoreRing(it, on) }
         }
         Spacer(Modifier.height(16.dp))
-        ThemeText("总支出", d.type.rowSub, on.copy(alpha = 0.8f))
-        ThemeText(money(r.expense, privacy), d.type.bigNumber.copy(fontSize = 36.sp), on)
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth()) {
-            HeroStat("收入", money(r.income, privacy), on, Modifier.weight(1f))
-            HeroStat("结余", money(r.balance, privacy), on, Modifier.weight(1f))
-            HeroStat("身份", r.identity.ifBlank { "—" }, on, Modifier.weight(1f))
+        val expense = money(r.expense, privacy)
+        val income = money(r.income, privacy)
+        val balance = money(r.balance, privacy)
+        val identity = r.identity.ifBlank { "—" }
+        val measurer = rememberTextMeasurer()
+        ThemeText(stringResource(R.string.report_total_expense), d.type.rowSub, on.copy(alpha = 0.8f))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = constraints.maxWidth
+            val gap = 10.dp
+            val density = LocalDensity.current
+            val gapPx = with(density) { gap.roundToPx() }
+            val big = d.type.bigNumber.copy(fontSize = 36.sp)
+            val expenseWidth = measurer.measure(expense, big, softWrap = false).size.width
+            val size = if (expenseWidth <= width) big.fontSize else with(density) {
+                (big.fontSize.toPx() * (width - 2.dp.toPx()) / expenseWidth).toSp().value.coerceAtLeast(20f).sp
+            }
+
+            // 先给收入和结余腾出身份列，再按实测字宽决定两笔金额是否需要分行。
+            fun statWidth(value: String) = measurer.measure(value, d.type.amount, softWrap = false).size.width
+            val amountWidth = maxOf(statWidth(income), statWidth(balance))
+            val columns = when {
+                maxOf(amountWidth, statWidth(identity)) * 3 + gapPx * 2 <= width -> 3
+                amountWidth * 2 + gapPx <= width -> 2
+                else -> 1
+            }
+            Column {
+                ThemeText(expense, big.copy(fontSize = size), on, Modifier.testTag(ReportTags.EXPENSE))
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    Modifier.fillMaxWidth(), maxItemsInEachRow = columns,
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HeroStat(stringResource(R.string.report_income), income, on, ReportTags.INCOME, Modifier.weight(1f))
+                    HeroStat(stringResource(R.string.report_balance), balance, on, ReportTags.BALANCE, Modifier.weight(1f))
+                    HeroStat(stringResource(R.string.report_identity), identity, on, ReportTags.IDENTITY, Modifier.weight(1f))
+                }
+            }
         }
         if (r.headline.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
@@ -128,11 +171,11 @@ private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
 }
 
 @Composable
-private fun HeroStat(label: String, value: String, on: Color, modifier: Modifier) {
+private fun HeroStat(label: String, value: String, on: Color, tag: String, modifier: Modifier) {
     val d = AnkioTheme.design
     Column(modifier) {
         ThemeText(label, d.type.caption, on.copy(alpha = 0.75f))
-        ThemeText(value, d.type.rowTitle.copy(fontWeight = FontWeight.SemiBold), on, maxLines = 1)
+        ThemeText(value, d.type.amount, on, Modifier.testTag(tag))
     }
 }
 
@@ -152,35 +195,59 @@ private fun ScoreRing(score: Int, on: Color) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Donut(slices: List<ReportSlice>, total: Double, privacy: Boolean) {
     val d = AnkioTheme.design
-    Row(Modifier.padding(d.dimens.cardPadding), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(132.dp)) {
-                val w = 22.dp.toPx()
-                val sum = slices.sumOf { it.amount }.takeIf { it > 0 } ?: 1.0
-                var start = -90f
-                slices.forEachIndexed { i, s ->
-                    val sweep = (s.amount / sum * 360).toFloat()
-                    drawArc(PALETTE[i % PALETTE.size], start, (sweep - 1.5f).coerceAtLeast(0.5f), false,
-                        topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), style = Stroke(w))
-                    start += sweep
+    val amount = money(total, privacy)
+    val amountStyle = d.type.amount.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    val textSize = rememberTextMeasurer().measure(amount, amountStyle, softWrap = false).size
+    // 内圈直径 88dp。放不下时移到环下，超过环宽时图例另起一行。
+    val density = LocalDensity.current
+    val inside = with(density) { textSize.width <= 72.dp.toPx() && textSize.height <= 26.dp.toPx() }
+    val stacked = with(density) { textSize.width > 132.dp.toPx() }
+    FlowRow(
+        Modifier.fillMaxWidth().padding(d.dimens.cardPadding),
+        maxItemsInEachRow = if (stacked) 1 else 2,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val ring = if (stacked) Modifier.fillMaxWidth() else Modifier.width(132.dp)
+        Column(ring.align(Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(132.dp)) {
+                    val w = 22.dp.toPx()
+                    val sum = slices.sumOf { it.amount }.takeIf { it > 0 } ?: 1.0
+                    var start = -90f
+                    slices.forEachIndexed { i, s ->
+                        if (s.amount <= 0) return@forEachIndexed
+                        val sweep = (s.amount / sum * 360).toFloat()
+                        drawArc(PALETTE[i % PALETTE.size], start, (sweep - 1.5f).coerceAtLeast(0.5f), false,
+                            topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), style = Stroke(w))
+                        start += sweep
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ThemeText(stringResource(R.string.report_expense), d.type.caption, d.colors.muted)
+                    if (inside) ThemeText(amount, amountStyle, d.colors.text, Modifier.testTag(ReportTags.DONUT_AMOUNT))
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                ThemeText("支出", d.type.caption, d.colors.muted)
-                ThemeText(money(total, privacy).substringBefore('.'), d.type.rowTitle.copy(fontWeight = FontWeight.Bold), d.colors.text)
-            }
+            if (!inside) ThemeText(amount, amountStyle, d.colors.text,
+                Modifier.padding(top = 6.dp).testTag(ReportTags.DONUT_AMOUNT))
         }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f).align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             slices.take(6).forEachIndexed { i, s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(PALETTE[i % PALETTE.size]))
                     Spacer(Modifier.width(8.dp))
                     ThemeText(s.name, d.type.body, d.colors.text, Modifier.weight(1f), maxLines = 1)
-                    ThemeText(String.format(Locale.US, "%.0f%%", s.percent), d.type.rowSub, d.colors.muted)
+                    val percent = s.percent.roundToInt()
+                    val share = when {
+                        s.amount == 0.0 -> "0%"
+                        percent == 0 -> stringResource(R.string.report_less_than_one_percent)
+                        else -> "$percent%"
+                    }
+                    ThemeText(share, d.type.rowSub, d.colors.muted)
                 }
             }
         }
