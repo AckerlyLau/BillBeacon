@@ -20,6 +20,18 @@ data class YiMuCategory(val id: String, val name: String, val type: String, val 
 data class YiMuAccount(
     val name: String, val type: String, val creditLimit: Double, val billDay: Int, val icon: String,
 )
+/** 实时余额与目录分开。未报告的余额或额度不能当作零。 */
+data class AccountBalance(
+    val name: String, val type: String, val balance: Double?, val currency: String,
+    val creditLimit: Double?, val billDay: Int?,
+)
+data class CurrencyTotal(
+    val currency: String, val total: Double?, val assets: Double?, val liabilities: Double?,
+)
+data class AccountsSnapshot(
+    val accounts: List<AccountBalance>, val debtAccounts: List<AccountBalance>,
+    val currencyTotals: List<CurrencyTotal>, val investmentMarketValue: Double?,
+)
 data class YiMuTag(val name: String, val group: String)
 
 data class BillQuery(
@@ -42,6 +54,7 @@ data class BillQuery(
 ) {
     init {
         require(type in listOf("all", "expense", "income"))
+        require(sort == null || sort in listOf("time_desc", "time_asc", "amount_desc", "amount_asc"))
         require(limit in 1..500 && offset >= 0)
         require(startDate == null || endDate == null || !startDate.isAfter(endDate))
     }
@@ -76,7 +89,7 @@ data class BillInput(
     )
 }
 
-// 标签仅通过 set_bill_tags 修改，避免用空数组覆盖一木已有标签。
+// tags 缺省时保留原标签，显式空列表才清空。增删个别标签仍用 set_bill_tags。
 data class BillPatch(
     val type: String? = null,
     val amount: Double? = null,
@@ -88,17 +101,28 @@ data class BillPatch(
     val remark: String? = null,
     val excluded: Boolean? = null,
     val reimburse: Boolean? = null,
+    val tags: List<String>? = null,
+    val createTags: Boolean? = null,
 ) {
     init {
         if (type != null) require(type in setOf("expense", "income") && !category.isNullOrBlank())
     }
 }
 
-data class WriteResult(val remoteIds: List<String>) {
+data class WriteResult(val remoteIds: List<String>, val writeLogId: String = "") {
     val remoteId get() = remoteIds.firstOrNull().orEmpty()
 }
 
-data class AccountFlow(val id: String, val time: Long, val amount: Double, val balance: Double, val remark: String)
+data class WriteLog(
+    val id: String, val summary: String, val action: String, val time: Long?, val undone: Boolean,
+)
+data class DetailPage<T>(
+    val items: List<T>, val nextOffset: Int?, val total: Int?, val balance: Double? = null,
+)
+data class AccountFlow(
+    val id: String, val time: Long, val amount: Double, val balance: Double?, val remark: String,
+    val type: String = "", val category: String = "", val currency: String = "",
+)
 data class Debt(val id: String, val account: String, val type: String, val amount: Double?, val remaining: Double?)
 data class DebtSummary(
     val items: List<Debt>,
@@ -108,9 +132,21 @@ data class DebtSummary(
     val instalmentRemaining: Double? = null,
     val note: String = "",
 )
-data class Reimbursement(val billId: String, val amount: Double, val status: String, val remark: String)
-data class Investment(val id: String, val name: String, val balance: Double, val profit: Double?)
-data class InvestmentRecord(val id: String, val time: Long, val type: String, val amount: Double)
+data class Reimbursement(
+    val billId: String, val amount: Double, val status: String, val remark: String,
+    val reimbursed: Double? = null, val pending: Double? = null, val time: Long? = null,
+    val category: String = "", val account: String = "",
+)
+data class Investment(
+    val id: String, val name: String, val balance: Double, val profit: Double?,
+    val shares: Double? = null, val cost: Double? = null, val currentPrice: Double? = null,
+    val priceTime: String = "", val marketValue: Double? = null, val currency: String = "",
+)
+data class InvestmentRecord(
+    val id: String, val time: Long, val type: String, val amount: Double,
+    val investment: String = "", val shares: Double? = null, val price: Double? = null,
+    val fee: Double? = null, val remark: String = "",
+)
 data class Period(val startDate: LocalDate, val endDate: LocalDate, val book: String? = null) {
     init { require(!endDate.isBefore(startDate)) }
 }
@@ -130,6 +166,11 @@ data class Budget(
 data class Comparison(
     val current: Overview, val previous: Overview, val type: String = "expense",
     val diff: Double? = null, val changePercent: Double? = null, val note: String = "",
+    val categories: List<CategoryComparison> = emptyList(),
+)
+data class CategoryComparison(
+    val name: String, val a: Double?, val b: Double?, val diff: Double?, val changePercent: Double?,
+    val subCategory: String = "",
 )
 data class Upcoming(val name: String, val time: Long, val amount: Double?, val type: String)
 

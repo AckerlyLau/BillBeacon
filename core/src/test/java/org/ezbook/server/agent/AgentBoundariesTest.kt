@@ -30,7 +30,7 @@ class AgentBoundariesTest : CoreTestBase() {
         cateName = "原分类", bookName = "日常", shopName = "咖啡店", accountNameFrom = "私密账户",
         remark = "测试人甲住示例路9号，取件码123456", tags = "甲", state = BillState.Synced)
     private val reader = YiMuLedgerReader(YiMuMcpConfig(token = "", enabled = true))
-    private suspend fun overview() = JsonParser.parseString(AgentToolRegistry(db)
+    private suspend fun overview() = JsonParser.parseString(AgentToolRegistry(db) { YiMuMcpLedgerAdapter(YiMuMcpConfig()) }
         .call(STATS, obj("metric" to "overview", "month" to month.toString())).content).asJsonObject
     private suspend fun rows() = reader.listGrouped(year = month.year, month = month.monthValue)
         .also { assertTrue(it.degraded) }.groups.flatMap { it.bills }
@@ -74,7 +74,7 @@ class AgentBoundariesTest : CoreTestBase() {
         val localReader = YiMuLedgerReader(YiMuMcpConfig(enabled = false))
         assertEquals(80.0, localReader.monthlyStats(month.year, month.monthValue)["expense"]!!, 0.0)
         for (name in listOf(BILLS, RECONCILE, "search_recent_bills")) {
-            val text = AgentToolRegistry(db).call(name, obj()).content
+            val text = AgentToolRegistry(db) { YiMuMcpLedgerAdapter(YiMuMcpConfig()) }.call(name, obj()).content
             for (marker in listOf("示例路", "123456", row.accountNameFrom, "零钱")) assertTrue(name, text.contains(marker))
         }
         FakeYiMuMcpServer().use { server ->
@@ -177,7 +177,7 @@ class AgentBoundariesTest : CoreTestBase() {
             fun field(name: String) = gson.toJson(mapOf(name to "first\"value TailMarker"))
             val history = ConversationPair("旧问题 ${field("token")} 结束",
                 "旧回复 ${field("password")} 继续")
-            AgentLoop(AgentLlmClient(profile), AgentToolRegistry(db))
+            AgentLoop(AgentLlmClient(profile), AgentToolRegistry(db) { YiMuMcpLedgerAdapter(YiMuMcpConfig()) })
                 .run("新问题 ${field("apiKey")}，请查询", listOf(history)).toList()
             val sent = server.takeRequest(3, TimeUnit.SECONDS)!!.body.readUtf8()
             for (word in listOf("旧问题", "结束", "旧回复", "继续", "新问题", "，请查询")) {

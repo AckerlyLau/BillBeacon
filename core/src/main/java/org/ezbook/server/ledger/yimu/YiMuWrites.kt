@@ -59,9 +59,10 @@ abstract class YiMuWrites internal constructor(
                 "id" to mcpId(id), "type" to type, "amount" to amount, "time" to time?.let(::minute),
                 "category" to category, "sub_category" to subCategory, "account" to account, "book" to book,
                 "remark" to remark, "is_excluded" to excluded, "is_reimburse" to reimburse,
+                "tags" to tags?.cleanTags(), "create_tags" to createTags,
             )
         }
-        require(id.isNotBlank() && params.size() > 1)
+        require(id.isNotBlank() && params.keySet().any { it != "id" && it != "create_tags" })
         return write("update_bill", params, localBillId, mirror = mirror)
     }
 
@@ -88,8 +89,13 @@ abstract class YiMuWrites internal constructor(
         return write("delete_bill", args("id" to mcpId(id)), localBillId)
     }
 
-    /** 仅允许真实远端编号进入关联表，排除服务端回显的账单正文。 */
-    private fun trustedId(value: String, inputs: List<JsonElement>): Boolean {
+    suspend fun undoWrite(writeLogId: String): WriteResult {
+        require(trustedId(writeLogId, emptyList()))
+        return write("undo_write", args("id" to mcpId(writeLogId)), 0)
+    }
+
+    /** 关联和撤销只接受可信编号，排除服务端回显的凭据与账单正文。 */
+    internal fun trustedId(value: String, inputs: List<JsonElement>): Boolean {
         if (!receiptFormat.matches(value) || value.none(Char::isLetterOrDigit) ||
             value.lowercase() in setOf("null", "undefined", "true", "false", "nan", "infinity") ||
             value.contains("authorization", true) ||
@@ -116,6 +122,10 @@ abstract class YiMuWrites internal constructor(
             }
             currentCoroutineContext().ensureActive()
         }, verifyTarget = proof::check)
+        // 只有上层持有撤销前快照。这里不删除或改写任何本地记录。
+        if (action == "undo_write") {
+            return WriteResult(proof.remoteIds.filter { trustedId(it, emptyList()) })
+        }
         val inputs = when (action) {
             "add_bills" -> params.items("bills")
             "add_bill", "add_transfer" -> listOf(params)
@@ -149,7 +159,8 @@ abstract class YiMuWrites internal constructor(
                 }
             }
         }
-        return WriteResult(ids)
+        val receipt = proof.writeLogId.takeIf { trustedId(it, inputs.ifEmpty { listOf(params) }) }
+        return WriteResult(ids, receipt.orEmpty())
     }
 }
 

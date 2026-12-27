@@ -4,6 +4,12 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import com.google.gson.JsonParser
+import org.ezbook.server.agent.AgentToolRegistry
+import org.ezbook.server.agent.LedgerWriteExecutor
+import org.ezbook.server.agent.LocalLedgerMcpAdapter
+import org.ezbook.server.agent.UriLedgerMcpAdapter
+import org.ezbook.server.agent.YiMuMcpLedgerAdapter
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.screen.intro.app.AppViewModel
@@ -46,6 +52,42 @@ class AppAdaptersTest : AppServerTestBase() {
         list.forEach { assertTrue(it.javaClass.simpleName, it.pkg.isNotBlank() && it.name.isNotBlank() && it.desc.isNotBlank()) }
         assertEquals(5, list.size)
         assertEquals(net.ankio.auto.BuildConfig.APPLICATION_ID, list.first().pkg)
+    }
+
+    @Test fun assistantUsesSelectedAdapterAndOnlyLaunchesTheConfirmedPackage() = drive {
+        val pm = shadowOf(app.packageManager)
+        val component = ComponentName(ledgerPackages.getValue("qianji"), "pkg.qianji.Main")
+        pm.addActivityIfNotPresent(component)
+        pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_VIEW).apply {
+            addDataScheme("qianji")
+            addCategory(Intent.CATEGORY_DEFAULT)
+        })
+        val registry = AgentToolRegistry(db, ledger = AppAdapterManager::agentLedger)
+        val writer = LedgerWriteExecutor(db, AppAdapterManager::agentLedger)
+        val args = JsonParser.parseString("""{"summary":"示例","operations":[
+            {"action":"add_bill","type":"expense","category":"交通","amount":8}]}""").asJsonObject
+        for ((scheme, pkg) in ledgerPackages) {
+            PrefManager.bookApp = pkg
+            if (scheme == "yimu") {
+                assertTrue(AppAdapterManager.agentLedger() is YiMuMcpLedgerAdapter)
+                continue
+            }
+            assertTrue(AppAdapterManager.agentLedger() is UriLedgerMcpAdapter)
+            val plan = checkNotNull(registry.call("propose_ledger_writes", args).writePlan)
+            assertEquals(null, shadowOf(app).nextStartedActivity)
+            PrefManager.bookApp = app.packageName
+            assertTrue(AppAdapterManager.agentLedger() is LocalLedgerMcpAdapter)
+            assertTrue(writer.execute(plan, setOf(0)).getValue(0).retryable)
+            assertEquals(null, shadowOf(app).nextStartedActivity)
+            PrefManager.bookApp = pkg
+            val status = writer.execute(plan, setOf(0)).getValue(0)
+            assertTrue(status.done && !status.canUndo)
+            val intent = shadowOf(app).nextStartedActivity
+            assertEquals(pkg, intent.`package`)
+            assertEquals(scheme, intent.data?.scheme)
+        }
+        assertEquals(3, db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).size)
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun legacyAndCurrentLocalSelectionsWriteTheNewIdButExternalLedgersKeepTheirs() = drive {

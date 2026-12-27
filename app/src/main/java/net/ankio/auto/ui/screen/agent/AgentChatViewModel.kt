@@ -24,7 +24,10 @@ import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.ui.page.settings.AgentSettings
 import net.ankio.auto.ui.utils.ToastUtils
-import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.adapter.AppAdapterManager
+import org.ezbook.server.agent.LedgerWriteExecutor
+import org.ezbook.server.agent.LedgerWritePlan
+import org.ezbook.server.agent.LedgerWriteStatus
 import org.ezbook.server.agent.AgentContextManager
 import org.ezbook.server.agent.AgentEvent
 import org.ezbook.server.agent.AgentLoop
@@ -37,6 +40,8 @@ import org.ezbook.server.agent.RuleChangePlan
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.model.RuleChangeAuditModel
 
+internal typealias WriteItemState = LedgerWriteStatus
+
 internal class ChatTurn(val question: String) {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
@@ -45,6 +50,8 @@ internal class ChatTurn(val question: String) {
     var tool by mutableStateOf("")
     var error by mutableStateOf<AiNotice?>(null)
     var plan by mutableStateOf<RuleChangePlan?>(null)
+    var writePlan by mutableStateOf<LedgerWritePlan?>(null)
+    var writeStates by mutableStateOf<Map<Int, WriteItemState>>(emptyMap())
     var selected by mutableStateOf(emptySet<Int>())
     var applied by mutableStateOf<AppliedChanges?>(null)
     var undone by mutableStateOf(false)
@@ -57,7 +64,8 @@ internal class ChatTurn(val question: String) {
         private set
 
     fun finish() {
-        val summary = plan?.summary.orEmpty()
+        // 写入明细、回执和撤销快照仅存在于本次会话卡片，恢复历史不会重建执行入口。
+        val summary = if (writePlan != null) "已生成账单变更提案，执行状态请核对账本。" else plan?.summary.orEmpty()
         val answer = when {
             summary.isBlank() || summary == text -> text
             text.isBlank() -> summary
@@ -112,6 +120,7 @@ internal class AgentChatViewModel : ViewModel() {
 
     private var contextManager = AgentContextManager()
     private val executor by lazy { RuleChangeExecutor() }
+    private val writer by lazy { LedgerWriteExecutor(current = AppAdapterManager::agentLedger) }
     private var generation: Job? = null
     private var initialized = false
     private var handoff: Job? = null
@@ -280,7 +289,7 @@ internal class AgentChatViewModel : ViewModel() {
         running = true
         generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig), contextManager)
+                val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(ledger = AppAdapterManager::agentLedger), contextManager)
                 val events = if (turn == null) loop.compact(history, conversationSummary)
                     else loop.run(if (analysis.isEmpty()) turn.question else "$analysis\n${turn.question}",
                         history, conversationSummary)
@@ -313,6 +322,12 @@ internal class AgentChatViewModel : ViewModel() {
                         }
                         is AgentEvent.ThinkingDelta -> if (turn != null) turn.thinking += event.text
                         is AgentEvent.ToolRunning -> turn?.tool = event.name
+                        is AgentEvent.WritePlanReady -> if (turn != null) {
+                            turn.writePlan = event.plan
+                            turn.selected = event.plan.items.filterNot {
+                                it.action == "delete_bill" || it.action == "undo_write"
+                            }.mapTo(mutableSetOf()) { it.id }
+                        }
                         is AgentEvent.PlanReady -> if (turn != null) {
                             turn.plan = event.plan
                             turn.selected = event.plan.changes.map { it.id }.toSet()
@@ -356,6 +371,31 @@ internal class AgentChatViewModel : ViewModel() {
         }
     }
 
+    fun executeWrites(turn: ChatTurn) {
+        val plan = turn.writePlan ?: return
+        val selected = turn.selected
+        if (turn !in turns || selected.isEmpty()) return
+        transaction {
+            withContext(Dispatchers.IO) {
+                writer.execute(plan, selected) { id, status ->
+                    withContext(Dispatchers.Main.immediate) {
+                        turn.writeStates = turn.writeStates + (id to status)
+                        if (!status.retryable) turn.selected = turn.selected - id
+                    }
+                }
+            }
+        }
+    }
+
+    fun undoWrite(turn: ChatTurn, id: Int) {
+        val plan = turn.writePlan ?: return
+        if (turn !in turns || turn.writeStates[id]?.canUndo != true) return
+        transaction {
+            val status = withContext(Dispatchers.IO) { writer.undo(plan, id) }
+            turn.writeStates = turn.writeStates + (id to status)
+        }
+    }
+
     fun apply(turn: ChatTurn) {
         val plan = turn.plan ?: return
         if (turn.applied != null || turn.selected.isEmpty()) return
@@ -384,10 +424,10 @@ internal class AgentChatViewModel : ViewModel() {
 
     fun correct(turn: ChatTurn) {
         val applied = turn.applied ?: return
-        if (!PrefManager.usesYiMuLedger() || turn.undone || applied.corrections.isEmpty()) return
+        if (!AppAdapterManager.agentLedger().supportsHistoryCorrection || turn.undone || applied.corrections.isEmpty()) return
         transaction {
             try {
-                val result = withContext(Dispatchers.IO) { executor.correctHistory(applied, PrefManager.yimuConfig()) }
+                val result = withContext(Dispatchers.IO) { AppAdapterManager.agentLedger().correctHistory(executor, applied) }
                 turn.corrected = (turn.corrected ?: 0) + result.updated
                 turn.skipped += result.skipped
                 turn.failed = result.failed

@@ -22,15 +22,24 @@ internal class YiMuWriteTarget(
     }
 
     private fun strings(key: String) = params[key]?.asJsonArray?.map { it.asString }.orEmpty()
-    val targets = if (params.has("id")) setOf(params.str("id")) else strings("ids").toSet()
+    // undo_write.id 是写入日志号，不能拿它核对账单或当作远端账单号返回。
+    val targets = when {
+        action == "undo_write" -> emptySet()
+        params.has("id") -> setOf(params.str("id"))
+        else -> strings("ids").toSet()
+    }
     private val count = if (action == "add_bills") params.items("bills").size else targets.size.coerceAtLeast(1)
     private val operation = when (action) {
         "delete_bill" -> "deleted"
         "update_bill", "set_bill_tags" -> "updated"
+        "undo_write" -> "undone"
         else -> "added"
     }
     var remoteIds = targets.toList()
         private set
+    var writeLogId = ""
+        private set
+
     fun check(root: JsonObject) {
         val parts = McpJsonRpc.envelopes(root)
         val groups = parts.flatMap { listOfNotNull(it["results"], it["data"], it["bills"]) }
@@ -40,9 +49,18 @@ internal class YiMuWriteTarget(
         if (targets.isNotEmpty()) for (obj in parts + rows) {
             obj.billId()?.let { if (it !in targets) mismatch() }
             for (ids in obj.idLists()) if (ids.size != targets.size || ids.toSet() != targets) mismatch()
-            if (action == "set_bill_tags") checkTags(obj.field("after"))
+            if (action == "set_bill_tags" || params.has("tags")) checkTags(obj.field("after"))
         }
-        checkOutcome(root, parts, rows)
+        val confirmed = checkOutcome(root, parts, rows)
+        // 没有唯一的可撤销日志号时，只确认原写入，不提供撤销凭证。
+        val receipts = parts.flatMap { obj ->
+            listOfNotNull(obj["write_log_id"], obj["writeLogId"]).filterNot { it.isJsonNull }
+        }.map { if (it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean) it.asString.trim() else "" }.distinct()
+        if (action == "undo_write") {
+            checkUndo(parts + rows, receipts, confirmed)
+            return
+        }
+        writeLogId = receipts.singleOrNull().orEmpty()
         if (operation != "added") return
 
         val ids = parts.flatMap { it.idLists() }.toMutableList()
@@ -63,7 +81,20 @@ internal class YiMuWriteTarget(
             remoteIds.any(String::isBlank)) unclear()
     }
 
-    private fun checkOutcome(root: JsonObject, parts: List<JsonObject>, rows: List<JsonObject>) {
+    private fun checkUndo(parts: List<JsonObject>, receipts: List<String>, confirmed: Boolean) {
+        val logId = params.str("id")
+        val undone = parts.mapNotNull { it.agreedId("undone_write_log_id", "undoneWriteLogId") }
+        if (undone.ifEmpty { receipts }.any { it != logId }) mismatch()
+        if (undone.isEmpty() && !confirmed) unclear()
+        // 撤销的 id、target_id、after.id 可能属于日志。仅用明确标为账单的字段回读。
+        remoteIds = parts.flatMap { obj ->
+            val id = obj.agreedId("bill_id", "billId", "remote_bill_id", "remoteBillId")
+            val ids = obj.field("bill_ids", "billIds", "remote_bill_ids", "remoteBillIds")
+            listOfNotNull(id) + ids?.items().orEmpty().map { it.id() }
+        }.distinct()
+    }
+
+    private fun checkOutcome(root: JsonObject, parts: List<JsonObject>, rows: List<JsonObject>): Boolean {
         val all = parts + rows
         var rejected = all.any(McpJsonRpc::isRejected)
         var success = false
@@ -90,7 +121,7 @@ internal class YiMuWriteTarget(
         if (!rejected) {
             // 标准 JSON-RPC 的空 result 也表示定向操作成功；明确的未知状态仍不可当成功。
             if (operation != "added" && !success && !receipt && parts.any { it.has("status") }) unclear()
-            return
+            return success
         }
         McpJsonRpc.toolFailure(root, writing = true, parts = all, conflict = success || receipt, targets = targets)
     }
@@ -105,6 +136,7 @@ internal class YiMuWriteTarget(
     private fun checkTags(after: JsonElement?) {
         if (after?.field("tags") == null) return
         val actual = after.bill().tagNames()
+        if (params.has("tags") && actual.toSet() != strings("tags").cleanTags().toSet()) mismatch()
         if (!actual.containsAll(strings("add").cleanTags()) || strings("remove").cleanTags().any { it in actual }) mismatch()
     }
 

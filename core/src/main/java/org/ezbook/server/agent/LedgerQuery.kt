@@ -14,10 +14,14 @@ internal const val BILLS = "query_yimu_bills"
 internal const val RECONCILE = "reconcile_ledger"
 
 internal val metrics = listOf("overview", "category_stats", "time_stats", "tag_stats", "budget",
-    "compare_periods", "upcoming", "debts", "reimbursements", "investments")
+    "compare_periods", "upcoming", "debts", "reimbursements", "investments",
+    "accounts", "account_flow", "investment_records", "books", "categories", "tags", "write_log")
 internal val directions = listOf("expense", "income")
+internal val ledgerSorts = listOf("time_desc", "time_asc", "amount_desc", "amount_asc")
+internal val investmentDirections = listOf("all", "buy", "sell", "income")
 internal val granularities = listOf("day", "week", "month")
 
+internal val ledgerId = Regex("[A-Za-z0-9_.-]{1,128}")
 private val monthPattern = Regex("""[0-9]{4}-[0-9]{2}""")
 private val datePattern = Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}""")
 
@@ -89,6 +93,9 @@ private fun JsonObject.amount(key: String): Double? = get(key)?.let {
 internal data class StatsQuery(
     val metric: String, val book: String?, val window: Window?, val comparison: Window?,
     val direction: String?, val granularity: String, val days: Int,
+    val withSubCategory: Boolean?, val mergeSubTags: Boolean?,
+    val account: String?, val investment: String?, val includeInvestments: Boolean,
+    val includeSettled: Boolean, val includeEnded: Boolean, val limit: Int, val offset: Int,
 )
 
 private val rangeKeys = arrayOf("startDate", "endDate", "month")
@@ -98,39 +105,81 @@ internal fun JsonObject.statsQuery(today: LocalDate): StatsQuery {
     val extra = when (metric) {
         "upcoming" -> arrayOf("days")
         "budget" -> arrayOf("month")
-        "debts", "investments", "reimbursements" -> emptyArray()
-        "category_stats", "tag_stats" -> rangeKeys + "type"
+        "debts" -> arrayOf("includeSettled")
+        "reimbursements" -> arrayOf("includeEnded")
+        "accounts" -> arrayOf("includeInvestments")
+        "account_flow" -> rangeKeys + "account"
+        "investment_records" -> rangeKeys + arrayOf("type", "investment")
+        "investments", "books", "tags", "write_log" -> emptyArray()
+        "categories" -> arrayOf("type")
+        "category_stats" -> rangeKeys + arrayOf("type", "withSubCategory")
+        "tag_stats" -> rangeKeys + arrayOf("type", "mergeSubTags")
         "time_stats" -> rangeKeys + "granularity"
-        "compare_periods" -> rangeKeys + arrayOf("type", "compareMonth", "compareStartDate", "compareEndDate")
+        "compare_periods" -> rangeKeys + arrayOf("type", "withSubCategory", "compareMonth", "compareStartDate", "compareEndDate")
         else -> rangeKeys
     }
-    fields("metric", "book", *extra)
-    val current = if ("month" in extra) window(366, today) else null
+    fields("metric", "book", "limit", "offset", *extra)
+    val current = when {
+        "month" !in extra -> null
+        metric == "investment_records" && rangeKeys.none(::has) -> null
+        else -> window(366, today)
+    }
     val previous = if (metric != "compare_periods") null
         else if (has("compareMonth") || has("compareStartDate") || has("compareEndDate"))
             window(366, today, compare = true)
         else checkNotNull(current).previous()
     val direction = when (metric) {
         "category_stats", "compare_periods" -> choice("type", directions, "expense")
-        "tag_stats" -> if (has("type")) choice("type", directions, "expense") else null
+        "tag_stats", "categories" -> if (has("type")) choice("type", directions, "expense") else null
+        "investment_records" -> choice("type", investmentDirections, "all")
         else -> null
     }
-    // 一木的全局指标不接受账本筛选，不能把全局结果标成某一账本。
-    val book = filterText("book")?.takeUnless { metric in setOf("budget", "debts", "reimbursements", "upcoming") }
-    return StatsQuery(metric, book, current, previous, direction,
-        choice("granularity", granularities, "day"), bounded("days", 7, 1, 90))
+    // 全局指标保留旧调用传 book 的兼容性，但不能把全局结果标成某一账本。
+    val book = filterText("book")?.takeUnless {
+        metric in setOf("budget", "debts", "reimbursements", "upcoming", "books", "tags", "write_log", "account_flow", "investment_records")
+    }
+    val account = filterText("account")
+    if (metric == "account_flow" && account == null) invalid("account")
+    val log = metric == "write_log"
+    val limit = bounded("limit", if (log) 20 else 50, 1, if (log) 50 else 120)
+    return StatsQuery(
+        metric, book, current, previous, direction,
+        choice("granularity", granularities, "day"), bounded("days", 7, 1, 366),
+        flag("withSubCategory"), flag("mergeSubTags"), account, filterText("investment"),
+        flag("includeInvestments") ?: false, flag("includeSettled") ?: false, flag("includeEnded") ?: false,
+        limit, bounded("offset", 0, 0, if (log) 49 else Int.MAX_VALUE - limit),
+    )
 }
 
-internal fun JsonObject.billQuery(today: LocalDate): Pair<Window, BillQuery> {
-    fields(*rangeKeys, "book", "type", "category", "tag", "account", "keyword", "minAmount", "maxAmount", "limit", "offset")
-    val window = window(180, today, recent = true)
+private fun JsonObject.billIds(): List<String>? = get("ids")?.let { node ->
+    if (!node.isJsonArray || node.asJsonArray.size() !in 1..120) invalid("ids")
+    node.asJsonArray.map { item ->
+        if (!item.isJsonPrimitive) invalid("ids")
+        val id = item.asJsonPrimitive
+        when {
+            id.isString -> id.asString.trim().takeIf { ledgerId.matches(it) }
+            id.isNumber -> id.asString.toLongOrNull()?.takeIf { it >= 0 }?.toString()
+            else -> null
+        } ?: invalid("ids")
+    }.distinct()
+}
+
+internal fun JsonObject.billQuery(today: LocalDate): Pair<Window?, BillQuery> {
+    fields(*rangeKeys, "book", "type", "category", "tag", "account", "keyword", "minAmount", "maxAmount",
+        "limit", "offset", "sort", "ids", "includeExcluded")
+    val ids = billIds()
+    // 编号优先，避免日期窗口或账单改期使明确选中的原单无法回查。
+    val window = if (ids == null) window(180, today, recent = true) else null
     val min = amount("minAmount")
     val max = amount("maxAmount")
     if (min != null && max != null && min > max) invalid("maxAmount")
     val limit = bounded("limit", 30, 1, 50)
-    return window to window.query().copy(
+    val query = window?.query() ?: BillQuery(book = filterText("book"))
+    return window to query.copy(
         type = choice("type", directions + "all", "all"), category = filterText("category"), tag = filterText("tag"),
         account = filterText("account"), keyword = filterText("keyword"), minAmount = min, maxAmount = max,
+        ids = ids, includeExcluded = flag("includeExcluded") ?: true,
+        sort = if (has("sort")) choice("sort", ledgerSorts, "time_desc") else null,
         limit = limit, offset = bounded("offset", 0, 0, Int.MAX_VALUE - limit),
     )
 }

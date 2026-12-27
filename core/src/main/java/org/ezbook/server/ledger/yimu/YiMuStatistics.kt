@@ -43,7 +43,9 @@ internal fun JsonElement.stats(field: String): List<Stat> = items(field, "stats"
     val amount = it.optionalMoney("amount", "total")
     val expense = it.optionalMoney("expense", "total_expense")
     val income = it.optionalMoney("income", "total_income")
-    val name = it.str("name", "category", "tag", "date", "period", "time", "day", "week", "month")
+    val main = it.str("name", "category", "category_name", "tag", "tag_name", "date", "period", "time", "day", "week", "month")
+    val sub = it.str("sub_category", "subCategory")
+    val name = if (field == "categories" && main.isNotBlank() && sub.isNotBlank()) "$main - $sub" else main
     if (name.isBlank() || amount == null && expense == null && income == null) invalidResponse()
     Stat(name, amount ?: 0.0, it.billCount(), expense, income, amount != null)
 }
@@ -76,7 +78,21 @@ internal fun JsonElement.comparison(requestedType: String): Comparison {
         field("a", "current", "period_a")?.overview(type) ?: invalidResponse(),
         field("b", "previous", "period_b")?.overview(type) ?: invalidResponse(),
         type, optionalMoney("diff"), optionalMoney("change_percent"), str("note"),
+        field("categories")?.items().orEmpty().map { row ->
+            CategoryComparison(
+                row.str("category", "name", "category_name"),
+                row.comparisonAmount("a", "current"), row.comparisonAmount("b", "previous"),
+                row.optionalMoney("diff", "difference"), row.optionalMoney("change_percent", "changePercent"),
+                row.str("sub_category", "subCategory"),
+            )
+        },
     )
+}
+
+private fun JsonElement.comparisonAmount(side: String, alias: String): Double? {
+    val value = field(side, alias)
+    return if (value?.isJsonObject == true) value.optionalMoney("total", "amount")
+    else optionalMoney(side, alias, "${side}_amount", "amount_$side", "${side}_total")
 }
 
 internal fun JsonElement.debtSummary(): DebtSummary {

@@ -101,7 +101,7 @@ object McpJsonRpc {
     internal fun fieldKey(key: String) = key.replace("_", "").replace("-", "").lowercase()
     private val rejected = setOf("error", "failed", "failure", "rejected", "refused", "denied", "conflict", "not_found", "not found")
     internal val completed = setOf("ok", "success", "successful", "succeeded", "done", "completed", "applied",
-        "created", "saved", "added", "updated", "deleted")
+        "created", "saved", "added", "updated", "deleted", "undone")
 
     internal fun isRejected(obj: JsonObject) = obj.entrySet().any { (name, value) ->
         when (fieldKey(name)) {

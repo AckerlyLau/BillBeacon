@@ -11,7 +11,7 @@ import org.ezbook.server.log.redactSensitiveFields
 internal const val LONG_NUMBER = """\d{12,}+|(?<!\d)\d{4}(?:[ -]\d{4}){2,4}(?!\d)"""
 private val numbers = Regex(LONG_NUMBER)
 private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
-private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|propose_rule_changes""")
+private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|propose_rule_changes|propose_ledger_writes""")
 
 internal fun sampleText(value: String): String =
     if (redactSensitiveFields(value, diagnostics = false) != value) "***" else sampleWithoutCredentials(value)
@@ -23,7 +23,7 @@ private fun sampleWithoutCredentials(value: String): String {
 }
 
 /** 仅在本次调用内使用凭据做比对。先检查完整字段（包括嵌套 JSON 和百分号转义），再截短。 */
-internal class AgentPrivacy(private val key: String, private val token: String) {
+class AgentPrivacy internal constructor(private val key: String, private val token: String) {
     private val fragments = fragmentsFor(key) + fragmentsFor(token)
     private val registered = (fragments + listOf(key, token)).filterNot(String::isBlank).distinct()
 
@@ -35,6 +35,11 @@ internal class AgentPrivacy(private val key: String, private val token: String) 
         if (value.isNotEmpty() && (value == token || value == key || value in fragments || matches(value) ||
             " - " in value && matches(value.replace(" - ", "-")))) return "***"
         return value
+    }
+
+    // 供确认卡片定位原单。不可把被截断、遮盖后的文本当成另一个有效 ID。
+    fun reference(value: String): String? = value.takeIf {
+        ledgerId.matches(it) && sampleWithoutCredentials(redact(it)) == it
     }
 
     // 镜像和手记账单可能只剩分词后的数组。先检查重组值和可能分隔的凭据，再取前 20 项或按名称聚合。
@@ -77,25 +82,34 @@ internal fun AgentPrivacy.result(
 ): String {
     val out = samples(header).asJsonObject
     val arrays = groups.keys.associateWith { JsonArray().also { rows -> out.add(it, rows) } }
-    val count = groups.values.maxOfOrNull { it.size } ?: 0
     var remaining = MAX_TOOL_BYTES - out.toString().toByteArray().size - 160
     var cut = false
-    // 各组轮流取样，避免大量待同步记录挤掉误分类等其它组。
-    for (i in 0 until count) {
-        for ((field, rows) in groups) {
-            val row = rows.getOrNull(i) ?: continue
-            val item = samples(row)
-            val bytes = item.toString().toByteArray().size + 1
-            if (bytes > remaining) {
-                cut = true
-                continue
-            }
-            remaining -= bytes
-            arrays.getValue(field).add(item)
+    var emitted = 0
+    fun append(field: String, row: JsonObject) {
+        val item = samples(row)
+        val bytes = item.toString().toByteArray().size + 1
+        if (bytes > remaining) {
+            cut = true
+            return
         }
-        if (cut) break
+        remaining -= bytes
+        arrays.getValue(field).add(item)
+        emitted++
     }
-    val nextOffset = resumeAt?.invoke(arrays.getValue("items").size())
+    if (resumeAt != null) {
+        // 可翻页结果必须是连续前缀，多个分组也共用一个游标。
+        page@ for ((field, rows) in groups) for (row in rows) {
+            append(field, row)
+            if (cut) break@page
+        }
+    } else {
+        // 巡检各组轮流取样，避免大量待同步记录挤掉误分类等其它组。
+        for (i in 0 until (groups.values.maxOfOrNull { it.size } ?: 0)) {
+            for ((field, rows) in groups) rows.getOrNull(i)?.let { append(field, it) }
+            if (cut) break
+        }
+    }
+    val nextOffset = resumeAt?.invoke(emitted)
     if (nextOffset != null) out.addProperty("nextOffset", nextOffset)
     if (cut || nextOffset != null || header["truncated"]?.asBoolean == true) {
         out.addProperty("truncated", true)

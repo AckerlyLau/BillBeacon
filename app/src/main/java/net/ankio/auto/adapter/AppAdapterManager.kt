@@ -40,6 +40,10 @@ import net.ankio.auto.service.BillNotification
 import net.ankio.auto.utils.AppForegroundTracker
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
+import org.ezbook.server.agent.LocalLedgerMcpAdapter
+import org.ezbook.server.agent.McpLedgerAdapter
+import org.ezbook.server.agent.UriLedgerMcpAdapter
+import org.ezbook.server.agent.YiMuMcpLedgerAdapter
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillState
@@ -64,9 +68,41 @@ object AppAdapterManager {
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
 
-    private val adapters = listOf(
+    private val ledgers = listOf(
         AutoAdapter(BuildConfig.APPLICATION_ID), QianJiAdapter(), YiYuAdapter(), YiMuAdapter(PrefManager::yimuConfig), XiaoXinAdapter()
-    ).map(::Bridge)
+    )
+    private val adapters = ledgers.map(::Bridge)
+
+    /** 与普通记账复用同一批协议实现。提案和每次实际确认分别读取当前选择。 */
+    fun agentLedger(): McpLedgerAdapter {
+        val selected = PrefManager.bookApp
+        return when (val ledger = ledgers.firstOrNull { it.pkg == selected } ?: ledgers.first()) {
+            is YiMuAdapter -> YiMuMcpLedgerAdapter(PrefManager.yimuConfig())
+            is AutoAdapter -> LocalLedgerMcpAdapter()
+            else -> UriLedgerMcpAdapter(ledger, syncOptions(), launcher(ledger) {
+                PrefManager.bookApp == ledger.pkg
+            })
+        }
+    }
+
+    private fun launcher(
+        ledger: ExternalLedger,
+        blocked: () -> Unit = {},
+        current: suspend () -> Boolean,
+    ) = UriLauncher { uri ->
+        withContext(Dispatchers.Main.immediate) {
+            when {
+                !current() -> false
+                !AppForegroundTracker.isForeground() && !PrefManager.allowBackgroundUriLaunch -> {
+                    blocked()
+                    false
+                }
+                else -> SystemUtils.startActivityIfResolvable(
+                    Intent(Intent.ACTION_VIEW, uri).setPackage(ledger.pkg), ledger.name,
+                )
+            }
+        }
+    }
 
     fun adapterList(): List<IAppAdapter> = adapters
 
@@ -190,20 +226,13 @@ object AppAdapterManager {
         private suspend fun sendBill(billInfoModel: BillInfoModel, source: BillInfoModel): LedgerSyncResult {
             val options = syncOptions(source)
             var rejected: LedgerSyncResult? = null
-            val launch = UriLauncher { uri ->
-                // 只在实际走 URI 时检查，包括 MCP 失败后的降级。与 Activity 生命周期在同一线程判断并调起。
-                withContext(Dispatchers.Main.immediate) {
-                    if (options.isCurrent?.invoke() == false) {
-                        rejected = staleBill()
-                        false
-                    } else if (!AppForegroundTracker.isForeground() && !PrefManager.allowBackgroundUriLaunch) {
-                        BillNotification.showPendingUriSync(autoApp)
-                        rejected = LedgerSyncResult.failed(autoApp.getString(R.string.pending_sync_reason), LedgerChannel.URI)
-                        false
-                    } else {
-                        SystemUtils.startActivityIfResolvable(Intent(Intent.ACTION_VIEW, uri).setPackage(ledger.pkg), name)
-                    }
-                }
+            val launch = launcher(ledger, blocked = {
+                BillNotification.showPendingUriSync(autoApp)
+                rejected = LedgerSyncResult.failed(autoApp.getString(R.string.pending_sync_reason), LedgerChannel.URI)
+            }) {
+                val valid = options.isCurrent?.invoke() != false
+                if (!valid) rejected = staleBill()
+                valid
             }
             val result = if (ledger is YiMuAdapter && billInfoModel.type == BillType.IncomeRefund) {
                 YiMuMcpAPI.executeRefund(billInfoModel, PrefManager.yimuConfig(), options, launch)

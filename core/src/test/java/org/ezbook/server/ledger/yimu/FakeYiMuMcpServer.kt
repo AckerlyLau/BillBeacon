@@ -18,8 +18,8 @@ internal class FakeYiMuMcpServer : Closeable {
             "list_books", "list_categories", "list_accounts", "list_tags",
             "query_bills", "query_account_flow", "list_debts", "list_reimbursements", "list_investments",
             "query_investment_records", "get_overview", "get_category_stats", "get_time_stats", "get_tag_stats",
-            "get_budget", "compare_periods", "get_upcoming", "add_bill", "add_bills", "add_transfer", "update_bill",
-            "set_bill_tags", "delete_bill",
+            "get_budget", "compare_periods", "get_upcoming", "list_write_log",
+            "add_bill", "add_bills", "add_transfer", "update_bill", "set_bill_tags", "delete_bill", "undo_write",
         )
     }
 
@@ -122,6 +122,7 @@ internal class FakeYiMuMcpServer : Closeable {
         "get_time_stats" -> """{"total_expense":15,"total_income":18,"periods":[{"period":"A","amount":18}]}"""
         "compare_periods" -> """{"a":{"total":5},"b":{"total":10},"diff":-5,"change_percent":-50}"""
         "get_budget" -> """{"month_budget":{"total":200,"spent":27},"custom_budgets":[]}"""
+        "list_write_log" -> """{"logs":[]}"""
         "query_account_flow", "list_reimbursements", "list_investments", "list_debts", "query_investment_records",
         "get_category_stats", "get_tag_stats", "get_upcoming" -> """[{"id":"1","name":"A","amount":18}]"""
         else -> {
@@ -130,7 +131,8 @@ internal class FakeYiMuMcpServer : Closeable {
             if (delayWrite) Thread.sleep(40)
             val n = count.incrementAndGet()
             current.decrementAndGet()
-            args("write_log_id" to "L$n",
+            if (name == "undo_write") args("undone" to true, "undone_write_log_id" to params["id"]).toString()
+            else args("write_log_id" to "L$n",
                 "bill_id" to if (name == "set_bill_tags" || name == "add_bills") null else params.str("id").ifBlank { "R$n" },
                 "bill_ids" to when (name) {
                     "add_bills" -> params.items("bills").indices.map { "B${it + 1}" }

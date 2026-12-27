@@ -20,6 +20,7 @@ sealed interface AgentEvent {
     data class PreviewDelta(val text: String) : AgentEvent
     data class TextDelta(val text: String) : AgentEvent
     data class PlanReady(val plan: RuleChangePlan) : AgentEvent
+    data class WritePlanReady(val plan: LedgerWritePlan) : AgentEvent
     data object Finished : AgentEvent
     data class Failed(val safeMessage: String) : AgentEvent
 }
@@ -39,10 +40,8 @@ class AgentLoop(
         else -> client.capabilities.supports(client.profile) != false
     }
 
-    private fun privacy() = AgentPrivacy(client.profile.key, tools.config().token)
-
     fun compact(history: List<ConversationPair>, existingSummary: String = ""): Flow<AgentEvent> = flow<AgentEvent> {
-        val context = ConversationContext(client, privacy(), history, existingSummary)
+        val context = ConversationContext(client, tools.adapter().privacy(client.profile.key), history, existingSummary)
         context.compact(nativeTools(), manual = true)?.let {
             contextManager.reset()
             emit(it)
@@ -58,7 +57,9 @@ class AgentLoop(
     ): Flow<AgentEvent> = flow<AgentEvent> {
         val profile = client.profile
         var native = nativeTools()
-        val context = ConversationContext(client, privacy(), history, summary, question)
+        val adapter = tools.adapter()
+        val privacy = adapter.privacy(profile.key)
+        val context = ConversationContext(client, privacy, history, summary, question)
         var used = 0
         var step = 0
         var recovered = false
@@ -136,8 +137,6 @@ class AgentLoop(
             }
             val results = mutableListOf<String>()
             val historyCalls = mutableListOf<ToolRequest>()
-            val config = tools.config()
-            val privacy = AgentPrivacy(profile.key, config.token)
             for (request in requests) {
                 if (++used > maxSteps) throw AiFailure("limit")
                 val label = toolLabels[request.name]
@@ -158,7 +157,12 @@ class AgentLoop(
                     continue
                 }
                 historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
-                val result = tools.call(request.name, args, config, profile.key)
+                val result = tools.call(request.name, args, adapter, profile.key)
+                if (result.writePlan != null) {
+                    emit(AgentEvent.WritePlanReady(result.writePlan))
+                    emit(AgentEvent.Finished)
+                    return@flow
+                }
                 if (result.plan != null) {
                     emit(AgentEvent.PlanReady(result.plan))
                     emit(AgentEvent.Finished)

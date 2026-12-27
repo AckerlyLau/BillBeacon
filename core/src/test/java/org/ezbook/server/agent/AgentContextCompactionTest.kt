@@ -25,7 +25,7 @@ class AgentContextCompactionTest : CoreTestBase() {
     private val server = MockWebServer()
     private val key = "synthetic-context-key"
     private val token = "synthetic-context-token"
-    private val tools by lazy { AgentToolRegistry(db, yimuConfig = { YiMuMcpConfig(token = token) }) }
+    private val tools by lazy { AgentToolRegistry(db, ledger = { YiMuMcpLedgerAdapter(YiMuMcpConfig(token = token)) }) }
     private val meter = AgentContextManager()
 
     @Before fun start() = server.start()

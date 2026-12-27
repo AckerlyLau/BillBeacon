@@ -4,10 +4,34 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.ezbook.server.ledger.yimu.YiMuMcpClient
+import org.ezbook.server.ledger.yimu.args
 import org.junit.Assert.*
 import org.junit.Test
 
 class McpWithoutRoomTest {
+    @Test fun undoRequiresCheckedTransportAndSessionExpiryNeverReplaysIt() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val http = McpHttpClient(server.url("/mcp").toString(), "test-only")
+            val raw = runCatching { http.callTool("undo_write", args("id" to 31)) }.exceptionOrNull()
+            assertTrue(raw is McpException)
+            assertEquals(0, server.requestCount)
+            server.enqueue(MockResponse().setHeader("Mcp-Session-Id", "old")
+                .setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
+            server.enqueue(MockResponse().setResponseCode(202))
+            server.enqueue(MockResponse().setResponseCode(404))
+            // 会话重放若误发，立即失败而不等待超时。
+            server.enqueue(MockResponse().setResponseCode(500))
+            val error = runCatching { YiMuMcpClient(http).undoWrite("31") }.exceptionOrNull() as McpException
+            assertEquals(404, error.httpCode)
+            assertEquals(3, server.requestCount)
+            repeat(2) { server.takeRequest() }
+            val call = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject.getAsJsonObject("params")
+            assertEquals("undo_write", call["name"].asString)
+            assertTrue(call.getAsJsonObject("arguments")["id"].asJsonPrimitive.isNumber)
+        }
+    }
+
     @Test fun loggingDoesNotRequireAndroidOrAnInitializedDatabase() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))

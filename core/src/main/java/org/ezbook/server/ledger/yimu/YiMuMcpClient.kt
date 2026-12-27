@@ -39,8 +39,12 @@ class YiMuMcpClient private constructor(
 
     private fun conflict(): Nothing = throw McpException(McpException.Kind.TOOL, "一木账单已变更，请刷新后重新编辑")
 
-    internal suspend fun readOne(id: String): ExternalBillModel {
+    internal suspend fun readOne(id: String): ExternalBillModel = readOneOrNull(id) ?: conflict()
+
+    /** 精确回读只有在服务端明确确认匹配数为零时才表示缺单。残缺页、错号仍是冲突。 */
+    internal suspend fun readOneOrNull(id: String): ExternalBillModel? {
         val page = queryBills(BillQuery(ids = listOf(id), includeExcluded = true))
+        if (!page.truncated && page.total == 0 && page.bills.isEmpty()) return null
         return page.bills.singleOrNull()?.takeIf {
             !page.truncated && it.remoteId == id && it.type.isNotBlank() && it.time > 0
         } ?: conflict()
@@ -174,19 +178,14 @@ class YiMuMcpClient private constructor(
         return categories
     }
 
-    suspend fun listAccounts(book: String? = null, includeInvestments: Boolean = false): List<YiMuAccount> {
-        val data = http.callTool("list_accounts", args("book" to book, "include_investments" to includeInvestments))
-        val debts = data.field("debt_accounts")?.items()
-        val accounts = if (debts == null) data.items("accounts") else data.field("accounts")?.items().orEmpty() + debts
-        return accounts.map {
-            YiMuAccount(
-                it.str("name", "account", "account_name").ifBlank { invalidResponse() },
-                it.str("type", "account_type", "kind"),
-                it.number("credit_limit", "creditLimit", "limit"), it.number("bill_day", "billDay", "billing_day").toInt(),
-                it.str("icon"),
-            )
-        }.distinctBy { it.name }
-    }
+    private suspend fun accountData(book: String?, includeInvestments: Boolean) =
+        http.callTool("list_accounts", args("book" to book, "include_investments" to includeInvestments))
+
+    suspend fun listAccounts(book: String? = null, includeInvestments: Boolean = false): List<YiMuAccount> =
+        accountData(book, includeInvestments).catalogAccounts()
+
+    suspend fun listAccountsSnapshot(book: String? = null, includeInvestments: Boolean = false): AccountsSnapshot =
+        accountData(book, includeInvestments).accountsSnapshot()
 
     suspend fun listTags(): List<YiMuTag> {
         val groups = http.callTool("list_tags").items("tags", "groups")
@@ -208,7 +207,7 @@ class YiMuMcpClient private constructor(
 
     private suspend fun fetchPage(query: BillQuery, previousTotal: Int?, protectTags: (String) -> String): BillPage = with(query) {
         val exact = !ids.isNullOrEmpty()
-        val pagination = BillPagination(exact)
+        val pagination = ResultPagination(exact)
         val data = http.callChecked("query_bills", args(
             "month" to month?.toString(), "start_date" to startDate?.toString(), "end_date" to endDate?.toString(),
             "book" to book, "type" to type, "category" to category, "tag" to tag, "account" to account,
@@ -217,7 +216,8 @@ class YiMuMcpClient private constructor(
         ), inspectEnvelope = pagination::inspect)
         val defaultBook = data.str("book_name", "book")
         val bills = data.items("bills").map { it.queryBill(exact, defaultBook, protectTags) }
-        pagination.page(bills, offset, previousTotal)
+        val page = pagination.page(bills, offset, previousTotal)
+        BillPage(page.items, page.nextOffset != null, page.nextOffset, page.total)
     }
 
     suspend fun queryAllBills(query: BillQuery = BillQuery(), requireComplete: Boolean = false): List<ExternalBillModel> {
@@ -261,27 +261,68 @@ class YiMuMcpClient private constructor(
         "start_date" to startDate.toString(), "end_date" to endDate.toString(), "book" to book, *extra,
     )
 
+    /** 保留旧的无分页签名和请求参数，助手按服务端游标分次读取。 */
     suspend fun queryAccountFlow(account: String, period: Period) =
-        http.callTool("query_account_flow", period.params("account" to account)).items("flows", "transactions").map {
-            AccountFlow(it.str("id", "bill_id"), it.date(), it.number("amount"), it.number("balance"), it.str("remark"))
-        }
+        http.callTool("query_account_flow", period.params("account" to account)).accountFlows()
 
-    suspend fun listDebts(): DebtSummary = http.callTool("list_debts").debtSummary()
+    suspend fun queryAccountFlow(account: String, period: Period, limit: Int, offset: Int): DetailPage<AccountFlow> =
+        detailPage("query_account_flow", args(
+            "account" to account, "start_date" to period.startDate.toString(), "end_date" to period.endDate.toString(),
+        ), limit, offset) { it.accountFlows() }
+
+    suspend fun listDebts(includeSettled: Boolean = false): DebtSummary =
+        http.callTool("list_debts", args("include_settled" to includeSettled)).debtSummary()
 
     suspend fun listReimbursements() =
-        http.callTool("list_reimbursements").items("reimbursements").map {
-            Reimbursement(it.str("bill_id", "id"), it.requiredMoney("amount"), it.str("status"), it.str("remark"))
-        }
+        http.callTool("list_reimbursements").reimbursements()
+
+    suspend fun listReimbursements(includeEnded: Boolean, limit: Int, offset: Int): DetailPage<Reimbursement> =
+        detailPage("list_reimbursements", args("include_ended" to includeEnded), limit, offset) { it.reimbursements() }
 
     suspend fun listInvestments(book: String? = null) =
-        http.callTool("list_investments", args("book" to book)).items("investments").map {
-            Investment(it.str("id"), it.str("name"), it.requiredMoney("balance", "amount"), it.optionalMoney("profit"))
-        }
+        http.callTool("list_investments", args("book" to book)).investments()
 
     suspend fun queryInvestmentRecords(account: String, period: Period) =
-        http.callTool("query_investment_records", period.params("investment" to account)).items("records", "investments").map {
-            InvestmentRecord(it.str("id"), it.date(), it.str("type"), it.number("amount"))
+        http.callTool("query_investment_records", period.params("investment" to account, "type" to "all")).investmentRecords()
+
+    suspend fun queryInvestmentRecords(
+        investment: String?, type: String, period: Period?, limit: Int, offset: Int,
+    ): DetailPage<InvestmentRecord> {
+        require(type in listOf("all", "buy", "sell", "income"))
+        return detailPage("query_investment_records", args(
+            "investment" to investment, "type" to type,
+            "start_date" to period?.startDate?.toString(), "end_date" to period?.endDate?.toString(),
+        ), limit, offset) { it.investmentRecords() }
+    }
+
+    private suspend fun <T> detailPage(
+        tool: String, params: JsonObject, limit: Int, offset: Int, parse: (JsonElement) -> List<T>,
+    ): DetailPage<T> {
+        require(limit > 0 && offset >= 0)
+        params.addProperty("limit", limit)
+        params.addProperty("offset", offset)
+        val pagination = ResultPagination()
+        val data = http.callChecked(tool, params, inspectEnvelope = pagination::inspect)
+        val balance = if (tool == "query_account_flow") data.optionalMoney("balance", "current_balance") else null
+        return pagination.page(parse(data), offset, balance = balance)
+    }
+
+    suspend fun listWriteLog(limit: Int = 20): List<WriteLog> {
+        require(limit in 1..50)
+        val data = http.callTool("list_write_log", args("limit" to limit))
+        return data.items("logs", "write_logs", "write_log", "entries").take(limit).mapNotNull { row ->
+            val id = row.field("write_log_id", "writeLogId", "id", "log_id")
+                ?.takeIf { it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean }?.asString?.trim()
+                ?: return@mapNotNull null
+            if (!trustedId(id, emptyList())) return@mapNotNull null
+            WriteLog(
+                id, http.redact(row.str("summary", "description")),
+                http.redact(row.str("action", "tool", "tool_name", "operation")),
+                parseTime(row.str("time", "created_at", "create_time", "timestamp")),
+                row.flag("undone", "is_undone") || row.str("status") == "undone",
+            )
         }
+    }
 
     suspend fun getOverview(book: String? = null): Overview {
         val data = http.callTool("get_overview", args("book" to book))
@@ -297,8 +338,10 @@ class YiMuMcpClient private constructor(
         return timeStats(period, "month").periodOverview()
     }
 
-    suspend fun getCategoryStats(period: Period, type: String = "expense") =
-        http.callTool("get_category_stats", period.params("type" to type)).stats("categories")
+    suspend fun getCategoryStats(period: Period, type: String = "expense", withSubCategory: Boolean? = null) =
+        http.callTool("get_category_stats", period.params(
+            "type" to type, "with_sub_category" to withSubCategory,
+        )).stats("categories")
 
     private suspend fun timeStats(period: Period, granularity: String) =
         http.callTool("get_time_stats", period.params("group_by" to granularity))
@@ -306,27 +349,33 @@ class YiMuMcpClient private constructor(
     suspend fun getTimeStats(period: Period, granularity: String = "day") =
         timeStats(period, granularity).stats("periods")
 
-    suspend fun getTagStats(period: Period, type: String? = null) =
-        http.callTool("get_tag_stats", period.params("type" to type)).stats("tags")
+    suspend fun getTagStats(period: Period, type: String? = null, mergeSubTags: Boolean? = null) =
+        http.callTool("get_tag_stats", period.params(
+            "type" to type, "merge_sub_tags" to mergeSubTags,
+        )).stats("tags")
 
     suspend fun getBudget(month: YearMonth): Budget =
         http.callTool("get_budget", args("year" to month.year, "month" to month.monthValue)).budget()
 
-    suspend fun comparePeriods(current: Period, previous: Period, type: String = "expense"): Comparison =
+    suspend fun comparePeriods(
+        current: Period, previous: Period, type: String = "expense", withSubCategory: Boolean? = null,
+    ): Comparison =
         http.callTool("compare_periods", args(
             "a_start_date" to current.startDate.toString(), "a_end_date" to current.endDate.toString(),
             "b_start_date" to previous.startDate.toString(), "b_end_date" to previous.endDate.toString(),
-            "type" to type, "book" to current.book,
+            "type" to type, "book" to current.book, "with_sub_category" to withSubCategory,
         )).comparison(type)
 
-    suspend fun getUpcoming(days: Int = 7) =
-        http.callTool("get_upcoming", args("days" to days)).items("upcoming", "events").map {
+    suspend fun getUpcoming(days: Int = 7): List<Upcoming> {
+        require(days in 1..366)
+        return http.callTool("get_upcoming", args("days" to days)).items("upcoming", "events").map {
             Upcoming(it.str("name", "title"), it.date(), it.optionalMoney("amount"), it.str("type"))
         }
+    }
 }
 
 /** 分页只读取响应包装层，绝不从账单正文、标签和备注推断完整性。 */
-private class BillPagination(private val exact: Boolean) {
+private class ResultPagination(private val exact: Boolean = false) {
     private var more: Boolean? = null
     private var cursor: Int? = null
     private var total: Int? = null
@@ -374,21 +423,23 @@ private class BillPagination(private val exact: Boolean) {
         }
     }
 
-    fun page(bills: List<ExternalBillModel>, offset: Int, previousTotal: Int?): BillPage {
-        val end = offset.toLong() + bills.size
+    fun <T> page(
+        items: List<T>, offset: Int, previousTotal: Int? = null, balance: Double? = null,
+    ): DetailPage<T> {
+        val end = offset.toLong() + items.size
         val expected = total
         val remaining = expected?.let { it > end }
         val changed = !exact && previousTotal != null && expected != null && expected != previousTotal
-        if (!exact && previousTotal != null && bills.isEmpty()) {
-            return BillPage(bills, false, null, expected)
+        if (!exact && previousTotal != null && items.isEmpty()) {
+            return DetailPage(items, null, expected, balance)
         }
         if (!changed && remaining != null && more != null && more != remaining) invalidResponse()
-        if (!changed && expected != null && bills.isNotEmpty() && expected < end) invalidResponse()
+        if (!changed && expected != null && items.isNotEmpty() && expected < end) invalidResponse()
         val truncated = more ?: remaining ?: (cursor != null)
-        if (!truncated) return BillPage(bills, false, null, expected)
+        if (!truncated) return DetailPage(items, null, expected, balance)
         val next = cursor ?: end.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: invalidResponse()
-        if (next <= offset || bills.isEmpty() || !changed && expected != null && next >= expected) invalidResponse()
-        return BillPage(bills, true, next, expected)
+        if (next <= offset || items.isEmpty() || !changed && expected != null && next >= expected) invalidResponse()
+        return DetailPage(items, next, expected, balance)
     }
 }
 

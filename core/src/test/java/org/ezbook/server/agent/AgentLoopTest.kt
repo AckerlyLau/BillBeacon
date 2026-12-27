@@ -131,7 +131,7 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals("调整分类", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
         assertEquals(6, events.filterIsInstance<AgentEvent.ToolRunning>().size)
         val first = next()
-        assertEquals(9, first.getAsJsonArray("tools").size())
+        assertEquals(10, first.getAsJsonArray("tools").size())
         assertEquals("enabled", first["thinking"].asJsonObject["type"].asString)
         val sent = next().getAsJsonArray("messages").toList()
         assertEquals(4, sent.count { it.asJsonObject["role"].asString == "tool" })
@@ -217,6 +217,41 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun nativeAndReactWriteProposalsEndTheTurnWithoutSendingWrites() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { mcp ->
+            val tools = AgentToolRegistry(db) { YiMuMcpLedgerAdapter(mcp.config()) }
+            val args = obj("summary" to "新增一笔", "operations" to listOf(
+                obj("action" to "add_bill", "amount" to 13, "type" to "expense", "category" to "餐饮")))
+            for (mode in listOf("native", "react")) {
+                if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(
+                    call(PROPOSE_WRITES, args.toString()), call(STATS, index = 1)))))
+                else enqueue(reply(obj("action" to "tool", "name" to PROPOSE_WRITES, "args" to args).toString()))
+                val events = AgentLoop(client(mode), tools).run("预览").toList()
+                assertEquals(listOf(PROPOSE_WRITES), events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+                val plan = events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan
+                assertEquals("add_bill", plan.items.single().action)
+                assertEquals(AgentEvent.Finished, events.last())
+                assertTrue(PROPOSE_WRITES in next().toString())
+                assertTrue(mcp.calls.isEmpty())
+                assertEquals(0, db.externalBillDao().count())
+            }
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun schemaDescribesLedgerFieldsSeparatelyFromRuleChanges() {
+        val tools = declarations.associate { it["name"].asString to it["parameters"].asJsonObject["properties"].asJsonObject }
+        val stats = tools.getValue(STATS)
+        assertEquals(17, stats["metric"].asJsonObject["enum"].asJsonArray.size())
+        assertTrue(stats.keySet().containsAll(listOf("withSubCategory", "mergeSubTags", "offset", "limit",
+            "account", "investment", "includeSettled", "includeInvestments", "includeEnded")))
+        assertTrue(tools.getValue(BILLS).keySet().containsAll(listOf("includeExcluded", "sort", "ids")))
+        val writes = tools.getValue(PROPOSE_WRITES)["operations"].asJsonObject["items"].asJsonObject
+        assertEquals(7, writes["properties"].asJsonObject["action"].asJsonObject["enum"].asJsonArray.size())
+        assertFalse("delete_bill" in tools.getValue(PROPOSE).toString())
+        assertTrue("本轮工具返回值" in systemPrompt(true))
+    }
+
     @Test fun monthlyReviewThroughNativeAndReactIsReadOnlyUntilExplicitApply() = runBlocking {
         val validator = RuleChangeValidator(db, DryRunEvaluator(hostJs))
         val executor = RuleChangeExecutor(db, validator)
@@ -225,7 +260,7 @@ class AgentLoopTest : CoreTestBase() {
         FakeYiMuMcpServer().use { mcp ->
             mcp.respond = { _, _ -> obj("bills" to listOf(obj("bill_id" to "secret-id", "type" to "expense",
                 "category" to "其他", "time" to System.currentTimeMillis(), "amount" to 16.8, "remark" to "咖啡"))).toString() }
-            val tools = AgentToolRegistry(db, validator, mcp::config)
+            val tools = AgentToolRegistry(db, validator) { YiMuMcpLedgerAdapter(mcp.config()) }
             for (mode in listOf("native", "react")) {
                 for ((tool, args) in responses) {
                     if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(tool, args.toString())))))
@@ -255,8 +290,8 @@ class AgentLoopTest : CoreTestBase() {
     }
 
     @Test fun credentialsNeverReturnToModelInToolCallsResultsOrValidationFailures() = runBlocking {
-        val token = "ledger-part\"two\\third=="
-        val tools = AgentToolRegistry(db) { YiMuMcpConfig(token = token) }
+        val token = "ledger-part\"two\\third==,privateID"
+        val tools = AgentToolRegistry(db) { YiMuMcpLedgerAdapter(YiMuMcpConfig(token = token)) }
         db.externalBillDao().insert(ExternalBillModel(source = YIMU, remoteId = "privateID", type = "expense",
             time = System.currentTimeMillis(), category = json.toJson(mapOf("text" to token)), remark = key,
             account = "Authorization: Bearer $key", bookName = "138000012345", tagsJson = json.toJson(listOf(key))))
@@ -292,7 +327,7 @@ class AgentLoopTest : CoreTestBase() {
             for (mode in listOf("native", "react")) for (online in listOf(true, false)) {
                 val model = AgentLlmClient(AgentProfile("DeepSeek", server.url("/v1").toString(), modelKey, "test", mode = mode))
                 val tools = AgentToolRegistry(db) {
-                    if (online) mcp.config() else YiMuMcpConfig(token = ledgerKey)
+                    YiMuMcpLedgerAdapter(if (online) mcp.config() else YiMuMcpConfig(token = ledgerKey))
                 }
                 if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(BILLS)))))
                 else enqueue(reply(obj("action" to "tool", "name" to BILLS, "args" to obj()).toString()))
@@ -325,7 +360,7 @@ class AgentLoopTest : CoreTestBase() {
                     }
                 }.toString()
             }
-            val tools = AgentToolRegistry(db, RuleChangeValidator(db, DryRunEvaluator(hostJs)), mcp::config)
+            val tools = AgentToolRegistry(db, RuleChangeValidator(db, DryRunEvaluator(hostJs))) { YiMuMcpLedgerAdapter(mcp.config()) }
             enqueue(choice(obj("tool_calls" to listOf(call(RECONCILE)))))
             enqueue(reply("OK"))
             assertEquals(AgentEvent.Finished, AgentLoop(client(), tools).run("巡检本月").toList().last())
@@ -350,7 +385,7 @@ class AgentLoopTest : CoreTestBase() {
 
     @Test fun geminiDeclaresAndRunsFinancialQueryWithRealCrossMonthComparison() = runBlocking {
         FakeYiMuMcpServer().use { mcp ->
-            val tools = AgentToolRegistry(db, yimuConfig = mcp::config)
+            val tools = AgentToolRegistry(db, ledger = { YiMuMcpLedgerAdapter(mcp.config()) })
             fun frame(part: JsonObject) = obj("candidates" to listOf(obj("content" to obj("parts" to listOf(part)))))
             enqueue(frame(obj("functionCall" to obj("name" to STATS, "args" to obj("metric" to "compare_periods")))))
             enqueue(frame(obj("text" to "支出减少了")), frame(obj("text" to "5 元")))
@@ -393,7 +428,7 @@ class AgentLoopTest : CoreTestBase() {
                     step(200, "{", more = 300)
                 }
                 val tools = AgentToolRegistry(db) {
-                    YiMuMcpConfig("http://127.0.0.1:${socket.localPort}/mcp", "mock-ledger", enabled = true)
+                    YiMuMcpLedgerAdapter(YiMuMcpConfig("http://127.0.0.1:${socket.localPort}/mcp", "mock-ledger", enabled = true))
                 }
                 enqueue(choice(obj("tool_calls" to listOf(call(tool, if (tool == STATS) """{"metric":"overview"}""" else "{}")))))
                 val job = async(Dispatchers.IO) { AgentLoop(client(), tools).run("cancel").toList() }
@@ -410,7 +445,7 @@ class AgentLoopTest : CoreTestBase() {
 
     @Test fun cancelDuringSseAfterCrossMonthQueryAndContinue() = runBlocking {
         FakeYiMuMcpServer().use { mcp ->
-            val tools = AgentToolRegistry(db, yimuConfig = mcp::config)
+            val tools = AgentToolRegistry(db, ledger = { YiMuMcpLedgerAdapter(mcp.config()) })
             enqueue(choice(obj("tool_calls" to listOf(call(STATS, """{"metric":"compare_periods"}""")))))
             val head = "data: ${reply("支出")}\n\n"
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")

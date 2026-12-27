@@ -142,7 +142,7 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             }
             assertFalse("notifications/initialized" in text)
             assertTrue("tool=add_bill" in text)
-            assertTrue("tools=23 catalog=true query=true write=true refund=true" in text)
+            assertTrue("tools=25 catalog=true query=true write=true refund=true" in text)
             assertTrue("syncCatalog books=2 categories=6 accounts=4 tags=2 ms=" in text)
             assertTrue("windowDays=7" in text && "fetched=0 new=0 pending=0" in text)
             assertTrue("localBillId=42" in text)
@@ -168,6 +168,33 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
             }
             assertTrue(stored.isEmpty() && record.writeLogId.isEmpty())
             logsUntil { rows -> rows.any { "tool=add_bill" in it.message } }
+        }
+    }
+
+    @Test fun unsafeReceiptDisablesUndoWithoutLosingTheConfirmedBillOrLoggingSensitiveFields() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val client = YiMuMcpClient(fake.config())
+            val secret = FakeYiMuMcpServer.SECRET
+            fake.nextToolResponse = args("write_log_id" to secret, "bill_id" to "71").toString()
+            val added = client.addBill(BillInput("expense", 8.0, bill.time, "餐饮"), bill.id)
+            assertEquals(WriteResult(listOf("71")), added)
+            assertEquals("71", db.externalBillDao().find("yimu_mcp", "71")!!.remoteId)
+            assertTrue(db.mcpWriteAuditDao().activeForBill(bill.id).single().writeLogId.isEmpty())
+            fake.nextToolResponse = args("writeLogId" to remark, "bill_id" to "71").toString()
+            assertEquals("", client.updateBill("71", BillPatch(remark = remark)).writeLogId)
+            fake.nextToolResponse = args("logs" to listOf(
+                args("write_log_id" to secret, "action" to "add_bill", "summary" to remark),
+                args("id" to "W42", "action" to "update_bill", "summary" to "Bearer $secret", "before" to payload),
+            )).toString()
+            val log = client.listWriteLog().single()
+            assertEquals("W42", log.id)
+            assertEquals("***", log.summary)
+            fake.nextToolResponse = args("undone_write_log_id" to log.id, "bill_id" to secret).toString()
+            assertEquals(WriteResult(emptyList()), client.undoWrite(log.id))
+            val logs = logsUntil { rows ->
+                rows.any { "tool=list_write_log" in it.message } && rows.any { "tool=undo_write" in it.message }
+            }
+            assertFalse(logs.any { "W42" in it.message })
         }
     }
 

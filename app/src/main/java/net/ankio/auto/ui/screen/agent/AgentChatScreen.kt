@@ -48,7 +48,7 @@ import net.ankio.auto.ui.screen.common.Chevron
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.PageHeader
 import net.ankio.auto.ui.screen.common.ConfirmSheet
-import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
@@ -90,7 +90,7 @@ internal fun AgentChatScreen(
     var manualTurn by remember { mutableStateOf<Long?>(null) }
     val lastIndex = vm.turns.lastIndex + (if (vm.compactedCount > 0) 1 else 0) + (if (vm.analysis.isNotEmpty()) 1 else 0)
     var enteringPeriod by remember(vm.active.id) { mutableStateOf(vm.analysis.isNotEmpty()) }
-    LaunchedEffect(vm.active.id, last, last?.text, last?.plan, vm.compactedCount) {
+    LaunchedEffect(vm.active.id, last, last?.text, last?.plan, last?.writePlan, vm.compactedCount) {
         when {
             enteringPeriod -> scroll.scrollToItem(if (vm.compactedCount > 0) 1 else 0)
             last != null -> scroll.scrollToItem(if (manualTurn == last.id) 0 else lastIndex)
@@ -134,7 +134,7 @@ internal fun AgentChatScreen(
                 Column(Modifier.fillMaxWidth().background(color.primaryContainer, corner).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ThemeText(vm.active.title, text.title4, color.onPrimaryContainer)
-                    ThemeText(vm.analysis, text.body2, color.onPrimaryContainer, Modifier.testTag("agent:period"))
+                    AgentMarkdownText(vm.analysis, text.body2, color.onPrimaryContainer, Modifier.testTag("agent:period"))
                 }
             }
             if (vm.turns.isEmpty()) item {
@@ -165,9 +165,10 @@ internal fun AgentChatScreen(
                                 .clickable { expanded = !expanded }.padding(vertical = 6.dp))
                         if (expanded) ThemeText(turn.thinking, text.body2, color.onSurfaceVariant)
                     }
-                    if (turn.text.isNotEmpty()) ThemeText(turn.text, text.body1, color.onSurface)
+                    if (turn.text.isNotEmpty()) AgentMarkdownText(turn.text, text.body1, color.onSurface)
                     turn.error?.let { issue -> ThemeText(issue.text(), text.body2, color.error) }
                     if (turn.plan != null) PlanCard(vm, turn)
+                    if (turn.writePlan != null) WritePlanCard(vm, turn)
                 }
             }
         }
@@ -181,6 +182,7 @@ internal fun AgentChatScreen(
                 "query_yimu_bills" -> R.string.agent_bills
                 "reconcile_ledger" -> R.string.agent_reconcile
                 "propose_rule_changes" -> R.string.agent_dry_run
+                "propose_ledger_writes" -> R.string.agent_write_preview
                 else -> R.string.loading
             }
             ThemeText(stringResource(progress), text.footnote1, color.primary, Modifier.padding(horizontal = 16.dp))
@@ -253,7 +255,7 @@ private fun SummaryCard(count: Int, summary: String) {
             ThemeText(stringResource(R.string.agent_compacted_turns, count), text.footnote1, color.primary, Modifier.weight(1f))
             ThemeIcon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = color.primary)
         }
-        if (expanded) ThemeText(summary, text.body2, color.onSurfaceVariant,
+        if (expanded) AgentMarkdownText(summary, text.body2, color.onSurfaceVariant,
             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp))
     }
 }
@@ -284,7 +286,7 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
             else -> {
                 ThemeSecondaryButton({ vm.rollback(applied.auditId) }, stringResource(R.string.agent_applied),
                     Modifier.fillMaxWidth().testTag("agent:undo"), enabled = ready)
-                if (PrefManager.usesYiMuLedger() && applied.corrections.isNotEmpty()) {
+                if (AppAdapterManager.agentLedger().supportsHistoryCorrection && applied.corrections.isNotEmpty()) {
                     ThemeSecondaryButton({ confirm = true }, stringResource(R.string.agent_correct, applied.corrections.size),
                         Modifier.fillMaxWidth().testTag("agent:correct"), enabled = ready)
                 }

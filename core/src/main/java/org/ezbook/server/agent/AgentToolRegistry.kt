@@ -7,14 +7,17 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
-import org.ezbook.server.ledger.yimu.YiMuMcpConfig
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-data class AgentToolResult(val content: String, val plan: RuleChangePlan? = null)
+data class AgentToolResult(
+    val content: String, val plan: RuleChangePlan? = null, val writePlan: LedgerWritePlan? = null,
+)
 
+internal const val PROPOSE_WRITES = "propose_ledger_writes"
 internal const val PROPOSE = "propose_rule_changes"
 internal val toolLabels = linkedMapOf(
     "list_catalog" to "查询账本、分类、资产和标签",
@@ -22,30 +25,33 @@ internal val toolLabels = linkedMapOf(
     "search_category_maps" to "查询分类映射",
     "search_asset_maps" to "查询资产映射",
     "search_recent_bills" to "查询近期账单样本",
-    STATS to "正在查询一木财务统计…",
-    BILLS to "正在检索一木账单明细…",
+    STATS to "正在查询账本财务统计…",
+    BILLS to "正在检索账单明细…",
     RECONCILE to "正在对账并巡检账单…",
+    PROPOSE_WRITES to "生成账本写入预览，等待用户确认",
     PROPOSE to "试跑近 30 天账单",
 )
 
 class AgentToolRegistry(
     private val db: AppDatabase = Db.get(),
     private val validator: RuleChangeValidator = RuleChangeValidator(db),
-    private val yimuConfig: () -> YiMuMcpConfig = { YiMuMcpConfig() },
+    private val ledger: () -> McpLedgerAdapter = { LocalLedgerMcpAdapter() },
 ) {
-    suspend fun call(name: String, args: JsonObject): AgentToolResult = call(name, args, yimuConfig(), "")
+    suspend fun call(name: String, args: JsonObject): AgentToolResult = call(name, args, adapter(), "")
 
-    internal fun config() = yimuConfig()
+    internal fun adapter() = ledger()
 
     internal suspend fun call(
-        name: String, args: JsonObject, config: YiMuMcpConfig, key: String,
+        name: String, args: JsonObject, adapter: McpLedgerAdapter, key: String,
     ): AgentToolResult {
-        val privacy = AgentPrivacy(key, config.token)
+        val privacy = adapter.privacy(key)
         if (privacy.sensitive(args)) return AgentToolResult("""{"error":"invalid_arguments"}""")
         return try {
             if (name == STATS || name == BILLS || name == RECONCILE) {
-                val ledger = AgentLedger(db, validator.evaluator, config, privacy)
-                AgentToolResult(ledger.read(name, args))
+                AgentToolResult(AgentLedger(db, validator.evaluator, adapter, privacy).read(name, args))
+            } else if (name == PROPOSE_WRITES) {
+                val plan = AgentLedger(db, validator.evaluator, adapter, privacy).propose(args)
+                AgentToolResult("""{"preview":true,"applied":false}""", writePlan = plan)
             } else if (name == PROPOSE) {
                 args.fields("summary", "operations")
                 val operations = args["operations"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid("operations")
@@ -53,7 +59,16 @@ class AgentToolRegistry(
                     operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") })
                 AgentToolResult("""{"preview":true,"applied":false}""", plan)
             } else AgentToolResult(read(name, args, privacy))
+        } catch (e: McpException) {
+            AgentToolResult("""{"error":"yimu_mcp_unavailable","hint":"无法回读账单，请检查一木连接和权限"}""")
+        } catch (_: SecurityException) {
+            AgentToolResult("""{"error":"connection_settings","hint":"请检查连接设置"}""")
         } catch (e: RuleValidationError) {
+            if (e.field == "unsupported_by_ledger" || e.field == "yimu_mcp_unavailable") {
+                val hint = if (e.field == "yimu_mcp_unavailable") "请先启用一木 MCP 并允许 AI 记账"
+                    else "当前记账应用不支持此操作。外部 URI 应用仅支持新增，本地账本可从已执行卡片撤销。"
+                return AgentToolResult(obj("error" to e.field, "reason" to e.field, "hint" to hint).toString())
+            }
             AgentToolResult(privacy.samples(obj("error" to "validation", "field" to e.field,
                 "candidates" to e.candidates, "retry" to true)).toString())
         }

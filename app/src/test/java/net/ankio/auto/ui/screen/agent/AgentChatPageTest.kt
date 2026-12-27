@@ -13,6 +13,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.testing.AppServerTestBase
@@ -23,6 +24,7 @@ import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.AiAssistantChatPage
 import net.ankio.auto.ui.page.settings.AgentSettings
 import net.ankio.auto.ui.page.settings.AiConfigPage
+import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.intro.ai.AiFormTags
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
@@ -31,9 +33,13 @@ import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsModel
+import org.ezbook.server.db.model.BillInfoModel
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -59,6 +65,7 @@ class AgentChatPageTest : AppServerTestBase() {
 
     @Before fun prepare() {
         ToastUtils.init(app)
+        PrefManager.bookApp = "com.wangc.bill"
         PrefManager.agentUseCustomModel = true
         PrefManager.agentApiModel = "custom-m"
         PrefManager.agentApiUri = license.url("/v1").toString()
@@ -128,8 +135,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:apply").assertTextContains(app.getString(R.string.agent_apply, 2))
     }
 
-    private fun tool(name: String) {
-        val args = if (name == "query_yimu_stats") """{"metric":"compare_periods"}""" else "{}"
+    private fun tool(name: String, args: String = if (name == "query_yimu_stats") """{"metric":"compare_periods"}""" else "{}") {
         val call = """{"id":"t1","type":"function","function":{"name":"$name","arguments":${Gson().toJson(args)}}}"""
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[$call]}}]}"""))
     }
@@ -399,6 +405,134 @@ class AgentChatPageTest : AppServerTestBase() {
         click("agent:undo")
         waitUntil { exists("agent:undone") }
         assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() && db.ruleChangeAuditDao().list().single().undone })
+    }
+
+    private val addBill = """{"action":"add_bill","type":"expense","amount":15,"category":"餐饮","account":"现金","remark":"示例新增"}"""
+
+    private fun enabled(tag: String) =
+        compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    private fun proposeWrites(vararg operations: String) {
+        val args = """{"summary":"账单变更测试","operations":[${operations.joinToString(",")}]}"""
+        tool("propose_ledger_writes", args)
+        compose.field("agent:input").performTextInput("请预览账单变更")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { enabled("agent:write:select:0") }
+        compose.onNodeWithTag("agent:write:execute").assertIsEnabled()
+    }
+
+    private fun existingBill(): BillInfoModel {
+        val bill = BillInfoModel(type = BillType.Expend, money = 9.0, time = System.currentTimeMillis(),
+            state = BillState.Synced, accountNameFrom = "现金", cateName = "餐饮", remark = "示例原单")
+        return bill.copy(id = drive { db.billInfoDao().insert(bill) })
+    }
+
+    @Test fun localWriteCardExecutesOnlySelectedChangesAndRestoresBothSnapshots() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val before = existingBill()
+        fun rows() = drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) }
+        open()
+        proposeWrites(addBill, """{"action":"delete_bill","id":"${before.id}"}""")
+        compose.onNodeWithTag("agent:write:danger:1").assertTextContains(app.getString(R.string.agent_write_delete_warning))
+        compose.onNodeWithText("示例原单", substring = true).assertExists()
+        compose.onNodeWithTag("agent:write:select:1").assertIsOff()
+        compose.onNodeWithTag("agent:write:execute").assertTextContains(app.getString(R.string.agent_write_execute, 1))
+        assertEquals(listOf(before), rows())
+        click("agent:write:select:0")
+        compose.onNodeWithTag("agent:write:execute").assertIsNotEnabled()
+        click("agent:write:select:0")
+        click("agent:write:execute")
+        waitUntil { enabled("agent:write:undo:0") }
+        compose.onNodeWithTag("agent:write:select:1").assertIsOff()
+        compose.onNodeWithTag("agent:write:execute").assertIsNotEnabled()
+        assertEquals(setOf("示例原单", "示例新增"), rows().map { it.remark }.toSet())
+        click("agent:write:select:1")
+        click("agent:write:execute")
+        waitUntil { enabled("agent:write:undo:1") }
+        compose.onNodeWithTag("agent:write:execute").assertDoesNotExist()
+        assertEquals("示例新增", rows().single().remark)
+        click("agent:write:undo:1")
+        waitUntil { !exists("agent:write:undo:1") && enabled("agent:write:undo:0") }
+        assertEquals(before, rows().single { it.id == before.id })
+        click("agent:write:undo:0")
+        waitUntil { !exists("agent:write:undo:0") }
+        assertEquals(listOf(before), rows())
+        assertEquals(1, license.requestCount)
+        val saved = app.filesDir.resolve("agent_sessions").listFiles()!!.joinToString { it.readText() }
+        for (field in listOf("示例原单", "示例新增", "delete_bill", "propose_ledger_writes", "writeStates")) {
+            assertFalse(field in saved)
+        }
+    }
+
+    @Test fun staleUpdateShowsTheDiffAndErrorAndKeepsTheUnexecutedItem() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val before = existingBill()
+        open()
+        proposeWrites("""{"action":"update_bill","args":{"id":"${before.id}","amount":12}}""", addBill)
+        compose.onNodeWithText("→", substring = true)
+            .assertTextContains("9.0", substring = true).assertTextContains("12.0", substring = true)
+        val manual = before.copy(money = 17.0)
+        drive { db.billInfoDao().update(manual) }
+        click("agent:write:execute")
+        waitUntil { exists("agent:write:status:0") && enabled("agent:write:select:1") }
+        compose.onNodeWithTag("agent:write:select:0").assertDoesNotExist()
+        compose.onNodeWithTag("agent:write:undo:0").assertDoesNotExist()
+        compose.onNodeWithTag("agent:write:status:1").assertDoesNotExist()
+        assertEquals(listOf(manual), drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) })
+        compose.onNodeWithTag("agent:write:select:1").assertIsOn()
+        click("agent:write:execute")
+        waitUntil { enabled("agent:write:undo:1") }
+        assertEquals(manual, drive { db.billInfoDao().queryId(before.id) })
+    }
+
+    @Test fun yimuRejectionAllowsExplicitRetryAndUndoUsesItsReceipt() {
+        MockWebServer().use { mcp ->
+            mcp.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val ledger = LedgerTestServer(mcp)
+            ledger.reply = """{"success":false,"message":"未开启允许AI记账"}"""
+            open()
+            proposeWrites(addBill)
+            assertTrue(ledger.tools.isEmpty())
+            click("agent:write:execute")
+            waitUntil { exists("agent:write:status:0") && enabled("agent:write:execute") }
+            compose.onNodeWithTag("agent:write:status:0").assertTextContains("记账", substring = true)
+            compose.onNodeWithTag("agent:write:undo:0").assertDoesNotExist()
+            assertEquals(listOf("add_bill"), ledger.tools)
+            ledger.reply = """{"success":true,"bill_id":72,"write_log_id":901}"""
+            click("agent:write:execute")
+            waitUntil { enabled("agent:write:undo:0") }
+            assertEquals(listOf("add_bill", "add_bill"), ledger.tools)
+            assertNotNull(drive { db.externalBillDao().find("yimu_mcp", "72") })
+            ledger.reply = """{"success":true,"undone_write_log_id":901}"""
+            click("agent:write:undo:0")
+            waitUntil { !exists("agent:write:undo:0") }
+            assertEquals(listOf("add_bill", "add_bill", "undo_write"), ledger.tools)
+            assertEquals("901", JsonParser.parseString(ledger.updated).asJsonObject["id"].asString)
+            assertNull(drive { db.externalBillDao().find("yimu_mcp", "72") })
+            assertEquals(1, license.requestCount)
+        }
+    }
+
+    @Test fun restoredPeriodSummaryAndLiveResponseRenderMarkdownInTheChat() {
+        drive {
+            AgentSessions.access {
+                save(ChatSession(SessionInfo(title = "回顾", period = "2026-12"),
+                    messages = listOf(Exchange("此前提问", "此前回答")),
+                    analysis = "本期 **现金**", summary = "**摘要内容**", compacted = 1))
+            }
+        }
+        open()
+        compose.onNodeWithTag("agent:period").assertTextEquals("本期 现金")
+        showSummary(1)
+        click("agent:summary")
+        compose.onNodeWithText("摘要内容").assertIsDisplayed()
+        license.enqueue(answer("## 支出趋势\n```chart\n" +
+            """{"type":"bar","labels":["周一","周二"],"values":[2,6]}""" + "\n```"))
+        compose.field("agent:input").performTextInput("画图")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:chart:bar") && exists("agent:send") }
+        compose.onNodeWithText("支出趋势").assertExists()
+        compose.onNodeWithTag("agent:chart:bar").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun historyOutlivesSessionAndCanUndoBatch() {
@@ -698,7 +832,11 @@ class AgentChatPageTest : AppServerTestBase() {
         editSetting("agentModel", "manual-after-failure")
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}}]}"""))
         click(PrefsTags.item("agentProbe"))
-        waitUntil { PrefManager.agentToolsCapabilityCache.contains("true") }
+        // 探测线程先写缓存，等页面显示结果且按钮恢复可用后才能发起下一次探测。
+        val success = app.getString(R.string.agent_native_ok)
+        waitUntil { compose.onAllNodesWithText(success).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsEnabled()
+        assertTrue(PrefManager.agentToolsCapabilityCache.contains("true"))
         assertFalse(PrefManager.agentToolsCapabilityCache.contains("127.0.0.1"))
         assertFalse(PrefManager.agentToolsCapabilityCache.contains("test-agent"))
         drive { PrefManager.syncAllToBackend() }

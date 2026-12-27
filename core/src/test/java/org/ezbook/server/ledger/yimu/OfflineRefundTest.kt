@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.agent.AgentToolRegistry
+import org.ezbook.server.agent.YiMuMcpLedgerAdapter
 import org.ezbook.server.agent.STATS
 import org.ezbook.server.agent.obj
 import org.ezbook.server.constant.BillState
@@ -32,7 +33,7 @@ class OfflineRefundTest : CoreTestBase() {
         val rows = db.offlineRows(start(period), start(period.plusMonths(1)) - 1)
         assertEquals(amounts.sorted(), rows.map { it.row.money }.sorted())
         assertEquals(total, CacheTotals(rows, "CNY").monthly()["expense"]!!, 0.0)
-        val tool = AgentToolRegistry(db).call(STATS, obj("metric" to "overview", "month" to period.toString()))
+        val tool = AgentToolRegistry(db) { YiMuMcpLedgerAdapter(YiMuMcpConfig()) }.call(STATS, obj("metric" to "overview", "month" to period.toString()))
         val result = JsonParser.parseString(tool.content).asJsonObject
         assertTrue(result["degraded"].asBoolean)
         assertEquals(total, result["expense"].asDouble, 0.0)

@@ -83,14 +83,13 @@ class McpHttpClient private constructor(
 
         // 工具名也可能来自未受信任的配置。日志仅允许本客户端已知的固定名称。
         private val WRITES = setOf("add_bill", "add_bills", "add_transfer", "update_bill",
-            "set_bill_tags", "delete_bill")
+            "set_bill_tags", "delete_bill", "undo_write")
         private val loggableTools = setOf(
             "list_books", "list_categories", "list_accounts", "list_tags",
             "query_bills", "query_account_flow", "list_debts", "list_reimbursements", "list_investments",
             "query_investment_records", "get_overview", "get_category_stats", "get_time_stats", "get_tag_stats",
-            "get_budget", "compare_periods", "get_upcoming", "add_bill", "add_bills", "add_transfer", "update_bill",
-            "set_bill_tags", "delete_bill",
-        )
+            "get_budget", "compare_periods", "get_upcoming", "list_write_log",
+        ) + WRITES
 
         private val transport = OkHttpClient.Builder()
             .eventListenerFactory { it.request().tag(McpAttempt::class.java) ?: EventListener.NONE }
