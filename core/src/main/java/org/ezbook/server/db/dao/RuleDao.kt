@@ -90,6 +90,9 @@ interface RuleDao {
     @Query("SELECT app FROM RuleModel")
     suspend fun queryApps(): List<String>
 
+    @Query("SELECT app FROM RuleModel WHERE (:creator IS NULL OR :creator = '' OR creator = :creator)")
+    suspend fun queryAppsByCreator(creator: String? = null): List<String>
+
     @Query("SELECT * FROM RuleModel WHERE creator = 'system' ORDER BY id DESC")
     suspend fun loadAllSystem(): List<RuleModel>
 

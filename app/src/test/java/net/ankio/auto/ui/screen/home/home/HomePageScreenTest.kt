@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -38,6 +39,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import net.ankio.auto.R
@@ -49,19 +51,52 @@ import net.ankio.auto.ui.screen.home.home.cards.book.BookCardTags
 import net.ankio.auto.ui.screen.home.home.cards.book.HomeAction
 import net.ankio.auto.ui.screen.home.home.cards.book.HomeQuickGrid
 import net.ankio.auto.ui.screen.home.home.cards.book.homeActions
+import net.ankio.auto.ui.screen.setting.RecognitionEntry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class HomePageScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun chineseRecognitionShortcutsMatchSettings() =
+        checkShortcuts("识别规则", "分类映射", "分类")
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun englishRecognitionShortcutsFitInFourColumns() =
+        checkShortcuts("Recognition Rules", "Category Mapping", "Categories")
+
+    private fun checkShortcuts(rules: String, mapping: String, category: String) {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(rules, context.getString(RecognitionEntry.Rules.title))
+        assertEquals(mapping, context.getString(RecognitionEntry.Mapping.title))
+        compose.setContent {
+            TestTheme {
+                Box(Modifier.width(328.dp)) { HomeQuickGrid(homeActions(false, false, false)) {} }
+            }
+        }
+        for ((action, label) in listOf(HomeAction.RULES to rules, HomeAction.CATEGORY_MAP to mapping, HomeAction.CATEGORY to category)) {
+            compose.onNodeWithTag(BookCardTags.action(action)).assertIsDisplayed().assertTextEquals(label)
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val text = results.single()
+            assertFalse("$label ${text.size} paragraph=${text.multiParagraph.width}x${text.multiParagraph.height}",
+                text.hasVisualOverflow || (0 until text.lineCount).any(text::isLineEllipsized))
+        }
+    }
 
     @Test fun menuActionsAndHelpDoc() {
         val env = FakeHomeEnv(helpDocumentationOpened = false)

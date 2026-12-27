@@ -15,10 +15,6 @@
 
 package net.ankio.auto.ui.screen.rule
 
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import org.ezbook.server.tools.runCatchingExceptCancel
-
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,16 +22,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.PagedList
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.tools.runCatchingExceptCancel
+
+data class RuleApp(val pkg: String, val name: String, val count: Int, val installed: Boolean)
+
+internal const val CLOUD_RULES = "system"
+internal const val LOCAL_RULES = "user"
 
 interface RuleRepository {
     suspend fun rules(app: String, type: String, creator: String, page: Int, limit: Int, search: String): List<RuleModel>
-    /** 有规则的应用：包名 -> 名称（未安装的过滤掉），保持顺序 */
-    suspend fun apps(): List<Pair<String, String>>
+    suspend fun apps(creator: String): List<RuleApp>
     suspend fun update(rule: RuleModel)
     suspend fun delete(id: Int)
     suspend fun categoryRules(page: Int, limit: Int): List<CategoryRuleModel>
@@ -53,66 +57,159 @@ fun ruleDescriptionRes(rule: RuleModel): Int? = when {
     else -> null
 }
 
-class DataRulesViewModel(private val repo: RuleRepository, private val toast: (Int) -> Unit = {}, private val debounceMs: Long = 300) : ViewModel() {
-    var apps by mutableStateOf<List<Pair<String, String>>>(emptyList()); private set
-    var app by mutableStateOf(""); private set
-    var type by mutableStateOf(""); private set
-    var creator by mutableStateOf(""); private set
-    var search by mutableStateOf(""); private set
-    var searching by mutableStateOf(false); private set
-    var pendingDelete by mutableStateOf<RuleModel?>(null); private set
-    /** 用于在原对象被就地修改后触发重组 */
-    var version by mutableStateOf(0); private set
-    val list = PagedList(viewModelScope) { p, s -> repo.rules(app, type, creator, p, s, search) }
-    private var searchJob: Job? = null
+class DataRulesViewModel(
+    private val repo: RuleRepository,
+    private val toast: (Int) -> Unit = {},
+    private val debounceMs: Long = 300,
+) : ViewModel() {
+    private data class Filters(val app: String = "", val type: String = "", val search: String = "")
 
-    /** 加载应用列表；当前未选或已不存在时选中第一个（与旧版侧栏一致） */
-    fun refresh() {
-        viewModelScope.launch {
-            apps = runCatching { repo.apps() }.getOrDefault(emptyList())
-            if (apps.none { it.first == app }) app = apps.firstOrNull()?.first.orEmpty()
+    /** 分段各自持有分页和搜索任务，旧请求即使晚到也不会改变另一段的列表或选择。 */
+    private inner class Source(val creator: String) {
+        var apps by mutableStateOf<List<RuleApp>>(emptyList())
+        var filters by mutableStateOf(Filters())
+        var searching by mutableStateOf(false)
+        private var directory: Job? = null
+        private var debounce: Job? = null
+        private var applied = filters
+        val list = PagedList(viewModelScope) { page, limit ->
+            repo.rules(applied.app, applied.type, creator, page, limit, applied.search)
+        }
+
+        fun refresh() {
+            directory?.cancel()
+            directory = viewModelScope.launch {
+                val entries = runCatchingExceptCancel { repo.apps(creator) }.getOrNull()
+                ensureActive()
+                if (entries != null) {
+                    apps = entries.sortedWith(compareByDescending<RuleApp> { it.installed }
+                        .thenByDescending { it.count }.thenBy { it.name }.thenBy { it.pkg })
+                    // 仅剩一个本地应用时隐藏应用胶囊，不能留下不可见的筛选条件。
+                    val hideApps = creator == LOCAL_RULES && apps.size < 2
+                    if (filters.app.isNotEmpty() && (hideApps || apps.none { it.pkg == filters.app })) {
+                        filters = filters.copy(app = "")
+                    }
+                }
+                if (current === this@Source || list.loaded || list.loading) reload()
+            }
+        }
+
+        fun show() {
+            if (!list.loaded && !list.loading && directory?.isActive != true) reload()
+        }
+
+        fun reload() {
+            debounce?.cancel()
+            if (applied != filters) list.removeWhere { true }
+            applied = filters
             list.reload()
+        }
+
+        fun search(text: String) {
+            // 从应用内开始搜索时先跨应用检索，之后仍可点选应用收窄结果。
+            val app = if (filters.search.isEmpty() && text.isNotEmpty()) "" else filters.app
+            filters = filters.copy(app = app, search = text)
+            debounce?.cancel()
+            debounce = viewModelScope.launch {
+                delay(debounceMs)
+                debounce = null
+                reload()
+            }
         }
     }
 
-    fun selectApp(pkg: String) { app = pkg; list.reload() }
-    fun filterType(t: String) { type = t; list.reload() }
-    fun filterCreator(c: String) { creator = c; list.reload() }
-    fun openSearch() { searching = true }
-    fun closeSearch() { searching = false; if (search.isNotEmpty()) { search = ""; list.reload() } }
-    fun onSearch(t: String) {
-        search = t; searchJob?.cancel()
-        searchJob = viewModelScope.launch { delay(debounceMs); list.reload() }
+    private val cloud = Source(CLOUD_RULES)
+    private val local = Source(LOCAL_RULES)
+    private var current by mutableStateOf(cloud)
+
+    val cloudApps get() = cloud.apps
+    val localApps get() = local.apps
+    val cloudTotal get() = cloudApps.sumOf { it.count }
+    val localTotal get() = localApps.sumOf { it.count }
+    val creator get() = current.creator
+    val app get() = current.filters.app
+    val selectedAppName get() = current.apps.firstOrNull { it.pkg == app }?.name ?: app
+    val type get() = current.filters.type
+    val search get() = current.filters.search
+    val searching get() = current.searching
+    val list get() = current.list
+    var pendingDelete by mutableStateOf<RuleModel?>(null); private set
+    /** RuleModel 的开关就地修改，用于触发行重组。 */
+    var version by mutableStateOf(0); private set
+
+    fun refresh() {
+        cloud.refresh()
+        local.refresh()
     }
 
+    fun filterCreator(value: String) {
+        current = if (value == LOCAL_RULES) local else cloud
+        current.show()
+    }
+
+    fun selectApp(pkg: String) {
+        if (pkg == app) return
+        current.filters = current.filters.copy(app = pkg)
+        current.reload()
+    }
+
+    fun filterType(value: String) {
+        if (value == type) return
+        current.filters = current.filters.copy(type = value)
+        current.reload()
+    }
+
+    fun openSearch() { current.searching = true }
+    fun closeSearch() {
+        current.searching = false
+        if (search.isNotEmpty()) {
+            current.filters = current.filters.copy(search = "")
+            current.reload()
+        }
+    }
+    fun onSearch(text: String) = current.search(text)
+
     fun setEnabled(rule: RuleModel, on: Boolean) {
-        rule.enabled = on; version++
-        saveToggle(rule, if (on) R.string.rule_enabled_successfully else R.string.rule_disabled_successfully)
+        rule.enabled = on
+        saveToggle(rule, if (on) R.string.rule_enabled_successfully else R.string.rule_disabled_successfully,
+            changesOrder = true)
     }
 
     fun setAutoRecord(rule: RuleModel, on: Boolean) {
-        rule.autoRecord = on; version++
+        rule.autoRecord = on
         saveToggle(rule, if (on) R.string.auto_record_enabled_successfully else R.string.auto_record_disabled_successfully)
     }
 
-    private fun saveToggle(rule: RuleModel, success: Int) {
+    private fun saveToggle(rule: RuleModel, success: Int, changesOrder: Boolean = false) {
+        version++
+        val source = current
         viewModelScope.launch {
             runCatchingExceptCancel { repo.update(rule) }
-                .onSuccess { toast(success) }
+                .onSuccess {
+                    toast(success)
+                    // 按 enabled 排序。翻页前重新对齐偏移，避免同一行在下一页再次出现。
+                    if (changesOrder && !source.list.endReached) source.reload()
+                }
                 .onFailure {
                     toast(R.string.rule_update_not_saved)
-                    list.reload()
+                    source.reload()
                 }
         }
     }
 
-    fun requestDelete(rule: RuleModel) { pendingDelete = rule }
+    fun requestDelete(rule: RuleModel) { if (rule.creator == LOCAL_RULES) pendingDelete = rule }
     fun cancelDelete() { pendingDelete = null }
     fun confirmDelete() {
-        val r = pendingDelete ?: return
+        val rule = pendingDelete ?: return
         pendingDelete = null
-        list.removeWhere { it.id == r.id }
-        viewModelScope.launch { repo.delete(r.id); toast(R.string.rule_deleted_successfully) }
+        viewModelScope.launch {
+            runCatchingExceptCancel { repo.delete(rule.id) }
+                .onSuccess {
+                    local.refresh()
+                    toast(R.string.rule_deleted_successfully)
+                }
+                .onFailure { toast(R.string.delete_failed) }
+        }
     }
 }
 

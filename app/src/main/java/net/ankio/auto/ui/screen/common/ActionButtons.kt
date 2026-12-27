@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.ankio.theme.AnkioTheme
 
@@ -49,7 +50,7 @@ internal fun CompactActionButton(
     tag: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
-) = CompactActionButton(stringResource(label), tone, tag, enabled, onClick)
+) = CompactActionButton(stringResource(label), tone, tag, enabled, onClick = onClick)
 
 @Composable
 internal fun CompactActionButton(
@@ -57,6 +58,7 @@ internal fun CompactActionButton(
     tone: ActionTone,
     tag: String,
     enabled: Boolean = true,
+    horizontalPadding: Dp = 9.dp,
     onClick: () -> Unit,
 ) {
     val d = AnkioTheme.design
@@ -69,7 +71,7 @@ internal fun CompactActionButton(
         Modifier.testTag(tag).alpha(if (enabled) 1f else .5f)
             .clip(RoundedCornerShape(8.dp)).background(background)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .sizeIn(minWidth = 0.dp, minHeight = 28.dp).padding(horizontal = 9.dp, vertical = 4.dp),
+            .sizeIn(minWidth = 0.dp, minHeight = 28.dp).padding(horizontal = horizontalPadding, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         // 使用主题字号与配色，让无障碍服务读取实际的单行文字布局。

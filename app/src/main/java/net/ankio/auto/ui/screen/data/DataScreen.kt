@@ -247,11 +247,11 @@ private fun DataRow(
                     CompactActionButton(upload, ActionTone.SECONDARY, DataTags.upload(item.id)) { actions.upload(item) }
                 }
                 if (matched) {
-                    CompactActionButton(R.string.btn_create_rule, ActionTone.SECONDARY, DataTags.create(item.id)) { actions.createRule(item) }
+                    CompactActionButton(R.string.data_create_rule, ActionTone.SECONDARY, DataTags.create(item.id)) { actions.createRule(item) }
                     CompactActionButton(R.string.btn_test_rule, ActionTone.PRIMARY, DataTags.test(item.id)) { actions.test(item) }
                 } else {
                     CompactActionButton(R.string.btn_test_rule, ActionTone.SECONDARY, DataTags.test(item.id)) { actions.test(item) }
-                    CompactActionButton(R.string.btn_create_rule, ActionTone.PRIMARY, DataTags.create(item.id)) { actions.createRule(item) }
+                    CompactActionButton(R.string.data_create_rule, ActionTone.PRIMARY, DataTags.create(item.id)) { actions.createRule(item) }
                 }
             }
         }

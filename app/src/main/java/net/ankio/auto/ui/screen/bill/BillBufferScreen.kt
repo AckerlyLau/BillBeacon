@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.bill
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -197,7 +198,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                 ThemeText(stringResource(R.string.buffer_selected, vm.selected.size), d.type.rowSub, d.colors.muted)
             } else if (duplicateCount > 0) ActionRow(Modifier.padding(horizontal = 16.dp)) {
                 CompactActionButton(stringResource(R.string.buffer_auto_merge, duplicateCount),
-                    ActionTone.PRIMARY, "buffer:auto_merge", !vm.busy, vm::autoMergeDuplicates)
+                    ActionTone.PRIMARY, "buffer:auto_merge", !vm.busy, onClick = vm::autoMergeDuplicates)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -261,17 +262,24 @@ private fun EntryActions(
 ) {
     val key = row.key
     CardActions {
-        val sourceLabel = if (row.actionable) R.string.buffer_source else R.string.buffer_action_source
-        CompactActionButton(sourceLabel, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
-        when {
-            !row.actionable -> {
-                if (row.appDataId > 0) {
-                    CompactActionButton(R.string.btn_test_rule, ActionTone.SECONDARY, "buffer:test:$key") { actions.test(row) }
-                    CompactActionButton(R.string.btn_create_rule, ActionTone.SECONDARY, "buffer:create:$key") { actions.create(row) }
-                }
-                CompactActionButton(R.string.title_mapping, ActionTone.SECONDARY, "buffer:mapping:$key", onClick = actions::mapping)
-                CompactActionButton(R.string.buffer_action_assistant, ActionTone.SECONDARY, "buffer:agent:$key", onClick = actions::assistant)
+        if (!row.actionable) {
+            // 360dp 下为英文 Category Mapping 留出空间。大字号仍按整颗按钮换行。
+            @Composable
+            fun shortcut(@StringRes label: Int, name: String, onClick: () -> Unit) {
+                CompactActionButton(stringResource(label), ActionTone.SECONDARY, "buffer:$name:$key",
+                    horizontalPadding = 8.dp, onClick = onClick)
             }
+            shortcut(R.string.buffer_action_source, "source") { actions.source(row) }
+            if (row.appDataId > 0) {
+                shortcut(R.string.btn_test_rule, "test") { actions.test(row) }
+                shortcut(R.string.btn_create_rule, "create") { actions.create(row) }
+            }
+            shortcut(R.string.title_mapping, "mapping", actions::mapping)
+            shortcut(R.string.buffer_action_assistant, "agent", actions::assistant)
+            return@CardActions
+        }
+        CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
+        when {
             row is BufferEntry.Local -> {
                 CompactActionButton(R.string.edit, ActionTone.SECONDARY, "buffer:edit:$key") { actions.edit(row.bill) }
                 CompactActionButton(submitLabel(row.bill), ActionTone.PRIMARY, "buffer:submit:$key", onClick = accept)

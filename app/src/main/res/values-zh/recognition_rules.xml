@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="recognition_rules_cloud">云端规则</string>
+    <string name="recognition_rules_local">本地规则</string>
+    <string name="agent_rule_all_apps">全部应用</string>
+    <string name="agent_rule_prompt">如何调整「%1$s」中「%2$s」的识别规则，减少漏记和误记？</string>
+    <string name="recognition_rules_uninstalled">未安装</string>
+    <string name="recognition_rules_local_hint">在「数据」页打开一条原始通知或短信，点「创建规则」即可新建本地正则识别规则。</string>
+    <string name="recognition_rules_enable">启用规则「%1$s」</string>
+    <string name="recognition_rules_auto">使用「%1$s」自动记账</string>
+    <string name="rule_app_sms">短信</string>
+    <string name="rule_app_wechat">微信</string>
+    <string name="rule_app_alipay">支付宝</string>
+</resources>

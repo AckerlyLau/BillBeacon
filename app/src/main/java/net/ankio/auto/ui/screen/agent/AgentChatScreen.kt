@@ -4,23 +4,27 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -34,20 +38,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.BackTopBar
+import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.common.Chevron
 import net.ankio.auto.ui.screen.common.CompactActionButton
-import net.ankio.auto.ui.screen.common.PageHeader
 import net.ankio.auto.ui.screen.common.ConfirmSheet
+import net.ankio.auto.ui.screen.common.DesignTags
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
@@ -73,17 +80,37 @@ internal fun AgentChatScreen(
     editor: MutableState<String> = vm.draft,
     settings: () -> Unit,
 ) {
-    if (vm.sessions != null) {
-        SessionList(vm)
-        return
-    }
-    val color = AnkioTheme.colorScheme
-    val text = AnkioTheme.textStyles
-    val ready = !vm.running && !vm.saving && !vm.loadingSession
     if (vm.audits != null) {
         History(vm)
         return
     }
+    // Tab 和外部子页面共用聊天 VM，但抽屉只属于打开它的页面。
+    var drawerOpen by remember(vm) { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Box(Modifier.fillMaxSize()) {
+        Conversation(vm, back, editor, settings, drawerOpen) {
+            focus.clearFocus()
+            drawerOpen = true
+        }
+        AgentDrawer(vm, drawerOpen, settings) {
+            focus.clearFocus()
+            drawerOpen = false
+        }
+    }
+}
+
+@Composable
+private fun Conversation(
+    vm: AgentChatViewModel,
+    back: (() -> Unit)?,
+    editor: MutableState<String>,
+    settings: () -> Unit,
+    drawerOpen: Boolean,
+    openDrawer: () -> Unit,
+) {
+    val color = AnkioTheme.colorScheme
+    val text = AnkioTheme.textStyles
+    val ready = !vm.running && !vm.saving && !vm.loadingSession
     val scroll = rememberLazyListState()
     val last = vm.turns.lastOrNull()
     // 手动压缩后展示摘要。自动压缩即便与回答在同一帧完成，也继续跟随最新回复。
@@ -98,20 +125,9 @@ internal fun AgentChatScreen(
         enteringPeriod = false
         manualTurn = null
     }
-    Column(Modifier.fillMaxSize().imePadding().background(color.surface)) {
-        val title = stringResource(R.string.agent_title)
-        val actions: @Composable () -> Unit = {
-            ThemeIconButton(vm::showSessions, Modifier.testTag("agent:sessions"), ready) {
-                ThemeIcon(Icons.Outlined.Forum, stringResource(R.string.agent_sessions), tint = color.primary)
-            }
-            ThemeIconButton({ vm.history() }, Modifier.testTag("agent:history"), ready) {
-                ThemeIcon(Icons.Outlined.History, stringResource(R.string.agent_history), tint = color.onSurface)
-            }
-            ThemeIconButton({ vm.clear(editor) }, Modifier.testTag("agent:clear"), !vm.saving && !vm.loadingSession) {
-                ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear), tint = color.onSurface)
-            }
-        }
-        if (back == null) PageHeader(title) { actions() } else BackTopBar(title, back, actions)
+    Column(Modifier.fillMaxSize().imePadding().background(color.surface)
+        .semantics { if (drawerOpen) hideFromAccessibility() }) {
+        ChatHeader(vm, back, openDrawer) { vm.clear(editor) }
         ContextBar(vm, ready, settings) {
             manualTurn = last?.id
             vm.compactNow()
@@ -196,6 +212,32 @@ internal fun AgentChatScreen(
             if (vm.running) ThemeSecondaryButton(vm::stop, stringResource(R.string.agent_stop), Modifier.testTag("agent:stop"))
             else ThemePrimaryButton({ vm.send(editor) }, stringResource(R.string.agent_send), Modifier.testTag("agent:send"),
                 enabled = ready && editor.value.isNotBlank())
+        }
+    }
+}
+
+@Composable
+private fun ChatHeader(vm: AgentChatViewModel, back: (() -> Unit)?, openDrawer: () -> Unit, clear: () -> Unit) {
+    val d = AnkioTheme.design
+    Row(Modifier.fillMaxWidth().heightIn(min = if (back == null) 64.dp else 56.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (back != null) ThemeIconButton(back, Modifier.testTag(BackTopBarTags.BACK)) {
+            ThemeIcon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.a11y_back),
+                Modifier.size(30.dp), tint = d.colors.accent)
+        }
+        ThemeIconButton(openDrawer, Modifier.testTag("agent:drawer")) {
+            ThemeIcon(Icons.Filled.Menu, stringResource(R.string.agent_sessions), tint = d.colors.accent)
+        }
+        ThemeText(stringResource(R.string.agent_title), if (back == null) d.type.pageTitle else d.type.subPageTitle,
+            d.colors.text, Modifier.weight(1f).testTag(if (back == null) DesignTags.PAGE_TITLE else BackTopBarTags.TITLE),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ThemeIconButton(vm::newSession, Modifier.testTag("agent:top-new"), enabled = vm.canManageSessions) {
+            ThemeIcon(Icons.Filled.Add, stringResource(R.string.agent_session_new),
+                tint = if (vm.canManageSessions) d.colors.accent else d.colors.muted)
+        }
+        ThemeIconButton(clear, Modifier.testTag("agent:clear"), enabled = vm.canClear) {
+            ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear),
+                tint = if (vm.canClear) d.colors.text else d.colors.muted)
         }
     }
 }

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -183,7 +184,10 @@ fun QuickGrid(items: List<QuickItem>, columns: Int = 4) {
                         ) {
                             IconTile(item.icon)
                             Spacer(Modifier.height(6.dp))
-                            ThemeText(item.label, d.type.rowSub, d.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ThemeText(
+                                item.label, d.type.rowSub.copy(textAlign = TextAlign.Center), d.colors.text, Modifier.fillMaxWidth(),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }

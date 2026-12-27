@@ -81,12 +81,15 @@ internal class AgentChatViewModel : ViewModel() {
     var input by draft
     var active by mutableStateOf(SessionInfo())
         private set
-    var sessions by mutableStateOf<List<SessionInfo>?>(null)
-        private set
     var analysis by mutableStateOf("")
         private set
     private var sessionTasks by mutableIntStateOf(0)
+    private var pendingSaves by mutableIntStateOf(0)
     val loadingSession get() = sessionTasks > 0
+    private val sessionIdle get() = !saving && !loadingSession && pendingSaves == 0
+    val canManageSessions get() = !running && sessionIdle
+    // 保留清空时取消正在进行的手动压缩；正常回答和写入期间不可清空。
+    val canClear get() = (!running || compacting) && sessionIdle
     var sessionError by mutableStateOf(false)
         private set
     var running by mutableStateOf(false)
@@ -162,9 +165,12 @@ internal class AgentChatViewModel : ViewModel() {
         }
     }
 
+    /** 抽屉只读索引。由当前页面控制读取的生命周期，不占用聊天切换或生成状态。 */
+    suspend fun sessionList() = AgentSessions.access { list() }
+
     private fun editSessions(block: suspend () -> Unit) {
-        if (running || saving || loadingSession) return
-        viewModelScope.launch { sessionAction(block) }
+        if (!canManageSessions) return
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { sessionAction(block) }
     }
 
     private fun restore(session: ChatSession) {
@@ -192,55 +198,50 @@ internal class AgentChatViewModel : ViewModel() {
             conversationSummary, compactedCount, analysis, usedTokens)
         return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // 页面退出时也完成已排队的原子替换，后续读取排在写入之后。
+            pendingSaves++
             withContext(NonCancellable) {
                 sessionError = try {
                     AgentSessions.access { save(snapshot) }
                     false
                 } catch (_: Exception) {
                     true
+                } finally {
+                    pendingSaves--
                 }
             }
         }
     }
 
-    fun showSessions() = editSessions {
-        sessions = AgentSessions.access { list() }
-    }
-
-    fun closeSessions() { sessions = null }
-
     fun newSession() = editSessions {
         val fresh = ChatSession()
         AgentSessions.access { save(fresh) }
         restore(fresh)
-        closeSessions()
     }
 
     fun selectSession(row: SessionInfo) = editSessions {
         if (row.id != active.id) restore(AgentSessions.access { select(row) })
-        closeSessions()
     }
 
     fun renameSession(row: SessionInfo, title: String) = editSessions {
         val name = safeTitle(title)
         if (name.isEmpty()) return@editSessions
         val renamed = row.copy(title = name)
-        sessions = AgentSessions.access { rename(renamed) }
+        AgentSessions.access { rename(renamed) }
         if (active.id == row.id) active = renamed
     }
 
     fun deleteSession(row: SessionInfo) = editSessions {
-        val remaining = AgentSessions.access { delete(row.id) }
-        sessions = remaining
-        if (active.id == row.id) {
-            restore(AgentSessions.access { remaining.firstOrNull()?.let(::read) } ?: ChatSession())
+        val current = active.id == row.id
+        val next = AgentSessions.access {
+            val remaining = delete(row.id)
+            if (current) remaining.firstOrNull()?.let(::read) else null
         }
+        if (current) restore(next ?: ChatSession())
     }
 
     fun openAnalysis(request: AnalysisRequest) {
         initialized = true
         closeHistory()
-        closeSessions()
         handoff?.cancel()
         handoff = viewModelScope.launch {
             sessionAction {
@@ -260,7 +261,7 @@ internal class AgentChatViewModel : ViewModel() {
         .take(48).trimEnd { it.isHighSurrogate() }
 
     fun clear(editor: MutableState<String> = draft) {
-        if (loadingSession || saving) return
+        if (!canClear) return
         stop()
         editor.value = ""
         restore(ChatSession(SessionInfo(id = active.id)))

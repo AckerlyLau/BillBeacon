@@ -1,5 +1,6 @@
 package net.ankio.auto.ui.screen.home
 
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +28,7 @@ import net.ankio.auto.ui.api.findComponentActivity
 import net.ankio.auto.ui.nav.ComposeNavigator
 import net.ankio.auto.ui.nav.NavRegistry
 import net.ankio.auto.ui.page.MappingPage
+import net.ankio.auto.ui.page.RuleManagePage
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
 import net.ankio.auto.ui.screen.agent.AgentSessions
 import net.ankio.auto.ui.screen.aisummary.AiSummaryTags
@@ -34,6 +36,9 @@ import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.common.DesignTags
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
 import net.ankio.auto.ui.screen.mapping.MappingTab
+import net.ankio.auto.ui.screen.mapping.MappingTags
+import net.ankio.auto.ui.screen.rule.RuleTags
+import net.ankio.auto.ui.screen.rule.rule
 import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
@@ -202,14 +207,19 @@ class HomeScreenTest : AppServerTestBase() {
         val title = app.getString(R.string.agent_title)
         compose.onNodeWithTag(DesignTags.PAGE_TITLE).assertTextEquals(title)
         compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
-        compose.onNodeWithTag("agent:history").assertHasClickAction()
         compose.onNodeWithTag("agent:clear").assertHasClickAction()
+        compose.onNodeWithTag("agent:history").assertDoesNotExist()
+        compose.onNodeWithTag("agent:drawer").performClick()
+        compose.onNodeWithTag("agent:history").assertIsDisplayed().assertHasClickAction()
+        compose.runOnIdle { view.context.findComponentActivity().onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("agent:session-list").assertDoesNotExist()
         compose.field("agent:input").performTextInput("保留这个草稿")
         compose.runOnIdle { navigator.navigate(R.id.mappingPage, MappingPage.args(MappingTab.Category)) }
         compose.onNodeWithText(app.getString(R.string.agent_tune)).performClick()
         compose.runOnIdle { assertEquals(R.id.aiAssistantChatPage, nav.currentBackStackEntry!!.arguments!!.getInt("dest")) }
         compose.onNodeWithTag("home:tabs").assertDoesNotExist()
         compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(title)
+        compose.onNodeWithTag("agent:drawer").assertIsDisplayed().assertHasClickAction()
         compose.field("agent:input").assertTextContains(app.getString(R.string.agent_mapping_prompt,
             app.getString(MappingTab.Category.title)))
         compose.onNodeWithTag("agent:clear").performClick()
@@ -218,6 +228,50 @@ class HomeScreenTest : AppServerTestBase() {
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
         compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
         compose.field("agent:input").assertTextContains("保留这个草稿")
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun selectedRecognitionRuleAppOpensAnEditableQuestionAndPreservesTheTabDraft() {
+        val pkg = "com.tencent.mm"
+        drive { db.ruleDao().insert(rule(1, pkg, "system")) }
+        openTabs()
+        select(HomeTabs.AI)
+        val draft = "下周的预算"
+        compose.field("agent:input").performTextInput(draft)
+        compose.runOnIdle { navigator.navigate(R.id.rulePage) }
+        await { compose.onAllNodesWithTag(RuleTags.app(pkg)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(RuleTags.app(pkg)).performClick()
+        compose.onNodeWithTag(RuleTags.ASSISTANT).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(R.id.aiAssistantChatPage, nav.currentBackStackEntry!!.arguments!!.getInt("dest")) }
+        compose.field("agent:input").assertTextContains(app.getString(R.string.agent_rule_prompt,
+            app.getString(R.string.recognition_rules_cloud), app.getString(R.string.rule_app_wechat)))
+            .performTextReplacement("只看通知规则")
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.onNodeWithTag(RuleTags.ASSISTANT).assertIsDisplayed()
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.field("agent:input").assertTextContains(draft)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun categoryRulesUseTheSameQuestionFromBothThePageAndTheMappingTab() {
+        openTabs()
+        val tab = MappingTab.CategoryRule
+        val question = app.getString(R.string.agent_mapping_prompt, app.getString(tab.title))
+        fun checkEntry(tag: String) {
+            compose.onAllNodesWithText(app.getString(R.string.agent_tune)).assertCountEquals(1)
+            compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
+            compose.field("agent:input").assertTextContains(question)
+            compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+            compose.onNodeWithTag(tag).assertIsDisplayed()
+            compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        }
+        compose.runOnIdle { navigator.navigate(R.id.rulePage, Bundle().apply { putInt(RuleManagePage.ARG_TAB, 1) }) }
+        compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(tab.title))
+        checkEntry(RuleTags.ASSISTANT)
+        compose.runOnIdle { navigator.navigate(R.id.mappingPage, MappingPage.args(tab)) }
+        compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(R.string.title_mapping))
+        compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
+        checkEntry(MappingTags.ASSISTANT)
         assertEquals(0, license.requestCount)
     }
 

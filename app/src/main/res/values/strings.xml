@@ -18,7 +18,7 @@
     <string name="about_view_source_code"><![CDATA[View source code on %s]]></string>
     <string name="title_home">Home</string>
     <string name="title_data">Data</string>
-    <string name="title_rule">Rule</string>
+    <string name="title_rule">Recognition Rules</string>
     <string name="title_rule_edit">Edit Rule</string>
     <string name="tab_data_rules">Data Rules</string>
     <string name="tab_category_rules">Category Rules</string>
@@ -1012,6 +1012,7 @@
     <string name="btn_bill_sync">Sync</string>
     <string name="btn_bill_statistics">Stats</string>
     <string name="btn_create_rule">Rule</string>
+    <string name="data_create_rule">Create rule</string>
     <string name="btn_upload_adapter">Adapter</string>
     <string name="btn_upload_feedback">Feedback</string>
     <string name="btn_test_rule">Test</string>
@@ -1209,7 +1210,7 @@
     <string name="setting_title_recognition">Recognition &amp; rules</string>
     <string name="setting_desc_recognition">Recognized data, rules</string>
     <string name="recognition_desc_data">Raw data captured from apps and notifications</string>
-    <string name="recognition_desc_rule">Recognition rules and category rules</string>
+    <string name="recognition_desc_rule">Browse cloud rules by app and manage your local rules</string>
     <string name="home_status_running">Service running</string>
     <string name="home_status_missing">Permission missing</string>
     <string name="home_status_missing_overlay_desc">Overlay permission missing · tap to fix</string>
@@ -1232,7 +1233,7 @@
     <string name="setting_group_recording">Bookkeeping</string>
     <string name="setting_group_recognition">Recognition</string>
     <string name="setting_group_app">App</string>
-    <string name="title_mapping">Mapping</string>
+    <string name="title_mapping">Category Mapping</string>
     <string name="recognition_desc_mapping">Category mapping, asset mapping and category rules</string>
     <string name="auth_progress">%1$d / %2$d done</string>
     <string name="perm_state_granted">Granted</string>

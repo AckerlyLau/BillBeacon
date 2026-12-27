@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="recognition_rules_cloud">Cloud rules</string>
+    <string name="recognition_rules_local">Local rules</string>
+    <string name="agent_rule_all_apps">all apps</string>
+    <string name="agent_rule_prompt">How can I adjust %1$s for %2$s to reduce missed or incorrect entries?</string>
+    <string name="recognition_rules_uninstalled">Not installed</string>
+    <string name="recognition_rules_local_hint">On the Data page, open a notification or SMS and tap “Create rule” to add a local regular expression rule.</string>
+    <string name="recognition_rules_enable">Enable %1$s</string>
+    <string name="recognition_rules_auto">Auto record with %1$s</string>
+    <string name="rule_app_sms">SMS</string>
+    <string name="rule_app_wechat">WeChat</string>
+    <string name="rule_app_alipay">Alipay</string>
+</resources>

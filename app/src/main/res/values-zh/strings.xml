@@ -18,7 +18,7 @@
     <string name="about_view_source_code"><![CDATA[在 %s 上查看源代码]]></string>
     <string name="title_home">首页</string>
     <string name="title_data">数据</string>
-    <string name="title_rule">规则</string>
+    <string name="title_rule">识别规则</string>
     <string name="title_rule_edit">编辑规则</string>
     <string name="tab_data_rules">数据规则</string>
     <string name="tab_category_rules">分类规则</string>
@@ -1046,6 +1046,7 @@
     <!-- 简短标签 -->
     <string name="regexLabel">正则</string>
     <string name="btn_create_rule">规则</string>
+    <string name="data_create_rule">创建规则</string>
     <string name="btn_upload_adapter">适配</string>
     <string name="btn_upload_feedback">反馈</string>
     <string name="btn_test_rule">测试</string>
@@ -1181,7 +1182,7 @@
     <string name="setting_title_recognition">识别与规则</string>
     <string name="setting_desc_recognition">识别记录、识别规则</string>
     <string name="recognition_desc_data">从应用与通知中识别到的原始数据</string>
-    <string name="recognition_desc_rule">识别规则与分类规则</string>
+    <string name="recognition_desc_rule">按应用查看云端规则，管理本地规则</string>
     <string name="home_status_running">服务运行中</string>
     <string name="home_status_missing">缺少权限</string>
     <string name="home_status_missing_overlay_desc">缺少悬浮窗权限 · 点击修复</string>
@@ -1204,7 +1205,7 @@
     <string name="setting_group_recording">记账</string>
     <string name="setting_group_recognition">识别</string>
     <string name="setting_group_app">应用</string>
-    <string name="title_mapping">映射</string>
+    <string name="title_mapping">分类映射</string>
     <string name="recognition_desc_mapping">分类映射、资产映射与分类规则</string>
     <string name="auth_progress">已完成 %1$d / %2$d</string>
     <string name="perm_state_granted">已授权</string>

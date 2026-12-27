@@ -2,11 +2,18 @@ package net.ankio.auto.ui.screen.agent
 
 import android.os.Bundle
 import android.os.Looper
+import android.view.View
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
@@ -25,13 +32,19 @@ import net.ankio.auto.ui.page.AiAssistantChatPage
 import net.ankio.auto.ui.page.settings.AgentSettings
 import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
+import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
+import net.ankio.auto.ui.screen.common.DesignTags
 import net.ankio.auto.ui.screen.intro.ai.AiFormTags
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.prefs.PrefsTags
+import net.ankio.auto.ui.screen.rule.CLOUD_RULES
+import net.ankio.auto.ui.screen.rule.LOCAL_RULES
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
+import net.ankio.theme.LocalUiMode
+import net.ankio.theme.UiMode
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -58,9 +71,10 @@ import java.util.concurrent.TimeUnit
 class AgentChatPageTest : AppServerTestBase() {
     @get:Rule val compose = createComposeRule()
     private var destination = 0
+    private var backCount = 0
     private val nav = object : AppNavigator {
         override fun navigate(dest: Int, args: Bundle?) { destination = dest }
-        override fun back() {}
+        override fun back() { backCount++ }
     }
 
     @Before fun prepare() {
@@ -73,11 +87,12 @@ class AgentChatPageTest : AppServerTestBase() {
         runBlocking { db.assetsDao().insert(AssetsModel().apply { name = "现金" }) }
     }
 
-    private fun open(tab: MappingTab? = null) {
+    private fun open(tab: MappingTab? = null): AiAssistantChatPage {
         val page = AiAssistantChatPage()
         if (tab != null) page.arguments = AiAssistantChatPage.args(tab)
         compose.setContent { page.Render(nav) }
         waitUntil { compose.onAllNodesWithText("custom-m", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        return page
     }
 
     private fun waitUntil(test: () -> Boolean) = compose.waitUntil(8000) {
@@ -195,6 +210,7 @@ class AgentChatPageTest : AppServerTestBase() {
     }
 
     @Test fun stopAfterFirstFinancialSseChunkAllowsNewMessage() {
+        seedSessions(2)
         open()
         example(R.string.agent_example_compare)
         tool("query_yimu_stats")
@@ -204,6 +220,8 @@ class AgentChatPageTest : AppServerTestBase() {
             .setBody(frame + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
         compose.onNodeWithTag("agent:send").performClick()
         waitUntil { compose.onAllNodesWithText("对比结果").fetchSemanticsNodes().isNotEmpty() }
+        assertDrawerLocked()
+        compose.onNodeWithText("对比结果").assertExists()
         compose.onNodeWithTag("agent:stop").performClick()
         waitUntil { exists("agent:send") }
         sendProposal()
@@ -300,8 +318,10 @@ class AgentChatPageTest : AppServerTestBase() {
             waitUntil { license.requestCount == 3 + i && exists("agent:stop") }
             compose.onNodeWithText(app.getString(R.string.agent_compacting)).assertIsDisplayed()
             compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
-            // Miuix 禁用图标会移除点击操作。直接点按，确认运行中不会跳进历史页。
-            compose.onNodeWithTag("agent:history").performTouchInput { click() }
+            tap("agent:drawer")
+            compose.onNodeWithTag("agent:history").assertIsNotEnabled().performTouchInput { click() }
+            tap("agent:scrim")
+            awaitDrawerClosed()
             compose.onNodeWithTag("agent:stop").assertIsDisplayed()
             compose.onNodeWithTag(action).assertIsDisplayed().performClick()
             waitUntil { exists("agent:send") }
@@ -385,6 +405,46 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(app.getString(R.string.agent_voice_error), ShadowToast.getTextOfLatestToast())
         compose.onNodeWithTag("agent:model").performClick()
         assertEquals(R.id.aiConfigPage, destination)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun recognitionRulePromptsStayEditableWithoutSendingOrReplacingTheTabDraft() {
+        val original = seedSessions(1)
+        val tab = AiAssistantChatPage(asTab = true)
+        val page = mutableStateOf(tab)
+        val navigator = object : AppNavigator by nav {
+            override fun back() { page.value = tab }
+        }
+        compose.setContent {
+            val current = page.value
+            key(current) { current.Render(navigator) }
+        }
+        waitUntil { compose.onAllNodesWithText("custom-m", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val draft = "底栏未发送的提问"
+        compose.field("agent:input").performTextInput(draft)
+        val vm = compose.runOnIdle {
+            ViewModelProvider(tab.requireActivity())["ai_tab", AgentChatViewModel::class.java]
+        }
+
+        fun checkPrompt(creator: String, segment: Int, appName: String, scope: String) {
+            val args = AiAssistantChatPage.ruleArgs(creator, appName)
+            compose.runOnIdle { page.value = AiAssistantChatPage().apply { arguments = args } }
+            val prompt = app.getString(R.string.agent_rule_prompt, app.getString(segment), scope)
+            compose.field("agent:input").assertTextContains(prompt).performTextReplacement("只检查通知")
+            compose.field("agent:input").assertTextContains("只检查通知")
+            compose.onNodeWithTag("agent:send").assertIsEnabled()
+            compose.runOnIdle {
+                assertSame(vm, ViewModelProvider(page.value.requireActivity())["ai_tab", AgentChatViewModel::class.java])
+                assertEquals(draft, vm.input)
+                assertTrue(vm.turns.isEmpty())
+            }
+            tap(BackTopBarTags.BACK)
+            compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
+            compose.field("agent:input").assertTextContains(draft)
+        }
+        checkPrompt(CLOUD_RULES, R.string.recognition_rules_cloud, "示例支付", "示例支付")
+        checkPrompt(LOCAL_RULES, R.string.recognition_rules_local, "", app.getString(R.string.agent_rule_all_apps))
+        assertEquals(original, drive { AgentSessions.access { list() } })
         assertEquals(0, license.requestCount)
     }
 
@@ -541,12 +601,18 @@ class AgentChatPageTest : AppServerTestBase() {
         click("agent:apply")
         waitUntil { exists("agent:undo") }
         compose.onNodeWithTag("agent:clear").performClick()
-        compose.onNodeWithTag("agent:history").performClick()
+        tap("agent:drawer")
+        waitUntil { enabled("agent:history") }
+        tap("agent:history")
         val audit = runBlocking { db.ruleChangeAuditDao().list().single() }
         click("agent:rollback:${audit.id}")
+        compose.onNodeWithTag("agent:session-list").assertDoesNotExist()
         compose.onNodeWithTag(ConfirmTags.OK).performClick()
         waitUntil { runBlocking { db.ruleChangeAuditDao().get(audit.id)!!.undone } }
         assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() })
+        tap(BackTopBarTags.BACK)
+        awaitDrawerClosed()
+        assertEquals(0, backCount)
     }
 
     @Test fun stopCancelsUnresponsiveConnectionAndAllowsAnotherMessage() = cancelAndResend(false)
@@ -857,35 +923,191 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
     }
 
+    private fun seedSessions(count: Int) = drive {
+        AgentSessions.access {
+            repeat(count) { save(ChatSession(SessionInfo(title = "示例会话 $it"))) }
+            list()
+        }
+    }
+
+    private fun awaitDrawerClosed() {
+        waitUntil { !exists("agent:scrim") && !exists("agent:session-list") && exists("agent:input") }
+    }
+
+    private fun assertDrawerLocked() {
+        val before = drive { AgentSessions.access { list() } }
+        val id = before.last().id
+        tap("agent:drawer")
+        waitUntil { exists("agent:session:$id") }
+        compose.onNodeWithTag("agent:session:$id").assertIsNotEnabled()
+        compose.onNodeWithTag("agent:history").assertIsNotEnabled()
+        compose.onNodeWithTag("agent:settings").assertIsNotEnabled()
+        // 两种主题对禁用按钮的语义标注不同，直接点按并核对会话没有被改写。
+        for (tag in listOf("agent:new", "agent:session:$id", "agent:rename:$id", "agent:delete:$id")) {
+            compose.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed().performTouchInput { click() }
+        }
+        compose.onNodeWithTag("agent:session-name").assertDoesNotExist()
+        compose.onNodeWithTag(ConfirmTags.OK).assertDoesNotExist()
+        compose.onNodeWithTag("agent:session:${before.first().id}").assertIsSelected()
+        tap("agent:scrim")
+        awaitDrawerClosed()
+        assertEquals(before, drive { AgentSessions.access { list() } })
+    }
+
+    @Test fun savingALedgerWriteAllowsOpeningButLocksSessionActions() {
+        seedSessions(2)
+        MockWebServer().use { mcp ->
+            mcp.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val ledger = LedgerTestServer(mcp)
+            ledger.reply = """{"success":true,"bill_id":72,"write_log_id":901}"""
+            val release = CountDownLatch(1)
+            mcp.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    val reply = ledger.dispatch(request)
+                    if (ledger.tools.lastOrNull() == "add_bill") check(release.await(12, TimeUnit.SECONDS))
+                    return reply
+                }
+            }
+            open()
+            proposeWrites(addBill)
+            try {
+                click("agent:write:execute")
+                waitUntil { "add_bill" in ledger.tools }
+                assertDrawerLocked()
+            } finally {
+                release.countDown()
+            }
+            waitUntil { enabled("agent:write:undo:0") }
+            assertEquals(listOf("add_bill"), ledger.tools)
+            tap("agent:drawer")
+            tap("agent:new")
+            awaitDrawerClosed()
+            assertEquals(3, drive { AgentSessions.access { list().size } })
+        }
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
+    @Test fun compactMiuixTabKeepsDrawerActionsFixedAndProtectsTheDraft() =
+        checkDrawerNavigation(UiMode.Miuix, asTab = true)
+
+    @Config(qualifiers = "w480dp-h800dp")
+    @Test fun materialSubpageKeepsBackBesideMenuAndOpensAssistantSettings() =
+        checkDrawerNavigation(UiMode.Material, asTab = false)
+
+    private fun checkDrawerNavigation(mode: UiMode, asTab: Boolean) {
+        val rows = seedSessions(16)
+        val page = AiAssistantChatPage(asTab)
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalUiMode provides mode) { page.Render(nav) }
+        }
+        waitUntil { compose.onAllNodesWithText("custom-m", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val title = if (asTab) DesignTags.PAGE_TITLE else BackTopBarTags.TITLE
+        compose.onNodeWithTag(title).assertTextEquals(app.getString(R.string.agent_title))
+        if (asTab) compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
+        else compose.onNodeWithTag(BackTopBarTags.BACK).assertIsDisplayed()
+        compose.onNodeWithTag("agent:history").assertDoesNotExist()
+        compose.onNodeWithTag("agent:settings").assertDoesNotExist()
+        compose.field("agent:input").performTextInput("只保留为草稿")
+        tap("agent:drawer")
+        waitUntil { exists("agent:session:${rows.first().id}") }
+        compose.onNodeWithTag("agent:session:${rows.first().id}").assertIsSelected()
+        val panel = compose.onNodeWithTag("agent:drawer-panel").getUnclippedBoundsInRoot()
+        val window = compose.onRoot().getUnclippedBoundsInRoot()
+        assertEquals(minOf(304f, (window.right - window.left).value * .82f), (panel.right - panel.left).value, 1f)
+        val settings = compose.onNodeWithTag("agent:settings")
+        val fixed = settings.assertIsDisplayed().getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("agent:session-list").performScrollToNode(hasTestTag("agent:session:${rows.last().id}"))
+        compose.onNodeWithTag("agent:session:${rows.last().id}").assertIsDisplayed().assertIsNotSelected()
+        compose.onNodeWithTag("agent:new").assertIsDisplayed()
+        compose.onNodeWithTag("agent:history").assertIsDisplayed()
+        assertEquals(fixed, settings.getUnclippedBoundsInRoot())
+
+        fun keyboard(height: Int) {
+            compose.runOnIdle {
+                val type = WindowInsetsCompat.Type.ime()
+                ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder()
+                    .setVisible(type, height > 0).setInsets(type, Insets.of(0, 0, 0, height)).build())
+            }
+            compose.waitForIdle()
+        }
+        keyboard(view.height / 3)
+        assertTrue(settings.assertIsDisplayed().getUnclippedBoundsInRoot().bottom < fixed.bottom)
+        keyboard(0)
+        // 在底下的发送按钮范围内点遮罩，关闭抽屉且不能误发送。
+        val send = compose.onNodeWithTag("agent:send").fetchSemanticsNode().boundsInRoot
+        val scrim = compose.onNodeWithTag("agent:scrim")
+        val touch = Offset(send.right - 6f, send.center.y)
+        val shade = scrim.fetchSemanticsNode().boundsInRoot
+        assertTrue(shade.contains(touch))
+        scrim.performTouchInput { click(touch - shade.topLeft) }
+        awaitDrawerClosed()
+        compose.field("agent:input").assertTextContains("只保留为草稿")
+        tap("agent:drawer")
+        compose.runOnIdle { page.requireActivity().onBackPressedDispatcher.onBackPressed() }
+        awaitDrawerClosed()
+        assertEquals(0, backCount)
+        tap("agent:drawer")
+        tap("agent:settings")
+        awaitDrawerClosed()
+        assertEquals(R.id.aiConfigPage, destination)
+        tap("agent:top-new")
+        waitUntil { exists("agent:input") && !exists("agent:scrim") }
+        val after = drive { AgentSessions.access { list() } }
+        assertEquals(rows, after.drop(1))
+        compose.field("agent:input").assert(!hasText("只保留为草稿", substring = true))
+        if (!asTab) {
+            tap(BackTopBarTags.BACK)
+            assertEquals(1, backCount)
+        }
+        assertEquals(0, license.requestCount)
+    }
+
     @Test fun sessionControlsSelectRenameAndDeleteWithoutSendingOtherConversations() {
-        open()
+        val page = open()
         ask("甲的提问", "回答甲")
         sentMessages()
-        tap("agent:sessions")
+        tap("agent:drawer")
         val first = drive { AgentSessions.access { list().single() } }
+        tap("agent:rename:${first.id}")
+        compose.field("agent:session-name").performTextReplacement("取消修改")
+        compose.runOnIdle { page.requireActivity().onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("agent:session:${first.id}").assertIsSelected().assertTextContains("甲的提问")
         tap("agent:rename:${first.id}")
         compose.field("agent:session-name").performTextReplacement("季度预算")
         tap("agent:session-save")
-        waitUntil { compose.onAllNodesWithText("季度预算").fetchSemanticsNodes().isNotEmpty() }
+        awaitDrawerClosed()
+        tap("agent:drawer")
+        waitUntil { exists("agent:session:${first.id}") }
+        compose.onNodeWithTag("agent:session:${first.id}").assertTextContains("季度预算")
         tap("agent:new")
-        waitUntil { exists("agent:input") }
+        awaitDrawerClosed()
         ask("乙的提问", "回答乙")
         assertEquals(listOf("乙的提问"), sentMessages())
-        tap("agent:sessions")
+        tap("agent:drawer")
         tap("agent:session:${first.id}")
-        waitUntil { exists("agent:input") }
+        awaitDrawerClosed()
         compose.onNodeWithText("回答甲").assertIsDisplayed()
         compose.onNodeWithText("回答乙").assertDoesNotExist()
         ask("继续甲", "下个月的预算")
         assertEquals(listOf("甲的提问", "回答甲", "继续甲"), sentMessages())
-        tap("agent:sessions")
+        tap("agent:drawer")
+        tap("agent:delete:${first.id}")
+        tap(ConfirmTags.CANCEL)
+        compose.onNodeWithTag("agent:session:${first.id}").assertIsSelected()
+        assertTrue(app.filesDir.resolve("agent_sessions/${first.id}.json").exists())
         tap("agent:delete:${first.id}")
         tap(ConfirmTags.OK)
-        waitUntil { !exists("agent:session:${first.id}") }
+        awaitDrawerClosed()
         assertFalse(app.filesDir.resolve("agent_sessions/${first.id}.json").exists())
         val remaining = drive { AgentSessions.access { list().single() } }
+        tap("agent:drawer")
+        waitUntil { exists("agent:session:${remaining.id}") }
+        compose.onNodeWithTag("agent:session:${remaining.id}").assertIsSelected()
+        compose.onNodeWithTag("agent:session:${first.id}").assertDoesNotExist()
         tap("agent:session:${remaining.id}")
-        waitUntil { exists("agent:input") }
+        awaitDrawerClosed()
         compose.onNodeWithText("回答乙").assertIsDisplayed()
         tap("agent:clear")
         val cleared = drive { AgentSessions.access { read(list().single()) } }

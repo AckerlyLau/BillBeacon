@@ -198,5 +198,7 @@ object RuleManageAPI {
         Db.get().ruleDao().updateAllAutoRecord(autoRecord)
     }
 
-    suspend fun apps(): JsonObject = coreCall(JsonObject()) { Db.get().ruleDao().queryApps().counts() }
+    suspend fun apps(creator: String = ""): JsonObject = coreCall(JsonObject()) {
+        Db.get().ruleDao().queryAppsByCreator(creator).counts()
+    }
 }

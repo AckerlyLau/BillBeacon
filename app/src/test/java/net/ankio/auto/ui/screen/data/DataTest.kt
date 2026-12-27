@@ -197,7 +197,8 @@ class DataScreenTest {
         // 设计稿：「原文」常驻；未识别项主操作为「创建规则」
         compose.onNodeWithTag(DataTags.raw(1)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(DataTags.test(1)).performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithTag(DataTags.create(2)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag(DataTags.create(2)).assertTextEquals("Create rule")
+            .performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(DataTags.upload(1)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(DataTags.upload(2)).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf("content1", "test1", "create2", "upload1", "upload2"), calls)

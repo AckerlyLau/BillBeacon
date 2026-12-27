@@ -14,6 +14,8 @@ import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.agent.AgentChatScreen
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
 import net.ankio.auto.ui.screen.mapping.MappingTab
+import net.ankio.auto.ui.screen.rule.CLOUD_RULES
+import net.ankio.auto.ui.screen.rule.LOCAL_RULES
 
 class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
     private var tick by mutableIntStateOf(0)
@@ -27,9 +29,19 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
     override fun Content() {
         val vm = viewModel<AgentChatViewModel>(viewModelStoreOwner = requireActivity(), key = "ai_tab")
         val tab = MappingTab.entries.firstOrNull { it.name == arguments?.getString("mapping") }
-        // 共用唯一的会话写入方。映射页的快捷提示不覆盖底栏未发送的草稿。
-        val editor = if (tab == null) vm.draft else remember(tab, vm.active.id) {
-            mutableStateOf(getString(R.string.agent_mapping_prompt, getString(tab.title)))
+        val creator = arguments?.getString("ruleCreator")
+        val appName = arguments?.getString("ruleAppName").orEmpty()
+        // 共用会话，映射与识别规则入口各自编辑提示，保留底栏未发送的草稿。
+        val editor = when {
+            tab != null -> remember(tab, vm.active.id) {
+                mutableStateOf(getString(R.string.agent_mapping_prompt, getString(tab.title)))
+            }
+            creator == CLOUD_RULES || creator == LOCAL_RULES -> remember(creator, appName, vm.active.id) {
+                val segment = if (creator == CLOUD_RULES) R.string.recognition_rules_cloud else R.string.recognition_rules_local
+                val scope = appName.ifBlank { getString(R.string.agent_rule_all_apps) }
+                mutableStateOf(getString(R.string.agent_rule_prompt, getString(segment), scope))
+            }
+            else -> vm.draft
         }
         LaunchedEffect(tick) { vm.refresh("") }
         AgentChatScreen(vm, if (asTab) null else ::navigateUp, editor) { appNav().navigate(R.id.aiConfigPage) }
@@ -37,5 +49,10 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
 
     companion object {
         fun args(tab: MappingTab) = Bundle().apply { putString("mapping", tab.name) }
+
+        fun ruleArgs(creator: String, appName: String): Bundle = Bundle().apply {
+            putString("ruleCreator", creator)
+            putString("ruleAppName", appName)
+        }
     }
 }
