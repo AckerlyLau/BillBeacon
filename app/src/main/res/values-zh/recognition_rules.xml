@@ -12,6 +12,16 @@
     <string name="recognition_rules_local_hint">在「数据」页打开一条原始通知或短信，点「创建规则」即可新建本地正则识别规则。</string>
     <string name="recognition_rules_enable">启用规则「%1$s」</string>
     <string name="recognition_rules_auto">使用「%1$s」自动记账</string>
+    <string name="rule_cloud_enabled">启用</string>
+    <string name="rule_cloud_auto">自动记账</string>
+    <string name="rule_cloud_expand">展开规则说明</string>
+    <string name="rule_cloud_collapse">收起规则说明</string>
+    <string name="rule_apps_all">全部应用</string>
+    <string name="rule_app_unionpay">云闪付</string>
+    <string name="rule_app_cmb">招商银行</string>
+    <string name="rule_app_jd">京东</string>
+    <string name="rule_app_meituan">美团</string>
+    <string name="rule_app_taobao">淘宝</string>
     <string name="rule_app_sms">短信</string>
     <string name="rule_app_wechat">微信</string>
     <string name="rule_app_alipay">支付宝</string>

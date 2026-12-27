@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.page
 
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -50,17 +52,39 @@ class RuleManagePage : ComposePage() {
             val pm = autoApp.packageManager
             RuleManageAPI.apps(creator).entrySet().map { (pkg, count) ->
                 val info = PackageManagerCompat.getApplicationInfo(pm, pkg)
-                val label = info?.let { runCatching { pm.getApplicationLabel(it).toString().trim() }.getOrNull() }
-                val name = label?.takeUnless { it.isBlank() || it == pkg } ?: when (pkg) {
-                    "com.android.phone", "com.android.mms", "com.android.messaging",
-                    "com.google.android.apps.messaging", "com.samsung.android.messaging" ->
-                        autoApp.getString(R.string.rule_app_sms)
-                    "com.tencent.mm" -> autoApp.getString(R.string.rule_app_wechat)
-                    "com.eg.android.AlipayGphone" -> autoApp.getString(R.string.rule_app_alipay)
-                    else -> pkg
-                }
+                // 短信规则统一归属 com.android.phone；系统包名自带的“电话服务”不作为短信目录名。
+                val name = if (pkg == "com.android.phone") autoApp.getString(R.string.rule_app_sms)
+                    else info?.let { pm.appLabel(it) } ?: fallbackName(pkg)
                 RuleApp(pkg, name, count.asInt, info != null)
             }
+        }
+
+        // 有些应用只给桌面入口（包括 activity-alias）设置了名称。
+        private fun PackageManager.appLabel(info: ApplicationInfo): String? {
+            val pkg = info.packageName
+            val label = runCatching { getApplicationLabel(info).toString().trim() }.getOrNull()
+            if (!label.isNullOrBlank() && label != pkg) return label
+            return runCatching {
+                val launcher = getLaunchIntentForPackage(pkg)?.resolveActivityInfo(this, 0) ?: return null
+                launcher.loadLabel(this).toString().trim()
+                    .takeUnless { it.isBlank() || it == pkg || it == launcher.name }
+            }.getOrNull()
+        }
+
+        private val genericSuffixes = setOf("android", "mobile", "app", "client")
+
+        private fun fallbackName(pkg: String): String = when (pkg) {
+            "com.android.phone", "com.android.mms", "com.android.messaging",
+            "com.google.android.apps.messaging", "com.samsung.android.messaging" -> autoApp.getString(R.string.rule_app_sms)
+            "com.tencent.mm" -> autoApp.getString(R.string.rule_app_wechat)
+            "com.eg.android.AlipayGphone" -> autoApp.getString(R.string.rule_app_alipay)
+            "com.unionpay" -> autoApp.getString(R.string.rule_app_unionpay)
+            "cmb.pb" -> autoApp.getString(R.string.rule_app_cmb)
+            "com.jingdong.app.mall" -> autoApp.getString(R.string.rule_app_jd)
+            "com.sankuai.meituan" -> autoApp.getString(R.string.rule_app_meituan)
+            "com.taobao.taobao" -> autoApp.getString(R.string.rule_app_taobao)
+            else -> pkg.split('.').lastOrNull { it.isNotBlank() && it !in genericSuffixes }
+                ?.replace('_', ' ')?.replaceFirstChar { it.titlecase() } ?: autoApp.getString(R.string.unknown)
         }
 
         override suspend fun update(rule: RuleModel) { check(RuleManageAPI.update(rule) == 1) }

@@ -16,15 +16,23 @@
 package net.ankio.auto.ui.screen.rule
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,6 +41,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -58,6 +70,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 internal fun rule(id: Int, app: String = "a", creator: String = "user") = RuleModel().apply { this.id = id; this.app = app; this.creator = creator; name = "r$id"; type = "NOTICE" }
@@ -214,6 +227,50 @@ class RuleManageViewModelTest {
 class RuleManageScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp")
+    fun cloudSwitchesShareOneLineAndAcceptLabelAndThumbTaps() {
+        val repo = FakeRuleRepo()
+        val data = DataRulesViewModel(repo).apply { refresh() }
+        val category = CategoryRulesViewModel(repo)
+        compose.setContent { TestTheme { RuleManageScreen(data, category, {}, {}, {}) } }
+        val enable = compose.onNodeWithTag(RuleTags.enable(3))
+        val auto = compose.onNodeWithTag(RuleTags.auto(3))
+        val left = enable.getUnclippedBoundsInRoot()
+        val right = auto.getUnclippedBoundsInRoot()
+        assertEquals(left.top, right.top)
+        assertTrue(left.right <= right.left && left.height >= 48.dp && right.height >= 48.dp)
+        enable.assertIsOn().performTouchInput { click(Offset(9.dp.toPx(), center.y)) }
+        auto.assertIsOff().performTouchInput { click(Offset(width - 24.dp.toPx(), center.y)) }
+        enable.assertIsOff()
+        auto.assertIsOn()
+        assertEquals(2, repo.updated.size)
+        val details = compose.onNodeWithTag(RuleTags.details(3))
+        compose.onNodeWithText("需授权通知权限", substring = true).assertDoesNotExist()
+        details.performClick()
+        compose.onNodeWithText("需授权通知权限", substring = true).assertIsDisplayed()
+        details.performClick()
+        compose.onNodeWithText("需授权通知权限", substring = true).assertDoesNotExist()
+        assertEquals(2, repo.updated.size)
+    }
+
+    @Test fun compactRailRendersAnInstalledDrawableAndKeepsMissingAppSelectable() {
+        val pm = ApplicationProvider.getApplicationContext<Application>().packageManager
+        val pkg = "sample.reader"
+        shadowOf(pm).setApplicationIcon(pkg, ColorDrawable(android.graphics.Color.BLUE))
+        val apps = listOf(RuleApp(pkg, "Reader", 12, true), RuleApp("sample.wallet", "Wallet", 1, false))
+        var picked = ""
+        compose.setContent { TestTheme { RuleAppRail(apps, 13, "") { picked = it } } }
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithTag(RuleTags.icon(pkg), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(68.dp, compose.onNodeWithTag(RuleTags.SIDEBAR).getUnclippedBoundsInRoot().width)
+        compose.onNodeWithTag(RuleTags.icon(pkg), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(RuleTags.count(pkg), useUnmergedTree = true).assertTextEquals("12")
+        compose.onNodeWithText("Wallet").performClick()
+        assertEquals("sample.wallet", picked)
+    }
 
     @Test
     @Config(qualifiers = "en-rUS-w320dp-h640dp")
@@ -443,6 +500,35 @@ class RuleManageScreenTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class RuleManageDirectoryTest : AppServerTestBase() {
+    @Test fun launcherNameAndShortFallbackKeepTheOriginalFilterKeys() = drive {
+        val pm = shadowOf(app.packageManager)
+        val launcher = ComponentName("demo.installed", "demo.installed.LauncherAlias")
+        val info = pm.addActivityIfNotPresent(launcher)
+        info.nonLocalizedLabel = "示例出行"
+        pm.addOrUpdateActivity(info)
+        pm.addIntentFilterForActivity(launcher, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        // 真机上 com.android.phone 已安装且系统标签常为“电话服务”，目录仍应归名为“短信”。
+        val phone = android.content.pm.PackageInfo().apply {
+            packageName = "com.android.phone"
+            applicationInfo = android.content.pm.ApplicationInfo().apply {
+                packageName = "com.android.phone"
+                nonLocalizedLabel = "Phone Services"
+            }
+        }
+        pm.installPackage(phone)
+        val packages = listOf(launcher.packageName, "com.android.phone", "com.unionpay", "com.example.travel.metro", "sample.wallet.android")
+        packages.forEachIndexed { index, pkg -> db.ruleDao().insert(rule(index + 1, pkg, "system")) }
+        val apps = RuleManagePage.Repo.apps("system").associateBy { it.pkg }
+        assertTrue(apps.getValue(launcher.packageName).installed)
+        assertEquals("示例出行", apps.getValue(launcher.packageName).name)
+        assertTrue(apps.getValue("com.android.phone").installed)
+        assertEquals(app.getString(R.string.rule_app_sms), apps.getValue("com.android.phone").name)
+        assertEquals(app.getString(R.string.rule_app_unionpay), apps.getValue("com.unionpay").name)
+        assertEquals("Metro", apps.getValue("com.example.travel.metro").name)
+        assertEquals("Wallet", apps.getValue("sample.wallet.android").name)
+        assertEquals(packages.toSet(), apps.keys)
+    }
+
     @Test fun roomCountsAndPackageLookupRetainUnknownApps() = drive {
         val dao = db.ruleDao()
         val packages = listOf(app.packageName, "com.android.phone", "com.tencent.mm",
@@ -456,8 +542,8 @@ class RuleManageDirectoryTest : AppServerTestBase() {
         assertEquals(app.getString(R.string.rule_app_sms), cloud.getValue("com.android.phone").name)
         assertEquals(app.getString(R.string.rule_app_wechat), cloud.getValue("com.tencent.mm").name)
         assertEquals(app.getString(R.string.rule_app_alipay), cloud.getValue("com.eg.android.AlipayGphone").name)
-        assertEquals(RuleApp("sample.unknown", "sample.unknown", 2, false), cloud["sample.unknown"])
-        assertEquals(listOf(RuleApp("sample.unknown", "sample.unknown", 1, false)), repo.apps("user"))
+        assertEquals(RuleApp("sample.unknown", "Unknown", 2, false), cloud["sample.unknown"])
+        assertEquals(listOf(RuleApp("sample.unknown", "Unknown", 1, false)), repo.apps("user"))
         assertEquals(6, repo.rules("", "", "system", 1, 30, "").size)
         val row = repo.rules("sample.unknown", "", "system", 1, 30, "r5").single()
         row.enabled = false

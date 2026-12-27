@@ -5,13 +5,14 @@
 
 package net.ankio.auto.ui.screen.rule
 
+import android.content.pm.PackageManager
+import android.provider.Telephony
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +56,7 @@ internal fun RuleAppRail(apps: List<RuleApp>, total: Int, selected: String, onSe
     val d = AnkioTheme.design
     val (installed, missing) = remember(apps) { apps.partition { it.installed } }
     val icons = remember { LruCache<String, ImageBitmap>(24) }
-    Column(Modifier.width(92.dp).fillMaxHeight().testTag(RuleTags.SIDEBAR)) {
+    Column(Modifier.width(68.dp).fillMaxHeight().testTag(RuleTags.SIDEBAR).padding(top = 10.dp)) {
         AppChoice(null, total, selected.isEmpty(), icons, onSelect)
         LazyColumn(Modifier.weight(1f).testTag(RuleTags.APP_LIST)) {
             items(installed, key = { it.pkg }) { AppChoice(it, it.count, it.pkg == selected, icons, onSelect) }
@@ -83,27 +85,32 @@ private fun AppChoice(
 ) {
     val d = AnkioTheme.design
     val pkg = app?.pkg.orEmpty()
-    val color = if (selected) d.colors.accent else d.colors.text
+    val label = app?.name ?: stringResource(R.string.rule_apps_all)
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(12.dp)).background(if (selected) d.colors.accentSoft else Color.Transparent)
             .testTag(RuleTags.app(pkg)).selectable(selected, role = Role.RadioButton) { onSelect(pkg) }
-            .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (app == null) ThemeText(stringResource(R.string.filter_type_all), d.type.rowTitle, color)
-            else AppIcon(app, icons)
+        Box(Modifier.fillMaxWidth().heightIn(min = 34.dp), contentAlignment = Alignment.BottomCenter) {
+            if (app == null) {
+                ThemeIcon(R.drawable.ic_apps, null, Modifier.size(28.dp),
+                    if (selected) d.colors.accent else d.colors.muted)
+            } else AppIcon(app, icons)
             ThemeText(
-                count.toString(), d.type.caption, if (selected) d.colors.onAccent else d.colors.text,
-                Modifier.testTag(RuleTags.count(pkg)).clip(RoundedCornerShape(12.dp))
+                count.toString(), d.type.caption.copy(fontWeight = FontWeight.SemiBold),
+                if (selected) d.colors.onAccent else d.colors.text,
+                Modifier.align(Alignment.TopEnd).testTag(RuleTags.count(pkg)).clip(RoundedCornerShape(12.dp))
                     .background(if (selected) d.colors.accent else d.colors.card)
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
             )
         }
-        if (app != null) ThemeText(
-            app.name, d.type.rowSub.copy(textAlign = TextAlign.Center), color,
+        ThemeText(
+            label, d.type.rowSub.copy(textAlign = TextAlign.Center,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+            if (selected) d.colors.accent else d.colors.text,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -112,18 +119,40 @@ private fun AppChoice(
 /** 只为可见且已安装的应用解码所需尺寸的图标，缓存随侧栏释放。 */
 @Composable
 private fun AppIcon(app: RuleApp, icons: LruCache<String, ImageBitmap>) {
-    val pm = LocalContext.current.packageManager
-    val size = with(LocalDensity.current) { 26.dp.roundToPx() }
+    val context = LocalContext.current
+    val size = with(LocalDensity.current) { 28.dp.roundToPx() }
     val bitmap = if (app.installed) produceState<ImageBitmap?>(icons.get(app.pkg), app.pkg, size) {
         if (value == null) {
             value = withContext(Dispatchers.IO) {
-                runCatchingExceptCancel {
-                    pm.getApplicationIcon(app.pkg).toBitmap(size, size).asImageBitmap()
-                }.getOrNull()
+                // 短信统一归在电话服务名下，图标优先取用户实际使用的短信应用。
+                val pkg = if (app.pkg == "com.android.phone") {
+                    runCatchingExceptCancel { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
+                } else app.pkg
+                pkg?.let { context.packageManager.ruleIcon(it, size) }
             }?.also { icons.put(app.pkg, it) }
         }
     }.value else null
-    val modifier = Modifier.size(26.dp)
-    if (bitmap != null) Image(bitmap, null, modifier)
-    else ThemeIcon(R.drawable.ic_apps, null, modifier, tint = AnkioTheme.design.colors.muted)
+    val modifier = Modifier.size(28.dp)
+    if (bitmap != null) {
+        Image(bitmap, null, modifier.testTag(RuleTags.icon(app.pkg)))
+        return
+    }
+    val d = AnkioTheme.design
+    val (background, foreground) = when (app.pkg) {
+        "com.tencent.mm" -> d.colors.successSoft to d.colors.success
+        "com.eg.android.AlipayGphone", "com.android.phone" -> d.colors.accentSoft to d.colors.accent
+        else -> d.colors.muted.copy(alpha = .14f) to d.colors.text
+    }
+    Box(modifier.background(background, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+        if (app.pkg == "com.android.phone") ThemeIcon(R.drawable.ic_sms, null, Modifier.size(18.dp), foreground)
+        else ThemeText(app.name.take(1).uppercase(), d.type.rowTitle, foreground)
+    }
 }
+
+/** 桌面入口可以有自己的图标。无入口或无法加载时继续尝试应用本身的图标。 */
+private suspend fun PackageManager.ruleIcon(pkg: String, size: Int): ImageBitmap? =
+    runCatchingExceptCancel {
+        getLaunchIntentForPackage(pkg)?.component?.let { getActivityIcon(it).toBitmap(size, size).asImageBitmap() }
+    }.getOrNull() ?: runCatchingExceptCancel {
+        getApplicationIcon(pkg).toBitmap(size, size).asImageBitmap()
+    }.getOrNull()

@@ -13,6 +13,16 @@
     <string name="recognition_rules_enable">Enable %1$s</string>
     <string name="recognition_rules_auto">Auto record with %1$s</string>
     <string name="rule_app_sms">SMS</string>
+    <string name="rule_cloud_enabled">Enable</string>
+    <string name="rule_cloud_auto">Auto record</string>
+    <string name="rule_cloud_expand">Show rule details</string>
+    <string name="rule_cloud_collapse">Hide rule details</string>
+    <string name="rule_apps_all">All apps</string>
+    <string name="rule_app_unionpay">UnionPay</string>
+    <string name="rule_app_cmb">CMB</string>
+    <string name="rule_app_jd">JD</string>
+    <string name="rule_app_meituan">Meituan</string>
+    <string name="rule_app_taobao">Taobao</string>
     <string name="rule_app_wechat">WeChat</string>
     <string name="rule_app_alipay">Alipay</string>
 </resources>

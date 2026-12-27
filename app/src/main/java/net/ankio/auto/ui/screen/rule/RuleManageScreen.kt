@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.rule
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +26,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Rule
@@ -38,13 +42,19 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +91,8 @@ object RuleTags {
     const val LOCAL_APPS = "rule:local:apps"
     const val RULES = "rule:rules"
     fun app(pkg: String) = "rule:app:$pkg"
+    fun icon(pkg: String) = "rule:icon:$pkg"
+    fun details(id: Int) = "rule:details:$id"
     fun count(pkg: String) = "rule:count:$pkg"
     const val SEARCH = "rule:search"
     const val ASSISTANT = "rule:assistant"
@@ -196,7 +208,8 @@ private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit) {
                 }) { rows ->
                     items(rows, key = { it.id }) { rule ->
                         val app = if (showApp) names[rule.app] ?: rule.app else null
-                        DataRuleCard(vm, rule, app, onEdit)
+                        if (cloud) CloudRuleCard(vm, rule, app)
+                        else DataRuleCard(vm, rule, app, onEdit)
                     }
                 }
             }
@@ -215,6 +228,58 @@ private fun sourceLabel(type: String) = stringResource(when (type.uppercase()) {
     "OCR" -> R.string.data_type_ocr
     else -> R.string.filter_type_notify
 })
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CloudRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?) {
+    val d = AnkioTheme.design
+    val source = sourceLabel(rule.type)
+    val subtitle = if (app.isNullOrEmpty()) source else "$source · $app"
+    val hint = ruleDescriptionRes(rule)
+    var expanded by remember(rule.id) { mutableStateOf(false) }
+    DesignCard {
+        @Suppress("UNUSED_VARIABLE") val version = vm.version
+        val toggleHint = if (hint == null) Modifier else Modifier.clickable(
+            onClickLabel = stringResource(if (expanded) R.string.rule_cloud_collapse else R.string.rule_cloud_expand),
+        ) { expanded = !expanded }
+        Row(
+            Modifier.fillMaxWidth().testTag(RuleTags.details(rule.id)).then(toggleHint).padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ThemeText(rule.name, d.type.rowTitle, d.colors.text)
+                ThemeText(if (hint != null && expanded) stringResource(hint, subtitle) else subtitle,
+                    d.type.rowSub, d.colors.muted)
+            }
+            if (hint != null) ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                null, Modifier.size(18.dp), d.colors.muted)
+        }
+        Box(Modifier.padding(horizontal = 12.dp)) { RowDivider(0.dp) }
+        FlowRow(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            CloudRuleSwitch(R.string.rule_cloud_enabled, stringResource(R.string.recognition_rules_enable, rule.name),
+                RuleTags.enable(rule.id), rule.enabled) { vm.setEnabled(rule, it) }
+            CloudRuleSwitch(R.string.rule_cloud_auto, stringResource(R.string.recognition_rules_auto, rule.name),
+                RuleTags.auto(rule.id), rule.autoRecord) { vm.setAutoRecord(rule, it) }
+        }
+    }
+}
+
+/** 只收小开关的视觉尺寸。文字和开关合用一个至少 48dp 高的触控区。 */
+@Composable
+private fun CloudRuleSwitch(label: Int, description: String, tag: String, checked: Boolean, change: (Boolean) -> Unit) {
+    val d = AnkioTheme.design
+    Row(
+        Modifier.testTag(tag).semantics { contentDescription = description }
+            .toggleable(checked, role = Role.Switch, onValueChange = change).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ThemeText(stringResource(label), d.type.rowSub, d.colors.text)
+        ThemeSwitch(checked, change, Modifier.scale(.72f).clearAndSetSemantics {})
+    }
+}
 
 @Composable
 private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, onEdit: (RuleModel) -> Unit) {
