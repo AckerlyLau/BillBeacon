@@ -1,19 +1,22 @@
 package org.ezbook.server.engine
 
+import com.dokar.quickjs.quickJs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class JsNativeLoaderTest {
-    @Test fun abiPreference() {
-        assertEquals("arm64", JsNativeLoader.abiDir(arrayOf("arm64-v8a", "x86_64"), arrayOf("armeabi-v7a")))
-        assertEquals("x86_64", JsNativeLoader.abiDir(arrayOf("x86_64"), arrayOf("x86")))
-        assertEquals("arm", JsNativeLoader.abiDir(emptyArray(), arrayOf("armeabi-v7a")))
-        assertNull(JsNativeLoader.abiDir(emptyArray(), arrayOf("mips")))
+    @Test fun oneNativeDependency() {
+        assertEquals(listOf("quickjs"), JsNativeLoader.LIBS)
     }
 
-    @Test fun soDirFromApkPath() {
-        assertEquals("/data/app/x/net.ankio.auto-1/lib/arm64/",
-            JsNativeLoader.soDir("/data/app/x/net.ankio.auto-1/base.apk", "arm64"))
+    @Test fun eagerInitAndRuntimeCreationUseTheSameLibrary() = runBlocking {
+        repeat(2) {
+            JsNativeLoader.load()
+            quickJs(Dispatchers.Default) {
+                assertEquals("42", evaluate<String>("String(40 + 2)"))
+            }
+        }
     }
 }

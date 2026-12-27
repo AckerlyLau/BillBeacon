@@ -82,6 +82,13 @@ enum class HomeTabs(
 /** HomeActivity 顶层：NavHost（Tab 页 + 所有子页面） */
 @Composable
 fun HomeScreen(navController: NavHostController) {
+    var currentTab by rememberSaveable { mutableStateOf(HomeTabs.HOME) }
+    val switchTab: (HomeTabs) -> Unit = { tab ->
+        currentTab = tab
+        if (navController.currentDestination?.route != NavRegistry.TABS) {
+            navController.popBackStack(NavRegistry.TABS, false)
+        }
+    }
     NavHost(
         navController = navController,
         startDestination = NavRegistry.TABS,
@@ -103,7 +110,11 @@ fun HomeScreen(navController: NavHostController) {
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top)),
     ) {
-        composable(NavRegistry.TABS) { TabsPage() }
+        composable(NavRegistry.TABS) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTabSwitcher provides switchTab) {
+                TabsPage(currentTab, switchTab)
+            }
+        }
         composable(
             NavRegistry.PAGE,
             arguments = listOf(
@@ -115,40 +126,39 @@ fun HomeScreen(navController: NavHostController) {
             val args = remember(entry) {
                 entry.savedStateHandle.get<Bundle>(NavRegistry.ARGS_KEY) ?: Bundle()
             }
-            NavDestination(
-                NavRegistry.destOf(dest),
-                Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom)),
-                args,
-            )
+            androidx.compose.runtime.CompositionLocalProvider(LocalTabSwitcher provides switchTab) {
+                NavDestination(
+                    NavRegistry.destOf(dest),
+                    Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom)),
+                    args,
+                )
+            }
         }
     }
 }
 
-/** 供 Tab 内页面切换底部 Tab（如首页「最近自动记录 › 全部」跳到账单） */
+/** 从首页或子页面切换至底栏目的地，不重复创建目的地 */
 val LocalTabSwitcher = androidx.compose.runtime.staticCompositionLocalOf<(HomeTabs) -> Unit> { {} }
 
 @Composable
-private fun TabsPage() {
-    var currentTab by rememberSaveable { mutableStateOf(HomeTabs.HOME) }
-    androidx.compose.runtime.CompositionLocalProvider(LocalTabSwitcher provides { currentTab = it }) {
-        Column(Modifier.fillMaxSize().background(AnkioTheme.colorScheme.surface)) {
-            key(currentTab) {
-                NavDestination(NavRegistry.destOf(currentTab.dest), Modifier.weight(1f), Bundle())
-            }
-            // 只收起导航栏，输入框由聊天页的 imePadding 避让软键盘。
-            val hideBar = currentTab == HomeTabs.AI && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            if (!hideBar) ThemeNavigationBar(Modifier.testTag("home:tabs")) {
-                HomeTabs.entries.forEach { tab ->
-                    val selected = currentTab == tab
-                    ThemeNavigationBarItem(
-                        selected = selected,
-                        onClick = { currentTab = tab },
-                        icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        label = stringResource(tab.titleResId),
-                    )
-                }
+private fun TabsPage(currentTab: HomeTabs, switchTab: (HomeTabs) -> Unit) {
+    Column(Modifier.fillMaxSize().background(AnkioTheme.colorScheme.surface)) {
+        key(currentTab) {
+            NavDestination(NavRegistry.destOf(currentTab.dest), Modifier.weight(1f), Bundle())
+        }
+        // 只收起导航栏，输入框由聊天页的 imePadding 避让软键盘。
+        val hideBar = currentTab == HomeTabs.AI && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        if (!hideBar) ThemeNavigationBar(Modifier.testTag("home:tabs")) {
+            HomeTabs.entries.forEach { tab ->
+                val selected = currentTab == tab
+                ThemeNavigationBarItem(
+                    selected = selected,
+                    onClick = { switchTab(tab) },
+                    icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                    label = stringResource(tab.titleResId),
+                )
             }
         }
     }

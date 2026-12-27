@@ -247,16 +247,21 @@ class BillService(
                 // 分类可能触发网络请求。最后落库时再核对一次，避免覆盖期间的编辑、同步或删除。
                 val merged = parentBill?.copy()
                 val finalBill = if (parentBill != null) {
-                    parentBill.ruleName = formatParentBillRuleName()
                     ServerLog.d("Dedup: merged to parent id=${parentBill.id}")
                     parentBill
                 } else {
                     billInfo
                 }
                 // 未合并到父账单时，账单已在入库前分类过，避免重复调用（含 AI 分类请求）
-                // 父账单已被用户编辑/同步时不再重新分类，避免覆盖用户选择的分类/账本/备注
-                if (needsRecategorize(finalBill, billInfo) && !BillMerger.isUserLocked(finalBill)) {
-                    categorize(finalBill, dataType)
+                // 自动提交仍在队列时允许迟到的渠道补齐商户和重新命中规则，保留人工确认值。
+                if (needsRecategorize(finalBill, billInfo)) {
+                    if (!BillMerger.isUserLocked(finalBill)) {
+                        if (!finalBill.hasValidCategory() && billInfo.hasValidCategory()) finalBill.cateName = billInfo.cateName
+                        if (billInfo.shopName.isNotBlank() && billInfo.remark.isNotBlank()) finalBill.remark = billInfo.remark
+                        categorize(finalBill, dataType)
+                    }
+                    // 分类规则需要看到实际命中的来源规则名，展示名最后再设。
+                    finalBill.ruleName = formatParentBillRuleName()
                 }
                 if (finalBill.remark.isEmpty()) {
                     finalBill.remark = BillManager.getRemark(finalBill, context)

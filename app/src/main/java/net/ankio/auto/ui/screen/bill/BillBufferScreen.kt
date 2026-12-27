@@ -16,12 +16,10 @@
 package net.ankio.auto.ui.screen.bill
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.runtime.Composable
@@ -44,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionRow
@@ -63,10 +59,7 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
-import net.ankio.theme.compat.ThemePrimaryButton
-import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
-import net.ankio.theme.sheet.ThemeBottomSheet
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.DuplicateResolution
@@ -165,6 +158,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
             confirmRemote = chosen
         } else vm.process(chosen)
     }
+    var category by remember { mutableStateOf<BufferEntry.CategoryReview?>(null) }
     var compare by remember { mutableStateOf<BufferEntry.DuplicateReview?>(null) }
     val d = AnkioTheme.design
     val prefs = BillRowPrefs()
@@ -222,7 +216,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                         }
                         if (!vm.multi && !vm.busy) EntryActions(row, actions, { vm.process(listOf(row)) },
                             { if (row is BufferEntry.Local) discard = listOf(row) else vm.process(listOf(row), reject = true) },
-                            { if (row is BufferEntry.DuplicateReview) compare = row })
+                            { if (row is BufferEntry.DuplicateReview) compare = row }, { category = it })
                     }
                 }
             }
@@ -243,15 +237,24 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
     if (confirmRemote.isNotEmpty()) ConfirmSheet(stringResource(R.string.buffer_duplicate), stringResource(R.string.buffer_duplicate_synced),
         onConfirm = { vm.process(confirmRemote); confirmRemote = emptyList() }, onDismiss = { confirmRemote = emptyList() })
     compare?.let { row ->
-        CompareSheet(row, prefs, onDismiss = { compare = null }, onResolve = {
+        CompareSheet(row, prefs, onDismiss = { compare = null }) { choice, edits ->
             compare = null
-            vm.process(listOf(row), resolution = it)
-        }, onSource = { actions.source(BufferEntry.Local(it)) })
+            vm.process(listOf(row), resolution = choice, edits = edits)
+        }
+    }
+    category?.let { row ->
+        CategoryReviewSheet(row, onDismiss = { category = null }) { edits ->
+            category = null
+            vm.process(listOf(row), edits = edits)
+        }
     }
 }
 
 @Composable
-private fun EntryActions(row: BufferEntry, actions: BufferActions, accept: () -> Unit, reject: () -> Unit, compare: () -> Unit) {
+private fun EntryActions(
+    row: BufferEntry, actions: BufferActions, accept: () -> Unit, reject: () -> Unit,
+    compare: () -> Unit, correct: (BufferEntry.CategoryReview) -> Unit,
+) {
     val key = row.key
     CardActions {
         val sourceLabel = if (row.actionable) R.string.buffer_source else R.string.buffer_action_source
@@ -271,59 +274,11 @@ private fun EntryActions(row: BufferEntry, actions: BufferActions, accept: () ->
                 CompactActionButton(R.string.delete, ActionTone.DANGER, "buffer:delete:$key", onClick = reject)
             }
             row is BufferEntry.CategoryReview -> {
+                CompactActionButton(R.string.review_correct_category, ActionTone.SECONDARY, "buffer:correct:$key") { correct(row) }
                 CompactActionButton(R.string.yimu_apply, ActionTone.PRIMARY, "buffer:apply:$key", onClick = accept)
                 CompactActionButton(R.string.yimu_ignore, ActionTone.DANGER, "buffer:ignore:$key", onClick = reject)
             }
             else -> CompactActionButton(R.string.buffer_compare, ActionTone.PRIMARY, "buffer:compare:$key", onClick = compare)
-        }
-    }
-}
-
-@Composable
-private fun CompareSheet(
-    row: BufferEntry.DuplicateReview, prefs: BillRowPrefs, onDismiss: () -> Unit,
-    onResolve: (DuplicateResolution) -> Unit, onSource: (BillInfoModel) -> Unit,
-) {
-    val d = AnkioTheme.design
-    val local = row.local
-    ThemeBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ThemeText(stringResource(R.string.buffer_compare), d.type.rowTitle, d.colors.text)
-            @Composable fun side(label: Int, bill: BillInfoModel, recommended: Boolean, tag: String) {
-                val outline = if (recommended) Modifier.border(1.dp, d.colors.accent, RoundedCornerShape(d.dimens.cardRadius)) else Modifier
-                DesignCard(Modifier.testTag(tag).then(outline)) {
-                    FlowRow(Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ThemeText(stringResource(label), d.type.rowTitle, d.colors.text)
-                        if (recommended) StatusTag(stringResource(R.string.buffer_best), d.colors.accent, d.colors.accentSoft)
-                    }
-                    RowDivider(0.dp)
-                    BillRow(bill, prefs = prefs, container = false, detailed = true)
-                }
-            }
-            val localBest = row.recommendation == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
-            side(R.string.buffer_remote, row.displayBill, !localBest, "buffer:compare:remote")
-            if (local != null) {
-                side(R.string.buffer_local, local, localBest, "buffer:compare:local")
-                if (local.state == BillState.Synced) {
-                    ThemeText(stringResource(R.string.buffer_duplicate_synced), d.type.rowSub, d.colors.warning)
-                }
-                CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:localSource") { onSource(local) }
-            }
-            RowDivider(0.dp)
-            for (choice in DuplicateResolution.entries) {
-                val title = when (choice) {
-                    DuplicateResolution.KEEP_REMOTE -> R.string.buffer_keep_remote
-                    DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.buffer_keep_local
-                    DuplicateResolution.KEEP_BOTH -> R.string.buffer_keep_both
-                }
-                val recommended = choice == row.recommendation
-                val modifier = Modifier.fillMaxWidth().testTag("buffer:resolve:$choice").semantics { selected = recommended }
-                val enabled = local != null || choice == DuplicateResolution.KEEP_REMOTE
-                if (recommended) ThemePrimaryButton({ onResolve(choice) }, stringResource(title), modifier, enabled)
-                else ThemeSecondaryButton({ onResolve(choice) }, stringResource(title), modifier, enabled)
-            }
         }
     }
 }

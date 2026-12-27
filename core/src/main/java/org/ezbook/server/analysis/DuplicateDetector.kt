@@ -138,17 +138,25 @@ object DuplicateDetector {
         return if (diff > 0 || diff == 0 && hasSource) "local" else "remote"
     }
 
+    // 银行动账短信有时在支付通知数分钟后送达，普通渠道继续遵循用户配置。
+    internal fun matchWindow(window: Long, bill: BillInfoModel): Long =
+        if (bill.app == "com.android.phone" || bill.channel.contains("短信") ||
+            bill.channel.contains("sms", ignoreCase = true)) maxOf(window, SMS_WINDOW) else window
+
+    internal const val SMS_WINDOW = 10 * 60_000L
+
     suspend fun detect(billInfoModel: BillInfoModel): BillInfoModel? {
         if (!SettingUtils.autoGroup()) return null
         val window = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
         val base = SettingUtils.baseCurrency()
         val time = billInfoModel.time
         // 仅在 SQL 中限时。不同币种快照的原始金额及收入/退款枚举不能用作前置等值筛选。
-        return Db.get().billInfoDao().getBillsByTimeRange(time - window, time + window)
+        val search = maxOf(window, SMS_WINDOW)
+        return Db.get().billInfoDao().getBillsByTimeRange(time - search, time + search)
             .firstOrNull { bill ->
                 bill.id != billInfoModel.id &&
                     (bill.type != BillType.Transfer || !BillMerger.isUserLocked(bill)) &&
-                    isDuplicate(billInfoModel, bill, base, window)
+                    isDuplicate(billInfoModel, bill, base, matchWindow(matchWindow(window, billInfoModel), bill))
             }?.also { process(it, billInfoModel) }
     }
 
@@ -162,7 +170,7 @@ object DuplicateDetector {
         val b = bill2.toDedupCandidate(baseCurrency) ?: return false
         if (!isPotentialDuplicate(a, b, windowMillis)) return false
 
-        val sameChannel = sharesChannel(bill1.channel, bill2.channel)
+        val sameChannel = sharesSource(bill1, bill2)
         if (bill1.type == BillType.Transfer &&
             (bill1.channel.isBlank() || bill2.channel.isBlank() || sameChannel)) return false
         if (bill1.time == bill2.time) {
@@ -189,6 +197,10 @@ object DuplicateDetector {
     }
 
     private fun hasMerchant(b: BillInfoModel) = b.shopName.isNotBlank() || b.shopItem.isNotBlank()
+
+    // 短信规则可能省略渠道名。同一短信来源不因缺少该字段而变成跨渠道。
+    internal fun sharesSource(a: BillInfoModel, b: BillInfoModel) =
+        sharesChannel(a.channel, b.channel) || (a.app == "com.android.phone" && b.app == a.app)
 
     /**
      * 渠道是否相同：父账单合并后渠道会拼接为「A B」，需按空白拆分逐个比较，

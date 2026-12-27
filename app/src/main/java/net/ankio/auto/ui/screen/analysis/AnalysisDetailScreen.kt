@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.agent.AnalyzeWithAgent
+import net.ankio.auto.ui.screen.agent.AnalysisRequest
 import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.auto.ui.screen.common.ThemedWebView
 import net.ankio.auto.utils.DateUtils
@@ -76,6 +78,10 @@ fun AnalysisDetailScreen(
         if (task != null) {
             ThemeText(DateUtils.formatTimeRange(LocalContext.current, task.startTime, task.endTime), AnkioTheme.design.type.rowSub,
                 AnkioTheme.design.colors.muted, Modifier.padding(start = AnkioTheme.design.dimens.pageMargin + 4.dp, end = 16.dp, bottom = 8.dp).testTag(AnalysisTags.SUBTITLE))
+            AnalyzeWithAgent("analysis:analyze") {
+                val report = (content as? AnalysisContent.Native)?.report
+                AnalysisRequest.task(task, report?.income, report?.expense)
+            }
         }
         if (vm.loading) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         when (content) {

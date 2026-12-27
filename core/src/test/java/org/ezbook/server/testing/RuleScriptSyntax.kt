@@ -3,7 +3,7 @@ package org.ezbook.server.testing
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** 宿主没有 Android QuickJS JNI。只校验语法，不执行包内代码，错误原文不进入测试日志。 */
+/** 显式测试钩子使用 Node 交叉检查脚本语法。默认安装路径直接用 QuickJS 预检。 */
 internal fun checkRuleScript(script: String) {
     val process = ProcessBuilder("node", "--check")
         .redirectErrorStream(true)

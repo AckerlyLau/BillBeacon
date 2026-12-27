@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.service.overlay.BillOverlayHost
 import net.ankio.auto.service.overlay.BillWindowManager
@@ -15,8 +16,11 @@ import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.utils.BillTool
+import org.ezbook.server.analysis.BillMerger
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.intent.BillInfoIntent
@@ -97,6 +101,65 @@ class BillDispatchTest : AppServerTestBase() {
         val result = manager.activeNotifications.single { it.id == 7201 }.notification
         assertEquals(app.getString(R.string.bill_result_title), result.extras.getString(Notification.EXTRA_TITLE))
         assertNull(ShadowToast.getTextOfLatestToast())
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun failedAutomaticSubmissionCanMergeButManualSaveLocksTheSameBill() {
+        PrefManager.manualSync = false
+        val server = LedgerTestServer(license)
+        server.reply = """{"success":false,"message":"拒绝操作"}"""
+        val intent = autoBill()
+        assertTrue(BillService.inProcessIntentHandler!!.invoke(intent))
+        val id = intent.billInfoModel.id
+        val failed = drive {
+            withTimeout(5000) { while (BillAPI.get(id)?.syncError.isNullOrBlank()) delay(10) }
+            BillAPI.get(id)!!
+        }
+        assertEquals(BillState.Edited, failed.state)
+        assertFalse(BillMerger.isUserLocked(failed))
+        PrefManager.manualSync = true
+        val complete = kotlinx.coroutines.CompletableDeferred<Unit>()
+        BillTool.saveBill(failed) { complete.complete(Unit) }
+        drive {
+            withTimeout(5000) { complete.await() }
+            assertTrue(BillMerger.isUserLocked(BillAPI.get(id)!!))
+        }
+        assertEquals(listOf("add_bill"), server.tools)
+    }
+
+    @Test fun automaticSaveAndLaterMergedWechatUpdateOnlyTheExistingRemote() {
+        PrefManager.manualSync = false
+        PrefManager.showDuplicatedPopup = false
+        PrefManager.yimuMcpSilentWrite = true
+        PrefManager.yimuReviewMode = "auto_apply"
+        val server = LedgerTestServer(license)
+        val time = System.currentTimeMillis()
+        fun rows(account: String) = """[{"bill_id":"R8","time":$time,"type":"expense","amount":8,"account":"$account"}]"""
+        server.rows = rows("微信支付")
+        server.reply = """{"success":true,"bill_id":"R8"}"""
+        val sms = BillInfoModel(app = "com.android.phone", channel = "银行", time = time,
+            money = 8.0, type = BillType.Expend, accountNameFrom = "银行(1234)", auto = true)
+        sms.id = drive { BillAPI.put(sms) }
+        val dispatch = BillService.inProcessIntentHandler!!
+        assertTrue(dispatch(BillInfoIntent(sms, "JsAPI")))
+        val parent = drive {
+            withTimeout(5000) { while (BillAPI.get(sms.id)?.state != BillState.Synced) delay(10) }
+            BillAPI.get(sms.id)!!
+        }
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
+        server.rows = rows(parent.accountNameFrom)
+        val child = parent.copy(id = 0, groupId = parent.id, app = "com.tencent.mm",
+            shopName = "巷口豆浆", channel = "微信", accountNameFrom = "微信支付")
+        child.id = drive { BillAPI.put(child) }
+        assertTrue(dispatch(BillInfoIntent(child, "JsAPI", parent)))
+        drive {
+            withTimeout(5000) {
+                while (db.externalBillDao().find("yimu_mcp", "R8")?.remark != child.shopName) delay(10)
+            }
+            assertEquals(listOf(parent.id), YiMuMcpAPI.linkedLocalBills("R8").map { it.id })
+            assertTrue(YiMuMcpAPI.pendingReviews().isEmpty())
+        }
+        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.tools)
         assertNull(shadowOf(app).nextStartedActivity)
     }
 

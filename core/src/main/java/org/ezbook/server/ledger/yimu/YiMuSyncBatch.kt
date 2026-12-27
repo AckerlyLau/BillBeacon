@@ -19,8 +19,8 @@ internal class YiMuSyncBatch private constructor() : AbstractCoroutineContextEle
     companion object Key : CoroutineContext.Key<YiMuSyncBatch> {
         private val running = CopyOnWriteArraySet<YiMuSyncBatch>()
 
-        suspend fun <T> run(block: suspend () -> T): T {
-            if (coroutineContext[Key] != null) return block()
+        suspend fun <T> run(fresh: Boolean = false, block: suspend () -> T): T {
+            if (!fresh && coroutineContext[Key] != null) return block()
             val batch = YiMuSyncBatch()
             running.add(batch)
             try {

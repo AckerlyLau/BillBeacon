@@ -72,8 +72,9 @@ object BillMerger {
         mergeFeeInfo(sourceBill, targetBill)
     }
 
-    /** 用户已编辑（Edited）或已同步（Synced）的账单视为锁定，合并不得覆盖其字段 */
-    fun isUserLocked(bill: BillInfoModel) = bill.state != BillState.Wait2Edit
+    /** Edited 也是自动提交队列。只有人工确认过的草稿和已入账历史需要保护。 */
+    fun isUserLocked(bill: BillInfoModel) =
+        bill.state == BillState.Synced || (bill.state == BillState.Edited && !bill.auto)
 
     internal fun fillEmptyFields(source: BillInfoModel, target: BillInfoModel) {
         if (target.accountNameFrom.isEmpty()) target.accountNameFrom = source.accountNameFrom
@@ -157,7 +158,7 @@ object BillMerger {
      */
     private val creditInstruments = listOf("花呗", "白条", "月付", "信用卡", "信用购", "先用后付", "分付")
     private val specificFunds = listOf("余额宝", "零钱通", "零钱", "余额", "储蓄卡", "借记卡")
-    private val cardTail = Regex("[(（]\\d{3,4}[)）]")
+    private val cardTail = Regex("""\d{3,}""")
 
     /**
      * 支付工具优先级：
@@ -227,12 +228,18 @@ object BillMerger {
         }
     }
 
+    internal val paymentChannels = setOf("", "微信", "微信支付", "支付宝", "财付通", "银行卡")
+
     /**
      * 合并商户和商品信息
      */
     fun mergeShopInfo(source: BillInfoModel, target: BillInfoModel) {
-        // 合并商户信息
-        target.shopName = mergeStringField(target.shopName, source.shopName)
+        // 银行短信常把支付通道当商户。保留具体商户，避免双向合并时污染精确分类条件。
+        target.shopName = when {
+            source.app == "com.tencent.mm" && target.shopName in paymentChannels && source.shopName.isNotBlank() -> source.shopName
+            target.app == "com.tencent.mm" && target.shopName.isNotBlank() && source.shopName in paymentChannels -> target.shopName
+            else -> mergeStringField(target.shopName, source.shopName)
+        }
 
         // 合并商品信息
         target.shopItem = when {

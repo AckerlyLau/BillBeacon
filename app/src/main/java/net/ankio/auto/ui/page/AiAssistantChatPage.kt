@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -23,16 +25,14 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
 
     @Composable
     override fun Content() {
-        val vm = if (asTab) {
-            viewModel<AgentChatViewModel>(viewModelStoreOwner = requireActivity(), key = "ai_tab")
-        } else {
-            viewModel<AgentChatViewModel>()
+        val vm = viewModel<AgentChatViewModel>(viewModelStoreOwner = requireActivity(), key = "ai_tab")
+        val tab = MappingTab.entries.firstOrNull { it.name == arguments?.getString("mapping") }
+        // 共用唯一的会话写入方。映射页的快捷提示不覆盖底栏未发送的草稿。
+        val editor = if (tab == null) vm.draft else remember(tab, vm.active.id) {
+            mutableStateOf(getString(R.string.agent_mapping_prompt, getString(tab.title)))
         }
-        LaunchedEffect(tick) {
-            val tab = MappingTab.entries.firstOrNull { it.name == arguments?.getString("mapping") }
-            vm.refresh(if (tab == null) "" else getString(R.string.agent_mapping_prompt, getString(tab.title)))
-        }
-        AgentChatScreen(vm, if (asTab) null else ::navigateUp) { appNav().navigate(R.id.aiConfigPage) }
+        LaunchedEffect(tick) { vm.refresh("") }
+        AgentChatScreen(vm, if (asTab) null else ::navigateUp, editor) { appNav().navigate(R.id.aiConfigPage) }
     }
 
     companion object {

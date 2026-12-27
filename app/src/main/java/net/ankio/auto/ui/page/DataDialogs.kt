@@ -16,12 +16,6 @@
 package net.ankio.auto.ui.page
 
 import android.os.Bundle
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
@@ -90,9 +84,7 @@ internal class DataDialogs(private val host: ComposePage) {
                 result.data?.let {
                     val bill = it.parentInfoModel ?: it.billInfoModel
                     if (readOnly) details().addContent {
-                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                            BillRow(bill, container = false, detailed = true)
-                        }
+                        BillRow(bill, container = false, detailed = true)
                     }.show()
                     else BaseSheetDialog.create<BillEditorDialog>(requireContext())
                         .setBillInfo(bill)

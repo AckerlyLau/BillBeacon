@@ -134,12 +134,13 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(1, dao.pending().size)
     }
 
-    @Test fun accountConflictAndDisabledGroupingDoNotBlockNewBills() = scenario {
+    @Test fun conflictingCardIsSeparateButDisabledLocalGroupingStillChecksYiMu() = scenario {
         assertTrue(submit(save(local.copy(accountNameFrom = "卡9876"))).success)
-        db.settingDao().set(Setting.AUTO_GROUP, "false")
-        assertTrue(submit(save()).success)
         assertTrue(notices.isEmpty())
-        assertEquals(listOf("query_bills", "add_bill", "add_bill"), calls.map { it.first })
+        db.settingDao().set(Setting.AUTO_GROUP, "false")
+        val pending = detect(save())
+        assertEquals(pending, notices.single())
+        assertEquals(listOf("query_bills", "add_bill", "query_bills"), calls.map { it.first })
     }
 
     @Test fun sentinelRespectsConfiguredWindowAndKeepsBothAlreadySubmittedRecords() = scenario {
@@ -254,5 +255,103 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(listOf("add_bill"), calls.map { it.first })
         assertEquals(result.remoteId, links.activeForBill(bill.id).single().remoteBillId)
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
+    }
+
+    private fun corrections(bill: BillInfoModel) = bill.copy(
+        cateName = "购物 - 用品", bookName = "日常", accountNameFrom = "零钱", remark = "改备注",
+        money = 1.0, time = time + 800_000, type = BillType.Income, tags = "不能覆盖",
+    )
+
+    @Test fun correctedRemoteOnlyWritesEditableFieldsAndArchivesTheWholeGroup() = scenario {
+        val bill = save()
+        val child = save(local.copy(groupId = bill.id))
+        val row = detect(bill)
+        val selection = remote.toDisplayBill()
+        val edits = corrections(selection)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, editedBill = edits)
+        assertTrue(result.success)
+        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        val patch = last("update_bill")
+        assertEquals(setOf("id", "book", "category", "sub_category", "account", "remark"), patch.keySet())
+        val saved = dao.byId(row.id)!!
+        assertEquals("用品", saved.subCategory)
+        assertEquals("购物", saved.category)
+        assertEquals(edits.bookName, saved.bookName)
+        assertEquals(edits.accountNameFrom, saved.account)
+        assertEquals(edits.remark, saved.remark)
+        assertEquals(remote.tagsJson, saved.tagsJson)
+        assertEquals(remote.time, saved.time)
+        assertEquals(remote.money, saved.money, 0.0)
+        assertEquals("expense", saved.type)
+        val parents = YiMuMcpAPI.linkedLocalBills(row.remoteId)
+        assertEquals(listOf(bill.id), parents.map { it.id })
+        for (id in listOf(bill.id, child.id)) {
+            assertEquals(BillState.Synced, BillAPI.get(id)!!.state)
+            assertEquals("", BillAPI.get(id)!!.syncError)
+        }
+    }
+
+    @Test fun unchangedRemoteSnapshotDoesNotWriteAndRefusalKeepsTheChoice() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        respond = { name, _ -> if (name == "update_bill") """{"success":false}""" else null }
+        val target = row.toDisplayBill()
+        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, editedBill = corrections(target)).success)
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertEquals(row, dao.byId(row.id))
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, editedBill = target).success)
+        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+    }
+
+    @Test fun correctedKeepBothAddsTheLocalSelectionOnly() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        val edits = corrections(bill)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH, editedBill = edits)
+        assertTrue(result.success)
+        assertEquals(listOf("query_bills", "add_bill"), calls.map { it.first })
+        assertEquals(local.money, last("add_bill").number("amount"), 0.0)
+        assertEquals("expense", last("add_bill").str("type"))
+        val added = dao.find(remote.source, result.remoteId)!!
+        assertEquals("用品", added.subCategory)
+        assertEquals(listOf("新"), added.tagNames())
+        assertEquals(edits.accountNameFrom, added.account)
+        assertEquals(edits.remark, added.remark)
+        assertEquals(remote.category, dao.byId(row.id)!!.category)
+        assertEquals(bill.copy(cateName = edits.cateName, bookName = edits.bookName,
+            accountNameFrom = edits.accountNameFrom, remark = edits.remark, state = BillState.Synced,
+            syncError = ""), BillAPI.get(bill.id))
+    }
+
+    @Test fun correctedLocalWriteKeepsTagsFromBothSources() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        val edits = corrections(bill)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL, editedBill = edits)
+        assertTrue(result.success)
+        val saved = dao.byId(row.id)!!
+        assertEquals(local.money, saved.money, 0.0)
+        assertEquals(local.time, saved.time)
+        assertEquals(edits.bookName, saved.bookName)
+        assertEquals("用品", saved.subCategory)
+        assertEquals(listOf("旧", "新"), saved.tagNames())
+        assertEquals(edits.cateName, BillAPI.get(bill.id)?.cateName)
+        assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), calls.map { it.first })
+    }
+
+    @Test fun categoryOverrideReplacesSuggestionIncludingClearingOldChild() = scenario {
+        val review = YiMuReviewPipeline(YiMuMcpClient(config())) {
+            ReviewSuggestion(category = "餐饮", subCategory = "午餐")
+        }
+        val one = review.process(remote.copy(category = "购物", subCategory = "日用"))!!
+        YiMuMcpAPI.applyReview(config(), one.id, categoryOverride = "交通")
+        assertEquals("交通", last("update_bill").str("category"))
+        assertEquals("", last("update_bill")["sub_category"].asString)
+        assertEquals("", dao.byId(one.id)?.subCategory)
+        val two = review.process(remote.copy(remoteId = "second"))!!
+        YiMuMcpAPI.applyReview(config(), two.id, "出行 - 地铁")
+        assertEquals("出行", dao.byId(two.id)?.category)
+        assertEquals("地铁", dao.byId(two.id)?.subCategory)
+        assertTrue(YiMuMcpAPI.pendingReviews().isEmpty())
     }
 }

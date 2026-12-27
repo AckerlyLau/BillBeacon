@@ -16,16 +16,15 @@
 package net.ankio.auto.adapter
 
 import android.content.Intent
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,6 +57,7 @@ import org.ezbook.server.ledger.qianji.QianJiAdapter
 import org.ezbook.server.ledger.xiaoxin.XiaoXinAdapter
 import org.ezbook.server.ledger.yimu.YiMuAdapter
 import org.ezbook.server.ledger.yiyu.YiYuAdapter
+import java.util.concurrent.ConcurrentHashMap
 
 object AppAdapterManager {
     // 批次快照可能包含正在实时同步的账单。远端写入与本地状态提交必须在同一临界区内。
@@ -75,11 +75,13 @@ object AppAdapterManager {
         return adapters.firstOrNull { it.pkg == selected } ?: adapters.first()
     }
 
-    suspend fun resolveDuplicate(id: Long, choice: DuplicateResolution): LedgerSyncResult {
-        if (choice != DuplicateResolution.KEEP_REMOTE && !adapter().capabilities.isBidirectionalMcp) {
+    suspend fun resolveDuplicate(
+        id: Long, choice: DuplicateResolution, editedBill: BillInfoModel? = null,
+    ): LedgerSyncResult {
+        if ((choice != DuplicateResolution.KEEP_REMOTE || editedBill != null) && !adapter().capabilities.isBidirectionalMcp) {
             return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
         }
-        return YiMuMcpAPI.resolveDuplicate(PrefManager.yimuConfig(), id, choice, syncOptions())
+        return YiMuMcpAPI.resolveDuplicate(PrefManager.yimuConfig(), id, choice, syncOptions(), editedBill = editedBill)
     }
 
     private class Bridge(private val ledger: ExternalLedger) : IAppAdapter {

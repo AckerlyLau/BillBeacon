@@ -61,6 +61,9 @@ class YiMuSentinelCoordinator(
 
     private data class Payment(val amount: Double, val type: String?)
 
+    private data class Notice(val time: Long, val hint: Payment?)
+    private val payments = mutableListOf<Notice>()
+    private var paymentDelay: Job? = null
     private var notice: Job? = null
     private var lastResume: Long? = null
 
@@ -81,6 +84,10 @@ class YiMuSentinelCoordinator(
         notice?.cancel()
         notice = scope.launch {
             delay(2_000)
+            synchronized(this@YiMuSentinelCoordinator) {
+                if (notice != coroutineContext[Job]) return@launch
+                notice = null
+            }
             if (PrefManager.yimuMcpEnabled && PrefManager.yimuSentinelNotify) sync("yimu_notice")
         }
     }
@@ -89,17 +96,32 @@ class YiMuSentinelCoordinator(
     @Synchronized
     fun onPaymentNotification(pkg: String, content: String) {
         if (pkg == PACKAGE || !payEnabled()) return
-        val hint = payment(content)
-        val event = now()
+        payments += Notice(now(), payment(content))
         val started = elapsed()
-        scope.launch {
+        paymentDelay?.cancel()
+        paymentDelay = scope.launch {
             delay(5_000)
-            if (!payEnabled()) return@launch
-            val found = sync("pay_notice")?.newBills?.any {
-                hint != null && abs(event - it.time) <= 180_000 && abs(it.money - hint.amount) <= 0.005 &&
-                    (hint.type == null || it.type == hint.type)
+            // 仅合并等待中的通知。新一批事件不能取消已开始的同步或写回。
+            val batch = synchronized(this@YiMuSentinelCoordinator) {
+                if (paymentDelay != coroutineContext[Job]) return@launch
+                paymentDelay = null
+                payments.toList().also { payments.clear() }
             }
-            if (found != true) {
+            if (!payEnabled()) return@launch
+            val fresh = sync("pay_notice")?.newBills.orEmpty()
+            // 可能已由 2 秒一木通知、首页或写前查重拉入。整批一次查询，不能只看本次新增。
+            val mirrors = runCatchingExceptCancel {
+                YiMuMcpAPI.mirroredBills(batch.minOf { it.time } - 180_000, batch.maxOf { it.time } + 180_000)
+            }.getOrDefault(emptyList())
+            val seen = fresh + mirrors
+            val complete = batch.all { event ->
+                val hint = event.hint ?: return@all false
+                seen.any {
+                    abs(event.time - it.time) <= 180_000 && abs(it.money - hint.amount) <= 0.005 &&
+                        (hint.type == null || it.type == hint.type)
+                }
+            }
+            if (!complete) {
                 delay((15_000 - (elapsed() - started)).coerceAtLeast(0))
                 if (payEnabled()) sync("pay_notice", attempt = 2)
             }

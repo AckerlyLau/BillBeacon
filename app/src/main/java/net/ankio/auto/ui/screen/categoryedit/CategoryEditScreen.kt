@@ -17,7 +17,6 @@ package net.ankio.auto.ui.screen.categoryedit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,15 +24,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,8 +43,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.CategoryUrlIcon
+import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemePrimaryButton
@@ -62,38 +62,42 @@ object CategoryEditTags {
 fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
-    val grid = rememberLazyGridState()
-    LaunchedEffect(vm.query) { grid.scrollToItem(0) }
     ListPage(stringResource(if (vm.isEditing) R.string.edit_category else R.string.add_category), onBack) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ThemeCard(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val path = if (vm.args.parentName.isBlank()) vm.name else "${vm.args.parentName} - ${vm.name}"
-                    CategoryUrlIcon(vm.selected?.icon, Modifier.size(48.dp), name = path, billType = vm.args.billType)
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        ThemeText(
-                            stringResource(R.string.book_info_label) + "：" + vm.args.bookName,
-                            text.body2, colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        ThemeText(
-                            stringResource(R.string.parent_category_label) + "：" +
-                                if (vm.args.parentId == "-1") stringResource(R.string.no_parent_category) else vm.args.parentName,
-                            text.body2, colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(CategoryEditTags.NAME),
-                label = stringResource(R.string.category_name_hint))
-            ThemeTextField(vm.query, vm::updateQuery, Modifier.fillMaxWidth().testTag(CategoryEditTags.SEARCH),
-                placeholder = stringResource(R.string.search_icon_hint))
+        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LazyVerticalGrid(
-                GridCells.Adaptive(58.dp), Modifier.weight(1f).fillMaxWidth(), state = grid,
+                GridCells.Adaptive(58.dp), Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ThemeCard(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val path = if (vm.args.parentName.isBlank()) vm.name else "${vm.args.parentName} - ${vm.name}"
+                            CategoryUrlIcon(vm.selected?.icon, Modifier.size(48.dp), name = path, billType = vm.args.billType)
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                ThemeText(
+                                    stringResource(R.string.book_info_label) + "：" + vm.args.bookName,
+                                    text.body2, colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                ThemeText(
+                                    stringResource(R.string.parent_category_label) + "：" +
+                                        if (vm.args.parentId == "-1") stringResource(R.string.no_parent_category) else vm.args.parentName,
+                                    text.body2, colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(CategoryEditTags.NAME),
+                        label = stringResource(R.string.category_name_hint))
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ThemeTextField(vm.query, vm::updateQuery, Modifier.fillMaxWidth().testTag(CategoryEditTags.SEARCH),
+                        placeholder = stringResource(R.string.search_icon_hint))
+                }
                 val list = vm.visibleIcons
                 items(list.size) { i ->
                     val icon = list[i]

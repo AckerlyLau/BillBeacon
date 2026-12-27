@@ -21,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonParser
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -31,9 +30,10 @@ import net.ankio.auto.App
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.autoApp
-import net.ankio.auto.service.BillNotification
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.service.BillNotification
+import net.ankio.auto.ui.screen.billeditor.rememberBillSettings
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
@@ -46,6 +46,7 @@ import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.yimu.toDisplayBill
 import org.ezbook.server.tools.runCatchingExceptCancel
+import java.util.concurrent.TimeUnit
 
 enum class BufferFilter(val label: Int) {
     ALL(R.string.data_filter_all), PENDING_REVIEW(R.string.buffer_reviews),
@@ -63,6 +64,14 @@ data class ReviewPatch(
     val appDataId: Long = 0,
     val recommended: String = "",
     val changes: List<String> = emptyList(),
+    val suggestedBill: BillInfoModel? = null,
+)
+
+/** 单条复核的修正与记忆选择。这里只存独立草稿，不改变列表投影或数据库记录。 */
+class ReviewEdits(
+    val bill: BillInfoModel,
+    val rememberCategory: Boolean,
+    val rememberAsset: Boolean = false,
 )
 
 /** 只展示业务字段，保留旧版没有来源编号的复核。 */
@@ -84,6 +93,13 @@ internal fun ExternalBillModel.reviewPatch(): ReviewPatch? = runCatching {
             change(type, patch["type"]?.asString)
             patch["tags"]?.asJsonArray?.forEach { add("+ ${it.asString}") }
         },
+        suggestedBill = if (reviewState == "pending") copy(
+            category = patch["category"]?.asString ?: category,
+            subCategory = patch["sub_category"]?.asString ?: subCategory,
+            bookName = patch["book"]?.asString ?: bookName,
+            type = patch["type"]?.asString ?: type,
+            account = patch["account"]?.asString ?: account,
+        ).toDisplayBill() else null,
     )
 }.getOrNull()
 
@@ -208,20 +224,22 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     /** 单笔和批量共用一条执行路径。只处理用户确认时可操作的记录，逐笔保留失败项。 */
     fun process(
         rows: List<BufferEntry>, reject: Boolean = false, resolution: DuplicateResolution? = null,
+        edits: ReviewEdits? = null,
     ) {
         if (busy) return
         val current = entries.toHashSet()
         val targets = rows.filter { it.actionable && it in current }.distinctBy { it.key }
-        if (targets.isEmpty()) return
+        if (targets.isEmpty() || edits != null && (reject || targets.size != 1)) return
         busy = true
         loading?.cancel()
         viewModelScope.launch {
             try {
                 var failedResult: LedgerSyncResult? = null
                 for (entry in targets) {
-                    val result = runCatchingExceptCancel { apply(entry, reject, resolution) }
+                    val result = runCatchingExceptCancel { apply(entry, reject, resolution, edits) }
                         .getOrElse { LedgerSyncResult(false) }
                     if (!result.success) failedResult = result
+                    else if (edits != null) rememberBillSettings(edits.bill, edits.rememberCategory, edits.rememberAsset)
                 }
                 failedResult?.let {
                     if (targets.size == 1 && it.reason.isNotBlank()) ToastUtils.warn(it.reason)
@@ -236,7 +254,9 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         }
     }
 
-    private suspend fun apply(entry: BufferEntry, reject: Boolean, resolution: DuplicateResolution?): LedgerSyncResult {
+    private suspend fun apply(
+        entry: BufferEntry, reject: Boolean, resolution: DuplicateResolution?, edits: ReviewEdits?,
+    ): LedgerSyncResult {
         return when (entry) {
             is BufferEntry.Local -> if (reject) LedgerSyncResult(BillAPI.removeIfCurrent(entry.bill))
                 else BillTool.syncBill(entry.bill.copy())
@@ -244,12 +264,14 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
                 if (reject) YiMuMcpAPI.ignoreReview(entry.external.id)
                 else {
                     if (!PrefManager.usesYiMuLedger()) return LedgerSyncResult(false)
-                    YiMuMcpAPI.applyReview(PrefManager.yimuConfig(), entry.external.id)
+                    YiMuMcpAPI.applyReview(PrefManager.yimuConfig(), entry.external.id,
+                        categoryOverride = edits?.bill?.cateName)
                 }
                 LedgerSyncResult(true)
             }
             is BufferEntry.DuplicateReview -> AppAdapterManager.resolveDuplicate(
                 entry.external.id, if (reject) DuplicateResolution.KEEP_REMOTE else resolution ?: entry.recommendation,
+                editedBill = edits?.bill,
             )
         }
     }

@@ -19,6 +19,7 @@ import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.*
 
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.log.ServerLog
@@ -87,7 +88,7 @@ object TransferRecognizer {
     private fun canPair(
         current: BillInfoModel, candidate: BillInfoModel, base: String, dedupWindow: Long,
     ): Boolean {
-        if (BillMerger.isUserLocked(candidate) ||
+        if (candidate.state != BillState.Wait2Edit ||
             current.channel.isBlank() || candidate.channel.isBlank() ||
             DuplicateDetector.sharesChannel(current.channel, candidate.channel)) return false
 

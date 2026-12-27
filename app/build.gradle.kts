@@ -228,6 +228,7 @@ dependencies {
     implementation(libs.zip4j)
     implementation(libs.coil.compose)
 
+    testRuntimeOnly(libs.quickjs.jvm)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.okhttp.mockwebserver)
@@ -237,4 +238,8 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
+}
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "io.github.dokar3", module = "quickjs-kt-android")
 }

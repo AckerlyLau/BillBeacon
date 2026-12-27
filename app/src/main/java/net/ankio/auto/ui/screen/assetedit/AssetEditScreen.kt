@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,17 +63,23 @@ fun AssetEditScreen(vm: AssetEditViewModel, onBack: () -> Unit, showCurrency: Bo
     val text = AnkioTheme.textStyles
     val ctx = LocalContext.current
     ListPage(stringResource(if (vm.isEditing) R.string.edit_asset else R.string.add_asset), onBack) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                UrlIcon(vm.selected?.icon, R.drawable.default_asset, Modifier.size(48.dp))
-                FilterDropdown(stringResource(R.string.asset_type_label) + "：" + stringResource(assetTypeName(vm.type)),
-                    vm.types.map { ctx.getString(assetTypeName(it)) to it }, { _, t -> vm.updateType(t) })
-                if (showCurrency) FilterDropdown(vm.currency.name(ctx),
-                    Currency.entries.map { it.name(ctx) to it }, { _, v -> vm.updateCurrency(v) })
-            }
-            ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(AssetEditTags.NAME), label = stringResource(R.string.asset_name_hint))
-            ThemeTextField(vm.query, vm::updateQuery, Modifier.fillMaxWidth().testTag(AssetEditTags.SEARCH), placeholder = stringResource(R.string.search_icon_hint))
+        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        UrlIcon(vm.selected?.icon, R.drawable.default_asset, Modifier.size(48.dp))
+                        FilterDropdown(stringResource(R.string.asset_type_label) + "：" + stringResource(assetTypeName(vm.type)),
+                            vm.types.map { ctx.getString(assetTypeName(it)) to it }, { _, t -> vm.updateType(t) })
+                        if (showCurrency) FilterDropdown(vm.currency.name(ctx),
+                            Currency.entries.map { it.name(ctx) to it }, { _, v -> vm.updateCurrency(v) })
+                    }
+                }
+                item {
+                    ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(AssetEditTags.NAME), label = stringResource(R.string.asset_name_hint))
+                }
+                item {
+                    ThemeTextField(vm.query, vm::updateQuery, Modifier.fillMaxWidth().testTag(AssetEditTags.SEARCH), placeholder = stringResource(R.string.search_icon_hint))
+                }
                 itemsIndexed(vm.visibleIcons) { i, icon ->
                     val sel = vm.selected?.icon == icon.icon && vm.selected?.name == icon.name
                     Row(

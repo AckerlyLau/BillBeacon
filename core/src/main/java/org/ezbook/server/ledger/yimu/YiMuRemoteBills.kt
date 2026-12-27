@@ -8,6 +8,7 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncOptions
@@ -79,38 +80,72 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
         success(remoteId)
     }
 
-    suspend fun resolve(id: Long, resolution: DuplicateResolution, options: LedgerSyncOptions, launcher: UriLauncher) = attempt {
+    private fun BillInfoModel.withEdits(edit: BillInfoModel?) = if (edit == null) this else copy(
+        cateName = edit.cateName, bookName = edit.bookName, accountNameFrom = edit.accountNameFrom, remark = edit.remark,
+    )
+
+    suspend fun resolve(
+        id: Long, resolution: DuplicateResolution, options: LedgerSyncOptions, editedBill: BillInfoModel?,
+        launcher: UriLauncher,
+    ) = attempt {
         val row = mirrors.byId(id)?.takeIf {
             it.source == "yimu_mcp" && it.reviewState == "duplicate_suspected" && it.remoteId.isNotBlank()
         } ?: return@attempt failed("该复核项已处理或不存在")
         val local = row.duplicateLocalId()?.let { db.billInfoDao().queryId(it) }
+        val selected = local?.withEdits(editedBill)
         val remote = row.remoteId
         val commit = local != null && local.state != BillState.Synced
         suspend fun current() = options.isCurrent?.invoke() != false &&
             mirrors.byId(id)?.suggestedPatchJson == row.suggestedPatchJson &&
             (local == null || db.billInfoDao().queryId(local.id) == local)
+        suspend fun correct(target: ExternalBillModel) {
+            val before = target.toDisplayBill()
+            val edited = before.withEdits(editedBill)
+            if (before == edited) return
+            if (target.type !in setOf("expense", "income")) throw McpException(
+                McpException.Kind.TOOL, "转账或还款不支持原位修改，请在一木中处理",
+            )
+            val (category, subCategory) = if (edited.cateName == before.cateName) {
+                target.category to target.subCategory
+            } else edited.categoryPair()
+            val input = target.asInput().copy(category = category, subCategory = subCategory,
+                book = edited.bookName, account = edited.accountNameFrom, remark = edited.remark)
+            YiMuConnection.client(config).forSync(::current).updateLinkedBill(target.remoteId, 0, input, true, target)
+        }
         val result = when (resolution) {
-            DuplicateResolution.KEEP_REMOTE -> success(remote)
+            DuplicateResolution.KEEP_REMOTE -> {
+                correct(row)
+                success(remote)
+            }
             DuplicateResolution.KEEP_BOTH -> {
-                if (!commit) success(remote)
+                if (!commit) {
+                    val own = local?.let { links.activeForBill(it.id).firstOrNull()?.remoteBillId }
+                    if (selected != local && own != null) correct(YiMuConnection.client(config).originalForUpdate(own))
+                    success(own ?: remote)
+                }
                 // 用户明确确认了新增。与手动远端编辑相同，只用 MCP，不把调起 URI 当作复核成功。
                 else YiMuAdapter { config.copy(silentWrite = true, fallbackUri = false) }.syncBill(
-                    local, options.copy(skipDuplicateCheck = true, isCurrent = ::current), launcher,
+                    requireNotNull(selected), options.copy(skipDuplicateCheck = true, isCurrent = ::current), launcher,
                 )
             }
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> {
                 if (local == null) return@attempt failed("本地账单不存在，无法更新一木")
-                val input = input(local)
+                val input = input(requireNotNull(selected))
                 val client = YiMuConnection.client(config).forSync(::current, ReceiptIdFilter(local))
                 val existing = links.activeForBill(local.id).firstOrNull()?.remoteBillId
                 if (existing != null && existing != remote) {
                     // 哨兵撞上两笔已分别存在的一木账单。先确定要保留的原单仍在，再仅移除冗余单。
                     if (commit || links.wasAdded(remote)) return@attempt failed("关联已变化，请先核对一木账单")
-                    client.readOne(existing)
+                    val retained = client.readOne(existing)
+                    if (selected != local) {
+                        val original = retained.mergeRemote(mirrors.find("yimu_mcp", existing)) ?: changedBill()
+                        correct(original)
+                    }
                     client.deleteBill(remote)
                     return@attempt success(existing)
                 }
-                client.updateLinkedBill(remote, local.id, input, true, row)
+                val desired = if (editedBill == null) input else input.copy(tags = (row.tagNames() + input.tags).distinct())
+                client.updateLinkedBill(remote, local.id, desired, true, row)
                 success(remote)
             }
         }
@@ -125,7 +160,11 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
                 if (local != null && (commit || applied) && resolution != DuplicateResolution.KEEP_BOTH) {
                     linkBill(local.id, remote)
                 }
-                if (commit) db.billInfoDao().updateStatus(local.id, BillState.Synced)
+                if (commit) {
+                    val final = if (resolution == DuplicateResolution.KEEP_REMOTE) local else requireNotNull(selected)
+                    if (final != local) db.billInfoDao().update(final)
+                    db.billInfoDao().updateStatus(local.id, BillState.Synced)
+                }
                 mirrors.update(latest.copy(reviewState = if (applied) "applied" else "ignored", suggestedPatchJson = ""))
                 YiMuSyncBatch.mirrorChanged(remote)
                 true

@@ -27,7 +27,8 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
-import java.util.Calendar
+import java.time.YearMonth
+import net.ankio.auto.ui.screen.agent.AnalysisRequest
 
 class MonthlyCardViewModel : ViewModel() {
     var incomeAmount by mutableStateOf("0.00")
@@ -48,6 +49,8 @@ class MonthlyCardViewModel : ViewModel() {
     var showSyncButton by mutableStateOf(PrefManager.bookApp != BuildConfig.APPLICATION_ID)
         private set
 
+    internal var analysis = AnalysisRequest.month()
+        private set
     private var incomeRaw: Double = 0.0
     private var expenseRaw: Double = 0.0
 
@@ -68,16 +71,15 @@ class MonthlyCardViewModel : ViewModel() {
         loading?.cancel()
         loading = viewModelScope.launch {
             try {
-            val calendar = Calendar.getInstance()
-            val year = calendar.get(Calendar.YEAR)
-            val month = calendar.get(Calendar.MONTH) + 1
-            val stats = if (PrefManager.usesYiMuLedger()) {
-                YiMuLedgerReader(PrefManager.yimuConfig()).monthlyStats(year, month)
-            } else BillAPI.getMonthlyStats(year, month) ?: return@launch
-            missingRates = (stats["missingRateCount"] ?: 0.0) > 0
-            incomeRaw = stats["income"] ?: 0.0
-            expenseRaw = stats["expense"] ?: 0.0
-            applyAmountText()
+                val month = YearMonth.now()
+                val stats = if (PrefManager.usesYiMuLedger()) {
+                    YiMuLedgerReader(PrefManager.yimuConfig()).monthlyStats(month.year, month.monthValue)
+                } else BillAPI.getMonthlyStats(month.year, month.monthValue) ?: return@launch
+                missingRates = (stats["missingRateCount"] ?: 0.0) > 0
+                incomeRaw = stats["income"] ?: 0.0
+                expenseRaw = stats["expense"] ?: 0.0
+                analysis = AnalysisRequest.month(month, incomeRaw, expenseRaw, missingRates)
+                applyAmountText()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {

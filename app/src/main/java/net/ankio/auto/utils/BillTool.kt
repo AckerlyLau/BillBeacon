@@ -261,13 +261,21 @@ object BillTool {
         reuseSelectedRefund: Boolean = false,
         onResult: (SaveResult) -> Unit = {},
         onComplete: (() -> Unit)? = null,
+    ) = save(bill, refundMatchId, selectionFingerprint, reuseSelectedRefund, onResult, onComplete, automatic = false)
+
+    internal fun saveAutomatically(bill: BillInfoModel, onComplete: () -> Unit) =
+        save(bill, 0, "", false, {}, onComplete, automatic = true)
+
+    private fun save(
+        bill: BillInfoModel, refundMatchId: Long, selectionFingerprint: String, reuseSelectedRefund: Boolean,
+        onResult: (SaveResult) -> Unit, onComplete: (() -> Unit)?, automatic: Boolean,
     ) {
         if (bill.id < 0) {
             try { onResult(SaveResult.Changed) } finally { onComplete?.invoke() }
             return
         }
         val original = bill
-        val draft = bill.copy(state = BillState.Edited, syncError = "")
+        val draft = bill.copy(state = BillState.Edited, syncError = "", auto = automatic)
         App.launchIO {
             val bill = draft
             val refundTarget = bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank()
@@ -347,6 +355,7 @@ object BillTool {
                         when (outcome) {
                             SaveResult.Saved -> {
                                 original.id = bill.id
+                                original.auto = bill.auto
                                 original.state = bill.state
                                 original.syncError = bill.syncError
                                 when (messageId) {

@@ -15,34 +15,26 @@
 
 package net.ankio.auto.ui.page.settings
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import net.ankio.theme.sheet.ThemeBottomSheet
-import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CancellationException
-import net.ankio.auto.storage.backup.BackupGate
-import net.ankio.auto.storage.backup.BackupKey
-import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeCard
-import net.ankio.theme.compat.ThemePrimaryButton
-import net.ankio.theme.compat.ThemeText
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
@@ -50,17 +42,27 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.export.BillExportFailure
 import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.export.BillExporter
+import net.ankio.auto.storage.backup.BackupGate
+import net.ankio.auto.storage.backup.BackupKey
 import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.storage.backup.BackupResult
 import net.ankio.auto.storage.backup.RestoreManager
 import net.ankio.auto.storage.backup.WebDAVManager
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.screen.prefs.DataManagementPrefs
+import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
+import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeCard
+import net.ankio.theme.compat.ThemePrimaryButton
+import net.ankio.theme.compat.ThemeSecondaryButton
+import net.ankio.theme.compat.ThemeText
+import net.ankio.theme.sheet.ThemeBottomSheet
 import org.ezbook.server.constant.DefaultData
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicReference
 
 /** 数据管理设置：备份/恢复/WebDAV/账单导出 */
 class DataManagementPreferencePage : PrefsPage() {
@@ -179,9 +181,12 @@ class DataManagementPreferencePage : PrefsPage() {
         if (archives.value.isNotEmpty()) {
             ThemeBottomSheet(onDismissRequest = { archives.value = emptyList() }) {
                 val design = AnkioTheme.design
-                Column(Modifier.padding(16.dp)) {
+                FormSheetLayout(lazyContent = true, actions = {
+                    ThemeSecondaryButton({ archives.value = emptyList() }, stringResource(R.string.btn_cancel),
+                        Modifier.fillMaxWidth().testTag("webdav:cancel"))
+                }) {
                     ThemeText(stringResource(R.string.backup_choose_archive), design.type.body, design.colors.text)
-                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().testTag("webdav:archives")) {
                         items(archives.value, key = { it }) { filename ->
                             ThemeText(filename, design.type.body, design.colors.text,
                                 Modifier.fillMaxWidth().clickable {

@@ -1,15 +1,18 @@
 package org.ezbook.server.ledger.yimu
 
-import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.analysis.toDedupCandidate
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.dao.BillContext
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
@@ -19,60 +22,93 @@ internal fun ExternalBillModel.duplicateLocalId(): Long? = runCatching {
     JsonParser.parseString(suggestedPatchJson).asJsonObject["localBillId"].asLong.takeIf { it > 0 }
 }.getOrNull()
 
+internal fun ExternalBillModel.reviewSourceId(): Long? = runCatching {
+    JsonParser.parseString(suggestedPatchJson).asJsonObject["appDataId"]?.asLong
+}.getOrNull()
+
 internal suspend fun pendingDuplicate(localId: Long) = Db.get().externalBillDao().pending().any {
     it.reviewState == "duplicate_suspected" && it.duplicateLocalId() == localId
 }
 
 private suspend fun window() = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
 
-internal suspend fun findDuplicateLocal(remote: ExternalBillModel): BillInfoModel? {
+// 延长的短信时间窗用于跨渠道互补。远端已有同渠道来源时，沿用本地的同笔交易判断，
+// 不能仅凭卡号和金额相同把独立的下一笔消费也标为已同步。
+private fun List<BillContext>.acceptsSource(bill: BillInfoModel, base: String, span: Long) = none { (_, prior) ->
+    prior.id != bill.id && DuplicateDetector.sharesSource(prior, bill) &&
+        !DuplicateDetector.isDuplicate(prior, bill, base, span)
+}
+
+internal suspend fun findDuplicateLocal(remote: ExternalBillModel, linked: Set<Long> = emptySet()): BillInfoModel? {
     val candidate = remote.toDedupCandidate() ?: return null
     val span = window()
     val base = SettingUtils.baseCurrency()
-    return Db.get().billInfoDao().getBillsByTimeRange(remote.time - span, remote.time + span)
+    val search = maxOf(span, DuplicateDetector.SMS_WINDOW)
+    val db = Db.get()
+    val sources = if (linked.isEmpty()) emptyList() else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId))
+    return db.billInfoDao().getBillsByTimeRange(remote.time - search, remote.time + search)
         .filter { bill ->
+            if (bill.id in linked || (bill.type == BillType.IncomeRefund &&
+                bill.extendData.isNotBlank())) return@filter false
             val local = bill.toDedupCandidate(base) ?: return@filter false
-            DuplicateDetector.isPotentialDuplicate(candidate, local, span)
+            val limit = DuplicateDetector.matchWindow(span, bill)
+            DuplicateDetector.isPotentialDuplicate(candidate, local, limit) && sources.acceptsSource(bill, base, limit)
         }.minByOrNull { abs(it.time - remote.time) }
 }
 
-/** 仅在准备新增时查询。复核行与来源一起落库，网络请求不占用事务。 */
+internal fun duplicateResult() = LedgerSyncResult(
+    false, LedgerChannel.MCP, duplicateSuspected = true, reason = "检测到疑似重复账单，请在账单缓冲区复核",
+)
+
+/** 与本地 autoGroup 无关。无时间戳时不能拿 Unix 纪元附近的账单作为查重证据。 */
 internal suspend fun checkBeforeInsert(
-    client: YiMuMcpClient, bill: BillInfoModel, isCurrent: (suspend () -> Boolean)?,
-): Boolean {
-    val local = bill.toDedupCandidate(SettingUtils.baseCurrency()) ?: return false
+    client: YiMuMcpClient, bill: BillInfoModel, config: YiMuMcpConfig, isCurrent: (suspend () -> Boolean)?,
+): LedgerSyncResult? {
+    if (bill.time <= 0) return null
     val db = Db.get()
     val dao = db.externalBillDao()
-    val span = window()
+    // 宿主可能为发送而省略资产。查重仍需比对原单卡尾号。
+    val source = db.billInfoDao().queryId(bill.id)
+    val base = SettingUtils.baseCurrency()
+    val local = (source ?: bill).toDedupCandidate(base) ?: return null
+    val span = DuplicateDetector.matchWindow(window(), source ?: bill)
     val start = bill.time - span
     val end = bill.time + span
-    val rows = runCatchingExceptCancel {
+    val started = System.currentTimeMillis()
+    val live = runCatchingExceptCancel {
         client.queryAllBills(BillQuery(startDate = localDate(start), endDate = localDate(end), includeExcluded = true))
-    }.getOrElse { dao.ledgerRange(start, end) }
-    if (isCurrent?.invoke() == false) throw McpException(McpException.Kind.TOOL, "账单已变更，请刷新后重试")
-    val matched = rows.filter {
-        if (it.source != "yimu_mcp" || it.remoteId.isBlank() || YiMuSyncBatch.stale(it.remoteId)) return@filter false
-        val remote = it.toDedupCandidate() ?: return@filter false
-        DuplicateDetector.isPotentialDuplicate(remote, local, span)
-    }.minByOrNull { abs(it.time - bill.time) }
-    var saved: ExternalBillModel? = null
-    val blocked = db.withTransaction {
-        if (db.mcpWriteAuditDao().activeForBill(bill.id).isNotEmpty()) {
-            throw McpException(McpException.Kind.TOOL, "该账单已关联一木，请刷新后重试")
+    }.getOrNull()
+    if (isCurrent?.invoke() == false) changedBill()
+    // 只对时间窗内的同向候选恢复退款前原额，不能把退款后的净额当成另一笔消费。
+    val candidates = (live ?: dao.ledgerRange(start, end))
+        .filter { it.time in start..end && it.type == local.direction && it.remoteId.isNotBlank() }
+        .sortedBy { abs(it.time - bill.time) }
+    var matched: ExternalBillModel? = null
+    for (item in candidates) {
+        val row = if (live == null) item else item.mergeRemote(dao.find(item.source, item.remoteId), started)
+        if (row == null) {
+            val raw = item.toDedupCandidate() ?: continue
+            if (DuplicateDetector.isPotentialDuplicate(raw, local, span)) changedBill()
+            continue
         }
-        if (pendingDuplicate(bill.id)) return@withTransaction true
-        if (matched == null) return@withTransaction false
-        val old = dao.find(matched.source, matched.remoteId)
-        if (old?.reviewState == "duplicate_suspected") {
-            throw McpException(McpException.Kind.TOOL, "一木账单已有其他待复核项，请先在账单缓冲区处理")
+        val remote = row.toDedupCandidate() ?: continue
+        if (DuplicateDetector.isPotentialDuplicate(remote, local, span)) {
+            if (!db.mcpWriteAuditDao().contexts(listOf(row.remoteId)).acceptsSource(source ?: bill, base, span)) continue
+            matched = row
+            break
         }
-        val merged = matched.mergeRemote(old)
-            ?: throw McpException(McpException.Kind.TOOL, "原单退款状态已变更，请核对后重试")
-        saved = saveDuplicate(merged, bill, "pre_insert")
-        true
     }
-    saved?.let { notifyReview(it) }
-    return blocked
+    val row = matched ?: return null
+    if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().activeForBill(bill.id).isNotEmpty()) changedBill()
+    if (row.reviewState == "duplicate_suspected") {
+        if (row.duplicateLocalId() == bill.id) return duplicateResult()
+        throw McpException(McpException.Kind.TOOL, "一木账单已有其他待复核项，请先在账单缓冲区处理")
+    }
+    if (source == null || source.groupId != -1L || source != db.billInfoDao().queryId(bill.id)) changedBill()
+    val mode = if (config.silentWrite && live != null) config.reviewMode else "suggest"
+    val saved = reconcilePair(client, row, source, "pre_insert", mode)
+    return if (saved.reviewState == "duplicate_suspected") duplicateResult()
+        else LedgerSyncResult(true, LedgerChannel.MCP, saved.remoteId)
 }
 
 internal suspend fun saveDuplicate(
@@ -94,9 +130,8 @@ internal suspend fun saveDuplicate(
 internal suspend fun saveReview(row: ExternalBillModel, state: String, patch: JsonObject): ExternalBillModel {
     val db = Db.get()
     // 哨兵的分类建议随后被写前查重提升为重复复核时，沿用首次采集的一木原文。
-    val prior = if (row.reviewState == "pending") runCatching {
-        JsonParser.parseString(row.suggestedPatchJson).asJsonObject["appDataId"]?.asLong
-    }.getOrNull()?.let { db.dataDao().byId(it) }?.takeIf { it.app == "com.wangc.bill" } else null
+    val prior = if (row.reviewState == "pending") row.reviewSourceId()
+        ?.let { db.dataDao().byId(it) }?.takeIf { it.app == "com.wangc.bill" } else null
     val source = prior ?: AppDataModel().apply {
         app = "com.wangc.bill"
         type = DataType.DATA

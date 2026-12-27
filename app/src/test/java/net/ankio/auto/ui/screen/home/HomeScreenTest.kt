@@ -12,7 +12,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import net.ankio.auto.R
+import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.TestTheme
@@ -23,14 +28,23 @@ import net.ankio.auto.ui.nav.ComposeNavigator
 import net.ankio.auto.ui.nav.NavRegistry
 import net.ankio.auto.ui.page.MappingPage
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
+import net.ankio.auto.ui.screen.agent.AgentSessions
+import net.ankio.auto.ui.screen.aisummary.AiSummaryTags
 import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.common.DesignTags
+import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.constant.AnalysisTaskStatus
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.AnalysisTaskModel
+import org.ezbook.server.db.model.BillInfoModel
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -38,8 +52,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -67,11 +79,105 @@ class HomeScreenTest : AppServerTestBase() {
 
     private fun select(tab: HomeTabs) {
         compose.onNode(hasText(app.getString(tab.titleResId)) and hasAnyAncestor(hasTestTag("home:tabs"))).performClick()
+        if (tab == HomeTabs.AI) await { compose.onAllNodesWithTag("agent:input").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun await(check: () -> Boolean) = compose.waitUntil(8000) {
         shadowOf(Looper.getMainLooper()).idle()
         check()
+    }
+
+    @Test fun overviewTaskAndDetailOpenTheCorrectBottomTabAndReuseOnlyTheRequestedMonth() {
+        PrefManager.aiMonthlySummary = true
+        val month = YearMonth.now()
+        val previous = month.minusMonths(1)
+        fun start(m: YearMonth) = m.atDay(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val taskId = drive {
+            BillAPI.put(BillInfoModel(time = start(month), state = BillState.Synced, type = BillType.Expend, money = 42.55))
+            BillAPI.put(BillInfoModel(time = start(previous), state = BillState.Synced, type = BillType.Income, money = 507.0))
+            db.analysisTaskDao().insert(AnalysisTaskModel().apply {
+                title = "上月收支"
+                startTime = start(previous)
+                endTime = start(month) - 1
+                status = AnalysisTaskStatus.COMPLETED
+                resultHtml = """{"healthScore":83,"headerDescription":"报告样例正文"}"""
+            })
+        }
+        openTabs()
+        val tabs = compose.runOnIdle { nav.currentBackStackEntry!! }
+        fun period(m: YearMonth, amount: String) {
+            await {
+                compose.onAllNodes(hasTestTag("agent:period") and hasText(m.atDay(1).toString(), substring = true))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("agent:period").assertIsDisplayed().assertTextContains(m.atDay(1).toString(), true)
+                .assertTextContains(m.atEndOfMonth().toString(), true).assertTextContains(amount, true)
+            compose.runOnIdle { assertSame(tabs, nav.currentBackStackEntry) }
+            compose.onNodeWithTag("home:tabs").assertIsDisplayed()
+            compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
+        }
+        compose.onNodeWithTag(MonthlyCardTags.ANALYZE).performScrollTo().performClick()
+        period(month, "42.55")
+        assertEquals(0, license.requestCount)
+
+        compose.runOnIdle { navigator.navigate(R.id.aiSummaryPage) }
+        val shortcut = "ai_summary:analyze:$taskId"
+        await { compose.onAllNodesWithTag(shortcut).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(shortcut).performClick()
+        period(previous, "507.00")
+        assertEquals(0, license.requestCount)
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"上月收入分析"}}]}"""))
+        compose.field("agent:input").performTextInput("其中哪些是固定收入？")
+        compose.onNodeWithTag("agent:send").performClick()
+        await { compose.onAllNodesWithText("上月收入分析").fetchSemanticsNodes().isNotEmpty() }
+        val sent = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+        assertTrue(previous.atDay(1).toString() in sent && "507.00" in sent && "固定收入" in sent)
+        assertFalse("报告样例正文" in sent || "42.55" in sent)
+
+        select(HomeTabs.HOME)
+        compose.onNodeWithTag(MonthlyCardTags.ANALYZE).performScrollTo().performClick()
+        period(month, "42.55")
+        compose.onNodeWithText("上月收入分析").assertDoesNotExist()
+        compose.runOnIdle { navigator.navigate(R.id.aiSummaryPage) }
+        await { compose.onAllNodesWithTag(AiSummaryTags.row(taskId)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(AiSummaryTags.row(taskId)).performClick()
+        await { compose.onAllNodesWithTag("analysis:analyze").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("analysis:analyze").performClick()
+        period(previous, "507.00")
+        compose.onNodeWithTag("agent:list").performScrollToNode(hasText("上月收入分析"))
+        compose.onNodeWithText("上月收入分析").assertIsDisplayed()
+        assertEquals(2, drive { AgentSessions.access { list().size } })
+        assertEquals(1, license.requestCount)
+    }
+
+    @Test fun monthlyShortcutStopsAnOldTurnAndStartsWithOnlyTheNewPeriod() {
+        openTabs()
+        select(HomeTabs.AI)
+        license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        compose.field("agent:input").performTextInput("以前的通勤预算")
+        compose.onNodeWithTag("agent:send").performClick()
+        await { license.requestCount == 1 }
+        assertNotNull(license.takeRequest(1, TimeUnit.SECONDS))
+        select(HomeTabs.HOME)
+        compose.onNodeWithTag(MonthlyCardTags.ANALYZE).performScrollTo().performClick()
+        await { compose.onAllNodesWithTag("agent:period").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("以前的通勤预算").assertDoesNotExist()
+        assertEquals(1, license.requestCount)
+        val prior = drive { AgentSessions.access { read(list().single { it.period.isEmpty() }) } }
+        assertEquals("以前的通勤预算", prior.messages.single().question)
+        assertNull(prior.messages.single().answer)
+
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"当月分析"}}]}"""))
+        val prompt = app.getString(R.string.agent_period_suggestions)
+        compose.onNodeWithTag("agent:list").performScrollToNode(hasText(prompt))
+        compose.onNodeWithText(prompt).performScrollTo().assertIsDisplayed().performClick()
+        compose.field("agent:input").assertTextContains(prompt)
+        compose.onNodeWithTag("agent:send").performClick()
+        await { compose.onAllNodesWithText("当月分析").fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodesWithTag("agent:send").fetchSemanticsNodes().isNotEmpty() }
+        val sent = requireNotNull(license.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8()
+        assertTrue(YearMonth.now().atDay(1).toString() in sent && prompt in sent)
+        assertFalse("以前的通勤预算" in sent)
     }
 
     @Test fun tabsShareOneEntryAndReturnToSelectionAfterPageSlide() {
@@ -149,7 +255,8 @@ class HomeScreenTest : AppServerTestBase() {
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"回复$i"}}]}"""))
             compose.field("agent:input").performTextInput("草稿$i")
             compose.onNodeWithTag("agent:send").performClick()
-            await { compose.onAllNodesWithText("回复$i").fetchSemanticsNodes().isNotEmpty() }
+            await { compose.onAllNodesWithText("回复$i").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag("agent:send").fetchSemanticsNodes().isNotEmpty() }
         }
         compose.field("agent:input").performTextInput("下一步")
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"历史归纳"}}]}"""))

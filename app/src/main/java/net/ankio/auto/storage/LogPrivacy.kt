@@ -18,6 +18,10 @@ internal object LogPrivacy {
     fun clean(text: String): String =
         redactSensitiveFields(text, diagnostics = true, registered = secrets.values)
 
+    /** 会话要保留用户给出的账户、商户和备注，只遮盖凭据及其常见转义。 */
+    fun sessionText(text: String): String =
+        redactSensitiveFields(text, diagnostics = false, registered = secrets.values)
+
     fun trace(error: Throwable): String {
         // 遇到敏感异常时只从 Throwable 的结构化字段重建，不把正文中的换行当作栈帧。
         val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())

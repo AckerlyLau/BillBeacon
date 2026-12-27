@@ -20,6 +20,10 @@ class BillMergerLockTest {
         assertFalse(BillMerger.isUserLocked(BillInfoModel(state = BillState.Wait2Edit)))
         assertTrue(BillMerger.isUserLocked(BillInfoModel(state = BillState.Edited)))
         assertTrue(BillMerger.isUserLocked(BillInfoModel(state = BillState.Synced)))
+        val auto = BillInfoModel(state = BillState.Edited, auto = true, syncError = "等待核对")
+        assertFalse(BillMerger.isUserLocked(auto))
+        assertTrue(BillMerger.isUserLocked(auto.copy(auto = false)))
+        assertTrue(BillMerger.isUserLocked(auto.copy(state = BillState.Synced)))
     }
 
     @Test fun editedParentKeepsUserFieldsAndOnlyFillsEmpty() {

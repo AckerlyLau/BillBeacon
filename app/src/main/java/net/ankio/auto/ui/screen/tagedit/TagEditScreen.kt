@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,27 +47,29 @@ object TagEditTags {
 @Composable
 fun TagEditScreen(vm: TagEditViewModel, onBack: () -> Unit) {
     ListPage(stringResource(if (vm.isEditing) R.string.edit_tag else R.string.add_tag), onBack) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val err = vm.nameError
-            ThemeTextField(
-                value = vm.name, onValueChange = vm::updateName,
-                modifier = Modifier.fillMaxWidth().testTag(TagEditTags.NAME),
-                label = stringResource(R.string.tag_name),
-                isError = err != null,
-                supportingText = err?.let { { ThemeText(stringResource(it), AnkioTheme.textStyles.body2, AnkioTheme.colorScheme.error) } },
-            )
-            ThemeTextField(
-                value = vm.group, onValueChange = vm::updateGroup,
-                modifier = Modifier.fillMaxWidth().testTag(TagEditTags.GROUP),
-                label = stringResource(R.string.tag_group),
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                vm.suggestions.forEach { g ->
-                    TagChip(g, Modifier.testTag(TagEditTags.suggestion(g)), selected = g == vm.group.trim(),
-                        onClick = { vm.updateGroup(g) })
+        Column(Modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val err = vm.nameError
+                ThemeTextField(
+                    value = vm.name, onValueChange = vm::updateName,
+                    modifier = Modifier.fillMaxWidth().testTag(TagEditTags.NAME),
+                    label = stringResource(R.string.tag_name),
+                    isError = err != null,
+                    supportingText = err?.let { { ThemeText(stringResource(it), AnkioTheme.textStyles.body2, AnkioTheme.colorScheme.error) } },
+                )
+                ThemeTextField(
+                    value = vm.group, onValueChange = vm::updateGroup,
+                    modifier = Modifier.fillMaxWidth().testTag(TagEditTags.GROUP),
+                    label = stringResource(R.string.tag_group),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    vm.suggestions.forEach { g ->
+                        TagChip(g, Modifier.testTag(TagEditTags.suggestion(g)), selected = g == vm.group.trim(),
+                            onClick = { vm.updateGroup(g) })
+                    }
                 }
             }
             ThemePrimaryButton(onClick = vm::save, text = stringResource(R.string.btn_save),

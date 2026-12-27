@@ -1,8 +1,18 @@
 package org.ezbook.server.engine
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.ezbook.server.agent.RuleChangeExecutor
+import org.ezbook.server.agent.RuleChangeValidator
+import org.ezbook.server.agent.createRule
+import org.ezbook.server.agent.seedDirectory
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
@@ -29,6 +39,11 @@ class RuleGeneratorTest : CoreTestBase() {
         assertTrue(code.contains("result = rule.obj.get(data);"))
         assertTrue(code.contains("result.ruleName = rule.name;"))
         assertTrue(code.contains("print(JSON.stringify(result));"))
+        val raw = """{"money":18.5,"remark":"商户's 🥣"}"""
+        val parsed = com.google.gson.JsonParser.parseString(JsExecutor().run(code, raw)).asJsonObject
+        assertEquals("微信支付", parsed["ruleName"].asString)
+        assertEquals("商户's 🥣", parsed["remark"].asString)
+        assertEquals(18.5, parsed["money"].asDouble, 0.0)
         assertEquals("", RuleGenerator.data("com.tencent.mm", DataType.NOTICE, "user"))
         assertEquals("", RuleGenerator.data("com.tencent.mm", DataType.DATA, "system"))
     }
@@ -54,8 +69,13 @@ class RuleGeneratorTest : CoreTestBase() {
             js = "var rule_$id = { get:function(){return {money:$id};} }; // comment"
             enabled = true
         })
-        suspend fun execute(script: String): String = org.ezbook.server.agent.hostJs.evaluate(
-            "var output=''; function print(s){output+=String(s)}\n" + script + "\noutput", "{}")
+        suspend fun execute(script: String): String {
+            val actual = JsExecutor().run(script, "{}")
+            val reference = org.ezbook.server.agent.hostJs.evaluate(
+                "var output=''; function print(s){output+=String(s)}\n" + script + "\noutput", "{}")
+            assertEquals(reference, actual)
+            return actual
+        }
         assertTrue(execute(RuleGenerator.data("com.example", DataType.NOTICE)).contains("money"))
         db.settingDao().set(Setting.JS_CATEGORY, "var category={get:function(){return {category:'cloud'}}};")
         suspend fun addRule(priority: Int, body: String) {
@@ -73,18 +93,14 @@ class RuleGeneratorTest : CoreTestBase() {
         assertTrue(execute(RuleGenerator.category()).contains("local"))
     }
 
-    @Test fun printAcceptsQuickJsValuesWithoutCastingUndefinedOrObjectsToStrings() {
-        // 使用实际库的值包装类，不加载 Android 的 JNI 运行时。
-        fun value(name: String, vararg args: Any): com.shiqi.quickjs.JSValue {
-            val ctor = Class.forName("com.shiqi.quickjs.$name").declaredConstructors.first { it.parameterCount == args.size + 2 }
-            ctor.isAccessible = true
-            return ctor.newInstance(0L, null, *args) as com.shiqi.quickjs.JSValue
-        }
-        assertEquals("undefined", printable(value("JSUndefined")))
-        assertEquals("null", printable(value("JSNull")))
-        assertEquals("18", printable(value("JSInt", 18)))
-        assertEquals("ok", printable(value("JSString", "ok")))
-        assertEquals("[object Object]", printable(value("JSObject", Any())))
+    @Test fun printAcceptsQuickJsValuesWithoutCastingUndefinedOrObjectsToStrings() = runBlocking {
+        val js = JsExecutor()
+        assertEquals("undefined null 18 ok [object Object]", js.run(
+            "print(undefined, null, 18, 'ok', {}); ({money: 123})"
+        ))
+        assertEquals("firstsecond", js.run("print('first'); print('second'); 'ignored'"))
+        assertEquals("returned", js.run("'returned'"))
+        assertEquals("", js.run("123"))
     }
 
     @Test fun onlyIdentifiersAreInterpolatedAndRuleLookingNamesStayQuoted() = runBlocking<Unit> {
@@ -104,12 +120,68 @@ class RuleGeneratorTest : CoreTestBase() {
         for (invalid in listOf("wrong();", "let", "bad-name", "1rule")) assertFalse(script.contains("/* $invalid */"))
     }
 
-    @Test fun jsBudgetUsesElapsedTimeAndTheParentJob() {
-        val job = kotlinx.coroutines.Job()
-        val budget = JsBudget(job, 100)
-        assertFalse(budget.interrupted(2_999_999_999))
-        assertTrue(budget.interrupted(3_000_000_100))
-        job.cancel()
-        assertTrue(budget.interrupted(101))
+    @Test fun assistantPreviewAndInstalledCategoryUseTheSameNativeEngine() = runBlocking<Unit> {
+        db.seedDirectory()
+        db.billInfoDao().insert(BillInfoModel(
+            type = BillType.Expend, time = System.currentTimeMillis() - 1_000,
+            money = 16.0, bookName = "日常", shopName = "咖啡店", cateName = "原分类",
+        ))
+        val validator = RuleChangeValidator(db)
+        val plan = validator.propose("按商户分类", listOf(createRule()))
+        val impact = plan.changes.single().impact
+        assertEquals(1, impact.hits)
+        assertEquals(1, impact.categoryChanges)
+        assertTrue(db.categoryRuleDao().loadEnabled().isEmpty())
+        RuleChangeExecutor(db, validator).apply(plan, setOf(1))
+        val data = """{"money":16,"type":"Expend","shopName":"咖啡店"}"""
+        val result = JsExecutor().run(RuleGenerator.category(), data)
+        assertEquals("餐饮 - 饮品", com.google.gson.JsonParser.parseString(result).asJsonObject["category"].asString)
+    }
+
+    @Test fun jsBudgetUsesElapsedTimeAndTheParentJob() = runBlocking {
+        val js = JsExecutor()
+        val started = System.nanoTime()
+        val error = js.debug("while(true){}")
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        assertTrue(error, "3 秒" in error)
+        assertTrue("timeout took $elapsed ms", elapsed in 2_800..8_000)
+        val job = launch { js.run("for(;;){}") }
+        delay(150)
+        assertTrue(job.isActive)
+        withTimeout(2_000) { job.cancelAndJoin() }
+        assertTrue(job.isCancelled)
+        assertEquals("next", js.run("'next'"))
+    }
+
+    @Test fun isolateAndPreflightNeverInstallPrintOrShareUserGlobals() = runBlocking {
+        val js = JsExecutor()
+        js.compileOnly("throw Error('never executed'); while(true){}")
+        assertTrue(runCatching { js.compileOnly("const invalid = ;") }.isFailure)
+        val data = "a'\\\n\"; throw Error('not code'); //"
+        assertEquals(data, js.run("globalThis.userValue = 1; data", data))
+        assertEquals("undefined:undefined:$data",
+            js.evaluateIsolated("typeof print + ':' + typeof userValue + ':' + data", data))
+    }
+
+    @Test fun realSyntaxLocationsAndErrorsDoNotRevealSourceOrBillText() = runBlocking {
+        val js = JsExecutor()
+        val error = js.debug("const secret = 'synthetic-marker';\nconst bad = ;")
+        assertTrue(error, "SyntaxError" in error && "bill.js:2" in error)
+        assertFalse("synthetic-marker" in error)
+        val runtime = js.debug("const s = 'merchant';\nthrow new TypeError(s)")
+        assertTrue(runtime, "TypeError" in runtime && "bill.js:2" in runtime)
+        assertFalse("merchant" in runtime)
+    }
+
+    @Test fun nativeMemoryStackAndPrintLimitsKeepTheNextRuntimeUsable() = runBlocking {
+        val js = JsExecutor()
+        val oom = js.debug("new ArrayBuffer(48*1024*1024); 'out of budget'")
+        assertTrue(oom, "内存不足" in oom)
+        val overflow = js.debug("print('a'.repeat(1048576)); print('b')")
+        assertTrue(overflow, "1 MiB" in overflow)
+        assertTrue("1 MiB" in js.debug("print('收'.repeat(350000))"))
+        assertEquals(1048576, js.run("print('a'.repeat(1048576))").length)
+        assertTrue(js.debug("function recur(){return 1+recur()}; recur()").startsWith("JS 执行失败"))
+        assertEquals("ok", js.run("'ok'"))
     }
 }

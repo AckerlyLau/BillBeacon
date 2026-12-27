@@ -17,6 +17,7 @@ package net.ankio.auto.ui.dialog
 import android.content.Context
 import android.text.InputType
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import net.ankio.auto.ui.screen.sheet.SheetButton
 import net.ankio.auto.ui.screen.sheet.editorInputSpec
 import net.ankio.auto.utils.PrefManager
@@ -37,13 +39,16 @@ class EditorDialogBuilder internal constructor(context: Context) : BottomSheetDi
     private var inputType by mutableStateOf(InputType.TYPE_CLASS_TEXT)
     private var multiLine by mutableStateOf(false)
     private var minLines = 1
-    private var maxLines = Int.MAX_VALUE
+    private var maxLines = 8
 
     fun setHint(text: String) = apply { hint = text }
     fun setHint(textId: Int) = apply { setHint(ctx.getString(textId)) }
     fun setInputType(inputType: Int) = apply { this.inputType = inputType }
-    fun setMultiLine(multiLine: Boolean = true, minLines: Int = 8, maxLines: Int = Int.MAX_VALUE) =
-        apply { this.multiLine = multiLine; this.minLines = minLines; this.maxLines = maxLines }
+    fun setMultiLine(multiLine: Boolean = true, minLines: Int = 4, maxLines: Int = 8) = apply {
+        this.multiLine = multiLine
+        this.maxLines = maxLines.coerceIn(1, 8)
+        this.minLines = minLines.coerceIn(1, this.maxLines)
+    }
 
     override fun setTitle(title: String): EditorDialogBuilder = apply { super.setTitle(title) }
     override fun setTitleInt(title: Int): EditorDialogBuilder = apply { super.setTitleInt(title) }
@@ -64,7 +69,7 @@ class EditorDialogBuilder internal constructor(context: Context) : BottomSheetDi
         val spec = editorInputSpec(inputType, PrefManager.debugMode)
         ThemeTextField(
             value = input, onValueChange = { input = it },
-            modifier = Modifier.fillMaxWidth().testTag("editor_input"),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("editor_input"),
             label = hint,
             keyboardOptions = spec.keyboard,
             visualTransformation = if (spec.masked) PasswordVisualTransformation() else VisualTransformation.None,

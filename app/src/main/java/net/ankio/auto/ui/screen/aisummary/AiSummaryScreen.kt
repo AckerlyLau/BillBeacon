@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.agent.AnalyzeWithAgent
+import net.ankio.auto.ui.screen.agent.AnalysisRequest
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.PagedLazyColumn
@@ -79,6 +81,9 @@ fun AiSummaryScreen(viewModel: AiSummaryViewModel, onBack: () -> Unit, onOpen: (
                 ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.clear_all_analysis), tint = colors.onSurface)
             }
         }) {
+            if (viewModel.list.items.isEmpty()) {
+                AnalyzeWithAgent("ai_summary:analyze") { AnalysisRequest.month() }
+            }
             PagedLazyColumn(viewModel.list) { rows ->
                 items(rows, key = { it.id }) { TaskCard(it, onOpen = { onOpen(it.id) }, onLong = { viewModel.requestDelete(it) }) }
             }
@@ -138,5 +143,6 @@ private fun TaskCard(t: AnalysisTaskModel, onOpen: () -> Unit, onLong: () -> Uni
                 ThemeText(t.errorMessage!!, d.type.rowSub, d.colors.danger)
             }
         }
+        AnalyzeWithAgent("ai_summary:analyze:${t.id}") { AnalysisRequest.task(t) }
     }
 }

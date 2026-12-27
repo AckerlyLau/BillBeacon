@@ -25,6 +25,8 @@ import net.ankio.auto.App
 import net.ankio.auto.autoApp
 import net.ankio.auto.constant.FloatEvent
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.dialog.BillEditorDialog
@@ -114,6 +116,13 @@ class BillWindowManager(
             }
         }
         updateCurrentBill(parent)
+        if (parent.auto && parent.state != BillState.Wait2Edit && PrefManager.usesYiMuLedger() &&
+            PrefManager.yimuReviewMode == "auto_apply") {
+            App.launchIO {
+                runCatchingExceptCancel { YiMuMcpAPI.reviewMerged(PrefManager.yimuConfig(), parent.id) }
+                    .onFailure { Logger.w("Merged bill review failed: ${it.javaClass.simpleName}") }
+            }
+        }
     }
 
     fun destroy() {
@@ -188,7 +197,7 @@ class BillWindowManager(
                         val progress = if (PrefManager.keepAliveOverlay) {
                             SaveProgressView().also { it.show(host, SaveProgressView.DEFAULT_TIMEOUT_MS) }
                         } else null
-                        BillTool.saveBill(bill) {
+                        BillTool.saveAutomatically(bill) {
                             progress?.destroy()
                             processNextBill()
                         }
@@ -283,7 +292,9 @@ class BillWindowManager(
         when (action) {
             FloatEvent.AUTO_ACCOUNT -> {
                 val bill = currentBill ?: return processNextBill()
-                BillTool.saveBill(bill) { processNextBill() }
+                if (configKey == Setting.FLOAT_TIMEOUT_ACTION) {
+                    BillTool.saveAutomatically(bill) { processNextBill() }
+                } else BillTool.saveBill(bill) { processNextBill() }
             }
             FloatEvent.POP_EDIT_WINDOW -> currentBill?.let { showEditDialog() }
             FloatEvent.NO_ACCOUNT -> currentBill?.let { deleteBill() }

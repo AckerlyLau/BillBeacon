@@ -20,11 +20,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
+import net.ankio.auto.http.api.AssetsMapAPI
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.service.BillNotification
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.TestTheme
+import net.ankio.auto.testing.field
 import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.ui.page.BillPage
@@ -57,6 +60,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -369,7 +373,8 @@ class BillBufferPageTest : AppServerTestBase() {
         node("bill.submit:${row.id}").assertDoesNotExist()
         click("bill.pending.toggle")
         click("bill.edit:${row.id}")
-        click(BillEditorTags.CANCEL)
+        await { node(BillEditorTags.CANCEL).isDisplayed() }
+        node(BillEditorTags.CANCEL).assertIsDisplayed().performClick()
         await { !visible(BillEditorTags.SAVE) }
         assertEquals(row, drive { BillAPI.get(row.id) })
         server.unavailable = false
@@ -425,6 +430,8 @@ class BillBufferPageTest : AppServerTestBase() {
         compose.onNode(hasText("Cafe", substring = true) and hasAnyAncestor(hasTestTag("buffer:compare:local")), true).assertExists()
         detail(BillRowTags.row(local.id)).assertHasNoClickAction()
         click("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL")
+        assertTrue(server.tools.isEmpty())
+        node("buffer:confirm").performClick()
         await { server.tools.size == 1 && visible("buffer:compare:review:$id") }
         assertEquals(local, drive { BillAPI.get(local.id) })
         assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
@@ -547,6 +554,152 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals("com.wangc.bill", drive { db.dataDao().byId(duplicate.appDataId)?.app })
     }
 
+    private fun correct(field: String, text: String) =
+        compose.field("buffer:edit:$field").performScrollTo().performTextReplacement(text)
+
+    @Test fun compareShowsOriginalMessagesAndAppliesTheCorrectedLocalBillOnlyOnConfirm() {
+        val sources = drive {
+            listOf("短信原文", """{"title":"微信通知","content":"第一行\n第二行"}""", "另一条合并通知").mapIndexed { index, original ->
+                db.dataDao().insert(AppDataModel().apply { data = original; time = now; rule = "来源规则$index" })
+            }
+        }
+        val local = bill(BillState.Edited, source = sources.first()).copy(
+            shopName = "豆浆摊", ruleName = "消费识别", rawAccountNameFrom = "尾号一号卡", accountNameFrom = "钱包")
+        drive {
+            BillAPI.put(local)
+            sources.drop(1).forEach { appId ->
+                db.billInfoDao().insert(local.copy(id = 0, groupId = local.id, appDataId = appId))
+            }
+        }
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        assertEquals(sources.drop(1).toSet(), drive { BillAPI.getBillByGroup(local.id).map { it.appDataId }.toSet() })
+        node("buffer:localSource").performScrollTo().assertIsDisplayed().performClick()
+        node("buffer:localSource").assertTextEquals(app.getString(R.string.review_hide_sources))
+        await { compose.onAllNodesWithText("另一条合并通知", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        detail("source:raw:${sources[0]}").assertTextEquals("短信原文")
+        detail("source:raw:${sources[1]}").assertTextContains("第一行\n第二行", substring = true)
+        detail("source:raw:${sources[2]}").assertTextEquals("另一条合并通知")
+        sources.indices.forEach { compose.onNodeWithText("来源规则$it", substring = true).assertExists() }
+        click("buffer:remoteSource")
+        compose.onNodeWithText(app.getString(R.string.review_remote_id) + "  R1").assertExists()
+        compose.onNodeWithText(app.getString(R.string.be_label_tags) + "  Tag").assertExists()
+        click("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL")
+        click("buffer:adjust")
+        correct("book", "家庭")
+        correct("category", "餐饮 - 早点")
+        correct("account", "早餐卡")
+        correct("remark", "现场更正")
+        click("buffer:remember:category")
+        click("buffer:remember:asset")
+        node("buffer:cancel").assertIsDisplayed()
+        assertTrue(server.tools.isEmpty())
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName("尾号一号卡") == null })
+        node("buffer:confirm").assertIsDisplayed().performClick()
+        await { drive { AssetsMapAPI.getByName("尾号一号卡")?.mapName == "早餐卡" } }
+        assertEquals(listOf("update_bill"), server.tools)
+        for (value in listOf("家庭", "餐饮", "早点", "早餐卡", "现场更正")) assertTrue(value in server.updated)
+        val stored = drive { BillAPI.get(local.id)!! }
+        assertEquals(BillState.Synced, stored.state)
+        assertEquals(local.money, stored.money, 0.0)
+        assertEquals("餐饮 - 早点", stored.cateName)
+        assertEquals("现场更正", stored.remark)
+        assertTrue(drive { BillAPI.getBillByGroup(local.id).filter { it.id != local.id }.size == 2 })
+        val rule = drive { CategoryRuleAPI.list().single().element }
+        for (value in listOf("豆浆摊", "家庭", "餐饮 - 早点")) assertTrue(value in rule)
+    }
+
+    @Test fun correctedCategorySurvivesOnlySuccessfulWriteAndCreatesTheChosenRule() {
+        val id = review()
+        drive {
+            val dao = db.externalBillDao()
+            dao.update(dao.byId(id)!!.copy(remark = "豆浆店"))
+        }
+        open(pending = true)
+        fun attempt() {
+            click("buffer:correct:review:$id")
+            compose.field("buffer:edit:category").assertTextContains("Food")
+            correct("category", "餐饮 - 早餐")
+            click("buffer:remember:category")
+            node("buffer:category:apply").assertIsDisplayed().performClick()
+        }
+        server.refuseWrite = true
+        attempt()
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.buffer_action_failed) }
+        assertEquals("pending", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() })
+        server.refuseWrite = false
+        await { visible("buffer:correct:review:$id") && !visible("buffer:category:apply") }
+        attempt()
+        await { drive { CategoryRuleAPI.list().isNotEmpty() } }
+        assertEquals(listOf("update_bill", "update_bill"), server.tools)
+        assertTrue("餐饮" in server.updated && "早餐" in server.updated)
+        val stored = drive { db.externalBillDao().byId(id)!! }
+        assertEquals("applied", stored.reviewState)
+        assertEquals("早餐", stored.subCategory)
+        val rule = drive { CategoryRuleAPI.list().single().element }
+        assertTrue("豆浆店" in rule && "餐饮 - 早餐" in rule)
+    }
+
+    @Test fun disablingMcpBeforeConfirmDoesNotSilentlyDiscardTheCorrectedRemoteBill() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:KEEP_REMOTE")
+        click("buffer:adjust")
+        correct("category", "饮食")
+        click("buffer:remember:category")
+        PrefManager.yimuMcpEnabled = false
+        node("buffer:confirm").assertIsDisplayed().performClick()
+        await { !visible("buffer:confirm") && ShadowToast.getTextOfLatestToast() != null }
+        assertTrue(server.tools.isEmpty())
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() })
+    }
+
+    @Test fun keepRemoteEditsOnlyTheRemoteSideAndPreservesTheCapturedBill() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL")
+        click("buffer:adjust")
+        correct("category", "仅本地草稿")
+        click("buffer:resolve:KEEP_REMOTE")
+        compose.field("buffer:edit:category").assertTextContains("Other")
+        correct("remark", "修正远端")
+        node("buffer:confirm").assertIsDisplayed().performClick()
+        await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
+        assertEquals(listOf("update_bill"), server.tools)
+        assertTrue("修正远端" in server.updated && "仅本地草稿" !in server.updated)
+        assertEquals(local.copy(state = BillState.Synced), drive { BillAPI.get(local.id) })
+        val remote = drive { db.externalBillDao().byId(id)!! }
+        assertEquals("修正远端", remote.remark)
+        assertEquals("Other", remote.category)
+        assertEquals(listOf("Tag"), remote.toDisplayBill().getTagList())
+    }
+
+    @Test fun keepBothCorrectsOnlyTheNewBill() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        server.reply = """{"success":true,"bill_id":"R2"}"""
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:KEEP_BOTH")
+        click("buffer:adjust")
+        correct("category", "点心")
+        node("buffer:confirm").assertIsDisplayed().performClick()
+        await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
+        assertEquals(listOf("add_bill"), server.tools)
+        assertTrue("点心" in server.updated)
+        assertEquals("点心", drive { BillAPI.get(local.id)?.cateName })
+        assertEquals("Other", drive { db.externalBillDao().byId(id)?.category })
+        assertEquals("R2", drive { db.mcpWriteAuditDao().activeForBill(local.id).single().remoteBillId })
+    }
+
     @Test fun keepRemoteArchivesDraftWithoutWriting() = resolve(DuplicateResolution.KEEP_REMOTE)
     @Test fun keepLocalUpdatesTheRemoteBill() = resolve(DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL)
     @Test fun keepBothCreatesOnlyOneAdditionalBill() = resolve(DuplicateResolution.KEEP_BOTH)
@@ -560,6 +713,9 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:local:${local.id}").assertDoesNotExist()
         compose.onNodeWithText(app.getString(R.string.buffer_best), substring = true).assertExists()
         click("buffer:resolve:$choice")
+        node("buffer:resolve:$choice").assertIsSelected()
+        assertTrue(server.tools.isEmpty())
+        node("buffer:confirm").performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
         val expected = when (choice) {
             DuplicateResolution.KEEP_REMOTE -> emptyList()

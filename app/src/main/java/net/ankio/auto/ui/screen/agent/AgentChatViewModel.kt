@@ -3,6 +3,8 @@ package net.ankio.auto.ui.screen.agent
 import java.util.concurrent.atomic.AtomicLong
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,7 +14,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
+import net.ankio.auto.storage.LogPrivacy
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,13 +63,24 @@ internal class ChatTurn(val question: String) {
             text.isBlank() -> summary
             else -> "$text\n$summary"
         }
-        if (error == null && answer.isNotBlank()) pair = ConversationPair(question, answer)
+        if (error == null && answer.isNotBlank()) pair = ConversationPair(question, LogPrivacy.sessionText(answer))
     }
 }
 
 internal class AgentChatViewModel : ViewModel() {
     val turns = mutableStateListOf<ChatTurn>()
-    var input by mutableStateOf("")
+    val draft = mutableStateOf("")
+    var input by draft
+    var active by mutableStateOf(SessionInfo())
+        private set
+    var sessions by mutableStateOf<List<SessionInfo>?>(null)
+        private set
+    var analysis by mutableStateOf("")
+        private set
+    private var sessionTasks by mutableIntStateOf(0)
+    val loadingSession get() = sessionTasks > 0
+    var sessionError by mutableStateOf(false)
+        private set
     var running by mutableStateOf(false)
         private set
     var saving by mutableStateOf(false)
@@ -92,17 +108,22 @@ internal class AgentChatViewModel : ViewModel() {
     var compactError by mutableStateOf<AiNotice?>(null)
         private set
     val canCompact: Boolean
-        get() = !running && !saving && turns.count { it.pair != null } - compactedCount >= 2
+        get() = !loadingSession && !running && !saving && turns.count { it.pair != null } - compactedCount >= 2
 
     private var contextManager = AgentContextManager()
     private val executor by lazy { RuleChangeExecutor() }
     private var generation: Job? = null
     private var initialized = false
+    private var handoff: Job? = null
 
     suspend fun refresh(initial: String) {
         if (!initialized) {
-            input = initial
-            initialized = true
+            sessionAction {
+                val saved = AgentSessions.access { list().firstOrNull()?.let(::read) }
+                if (saved != null && !initialized) restore(saved)
+                if (input.isEmpty()) input = initial
+                initialized = true
+            }
         }
         val profile = AgentSettings.client().profile
         if (custom != profile.custom || model != profile.model || contextLength != profile.contextLength) {
@@ -118,23 +139,132 @@ internal class AgentChatViewModel : ViewModel() {
         generation?.cancel()
     }
 
-    fun clear() {
-        stop()
+    private suspend fun sessionAction(block: suspend () -> Unit) {
+        sessionTasks++
+        try {
+            block()
+            sessionError = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            sessionError = true
+        } finally {
+            sessionTasks--
+        }
+    }
+
+    private fun editSessions(block: suspend () -> Unit) {
+        if (running || saving || loadingSession) return
+        viewModelScope.launch { sessionAction(block) }
+    }
+
+    private fun restore(session: ChatSession) {
+        if (session.info.id != active.id) input = ""
+        active = session.info
         turns.clear()
-        input = ""
-        conversationSummary = ""
-        compactedCount = 0
-        usedTokens = 0
+        for (message in session.messages) {
+            turns += ChatTurn(message.question).apply {
+                text = message.answer.orEmpty()
+                finish()
+                if (pair == null) error = AiNotice(R.string.agent_interrupted)
+            }
+        }
+        conversationSummary = session.summary
+        compactedCount = session.compacted
+        analysis = session.analysis
+        usedTokens = session.tokens
         usageMeasured = false
         compactError = null
         contextManager = AgentContextManager()
     }
 
-    fun send() {
-        if (input.isBlank() || running || saving) return
-        val turn = ChatTurn(input.trim())
-        input = ""
+    private fun persist(): Job {
+        val snapshot = ChatSession(active, turns.map { Exchange(it.question, it.pair?.answer) },
+            conversationSummary, compactedCount, analysis, usedTokens)
+        return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // 页面退出时也完成已排队的原子替换，后续读取排在写入之后。
+            withContext(NonCancellable) {
+                sessionError = try {
+                    AgentSessions.access { save(snapshot) }
+                    false
+                } catch (_: Exception) {
+                    true
+                }
+            }
+        }
+    }
+
+    fun showSessions() = editSessions {
+        sessions = AgentSessions.access { list() }
+    }
+
+    fun closeSessions() { sessions = null }
+
+    fun newSession() = editSessions {
+        val fresh = ChatSession()
+        AgentSessions.access { save(fresh) }
+        restore(fresh)
+        closeSessions()
+    }
+
+    fun selectSession(row: SessionInfo) = editSessions {
+        if (row.id != active.id) restore(AgentSessions.access { select(row) })
+        closeSessions()
+    }
+
+    fun renameSession(row: SessionInfo, title: String) = editSessions {
+        val name = safeTitle(title)
+        if (name.isEmpty()) return@editSessions
+        val renamed = row.copy(title = name)
+        sessions = AgentSessions.access { rename(renamed) }
+        if (active.id == row.id) active = renamed
+    }
+
+    fun deleteSession(row: SessionInfo) = editSessions {
+        val remaining = AgentSessions.access { delete(row.id) }
+        sessions = remaining
+        if (active.id == row.id) {
+            restore(AgentSessions.access { remaining.firstOrNull()?.let(::read) } ?: ChatSession())
+        }
+    }
+
+    fun openAnalysis(request: AnalysisRequest) {
+        initialized = true
+        closeHistory()
+        closeSessions()
+        handoff?.cancel()
+        handoff = viewModelScope.launch {
+            sessionAction {
+                generation?.cancelAndJoin()
+                val context = request.context()
+                val session = AgentSessions.access {
+                    val previous = list().firstOrNull { it.period == request.key }?.let(::read)
+                    val target = previous ?: ChatSession(SessionInfo(title = request.title, period = request.key))
+                    target.copy(analysis = context).also(::save)
+                }
+                restore(session)
+            }
+        }
+    }
+
+    private fun safeTitle(value: String) = LogPrivacy.sessionText(value).trim().lineSequence().first()
+        .take(48).trimEnd { it.isHighSurrogate() }
+
+    fun clear(editor: MutableState<String> = draft) {
+        if (loadingSession || saving) return
+        stop()
+        editor.value = ""
+        restore(ChatSession(SessionInfo(id = active.id)))
+        persist()
+    }
+
+    fun send(editor: MutableState<String> = draft) {
+        if (editor.value.isBlank() || running || saving || loadingSession) return
+        val turn = ChatTurn(LogPrivacy.sessionText(editor.value.trim()))
+        editor.value = ""
+        if (active.title.isBlank()) active = active.copy(title = safeTitle(turn.question))
         turns += turn
+        persist()
         generate(turn)
     }
 
@@ -152,7 +282,8 @@ internal class AgentChatViewModel : ViewModel() {
             try {
                 val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(yimuConfig = PrefManager::yimuConfig), contextManager)
                 val events = if (turn == null) loop.compact(history, conversationSummary)
-                    else loop.run(turn.question, history, conversationSummary)
+                    else loop.run(if (analysis.isEmpty()) turn.question else "$analysis\n${turn.question}",
+                        history, conversationSummary)
                 var previewStart: Int? = null
                 events.flowOn(Dispatchers.IO).collect { event ->
                     ensureActive()
@@ -163,10 +294,11 @@ internal class AgentChatViewModel : ViewModel() {
                             usageMeasured = event.measured
                         }
                         is AgentEvent.ContextCompacted -> {
-                            conversationSummary = event.summary
+                            conversationSummary = LogPrivacy.sessionText(event.summary)
                             compactedCount += event.compactedTurns
                             usedTokens = event.estimatedTokens
                             usageMeasured = false
+                            persist().join()
                         }
                         is AgentEvent.PreviewDelta -> if (turn != null) {
                             turn.tool = ""
@@ -186,7 +318,10 @@ internal class AgentChatViewModel : ViewModel() {
                             turn.selected = event.plan.changes.map { it.id }.toSet()
                         }
                         is AgentEvent.Failed -> fail(turn, event.safeMessage)
-                        AgentEvent.Finished -> turn?.finish()
+                        AgentEvent.Finished -> if (turn != null) {
+                            turn.finish()
+                            persist().join()
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -211,7 +346,7 @@ internal class AgentChatViewModel : ViewModel() {
     }
 
     private fun transaction(block: suspend () -> Unit) {
-        if (saving || running) return
+        if (loadingSession || saving || running) return
         saving = true
         viewModelScope.launch {
             try { block() }

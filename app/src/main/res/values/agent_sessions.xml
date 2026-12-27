@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="agent_sessions">Conversations</string>
+    <string name="agent_session_new">New conversation</string>
+    <string name="agent_session_current">Current conversation</string>
+    <string name="agent_session_untitled">Untitled conversation</string>
+    <string name="agent_session_note">Chat history is saved locally and excluded from backups. Restored proposals show only their summaries. See change history for applied changes.</string>
+    <string name="agent_session_rename">Rename conversation</string>
+    <string name="agent_session_delete">Delete conversation</string>
+    <string name="agent_session_confirm">Delete “%1$s” and all its messages? Applied rules will stay in place.</string>
+    <string name="agent_session_error">Unable to access local chats. Check storage space.</string>
+    <string name="agent_interrupted">This exchange was interrupted and will be omitted from follow-ups.</string>
+    <string name="agent_analyze_more">Explore with the AI assistant</string>
+    <string name="agent_period_title">Income and spending · %1$s</string>
+    <string name="agent_period_totals">%1$s\nIncome %2$s %3$s · Expenses %2$s %4$s</string>
+    <string name="agent_period_unavailable">%1$s\nTotals unavailable. Ask the assistant to check this period.</string>
+    <string name="agent_period_details">Where did I spend the most during this period? Show the main transactions.</string>
+    <string name="agent_period_suggestions">Which expenses could I adjust based on this period?</string>
+</resources>

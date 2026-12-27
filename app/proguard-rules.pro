@@ -32,7 +32,7 @@
 -keep class org.ezbook.** { *; }
 
 # QuickJS：JNI 回调 Java（FindClass/GetMethodID）
--keep class com.shiqi.quickjs.** { *; }
+-keep class com.dokar.quickjs.** { *; }
 # PaddleOCR(ncnn) JNI 及结果 Bean
 -keep class com.equationl.ncnnandroidppocr.** { *; }
 

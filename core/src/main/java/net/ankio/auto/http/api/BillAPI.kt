@@ -169,7 +169,11 @@ object BillAPI {
         val db = Db.get()
         val committed = db.withTransaction {
             val bills = db.billInfoDao()
-            if (expected.groupId != -1L || bills.queryId(expected.id) != expected) return@withTransaction false
+            if (expected.groupId != -1L) return@withTransaction false
+            val current = bills.queryId(expected.id)
+            // 轻量关联与整组同步由一木融合事务一起提交，宿主随后确认相同版本可幂等成功。
+            if (next == BillState.Synced && current == expected.copy(state = next, syncError = "")) return@withTransaction true
+            if (current != expected) return@withTransaction false
             bills.updateStatus(expected.id, next)
             true
         }

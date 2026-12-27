@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.DesignCard
+import net.ankio.auto.ui.screen.agent.AnalyzeWithAgent
 import net.ankio.auto.utils.BillTool
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.PreviewAll
@@ -58,6 +59,7 @@ import net.ankio.theme.compat.ThemeText
 object MonthlyCardTags {
     const val CARD = "month:card"
     const val AI = "month:ai"
+    const val ANALYZE = "month:analyze"
     const val STATS = "month:stats"
     const val SYNC = "month:sync"
 }
@@ -85,6 +87,7 @@ fun MonthlyCardContent(
         onNavigateToAiSummary = onNavigateToAiSummary,
         onNavigateToStatistics = onNavigateToStatistics,
         onSyncBills = onSyncBills,
+        assistant = { AnalyzeWithAgent(MonthlyCardTags.ANALYZE) { vm.analysis } },
     )
 }
 
@@ -104,6 +107,7 @@ internal fun MonthlyCardContent(
     onNavigateToStatistics: () -> Unit,
     onSyncBills: () -> Unit,
     missingRates: Boolean = false,
+    assistant: @Composable () -> Unit = {},
 ) {
     val d = AnkioTheme.design
     DesignCard {
@@ -129,6 +133,7 @@ internal fun MonthlyCardContent(
             PillButton(Icons.Filled.Analytics, stringResource(R.string.btn_bill_statistics), MonthlyCardTags.STATS, onNavigateToStatistics)
             if (showSyncButton) PillButton(Icons.Filled.Sync, stringResource(R.string.btn_bill_sync), MonthlyCardTags.SYNC, onSyncBills)
         }
+        assistant()
     }
 }
 

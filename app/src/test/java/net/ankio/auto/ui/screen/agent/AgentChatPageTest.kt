@@ -2,6 +2,9 @@ package net.ankio.auto.ui.screen.agent
 
 import android.os.Bundle
 import android.os.Looper
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -118,7 +121,11 @@ class AgentChatPageTest : AppServerTestBase() {
         if (enqueue) license.enqueue(proposalResponse())
         compose.field("agent:input").performTextInput("帮我调一下")
         compose.onNodeWithTag("agent:send").performClick()
-        waitUntil { exists("agent:apply") }
+        // 计划卡先于会话持久化完成出现。等应用按钮可交互，避免在禁用时点选或提交。
+        waitUntil {
+            compose.onAllNodes(hasTestTag("agent:apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("agent:apply").assertTextContains(app.getString(R.string.agent_apply, 2))
     }
 
     private fun tool(name: String) {
@@ -384,6 +391,8 @@ class AgentChatPageTest : AppServerTestBase() {
         click("agent:thinking")
         assertTrue(runBlocking { db.assetsMapDao().list().isEmpty() })
         click("agent:select:2")
+        compose.onNodeWithTag("agent:select:2").assertIsOff()
+        compose.onNodeWithTag("agent:apply").assertTextContains(app.getString(R.string.agent_apply, 1))
         click("agent:apply")
         waitUntil { exists("agent:undo") }
         assertEquals("银联", runBlocking { db.assetsMapDao().list().single().name })
@@ -703,6 +712,86 @@ class AgentChatPageTest : AppServerTestBase() {
         val report = drive { Logger.packageLogs(app).readText() } +
             ShadowLog.getLogs().joinToString { it.msg } + runBlocking { db.logDao().loadPage(1000, 0).joinToString { it.message } }
         for (s in listOf("test-agent", "credential\\escape", "银行敏感标记", "Authorization", "Bearer ")) assertFalse(s in report)
+    }
+
+    private fun tap(tag: String) {
+        waitUntil { exists(tag) }
+        compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
+    @Test fun sessionControlsSelectRenameAndDeleteWithoutSendingOtherConversations() {
+        open()
+        ask("甲的提问", "回答甲")
+        sentMessages()
+        tap("agent:sessions")
+        val first = drive { AgentSessions.access { list().single() } }
+        tap("agent:rename:${first.id}")
+        compose.field("agent:session-name").performTextReplacement("季度预算")
+        tap("agent:session-save")
+        waitUntil { compose.onAllNodesWithText("季度预算").fetchSemanticsNodes().isNotEmpty() }
+        tap("agent:new")
+        waitUntil { exists("agent:input") }
+        ask("乙的提问", "回答乙")
+        assertEquals(listOf("乙的提问"), sentMessages())
+        tap("agent:sessions")
+        tap("agent:session:${first.id}")
+        waitUntil { exists("agent:input") }
+        compose.onNodeWithText("回答甲").assertIsDisplayed()
+        compose.onNodeWithText("回答乙").assertDoesNotExist()
+        ask("继续甲", "下个月的预算")
+        assertEquals(listOf("甲的提问", "回答甲", "继续甲"), sentMessages())
+        tap("agent:sessions")
+        tap("agent:delete:${first.id}")
+        tap(ConfirmTags.OK)
+        waitUntil { !exists("agent:session:${first.id}") }
+        assertFalse(app.filesDir.resolve("agent_sessions/${first.id}.json").exists())
+        val remaining = drive { AgentSessions.access { list().single() } }
+        tap("agent:session:${remaining.id}")
+        waitUntil { exists("agent:input") }
+        compose.onNodeWithText("回答乙").assertIsDisplayed()
+        tap("agent:clear")
+        val cleared = drive { AgentSessions.access { read(list().single()) } }
+        assertTrue(cleared.messages.isEmpty() && cleared.summary.isBlank() && cleared.info.title.isBlank())
+    }
+
+    @Test fun coldRestoreKeepsSummaryAndOnlyReplaysCompleteUncompressedPairs() {
+        val current = mutableStateOf(AgentChatViewModel())
+        compose.setContent {
+            val vm = current.value
+            key(vm) {
+                LaunchedEffect(vm) { vm.refresh("") }
+                TestTheme { AgentChatScreen(vm, null) {} }
+            }
+        }
+        waitUntil { current.value.model == "custom-m" }
+        sendProposal()
+        waitUntil { exists("agent:send") }
+        sentMessages()
+        ask("普通问题", "普通答复")
+        sentMessages()
+        license.enqueue(answer("账户：现金，用于早饭"))
+        tap("agent:compact")
+        waitUntil { exists("agent:summary") && exists("agent:send") }
+        sentMessages()
+        val dir = app.filesDir.resolve("agent_sessions")
+        val snapshot = drive { AgentSessions.access { read(list().single()) } }
+        assertEquals(1, snapshot.compacted)
+        assertEquals("账户：现金，用于早饭", snapshot.summary)
+        val raw = dir.listFiles()!!.joinToString { it.readText() }
+        assertFalse("propose_rule_changes" in raw || "UPSERT_ASSET_MAP" in raw ||
+            "仅测试推理块" in raw || "离线卡" in raw || "tool_calls" in raw)
+        compose.runOnIdle { current.value = AgentChatViewModel() }
+        waitUntil { current.value.model == "custom-m" }
+        showSummary(1)
+        tap("agent:summary")
+        compose.onNodeWithText(snapshot.summary).assertExists()
+        compose.onNodeWithText("映射测试").assertExists()
+        compose.onNodeWithTag("agent:apply").assertDoesNotExist()
+        assertEquals(3, license.requestCount)
+        ask("追问", "答复")
+        val sent = sentMessages()
+        assertTrue(snapshot.summary in sent.first())
+        assertEquals(listOf("普通问题", "普通答复", "追问"), sent.drop(1))
     }
 
     @Test fun trimAndClearNeverRecycleChatTurnIdentity() {

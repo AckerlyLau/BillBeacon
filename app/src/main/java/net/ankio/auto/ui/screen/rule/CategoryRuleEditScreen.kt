@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.auto.ui.screen.common.TagChip
+import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemePrimaryButton
@@ -58,7 +61,7 @@ object CategoryRuleEditTags {
 
 @Composable
 fun CategoryRuleEditScreen(vm: CategoryRuleEditViewModel, onBack: () -> Unit, onPickBook: () -> Unit, onPickCategory: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         BackTopBar(stringResource(R.string.edit_category), onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             ThemeCard(Modifier.fillMaxWidth()) {
@@ -80,7 +83,8 @@ fun CategoryRuleEditScreen(vm: CategoryRuleEditViewModel, onBack: () -> Unit, on
         RuleEditor.Remark -> {
             var r by remember { mutableStateOf(vm.spec.remark) }
             Sheet(stringResource(R.string.remark_input), vm::dismiss, onApply = { vm.setRemark(r) }) {
-                ThemeTextField(r, { r = it }, Modifier.fillMaxWidth().testTag(CategoryRuleEditTags.FIELD1), placeholder = stringResource(R.string.remark_hint))
+                ThemeTextField(r, { r = it }, Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(CategoryRuleEditTags.FIELD1),
+                    singleLine = false, maxLines = 8, placeholder = stringResource(R.string.remark_hint))
             }
         }
         is RuleEditor.Condition -> ConditionSheet(vm, e)
@@ -137,13 +141,12 @@ private fun Field(value: String, onChange: (String) -> Unit, label: Int, tag: St
 @Composable
 private fun Sheet(title: String, onDismiss: () -> Unit, onApply: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, content: @Composable () -> Unit) {
     ThemeBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FormSheetLayout(actions = if (onRemove == null && onApply == null) null else ({
+            if (onRemove != null) ThemeSecondaryButton(onRemove, stringResource(R.string.delete), Modifier.weight(1f).testTag(CategoryRuleEditTags.REMOVE))
+            if (onApply != null) ThemePrimaryButton(onApply, stringResource(R.string.sure_msg), Modifier.weight(1f).testTag(CategoryRuleEditTags.APPLY))
+        })) {
             ThemeText(title, AnkioTheme.textStyles.title2, AnkioTheme.colorScheme.onSurface)
             content()
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onRemove != null) ThemeSecondaryButton(onRemove, stringResource(R.string.delete), Modifier.weight(1f).testTag(CategoryRuleEditTags.REMOVE))
-                if (onApply != null) ThemePrimaryButton(onApply, stringResource(R.string.sure_msg), Modifier.weight(1f).testTag(CategoryRuleEditTags.APPLY))
-            }
         }
     }
 }

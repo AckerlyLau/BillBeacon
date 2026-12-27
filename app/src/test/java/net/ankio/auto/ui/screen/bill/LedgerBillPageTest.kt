@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.field
@@ -153,11 +154,38 @@ class LedgerBillPageTest : AppServerTestBase() {
         compose.onNode(remoteRow).performClick()
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
-        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().performClick()
+        compose.onNodeWithTag(BillEditorTags.SAVE).assertIsDisplayed().performClick()
         await { ShadowToast.getTextOfLatestToast() == "分类「外卖」不存在" }
         compose.onNodeWithTag(BillEditorTags.SAVE).assertExists()
         assertEquals(listOf("query_bills", "update_bill"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
+    }
+
+    @Test fun remoteRemarkCanSeedARuleOnlyAfterAnEnabledConfirmedSave() {
+        PrefManager.rememberCategory = false
+        ledger.rows = ledger.rows.replace("\"category\":\"travel\"", "\"category\":\"餐饮\",\"remark\":\"豆浆铺\"")
+        openPage()
+        waitRemote()
+        compose.onNode(remoteRow).performClick()
+        val remember = compose.onNodeWithTag(BillEditorTags.REMEMBER_CATEGORY)
+        await { compose.onAllNodesWithTag(BillEditorTags.REMEMBER_CATEGORY).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("be:sources").assertDoesNotExist()
+        compose.field(BillEditorTags.REMARK).performTextReplacement("修改后的备注")
+        remember.performScrollTo().performClick()
+        val save = compose.onNodeWithTag(BillEditorTags.SAVE)
+        PrefManager.yimuMcpEnabled = false
+        save.assertIsDisplayed().performClick()
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_edit_changed) }
+        assertEquals(listOf("query_bills"), ledger.tools)
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() })
+        assertFalse(PrefManager.rememberCategory)
+        PrefManager.yimuMcpEnabled = true
+        save.assertIsDisplayed().performClick()
+        await { drive { CategoryRuleAPI.list().isNotEmpty() } && ledger.tools.size == 3 }
+        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
+        val rule = drive { CategoryRuleAPI.list().single().element }
+        assertTrue("豆浆铺" in rule && "餐饮" in rule && "修改后的备注" !in rule)
+        assertTrue(drive { BillAPI.range().isEmpty() })
     }
 
     @Test fun remoteEditorWritesOnlyAnUpdateAndRefreshes() {
@@ -166,7 +194,7 @@ class LedgerBillPageTest : AppServerTestBase() {
         compose.onNode(remoteRow).performClick()
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
-        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag(BillEditorTags.SAVE).assertIsDisplayed().performClick()
         await { ledger.tools.size >= 3 }
         assertTrue("changed" in ledger.updated)
         assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)

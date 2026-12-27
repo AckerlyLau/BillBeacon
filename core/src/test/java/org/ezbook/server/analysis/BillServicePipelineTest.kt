@@ -8,6 +8,7 @@ import okhttp3.mockwebserver.MockWebServer
 import com.google.gson.Gson
 import org.ezbook.server.ai.tools.AssetTool
 import org.ezbook.server.ai.tools.CategoryTool
+import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
@@ -32,7 +33,12 @@ class BillServicePipelineTest : CoreTestBase() {
     /** 含规则标记的代码返回该账单；分类等其他 JS 返回空对象 */
     private class FakeJs(var bill: String) : JsExecutor() {
         override suspend fun run(code: String, data: String): String =
-            if (code.contains("/*RULE_MARK*/") && data.contains("已支付")) bill else "{}"
+            when {
+                code.contains("/*RULE_MARK*/") && data.contains("已支付") -> bill
+                data.contains("银行短信 微信") && data.contains("巷口豆浆") ->
+                    """{"category":"早餐","remark":"两路已核对"}"""
+                else -> "{}"
+            }
     }
 
     private val js = FakeJs("")
@@ -102,6 +108,31 @@ class BillServicePipelineTest : CoreTestBase() {
         assertEquals(false, first.appDataId == second.appDataId)
         assertEquals(first.appDataId, db.billInfoDao().queryId(first.id)!!.appDataId)
         assertEquals(second.appDataId, db.billInfoDao().queryGroup(first.id).single().appDataId)
+        assertEquals(0, ai.requestCount)
+    }
+
+    @Test fun wechatAfterBlockedSmsRerunsRulesOnlyForAnAutomaticParent() = runBlocking<Unit> {
+        set(Setting.AUTO_GROUP, "true")
+        val dao = db.billInfoDao()
+        for (auto in listOf(true, false)) {
+            val amount = if (auto) 13 else 14
+            val parent = BillInfoModel(app = "com.android.phone", auto = auto, channel = "银行短信", time = now,
+                state = BillState.Edited, type = BillType.Expend, money = amount.toDouble(),
+                shopName = "财付通", cateName = if (auto) "其他" else "出行", remark = "已有备注",
+                accountNameFrom = "招商银行(1234)", syncError = "待重试")
+            val id = dao.insert(parent)
+            js.bill = """{"type":"Expend","money":$amount,"channel":"微信","time":${parent.time+1000},"shopName":"巷口豆浆","shopItem":"豆浆"}"""
+            val data = """{"text":"已支付","title":"微信支付","amount":$amount}"""
+            val child = BillService(db, jsExecutor = js).analyze(
+                AnalysisParams("com.tencent.mm", "NOTICE", false, data), app).data!!.billInfoModel
+            assertEquals(id, child.groupId)
+            val saved = dao.queryId(id)!!
+            assertEquals(if (auto) "早餐" else "出行", saved.cateName)
+            assertEquals(if (auto) "两路已核对" else "已有备注", saved.remark)
+            assertEquals(if (auto) "巷口豆浆" else "财付通", saved.shopName)
+            assertEquals(parent.accountNameFrom, saved.accountNameFrom)
+            assertEquals(parent.syncError, saved.syncError)
+        }
         assertEquals(0, ai.requestCount)
     }
 

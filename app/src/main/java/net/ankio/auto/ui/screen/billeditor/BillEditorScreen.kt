@@ -15,51 +15,51 @@
 
 package net.ankio.auto.ui.screen.billeditor
 
-import net.ankio.auto.utils.PrefManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import net.ankio.auto.R
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import net.ankio.auto.ui.screen.common.Chevron
-import net.ankio.auto.ui.screen.common.Segmented
-import net.ankio.auto.ui.screen.common.RowDivider
+import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.AssetIconByName
 import net.ankio.auto.ui.screen.common.CategoryIconByName
+import net.ankio.auto.ui.screen.common.Chevron
+import net.ankio.auto.ui.screen.common.RowDivider
+import net.ankio.auto.ui.screen.common.Segmented
 import net.ankio.auto.ui.screen.common.TagChip
+import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
+import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
@@ -69,8 +69,8 @@ import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.constant.BillType
-import org.ezbook.server.refund.RefundTier
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.refund.RefundTier
 
 object BillEditorTags {
     const val BOOK = "be:book"; const val MAIN_TYPES = "be:mainTypes"; const val AMOUNT = "be:amount"; const val FEE = "be:fee"
@@ -123,6 +123,7 @@ fun BillEditor(
     currencyName: String = "",
     /** 外币换算提示（宿主用 BillTool.getConversionText 计算） */
     conversionText: String? = null,
+    sources: List<BillInfoModel> = emptyList(),
     bookIcon: @Composable () -> Unit = {},
 ) {
     @Suppress("UNUSED_VARIABLE") val v = s.version
@@ -132,7 +133,10 @@ fun BillEditor(
     val t = AnkioTheme.textStyles
     val main = s.mainType
     val d = AnkioTheme.design
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    FormSheetLayout(spacing = 10.dp, actions = {
+        ThemeSecondaryButton(host::cancel, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag(BillEditorTags.CANCEL))
+        ThemePrimaryButton(host::confirm, stringResource(R.string.btn_save), Modifier.weight(1f).testTag(BillEditorTags.SAVE))
+    }) {
         // 设计稿：顶部居中「账本」+ 大号金额
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
@@ -209,9 +213,10 @@ fun BillEditor(
             }
         }
         if (s.canMatch) RefundLink(s, host)
-        ThemeTextField(b.remark, { r -> s.edit { remark = r } }, Modifier.fillMaxWidth().testTag(BillEditorTags.REMARK), label = stringResource(R.string.float_remark))
-        // 纯远端账单没有可用于记忆规则和原始账户映射的识别上下文。
-        if (!f.remoteEdit) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ThemeTextField(b.remark, { r -> s.edit { remark = r } }, Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(BillEditorTags.REMARK),
+            label = stringResource(R.string.float_remark), singleLine = false, maxLines = 8)
+        if (f.remoteEdit) BillSources(sources, "be:sources")
+        if (!f.remoteEdit || canRememberRemote(b, sources)) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ThemeCheckbox(s.rememberCategory, { s.rememberCategory = it }, Modifier.testTag(BillEditorTags.REMEMBER_CATEGORY))
                 Spacer(Modifier.width(6.dp))
@@ -222,10 +227,6 @@ fun BillEditor(
                 Spacer(Modifier.width(6.dp))
                 ThemeText(stringResource(R.string.setting_auto_asset_mapping), t.body2, c.onSurface)
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ThemeSecondaryButton(host::cancel, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag(BillEditorTags.CANCEL))
-            ThemePrimaryButton(host::confirm, stringResource(R.string.btn_save), Modifier.weight(1f).testTag(BillEditorTags.SAVE))
         }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -52,28 +53,30 @@ fun BookEditScreen(vm: BookEditViewModel, onBack: () -> Unit, onPickIcon: () -> 
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
     ListPage(stringResource(if (vm.isEditing) R.string.edit_book else R.string.add_book), onBack) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            ThemeCard(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().testTag(BookEditTags.ICON).clickable(onClick = onPickIcon).padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    UrlIcon(vm.icon, R.drawable.default_book, Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)))
-                    ThemeText(stringResource(R.string.tap_to_select_icon), text.body2, colors.onSurfaceVariant)
+        Column(Modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                ThemeCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth().testTag(BookEditTags.ICON).clickable(onClick = onPickIcon).padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UrlIcon(vm.icon, R.drawable.default_book, Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)))
+                        ThemeText(stringResource(R.string.tap_to_select_icon), text.body2, colors.onSurfaceVariant)
+                    }
                 }
+                val err = vm.nameError
+                ThemeTextField(
+                    value = vm.name, onValueChange = vm::updateName,
+                    modifier = Modifier.fillMaxWidth().testTag(BookEditTags.NAME),
+                    label = stringResource(R.string.book_name_hint),
+                    isError = err != null,
+                    supportingText = err?.let { { ThemeText(stringResource(it), text.body2, colors.error) } },
+                )
             }
-            val err = vm.nameError
-            ThemeTextField(
-                value = vm.name, onValueChange = vm::updateName,
-                modifier = Modifier.fillMaxWidth().testTag(BookEditTags.NAME),
-                label = stringResource(R.string.book_name_hint),
-                isError = err != null,
-                supportingText = err?.let { { ThemeText(stringResource(it), text.body2, colors.error) } },
-            )
             ThemePrimaryButton(
                 onClick = vm::save,
                 text = stringResource(if (vm.saving) R.string.saving else if (vm.isEditing) R.string.btn_save else R.string.btn_create),

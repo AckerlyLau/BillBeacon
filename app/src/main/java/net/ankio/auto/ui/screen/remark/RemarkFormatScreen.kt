@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.remark
 
+import androidx.compose.foundation.layout.imePadding
 import net.ankio.auto.ui.screen.common.BackTopBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -56,7 +57,7 @@ fun RemarkFormatScreen(
     onBack: () -> Unit,
     onSaved: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         BackTopBar(title = stringResource(R.string.setting_bill_remark), onBack = onBack)
         Column(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -66,7 +67,8 @@ fun RemarkFormatScreen(
                 value = viewModel.template,
                 onValueChange = viewModel::onTemplateChange,
                 label = stringResource(R.string.setting_bill_remark),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag(RemarkFormatTags.TEMPLATE),
+                singleLine = false, maxLines = 8,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp).testTag(RemarkFormatTags.TEMPLATE),
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

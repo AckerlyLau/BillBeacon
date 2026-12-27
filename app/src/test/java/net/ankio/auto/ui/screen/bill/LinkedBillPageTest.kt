@@ -5,18 +5,21 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
+import net.ankio.auto.http.api.AssetsMapAPI
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.field
-import net.ankio.auto.utils.PrefManager
-import net.ankio.auto.ui.screen.billeditor.BillEditorTags
 import net.ankio.auto.ui.page.BillPage
+import net.ankio.auto.ui.screen.billeditor.BillEditorTags
 import net.ankio.auto.ui.screen.common.BillRowTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
@@ -68,13 +71,55 @@ class LinkedBillPageTest : AppServerTestBase() {
         compose.onNodeWithTag(BillRowTags.row(row.id)).assertDoesNotExist()
     }
 
+    @Test fun linkedSourcesAndBothMemoryChoicesSurviveARejectedRemoteWriteUntilRetry() {
+        PrefManager.rememberCategory = false
+        PrefManager.autoAssetMapping = false
+        val sources = drive {
+            val ids = listOf("第一条通知", "同笔短信", "第二条关联通知").map { original ->
+                db.dataDao().insert(AppDataModel().apply { data = original; time = row.time })
+            }
+            val parent = row.copy(appDataId = ids[0], shopName = "早餐铺", rawAccountNameFrom = "付款账户")
+            db.billInfoDao().update(parent)
+            db.billInfoDao().insert(parent.copy(id = 0L, groupId = parent.id, appDataId = ids[1]))
+            val other = db.billInfoDao().insert(row.copy(id = 0L, appDataId = ids[2]))
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = other, remoteBillId = "remote1"))
+            ids
+        }
+        ledger.rows = """[{"id":"remote1","type":"expense","amount":41.75,"time":${row.time},"category":"早点","account":"储蓄卡"}]"""
+        ledger.reply = """{"success":false,"message":"分类「早点」不存在"}"""
+        page()
+        compose.onNode(remoteRow).performClick()
+        await { compose.onAllNodesWithTag("be:sources").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("be:sources").performScrollTo().performClick()
+        await { compose.onAllNodesWithTag("source:raw:${sources.first()}").fetchSemanticsNodes().isNotEmpty() }
+        sources.zip(listOf("第一条通知", "同笔短信", "第二条关联通知")).forEach { (id, text) ->
+            compose.onNodeWithTag("source:raw:$id").assertTextEquals(text)
+        }
+        compose.field(BillEditorTags.REMARK).performScrollTo().performTextReplacement("更正备注")
+        for (tag in listOf(BillEditorTags.REMEMBER_CATEGORY, BillEditorTags.REMEMBER_ASSET)) {
+            compose.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        val save = compose.onNodeWithTag(BillEditorTags.SAVE)
+        save.assertIsDisplayed().performClick()
+        await { ShadowToast.getTextOfLatestToast() == "分类「早点」不存在" }
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName("付款账户") == null })
+        assertFalse(PrefManager.rememberCategory || PrefManager.autoAssetMapping)
+        ledger.reply = """{"success":true}"""
+        save.assertIsDisplayed().performClick()
+        await { drive { AssetsMapAPI.getByName("付款账户")?.mapName == "储蓄卡" } && ledger.tools.size == 4 }
+        val rule = drive { CategoryRuleAPI.list().single().element }
+        assertTrue("早餐铺" in rule && "早点" in rule)
+        assertTrue(PrefManager.rememberCategory && PrefManager.autoAssetMapping)
+        assertEquals(listOf("query_bills", "update_bill", "update_bill", "query_bills"), ledger.tools)
+    }
+
     @Test fun linkedBillUsesLiveRemoteDataAndEditsOnlyTheRemoteBill() {
         ledger.rows = """[{"id":"remote1","type":"expense","amount":47,"time":${row.time},"tags":["current"],"category":"new"}]"""
         page()
         compose.onNode(remoteRow).performClick()
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("updated")
-        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().performClick()
+        compose.onNodeWithTag(BillEditorTags.SAVE).assertIsDisplayed().performClick()
         await { ledger.tools.size >= 3 }
         assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
         val args = com.google.gson.JsonParser.parseString(ledger.updated).asJsonObject

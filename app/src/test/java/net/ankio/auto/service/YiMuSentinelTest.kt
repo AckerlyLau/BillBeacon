@@ -6,12 +6,15 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.LogAPI
 import net.ankio.auto.storage.Logger
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -57,7 +60,7 @@ class YiMuSentinelTest : AppServerTestBase() {
         sentinel.onResume()
         sentinel.onYiMuNotification()
         sentinel.onPaymentNotification("pay", input)
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         withContext(Dispatchers.IO) {
             val expected = listOf(
                 "source=yimu_notice attempt=1", "source=app_resume attempt=1",
@@ -93,7 +96,7 @@ class YiMuSentinelTest : AppServerTestBase() {
         assertEquals("部分退款", PrefManager.yimuPartialRefundTag)
         sentinel.onResume()
         sentinel.onYiMuNotification()
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertTrue(calls.isEmpty())
         PrefManager.yimuMcpEnabled = true
         sentinel.onYiMuNotification()
@@ -109,15 +112,43 @@ class YiMuSentinelTest : AppServerTestBase() {
         sentinel.onResume()
         advanceTimeBy(120_000)
         sentinel.onResume()
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertEquals(listOf(2500L, 2500L, 122500L), calls)
         PrefManager.yimuSentinelNotify = false
         PrefManager.yimuSyncOnAppOpen = false
         advanceTimeBy(120_000)
         sentinel.onResume()
         sentinel.onYiMuNotification()
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertEquals(3, calls.size)
+    }
+
+    @Test fun paymentBurstSeesEarlierYiMuMirrorAndRetainsEveryHint() = runTest {
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuSentinelPayNotify = true
+        val events = mutableListOf<Long>()
+        // 与 YiMuBillPuller 一样串行拉取，避免虚拟时钟在真实 Room 提交前跑完下一批。
+        val pulling = Mutex()
+        val sentinel = YiMuSentinelCoordinator(this, {
+            events += currentTime
+            pulling.withLock {
+                if (events.size == 1) db.externalBillDao().upsert(ExternalBillModel(
+                    source = "yimu_mcp", remoteId = "earlier", type = "expense", money = 23.5, time = 1_000_000,
+                ))
+                PullResult(emptyList(), 1)
+            }
+        }, { currentTime }, { 1_000_000 + currentTime })
+        sentinel.onYiMuNotification()
+        sentinel.onPaymentNotification("bank", "支出23.50元")
+        advanceTimeBy(400)
+        sentinel.onPaymentNotification("pay", "微信支付 付款23.50元")
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(listOf(2000L, 5400L), events)
+        // 首条金额未到，后一条命中。仍只为整批安排一次补拉。
+        sentinel.onPaymentNotification("bank", "支出25元")
+        sentinel.onPaymentNotification("pay", "支出23.50元")
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(listOf(2000L, 5400L, 10400L, 20400L), events)
     }
 
     @Test fun paymentChecksAmountAtFiveThenFifteenSecondsAndNeverPolls() = runTest {
@@ -129,18 +160,18 @@ class YiMuSentinelTest : AppServerTestBase() {
             PullResult(listOf(ExternalBillModel(type = "expense", money = 12.5, time = 10_000)), 1)
         }, { currentTime }, { 10_000 })
         sentinel.onPaymentNotification("com.wangc.bill", "支付1元")
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertTrue(calls.isEmpty())
         sentinel.onPaymentNotification("pay", "支付￥3.00")
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertEquals(listOf(5000L, 15000L), calls)
         sentinel.onPaymentNotification("pay", "支付12.50元")
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertEquals(listOf(5000L, 15000L, 20000L), calls)
         sentinel.onPaymentNotification("pay", "支付3元")
         advanceTimeBy(6000)
         PrefManager.yimuSentinelPayNotify = false
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertEquals(25000L, calls.last())
     }
 
@@ -156,27 +187,27 @@ class YiMuSentinelTest : AppServerTestBase() {
         }, { currentTime }, { 10_000 })
         fun notifyPayment() = sentinel.onPaymentNotification("pay", "微信支付 支出￥1,234.56元")
         notifyPayment()
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         seen = transaction.copy(type = "income")
         notifyPayment()
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         seen = transaction
         notifyPayment()
-        advanceUntilIdle()
+        coroutineContext.job.children.toList().joinAll()
         assertEquals(listOf(5000L, 15000L, 20000L, 30000L, 35000L), calls)
     }
 
     @Test fun counterpartyAndBalanceNeverOverrideTransactionAmountOrDirection() = runTest {
         PrefManager.yimuMcpEnabled = true
         PrefManager.yimuSentinelPayNotify = true
-        fun verify(text: String, amount: Double, type: String, expectedCount: Int) {
+        suspend fun verify(text: String, amount: Double, type: String, expectedCount: Int) {
             var count = 0
             val sentinel = YiMuSentinelCoordinator(this, {
                 count++
                 PullResult(listOf(ExternalBillModel(type = type, money = amount, time = 10_000)), 1)
             }, { currentTime }, { 10_000 })
             sentinel.onPaymentNotification("pay", text)
-            advanceUntilIdle()
+            coroutineContext.job.children.toList().joinAll()
             assertEquals(text, expectedCount, count)
         }
         val notice = "微信支付 支出￥1,234.56，余额￥888.88，收款方：商店"

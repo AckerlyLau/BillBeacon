@@ -1,6 +1,8 @@
 package net.ankio.auto.http.api
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.ledger.yimu.reviewGate
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -36,19 +38,31 @@ object YiMuMcpAPI {
         YiMuBillPuller(it, YiMuReviewPipeline(it, config.reviewMode)).pullAndReview(days)
     }
 
+    suspend fun reviewMerged(config: YiMuMcpConfig, localId: Long) = call(config) {
+        YiMuReviewPipeline(it, config.reviewMode).afterMerge(localId)
+    }
+
+    suspend fun mirroredBills(start: Long, end: Long) = Db.get().externalBillDao().ledgerRange(start, end)
+
     suspend fun pendingReviews() = Db.get().externalBillDao().pending()
-    suspend fun applyReview(config: YiMuMcpConfig, id: Long) = call(config) {
-        YiMuReviewPipeline(it).applyReviewSuggestion(id)
+    suspend fun applyReview(config: YiMuMcpConfig, id: Long, categoryOverride: String? = null) = call(config) {
+        YiMuReviewPipeline(it).applyReviewSuggestion(id, categoryOverride)
     }
     suspend fun ignoreReview(id: Long) = YiMuReviewPipeline.ignoreReview(id)
 
     suspend fun bufferReviews(sinceMillis: Long): List<ExternalBillModel> =
         Db.get().externalBillDao().bufferReviews(sinceMillis)
 
+    suspend fun linkedLocalBills(remoteId: String): List<BillInfoModel> =
+        Db.get().mcpWriteAuditDao().contexts(listOf(remoteId)).map { it.local }
+
     suspend fun resolveDuplicate(
         config: YiMuMcpConfig, externalBillId: Long, resolution: DuplicateResolution,
-        options: LedgerSyncOptions = LedgerSyncOptions(), launcher: UriLauncher = UriLauncher { false },
-    ): LedgerSyncResult = YiMuRemoteBills(config).resolve(externalBillId, resolution, options, launcher)
+        options: LedgerSyncOptions = LedgerSyncOptions(), editedBill: BillInfoModel? = null,
+        launcher: UriLauncher = UriLauncher { false },
+    ): LedgerSyncResult = reviewGate.withLock {
+        YiMuRemoteBills(config).resolve(externalBillId, resolution, options, editedBill, launcher)
+    }
 
     suspend fun updateRemoteBill(
         config: YiMuMcpConfig, remoteId: String, editedBill: BillInfoModel, initialTags: List<String>, localBillId: Long = 0L,
@@ -82,7 +96,7 @@ object YiMuMcpAPI {
     suspend fun syncBatchContext(): kotlin.coroutines.CoroutineContext =
         kotlin.coroutines.coroutineContext[YiMuSyncBatch] ?: kotlin.coroutines.EmptyCoroutineContext
 
-    suspend fun <T> withSyncBatch(block: suspend () -> T) = YiMuSyncBatch.run(block)
+    suspend fun <T> withSyncBatch(block: suspend () -> T) = YiMuSyncBatch.run(block = block)
 
     suspend fun executeRefund(
         bill: BillInfoModel, config: YiMuMcpConfig, options: LedgerSyncOptions = LedgerSyncOptions(),

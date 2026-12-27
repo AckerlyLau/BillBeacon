@@ -1,0 +1,263 @@
+/*
+ * Copyright (C) 2026 BillBeacon Contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+package net.ankio.auto.ui.screen.bill
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import net.ankio.auto.R
+import net.ankio.auto.ui.api.BaseSheetDialog
+import net.ankio.auto.ui.dialog.AssetsSelectorDialog
+import net.ankio.auto.ui.dialog.BookSelectorDialog
+import net.ankio.auto.ui.dialog.CategorySelectorDialog
+import net.ankio.auto.ui.screen.billeditor.BillSources
+import net.ankio.auto.ui.screen.billeditor.linkedParents
+import net.ankio.auto.ui.screen.billeditor.withRecognition
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.BillRow
+import net.ankio.auto.ui.screen.common.BillRowPrefs
+import net.ankio.auto.ui.screen.common.CompactActionButton
+import net.ankio.auto.ui.screen.common.DesignCard
+import net.ankio.auto.ui.screen.common.RowDivider
+import net.ankio.auto.ui.screen.common.SheetTitle
+import net.ankio.auto.ui.screen.common.StatusTag
+import net.ankio.auto.ui.screen.sheet.FormSheetLayout
+import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.BillTool
+import net.ankio.auto.utils.DateUtils
+import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeCheckbox
+import net.ankio.theme.compat.ThemeIcon
+import net.ankio.theme.compat.ThemeIconButton
+import net.ankio.theme.compat.ThemePrimaryButton
+import net.ankio.theme.compat.ThemeSecondaryButton
+import net.ankio.theme.compat.ThemeText
+import net.ankio.theme.compat.ThemeTextField
+import net.ankio.theme.sheet.ThemeBottomSheet
+import org.ezbook.server.constant.AssetsType
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.ledger.DuplicateResolution
+
+private class ReviewDraft(val original: BillInfoModel) {
+    var bill by mutableStateOf(original)
+    var categoryRule by mutableStateOf(false)
+    var assetMap by mutableStateOf(false)
+
+    fun edits(parents: List<BillInfoModel>) =
+        ReviewEdits(bill.withRecognition(original, parents), categoryRule, assetMap)
+}
+
+/** 两种本地决议共用本地草稿，切换为一木原单时不会把本地字段一并带过去。 */
+@Composable
+fun CompareSheet(
+    row: BufferEntry.DuplicateReview, prefs: BillRowPrefs, onDismiss: () -> Unit,
+    onResolve: (DuplicateResolution, ReviewEdits?) -> Unit,
+) {
+    val d = AnkioTheme.design
+    val local = row.local
+    var choice by remember(row) { mutableStateOf(row.recommendation) }
+    var adjusting by remember(row) { mutableStateOf(false) }
+    val captured = remember(row) { local?.let(::ReviewDraft) }
+    val remote = remember(row) { ReviewDraft(row.displayBill) }
+    val draft = if (choice == DuplicateResolution.KEEP_REMOTE || captured == null) remote else captured
+    val submit = when (choice) {
+        DuplicateResolution.KEEP_REMOTE -> R.string.review_keep_remote
+        DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.review_use_local
+        DuplicateResolution.KEEP_BOTH -> R.string.buffer_keep_both
+    }
+    ThemeBottomSheet(onDismissRequest = onDismiss) {
+        FormSheetLayout(actions = {
+            ThemeSecondaryButton(onDismiss, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag("buffer:cancel"))
+            ThemePrimaryButton({
+                onResolve(choice, if (adjusting) draft.edits(listOfNotNull(local)) else null)
+            }, stringResource(submit), Modifier.weight(1f).testTag("buffer:confirm"))
+        }) {
+            SheetTitle(stringResource(R.string.buffer_compare))
+            val localBest = row.recommendation == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
+            ReviewSide(row.displayBill, prefs, !localBest, row.external)
+            if (local != null) {
+                ReviewSide(local, prefs, localBest)
+                if (local.state == BillState.Synced) {
+                    ThemeText(stringResource(R.string.buffer_duplicate_synced), d.type.rowSub, d.colors.warning)
+                }
+            }
+            RowDivider(0.dp)
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (option in DuplicateResolution.entries) {
+                    val title = when (option) {
+                        DuplicateResolution.KEEP_REMOTE -> R.string.buffer_keep_remote
+                        DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.buffer_keep_local
+                        DuplicateResolution.KEEP_BOTH -> R.string.buffer_keep_both
+                    }
+                    val selected = choice == option
+                    val enabled = local != null || option == DuplicateResolution.KEEP_REMOTE
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .then(if (selected) Modifier.background(d.colors.accentSoft) else Modifier)
+                        .testTag("buffer:resolve:$option")
+                        .selectable(selected, enabled = enabled, role = Role.RadioButton) { choice = option }
+                        .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ThemeText(stringResource(title), d.type.body,
+                            if (selected) d.colors.accent else if (enabled) d.colors.text else d.colors.muted,
+                            Modifier.weight(1f))
+                        if (selected) ThemeIcon(Icons.Filled.CheckCircle, null, tint = d.colors.accent)
+                    }
+                }
+            }
+            if (!adjusting) {
+                ThemeSecondaryButton({ adjusting = true }, stringResource(R.string.review_adjust),
+                    Modifier.fillMaxWidth().testTag("buffer:adjust"))
+            } else {
+                ThemeText(stringResource(if (draft === remote) R.string.review_remote_fields else R.string.review_local_fields),
+                    d.type.rowTitle, d.colors.text)
+                ReviewFields(draft, listOfNotNull(local), categoryOnly = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewSide(
+    bill: BillInfoModel, prefs: BillRowPrefs, recommended: Boolean, remote: ExternalBillModel? = null,
+) {
+    val d = AnkioTheme.design
+    val side = if (remote != null) "remote" else "local"
+    val outline = if (recommended) Modifier.border(1.dp, d.colors.accent, RoundedCornerShape(d.dimens.cardRadius)) else Modifier
+    DesignCard(Modifier.testTag("buffer:compare:$side").then(outline)) {
+        FlowRow(Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ThemeText(stringResource(if (remote != null) R.string.buffer_remote else R.string.buffer_local), d.type.rowTitle, d.colors.text)
+            if (recommended) StatusTag(stringResource(R.string.buffer_best), d.colors.accent, d.colors.accentSoft)
+        }
+        RowDivider(0.dp)
+        BillRow(bill, prefs = prefs, container = false, detailed = true)
+        Column(Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (remote == null) BillSources(listOf(bill), "buffer:localSource")
+            else {
+                var open by remember(remote) { mutableStateOf(false) }
+                CompactActionButton(if (open) R.string.review_hide_sources else R.string.review_remote_details,
+                    ActionTone.SECONDARY, "buffer:remoteSource") { open = !open }
+                if (open) RemoteDetails(remote, bill)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteDetails(row: ExternalBillModel, bill: BillInfoModel) {
+    val d = AnkioTheme.design
+    @Composable fun line(label: Int, value: String) {
+        ThemeText(stringResource(label) + "  " + value.ifBlank { "—" }, d.type.rowSub, d.colors.text)
+    }
+    RowDivider(0.dp)
+    line(R.string.review_remote_id, row.remoteId)
+    line(R.string.book_info_label, row.bookName)
+    line(R.string.be_label_category, bill.cateName)
+    line(R.string.be_label_account, listOf(row.account, row.toAccount).filter(String::isNotBlank).joinToString(" → "))
+    line(R.string.be_label_tags, bill.getTagList().joinToString(" · "))
+    line(R.string.float_remark, row.remark)
+    line(R.string.be_label_time, DateUtils.stampToDate(row.time))
+    line(R.string.bill_flag_not_count, stringResource(if (row.isExcluded) R.string.review_yes else R.string.review_no))
+    if (row.refundedAmount > 0) line(R.string.refund, BillTool.formatAmount(row.refundedAmount))
+    if (row.fee != 0.0) line(R.string.review_fee, BillTool.formatAmount(row.fee))
+}
+
+@Composable
+internal fun CategoryReviewSheet(row: BufferEntry.CategoryReview, onDismiss: () -> Unit, onApply: (ReviewEdits) -> Unit) {
+    val draft = remember(row) { ReviewDraft(row.suggestedPatch.suggestedBill ?: row.displayBill) }
+    val parents by produceState(emptyList<BillInfoModel>(), row) { value = linkedParents(row.external.remoteId) }
+    ThemeBottomSheet(onDismissRequest = onDismiss) {
+        FormSheetLayout(actions = {
+            ThemeSecondaryButton(onDismiss, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag("buffer:cancel"))
+            ThemePrimaryButton({ onApply(draft.edits(parents)) }, stringResource(R.string.yimu_apply),
+                Modifier.weight(1f).testTag("buffer:category:apply"), enabled = draft.bill.cateName.isNotBlank())
+        }) {
+            SheetTitle(stringResource(R.string.review_correct_category))
+            BillRow(row.displayBill, prefs = BillRowPrefs(), container = false, detailed = true)
+            BillSources(parents, "buffer:category:sources")
+            ReviewFields(draft, parents, categoryOnly = true)
+        }
+    }
+}
+
+@Composable
+private fun ReviewFields(draft: ReviewDraft, parents: List<BillInfoModel>, categoryOnly: Boolean) {
+    val context = LocalContext.current
+    val bill = draft.bill
+    val d = AnkioTheme.design
+    @Composable fun field(key: String, label: Int, value: String, change: (String) -> Unit, pick: () -> Unit) {
+        ThemeTextField(value, change, Modifier.fillMaxWidth().testTag("buffer:edit:$key"),
+            label = stringResource(label), trailingIcon = {
+                ThemeIconButton(pick, modifier = Modifier.testTag("buffer:pick:$key")) {
+                    ThemeIcon(Icons.Filled.ArrowDropDown, stringResource(label), tint = d.colors.accent)
+                }
+            })
+    }
+    if (!categoryOnly) {
+        field("book", R.string.book_info_label, bill.bookName, { draft.bill = draft.bill.copy(bookName = it) }) {
+            BaseSheetDialog.create<BookSelectorDialog>(context).setCurrent(bill.bookName)
+                .setCallback { book, _ -> draft.bill = draft.bill.copy(bookName = book.name) }.show()
+        }
+    }
+    field("category", R.string.be_label_category, bill.cateName, { draft.bill = draft.bill.copy(cateName = it) }) {
+        var changedType = false
+        BaseSheetDialog.create<CategorySelectorDialog>(context).setBookName(bill.bookName).setType(BillTool.getType(bill.type))
+            .setOnTypeChanged { changedType = true }
+            .setCallback { parent, child ->
+                if (changedType) ToastUtils.warn(R.string.review_direction)
+                else draft.bill = draft.bill.copy(cateName = BillTool.getCateName(parent?.name.orEmpty(), child?.name))
+            }.show()
+    }
+    if (!categoryOnly) {
+        field("account", R.string.be_label_account, bill.accountNameFrom, { draft.bill = draft.bill.copy(accountNameFrom = it) }) {
+            BaseSheetDialog.create<AssetsSelectorDialog>(context).setFilter(listOf(AssetsType.NORMAL, AssetsType.CREDIT))
+                .setCurrent(bill.accountNameFrom).setCallback { draft.bill = draft.bill.copy(accountNameFrom = it.name) }.show()
+        }
+        ThemeTextField(bill.remark, { draft.bill = draft.bill.copy(remark = it) },
+            Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("buffer:edit:remark"), label = stringResource(R.string.float_remark),
+            singleLine = false, maxLines = 5)
+    }
+    val source = bill.withRecognition(draft.original, parents)
+    if (source.shopName.isNotBlank() || source.shopItem.isNotBlank()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ThemeCheckbox(draft.categoryRule, { draft.categoryRule = it }, Modifier.testTag("buffer:remember:category"))
+            ThemeText(stringResource(R.string.setting_auto_create_category), d.type.body, d.colors.text)
+        }
+    }
+    if (!categoryOnly && source.rawAccountNameFrom.isNotBlank()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ThemeCheckbox(draft.assetMap, { draft.assetMap = it }, Modifier.testTag("buffer:remember:asset"))
+            ThemeText(stringResource(R.string.setting_auto_asset_mapping), d.type.body, d.colors.text)
+        }
+    }
+}

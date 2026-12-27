@@ -19,9 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +67,19 @@ import java.util.Locale
 private val corner = RoundedCornerShape(18.dp)
 
 @Composable
-internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settings: () -> Unit) {
+internal fun AgentChatScreen(
+    vm: AgentChatViewModel,
+    back: (() -> Unit)?,
+    editor: MutableState<String> = vm.draft,
+    settings: () -> Unit,
+) {
+    if (vm.sessions != null) {
+        SessionList(vm)
+        return
+    }
     val color = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
-    val ready = !vm.running && !vm.saving
+    val ready = !vm.running && !vm.saving && !vm.loadingSession
     if (vm.audits != null) {
         History(vm)
         return
@@ -76,18 +88,26 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settin
     val last = vm.turns.lastOrNull()
     // 手动压缩后展示摘要。自动压缩即便与回答在同一帧完成，也继续跟随最新回复。
     var manualTurn by remember { mutableStateOf<Long?>(null) }
-    val lastIndex = vm.turns.lastIndex + if (vm.compactedCount > 0) 1 else 0
-    LaunchedEffect(last, last?.text, last?.plan, vm.compactedCount) {
-        if (last != null) scroll.scrollToItem(if (manualTurn == last.id) 0 else lastIndex)
+    val lastIndex = vm.turns.lastIndex + (if (vm.compactedCount > 0) 1 else 0) + (if (vm.analysis.isNotEmpty()) 1 else 0)
+    var enteringPeriod by remember(vm.active.id) { mutableStateOf(vm.analysis.isNotEmpty()) }
+    LaunchedEffect(vm.active.id, last, last?.text, last?.plan, vm.compactedCount) {
+        when {
+            enteringPeriod -> scroll.scrollToItem(if (vm.compactedCount > 0) 1 else 0)
+            last != null -> scroll.scrollToItem(if (manualTurn == last.id) 0 else lastIndex)
+        }
+        enteringPeriod = false
         manualTurn = null
     }
     Column(Modifier.fillMaxSize().imePadding().background(color.surface)) {
         val title = stringResource(R.string.agent_title)
         val actions: @Composable () -> Unit = {
+            ThemeIconButton(vm::showSessions, Modifier.testTag("agent:sessions"), ready) {
+                ThemeIcon(Icons.Outlined.Forum, stringResource(R.string.agent_sessions), tint = color.primary)
+            }
             ThemeIconButton({ vm.history() }, Modifier.testTag("agent:history"), ready) {
                 ThemeIcon(Icons.Outlined.History, stringResource(R.string.agent_history), tint = color.onSurface)
             }
-            ThemeIconButton(vm::clear, Modifier.testTag("agent:clear"), !vm.saving) {
+            ThemeIconButton({ vm.clear(editor) }, Modifier.testTag("agent:clear"), !vm.saving && !vm.loadingSession) {
                 ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear), tint = color.onSurface)
             }
         }
@@ -96,6 +116,12 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settin
             manualTurn = last?.id
             vm.compactNow()
         }
+        if (vm.loadingSession) {
+            ThemeLinearProgressIndicator(Modifier.fillMaxWidth())
+            return@Column
+        }
+        if (vm.sessionError) ThemeText(stringResource(R.string.agent_session_error), text.footnote1,
+            color.error, Modifier.padding(horizontal = 16.dp))
         vm.compactError?.let { issue ->
             ThemeText(issue.text(), text.footnote1, color.error, Modifier.padding(horizontal = 16.dp))
         }
@@ -104,17 +130,27 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settin
             if (vm.compactedCount > 0) item(key = "context-summary") {
                 SummaryCard(vm.compactedCount, vm.conversationSummary)
             }
+            if (vm.analysis.isNotEmpty()) item(key = "period") {
+                Column(Modifier.fillMaxWidth().background(color.primaryContainer, corner).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ThemeText(vm.active.title, text.title4, color.onPrimaryContainer)
+                    ThemeText(vm.analysis, text.body2, color.onPrimaryContainer, Modifier.testTag("agent:period"))
+                }
+            }
             if (vm.turns.isEmpty()) item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ThemeText(stringResource(R.string.agent_welcome), text.title3, color.onSurface)
+                    if (vm.analysis.isEmpty()) ThemeText(stringResource(R.string.agent_welcome), text.title3, color.onSurface)
                     ThemeText(stringResource(R.string.agent_privacy), text.body2, color.onSurfaceVariant)
-                    listOf(
+                    val examples = if (vm.analysis.isNotEmpty()) listOf(
+                        R.string.agent_period_details, R.string.agent_period_suggestions,
+                    ) else listOf(
                         R.string.agent_example_rule, R.string.agent_example_asset,
                         R.string.agent_example_compare, R.string.agent_example_reconcile,
-                    ).forEach { example ->
+                    )
+                    examples.forEach { example ->
                         val prompt = stringResource(example)
                         ThemeText(prompt, text.body1, color.primary, Modifier.clip(corner).background(color.surfaceContainer)
-                            .clickable { vm.input = prompt }.padding(14.dp))
+                            .clickable { editor.value = prompt }.padding(14.dp))
                     }
                 }
             }
@@ -152,12 +188,12 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settin
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            VoiceInput(ready) { vm.input = (vm.input + it).take(8000) }
-            ThemeTextField(vm.input, { vm.input = it.take(8000) }, Modifier.weight(1f).testTag("agent:input"),
+            key(vm.active.id) { VoiceInput(ready) { editor.value = (editor.value + it).take(8000) } }
+            ThemeTextField(editor.value, { editor.value = it.take(8000) }, Modifier.weight(1f).testTag("agent:input"),
                 placeholder = stringResource(R.string.agent_placeholder), singleLine = false, maxLines = 4)
             if (vm.running) ThemeSecondaryButton(vm::stop, stringResource(R.string.agent_stop), Modifier.testTag("agent:stop"))
-            else ThemePrimaryButton(vm::send, stringResource(R.string.agent_send), Modifier.testTag("agent:send"),
-                enabled = ready && vm.input.isNotBlank())
+            else ThemePrimaryButton({ vm.send(editor) }, stringResource(R.string.agent_send), Modifier.testTag("agent:send"),
+                enabled = ready && editor.value.isNotBlank())
         }
     }
 }
@@ -226,7 +262,7 @@ private fun SummaryCard(count: Int, summary: String) {
 private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
     val plan = turn.plan ?: return
     val applied = turn.applied
-    val ready = !vm.running && !vm.saving
+    val ready = !vm.running && !vm.saving && !vm.loadingSession
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
     var confirm by remember(turn.id) { mutableStateOf(false) }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="review_sources">查看原始来源</string>
+    <string name="review_hide_sources">收起详情</string>
+    <string name="review_match">命中规则 · %1$s</string>
+    <string name="review_keep_remote">保留一木</string>
+    <string name="review_use_local">保留识别结果</string>
+    <string name="review_adjust">修改字段与记忆设置</string>
+    <string name="review_remote_fields">修改一木原单</string>
+    <string name="review_local_fields">修改本地识别结果</string>
+    <string name="review_remote_details">查看一木详情</string>
+    <string name="review_remote_id">一木账单编号</string>
+    <string name="review_yes">是</string>
+    <string name="review_no">否</string>
+    <string name="review_fee">手续费</string>
+    <string name="review_correct_category">修改分类</string>
+    <string name="review_direction">请选择与原账单收支类型一致的分类。</string>
+</resources>

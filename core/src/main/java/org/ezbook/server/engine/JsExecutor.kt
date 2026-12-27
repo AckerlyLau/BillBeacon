@@ -15,46 +15,38 @@
 
 package org.ezbook.server.engine
 
-import com.shiqi.quickjs.JSRuntime
-import kotlinx.coroutines.Job
+import com.dokar.quickjs.QuickJs
+import com.dokar.quickjs.QuickJsInterruptedException
+import com.dokar.quickjs.binding.function
+import com.dokar.quickjs.quickJs
+import com.google.gson.Gson
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.shiqi.quickjs.JSBoolean
-import com.shiqi.quickjs.JSNull
-import com.shiqi.quickjs.JSNumber
-import com.shiqi.quickjs.JSString
-import com.shiqi.quickjs.JSUndefined
-import com.shiqi.quickjs.JSValue
-import com.shiqi.quickjs.QuickJS
+import kotlinx.coroutines.withContext
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.io.Closeable
 
-/**
- * 轻量级 JS 执行器，集中管理 QuickJS 生命周期，避免重复创建 Runtime/Context
- */
-internal fun printable(value: JSValue?): String = when (value) {
-    is JSString -> value.string
-    is JSUndefined -> "undefined"
-    is JSNull, null -> "null"
-    is JSBoolean -> value.boolean.toString()
-    is JSNumber -> value.double.let { if (it == it.toInt().toDouble()) it.toInt().toString() else it.toString() }
-    else -> "[object Object]"
-}
-
+/** 每次运行、预检或试跑独占一个 QuickJS 实例，退出时立即关闭。 */
 open class JsExecutor : Closeable {
+    private companion object {
+        val gson = Gson()
+        const val OUTPUT_LIMIT = 1024 * 1024
+        // 在 JS 端转换参数，避免 undefined 与 null 跨 JNI 后无法区分，也不必复制整个对象图。
+        const val PRINT = "globalThis.print = (...args) => { __writeLine(args.map(String).join(' ')); }; void 0;"
+    }
 
-    private val quickJs by lazy { QuickJS.Builder().build() }
-
-    private suspend fun limitedRuntime(): JSRuntime {
-        val context = currentCoroutineContext()
-        context.ensureActive()
-        val limit = JsBudget(context[Job])
-        return quickJs.createJSRuntime().apply {
-            setMallocLimit(32 * 1024 * 1024)
-            setMaxStackSize(512 * 1024)
-            setInterruptHandler { limit.interrupted() }
+    private suspend fun <T> limited(block: suspend QuickJs.() -> T): T = withContext(Dispatchers.Default) {
+        CoreProcess.ensureJsLoaded()
+        currentCoroutineContext().ensureActive()
+        quickJs(Dispatchers.Default) {
+            memoryLimit = 32L * 1024 * 1024
+            maxStackSize = 512L * 1024
+            // quickjs-kt 会将 evaluate 所在 Job 的取消直接转为原生中断。
+            evaluationTimeoutMillis = 3_000L
+            block()
         }
     }
 
@@ -65,40 +57,21 @@ open class JsExecutor : Closeable {
 
     private suspend fun execute(code: String, data: String, debug: Boolean): String =
         runCatchingExceptCancel {
-            CoreProcess.ensureJsLoaded()
             ServerLog.d("执行JS")
-            // 每次执行创建独立的 Runtime/Context，避免跨脚本污染
-            limitedRuntime().use { rt ->
-                rt.createJSContext().use { ctx ->
-                    val output = StringBuilder()
-                    var overflow = false
-
-                    // 注入简单的 print 收集器，便于 JS 调试输出回传
-                    ctx.globalObject.setProperty("print", ctx.createJSFunction { _, args ->
-                        for ((index, arg) in args.withIndex()) {
-                            if (overflow) break
-                            val text = printable(arg)
-                            if (output.length + text.length + index.coerceAtMost(1) > 1024 * 1024) {
-                                overflow = true
-                                break
-                            }
-                            if (index > 0) output.append(' ')
-                            output.append(text)
-                        }
-                        ctx.createJSUndefined()
-                    })
-
-                    // 注入数据上下文，供规则或脚本读取
-                    if (data.isNotEmpty()) {
-                        ctx.globalObject.setProperty("data", ctx.createJSString(data))
-                    }
-
-                    // 执行脚本：优先返回 evaluate 结果，否则回退到 print 收集
-                    val result = ctx.evaluate(code, "bill.js", JSValue::class.java)
-                    currentCoroutineContext().ensureActive()
-                    check(!overflow) { "JS output limit" }
-                    output.toString().ifEmpty { (result as? JSString)?.string.orEmpty() }
+            limited {
+                val output = StringBuilder()
+                var remaining = OUTPUT_LIMIT
+                function<String, Unit>("__writeLine") { text ->
+                    check(text.length <= remaining) { "JS output limit" }
+                    remaining -= text.toByteArray().size
+                    check(remaining >= 0) { "JS output limit" }
+                    output.append(text)
                 }
+                // 单独初始化，不占用用户脚本行号。数据始终作为 JSON 字符串字面量传入。
+                evaluate<Any?>(PRINT, "init.js")
+                if (data.isNotEmpty()) injectData(data)
+                val result = evaluate<Any?>(code, "bill.js")
+                output.toString().ifEmpty { result as? String ?: "" }
             }
         }.getOrElse {
             currentCoroutineContext().ensureActive()
@@ -107,33 +80,19 @@ open class JsExecutor : Closeable {
             if (debug) reason else ""
         }
 
-    /** 云规则预检只生成字节码，不执行脚本、不注入数据或注册宿主函数。 */
-    internal suspend fun compileOnly(code: String) {
-        CoreProcess.ensureJsLoaded()
-        try {
-            limitedRuntime().use { runtime ->
-                runtime.createJSContext().use { context ->
-                    check(context.compileJsToBytecode(code).isNotEmpty())
-                }
-            }
-        } finally {
-            currentCoroutineContext().ensureActive()
-        }
+    private suspend fun QuickJs.injectData(data: String) {
+        evaluate<Any?>("globalThis.data = ${gson.toJson(data)}; void 0;", "data.js")
     }
 
-    /** 校验和试跑不注册宿主函数，不打印脚本、输入或异常。 */
-    internal suspend fun evaluateIsolated(code: String, data: String): String {
-        CoreProcess.ensureJsLoaded()
-        return try {
-            limitedRuntime().use { runtime ->
-                runtime.createJSContext().use { ctx ->
-                    ctx.globalObject.setProperty("data", ctx.createJSString(data))
-                    requireNotNull(ctx.evaluate(code, "preview.js", String::class.java))
-                }
-            }
-        } finally {
-            currentCoroutineContext().ensureActive()
-        }
+    /** 云规则预检只生成字节码，不执行脚本、不注入数据或注册宿主函数。 */
+    internal suspend fun compileOnly(code: String) {
+        limited { check(compile(code, "bill.js").isNotEmpty()) }
+    }
+
+    /** 试跑只注入数据，不注册宿主函数，返回值必须是字符串。 */
+    internal suspend fun evaluateIsolated(code: String, data: String): String = limited {
+        injectData(data)
+        evaluate<String>(code, "preview.js")
     }
 
     override fun close() {}
@@ -145,17 +104,11 @@ internal fun jsDiagnostic(error: Throwable): String {
     val detail = when {
         error is LinkageError -> "QuickJS 加载失败"
         "JS output limit" in message -> "输出超过 1 MiB"
-        "interrupted" in message -> "执行超过 3 秒"
-        "out of memory" in message -> "脚本内存不足"
+        error is QuickJsInterruptedException || "interrupted" in message -> "执行超过 3 秒"
+        "out of memory" in message.lowercase() -> "脚本内存不足"
         else -> Regex("""\b(Syntax|Reference|Type|Range|Internal|URI|Eval)Error\b""")
             .find(message)?.value ?: "执行异常"
     }
     val location = Regex("""bill\.js:\d+(?::\d+)?""").find(message)?.value
     return listOfNotNull("JS 执行失败", detail, location).joinToString(" · ")
-}
-
-/** 单次识别或试跑的单调时钟预算，QuickJS 轮询时也同时观察调用方取消。 */
-internal class JsBudget(private val job: Job?, private val start: Long = System.nanoTime()) {
-    fun interrupted(now: Long = System.nanoTime()): Boolean =
-        job?.isActive == false || now - start >= 3_000_000_000L
 }

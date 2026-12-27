@@ -56,10 +56,10 @@ appcenterAnalytics = "5.0.6"
 appcenterCrashes = "5.0.6"
 
 # Coroutines
-kotlinxCoroutinesAndroid = "1.10.2"
+kotlinxCoroutinesAndroid = "1.11.0"
 
 # JavaScript Engine
-quickjsAndroid = "35726a9d28"
+quickjs = "1.1.4"
 
 # Theme and Resources
 materialThemeBuilder = "1.5.1"
@@ -122,7 +122,8 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutinesAndroid" }
 
 # JavaScript Engine
-quickjs-android = { module = "com.github.AutoAccountingOrg:quickjs-android", version.ref = "quickjsAndroid" }
+quickjs-android = { module = "io.github.dokar3:quickjs-kt-android", version.ref = "quickjs" }
+quickjs-jvm = { module = "io.github.dokar3:quickjs-kt-jvm", version.ref = "quickjs" }
 
 # Theme
 appcompat = { group = "dev.rikka.rikkax.appcompat", name = "appcompat", version.ref = "appcompat" }

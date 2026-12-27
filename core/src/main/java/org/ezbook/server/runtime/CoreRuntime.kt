@@ -33,23 +33,26 @@ object CoreRuntime {
 
     fun init(application: Application) = init(application, resumePending = true)
 
-    private fun loadNativeJs(apkPath: String) {
-        checkNotNull(JsNativeLoader.load(apkPath) { _, error ->
-            if (error != null) Log.w("QuickJS", "Native initialization failed (${error.javaClass.simpleName})")
-        }) { "Unsupported QuickJS ABI" }
+    private fun loadNativeJs() {
+        try {
+            JsNativeLoader.load()
+        } catch (error: LinkageError) {
+            Log.w("QuickJS", "Native initialization failed (${error.javaClass.simpleName})")
+            throw error
+        }
     }
 
     @Synchronized
     internal fun init(
         application: Application,
         resumePending: Boolean = true,
-        loadJs: suspend (String) -> Unit = ::loadNativeJs,
+        loadJs: suspend () -> Unit = ::loadNativeJs,
     ) {
         if (ready && CoreProcess.application === application) return
         ready = false
         Db.initIfNeeded(application)
         val load = CoreProcess.scope.async(start = CoroutineStart.LAZY) {
-            loadJs(application.applicationInfo.sourceDir)
+            loadJs()
         }
         CoreProcess.attach(application, load)
         load.start()

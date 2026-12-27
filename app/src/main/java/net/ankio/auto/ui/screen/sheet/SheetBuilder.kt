@@ -14,17 +14,9 @@
  */
 package net.ankio.auto.ui.screen.sheet
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import net.ankio.theme.AnkioTheme
@@ -51,19 +43,13 @@ fun SheetBuilderContent(
     body: @Composable () -> Unit = {},
 ) {
     val d = AnkioTheme.design
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 设计稿：表单标题 = 子页标题字号，正文 = 行副文本色
-        if (!title.isNullOrEmpty()) ThemeText(title, d.type.subPageTitle.copy(fontSize = 18.sp, lineHeight = 24.sp), d.colors.text, Modifier.testTag(SheetTags.TITLE))
-        if (messages.isNotEmpty()) Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            messages.forEach { ThemeText(it, d.type.rowTitle.copy(fontWeight = FontWeight.Normal), d.colors.muted) }
-        }
+    FormSheetLayout(actions = if (positive == null && negative == null) null else ({
+        negative?.let { ThemeSecondaryButton(onClick = it.onClick, text = it.text, modifier = Modifier.weight(1f).testTag(SheetTags.NEGATIVE)) }
+        positive?.let { ThemePrimaryButton(onClick = it.onClick, text = it.text, modifier = Modifier.weight(1f).testTag(SheetTags.POSITIVE)) }
+    })) {
+        if (!title.isNullOrEmpty()) ThemeText(title, d.type.subPageTitle.copy(fontSize = 18.sp, lineHeight = 24.sp),
+            d.colors.text, Modifier.testTag(SheetTags.TITLE))
+        messages.forEach { ThemeText(it, d.type.rowTitle.copy(fontWeight = FontWeight.Normal), d.colors.muted) }
         body()
-        if (positive != null || negative != null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                negative?.let { ThemeSecondaryButton(onClick = it.onClick, text = it.text, modifier = Modifier.weight(1f).testTag(SheetTags.NEGATIVE)) }
-                positive?.let { ThemePrimaryButton(onClick = it.onClick, text = it.text, modifier = Modifier.weight(1f).testTag(SheetTags.POSITIVE)) }
-            }
-        }
     }
 }

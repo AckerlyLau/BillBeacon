@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="agent_sessions">会话列表</string>
+    <string name="agent_session_new">新建会话</string>
+    <string name="agent_session_current">当前会话</string>
+    <string name="agent_session_untitled">未命名会话</string>
+    <string name="agent_session_note">对话与摘要仅保存在本机，不随备份迁移。切换会话后只保留提案摘要，已应用的变更可在变更记录中查看。</string>
+    <string name="agent_session_rename">重命名会话</string>
+    <string name="agent_session_delete">删除会话</string>
+    <string name="agent_session_confirm">确定删除「%1$s」和其中的全部消息吗？已应用的规则不受影响。</string>
+    <string name="agent_session_error">无法读写本机会话，请检查存储空间。</string>
+    <string name="agent_interrupted">此轮未完成，未加入后续上下文。</string>
+    <string name="agent_analyze_more">用 AI 助手深入分析</string>
+    <string name="agent_period_title">%1$s 收支分析</string>
+    <string name="agent_period_totals">%1$s\n收入 %2$s %3$s · 支出 %2$s %4$s</string>
+    <string name="agent_period_unavailable">%1$s\n暂未取得收支合计，可在提问时重新查账。</string>
+    <string name="agent_period_details">这段时间哪几类支出最多？请列出主要明细。</string>
+    <string name="agent_period_suggestions">结合这段收支，哪些开支可以调整？</string>
+</resources>

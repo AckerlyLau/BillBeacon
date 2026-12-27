@@ -73,8 +73,9 @@ dependencies {
     ksp(libs.androidx.room.compiler) // Use KSP instead of KAPT
     implementation(libs.androidx.room.ktx)
 
-    // QuickJS
+    // Android 使用 AAR，宿主回归使用同版本 JVM 原生库。
     implementation(libs.quickjs.android)
+    testRuntimeOnly(libs.quickjs.jvm)
 
     implementation(libs.kotlinx.coroutines.android)
 
@@ -83,4 +84,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.okhttp.mockwebserver)
+}
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "io.github.dokar3", module = "quickjs-kt-android")
 }

@@ -15,19 +15,14 @@
 
 package net.ankio.auto.ui.screen.setting
 
-import androidx.compose.foundation.layout.height
-import net.ankio.theme.settings.SettingCardPosition
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -35,20 +30,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.Box
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.ResIcon
 import net.ankio.auto.ui.screen.common.PageHeader
+import net.ankio.auto.ui.screen.common.ResIcon
 import net.ankio.auto.ui.screen.common.SectionLabel
 import net.ankio.auto.ui.screen.common.positionOf
+import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemeCircularProgressIndicator
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
@@ -56,7 +48,7 @@ import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
-import net.ankio.theme.compat.ThemeTopAppBar
+import net.ankio.theme.settings.SettingCardPosition
 import net.ankio.theme.settings.ThemeSettingClick
 import net.ankio.theme.sheet.ThemeBottomSheet
 
@@ -135,7 +127,13 @@ fun SettingScreen(viewModel: SettingViewModel, onPurchase: () -> Unit, onOpen: (
 private fun ActivateSheet(viewModel: SettingViewModel) {
     var code by remember { mutableStateOf("") }
     ThemeBottomSheet(onDismissRequest = viewModel::closeActivate) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FormSheetLayout(actions = {
+            ThemeSecondaryButton(onClick = viewModel::closeActivate, text = stringResource(R.string.btn_cancel),
+                modifier = Modifier.weight(1f), enabled = !viewModel.activating)
+            if (viewModel.activating) ThemeCircularProgressIndicator(Modifier.size(24.dp))
+            ThemePrimaryButton(onClick = { viewModel.activate(code) }, text = stringResource(R.string.btn_confirm),
+                modifier = Modifier.weight(1f).testTag(SettingTags.ACTIVATE), enabled = !viewModel.activating)
+        }) {
             ThemeText(stringResource(R.string.pro_activate_dialog_title), AnkioTheme.textStyles.title2, AnkioTheme.colorScheme.onSurface)
             ThemeText(
                 stringResource(R.string.pro_rule_service_notice),
@@ -143,13 +141,6 @@ private fun ActivateSheet(viewModel: SettingViewModel) {
                 AnkioTheme.design.colors.muted,
             )
             ThemeTextField(code, { code = it }, modifier = Modifier.fillMaxWidth().testTag(SettingTags.CODE), singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                ThemeSecondaryButton(onClick = viewModel::closeActivate, text = stringResource(R.string.btn_cancel),
-                    modifier = Modifier.weight(1f), enabled = !viewModel.activating)
-                if (viewModel.activating) ThemeCircularProgressIndicator(Modifier.size(24.dp))
-                ThemePrimaryButton(onClick = { viewModel.activate(code) }, text = stringResource(R.string.btn_confirm),
-                    modifier = Modifier.weight(1f).testTag(SettingTags.ACTIVATE), enabled = !viewModel.activating)
-            }
         }
     }
 }

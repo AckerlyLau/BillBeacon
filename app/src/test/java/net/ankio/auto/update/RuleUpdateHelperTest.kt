@@ -39,8 +39,9 @@ class RuleUpdateHelperTest : AppServerTestBase() {
             """[{"ruleType":"notice","ruleName":"wx_pay","ruleChineseName":"微信支付","ruleApp":"com.tencent.mm","path":"wx.js"},
                 {"ruleType":"app","ruleName":"ali_pay","ruleChineseName":"支付宝","ruleApp":"com.eg.android.AlipayGphone","path":"ali.js"}]"""
         )
-        dist.resolve("wx.js").writeText("return 'wx';")
-        dist.resolve("ali.js").writeText("return 'ali';")
+        // 云端脚本在全局作用域定义规则对象，由生成器调用 get(data)。
+        dist.resolve("wx.js").writeText("var wx_pay={get:function(){return {money:25};}};")
+        dist.resolve("ali.js").writeText("var ali_pay={get:function(){return {money:42};}};")
         dist.resolve("category.json").writeText("""["餐饮","交通"]""")
         customize(dist)
         val zip = File(app.cacheDir, "out.zip").apply { delete() }
@@ -131,7 +132,7 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         assertEquals(setOf("wx_pay", "ali_pay"), rules.keys)
         val wx = rules.getValue("wx_pay")
         assertEquals(existing.id, wx.id)
-        assertEquals("return 'wx';", wx.js)
+        assertEquals("var wx_pay={get:function(){return {money:25};}};", wx.js)
         assertFalse("user's enabled flag kept", wx.enabled)
         // #1396: 规则更新遵循全局 autoRecordBill 开关（默认 false）
         assertFalse(wx.autoRecord)
@@ -146,6 +147,16 @@ class RuleUpdateHelperTest : AppServerTestBase() {
     @Test fun malformedCategoryRejectsTheWholeDownload() = installCloudPack("category.js")
 
     @Test fun malformedItemRejectsTheWholeDownload() = installCloudPack("ali.js")
+
+    @Test fun topLevelReturnIsNotAValidCloudRule() = drive {
+        buildZip(null) { it.resolve("wx.js").writeText("return 'wx';") }
+        val error = runCatching {
+            RuleUpdateHelper.applyPack(File(app.cacheDir, "src-dist"), "v1")
+        }.exceptionOrNull() as net.ankio.auto.http.api.RulePackFailure
+        assertEquals(net.ankio.auto.http.api.RulePackFailure.Stage.SCRIPT, error.stage)
+        assertEquals("wx_pay", error.rule)
+        assertTrue(db.ruleDao().loadAllSystem().isEmpty())
+    }
 
     @Test fun validPackWithTrailingCommentAdvancesBothVersions() = installCloudPack()
 

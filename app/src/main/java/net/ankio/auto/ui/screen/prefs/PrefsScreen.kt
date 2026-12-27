@@ -15,11 +15,10 @@
 
 package net.ankio.auto.ui.screen.prefs
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +44,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.ResIcon
 import net.ankio.auto.ui.screen.common.positionOf
+import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
@@ -115,22 +115,21 @@ private fun PrefItem(p: Pref, c: PrefsController, pos: SettingCardPosition) {
 private fun EditSheet(p: TextPref, c: PrefsController) {
     var text by remember(p.key) { mutableStateOf(p.get()) }
     ThemeBottomSheet(onDismissRequest = c::cancelEdit) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FormSheetLayout(actions = {
+            ThemeSecondaryButton(onClick = c::cancelEdit, text = stringResource(R.string.cancel_msg), modifier = Modifier.weight(1f).testTag("prefs:editCancel"))
+            ThemePrimaryButton(onClick = { c.submitEdit(text) }, text = stringResource(R.string.sure_msg),
+                modifier = Modifier.weight(1f).testTag(PrefsTags.EDIT_OK))
+        }) {
             net.ankio.auto.ui.screen.common.SheetTitle(stringResource(p.title))
             p.summary(LocalContext.current)?.takeIf { it.isNotBlank() && !p.password }?.let { ThemeText(it, AnkioTheme.design.type.rowSub, AnkioTheme.design.colors.muted) }
             ThemeTextField(
                 text, { text = it },
-                modifier = Modifier.fillMaxWidth().testTag(PrefsTags.EDIT_FIELD),
-                singleLine = !p.multiLine,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(PrefsTags.EDIT_FIELD),
+                singleLine = !p.multiLine, maxLines = if (p.multiLine) 8 else 1,
                 placeholder = p.placeholder,
                 visualTransformation = if (p.password) PasswordVisualTransformation() else VisualTransformation.None,
                 keyboardOptions = when { p.numeric -> KeyboardOptions(keyboardType = KeyboardType.Number); p.password -> KeyboardOptions(keyboardType = KeyboardType.Password); else -> KeyboardOptions.Default },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ThemeSecondaryButton(onClick = c::cancelEdit, text = stringResource(R.string.cancel_msg), modifier = Modifier.weight(1f))
-                ThemePrimaryButton(onClick = { c.submitEdit(text) }, text = stringResource(R.string.sure_msg),
-                    modifier = Modifier.weight(1f).testTag(PrefsTags.EDIT_OK))
-            }
         }
     }
 }

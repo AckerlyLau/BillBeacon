@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="review_sources">View original sources</string>
+    <string name="review_hide_sources">Collapse</string>
+    <string name="review_match">Matched rule · %1$s</string>
+    <string name="review_keep_remote">Keep YiMu</string>
+    <string name="review_use_local">Use local</string>
+    <string name="review_adjust">Adjust bill and remember choices</string>
+    <string name="review_remote_fields">Edit the YiMu bill</string>
+    <string name="review_local_fields">Edit the captured bill</string>
+    <string name="review_remote_details">View YiMu details</string>
+    <string name="review_remote_id">YiMu ID</string>
+    <string name="review_yes">Yes</string>
+    <string name="review_no">No</string>
+    <string name="review_fee">Fee</string>
+    <string name="review_correct_category">Edit category</string>
+    <string name="review_direction">Choose a category for the original transaction type.</string>
+</resources>
