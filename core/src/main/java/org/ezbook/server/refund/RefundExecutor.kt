@@ -202,6 +202,7 @@ class RefundExecutor(
         val summary = target.remark.ifBlank { target.category }.take(100)
         return BillInput("income", bill.money, bill.time, category, book = book,
             account = bill.accountNameFrom.ifBlank { bill.accountNameTo },
+            notBudget = bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
             remark = "原消费退款: $summary (#${target.remoteId})", tags = listOf(config.refundTag.ifBlank { "退款" }))
     }
 }

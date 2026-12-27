@@ -104,23 +104,26 @@ internal class FakeYiMuMcpServer : Closeable {
     }
 
     private fun response(name: String, params: JsonObject) = when (name) {
-        "list_books" -> """{"books":[{"name":"副账本","id":9},{"name":"家庭","id":10,"is_default":true}]}"""
+        "list_books" -> """{"current_book":"家庭","books":[{"name":"副账本","id":9},{"name":"家庭","id":10,"current":true}]}"""
         "list_categories" -> """{"expense":[{"name":"餐饮","id":1,"sub_categories":[{"name":"早餐","id":2}]}],"income":["工资"]}"""
-        "list_accounts" -> """{"accounts":[{"name":"钱包"},{"type":"credit_card","name":"信用卡","credit_limit":2000,"bill_day":7},{"type":"borrower","name":"小张"},{"type":"creditor","name":"小赵"}]}"""
+        "list_accounts" -> """{"accounts":[{"name":"钱包"},{"type":"credit_card","name":"信用卡","credit_limit":2000,"bill_day":7}],
+            "debt_accounts":[{"type":"报销","name":"报销账户"},{"type":"贷款","name":"贷款账户"}]}"""
         "list_tags" -> """{"tags":[{"name":"早餐","group":"日常"},{"name":"交通","tags":["地铁"]}]}"""
         "query_bills" -> {
             val offset = params.get("offset").asInt
             val end = minOf(1021, offset + params.get("limit").asInt)
-            args("data" to (offset until end).map {
+            args("book_name" to "日常账本", "matched_count" to 1021, "bills" to (offset until end).map {
                 args("bill_id" to it, "amount" to 15.6, "type" to "expense", "account" to "零钱",
-                    "time" to "2026-01-02 06:05", "tags" to listOf("早餐"), "is_excluded" to true)
+                    "time" to "2026-01-02 06:05", "tags" to listOf("早餐"), "not_into_total" to true)
             }, "truncated" to (end < 1021), "next_offset" to if (stallPage) offset else end).toString()
         }
-        "get_overview" -> """{"expense":15,"income":18,"balance":3}"""
-        "compare_periods" -> """{"current":{"expense":5},"previous":{"expense":10}}"""
-        "get_budget" -> """{"total":200,"spent":27}"""
+        "get_overview" -> """{"book_name":"日常账本","currency":"CNY","today_summary":{"expense":2,"income":0},
+            "this_month":{"expense":15,"income":18,"balance":3}}"""
+        "get_time_stats" -> """{"total_expense":15,"total_income":18,"periods":[{"period":"A","amount":18}]}"""
+        "compare_periods" -> """{"a":{"total":5},"b":{"total":10},"diff":-5,"change_percent":-50}"""
+        "get_budget" -> """{"month_budget":{"total":200,"spent":27},"custom_budgets":[]}"""
         "query_account_flow", "list_reimbursements", "list_investments", "list_debts", "query_investment_records",
-        "get_category_stats", "get_time_stats", "get_tag_stats", "get_upcoming" -> """[{"id":"1","name":"A","amount":18}]"""
+        "get_category_stats", "get_tag_stats", "get_upcoming" -> """[{"id":"1","name":"A","amount":18}]"""
         else -> {
             val active = current.incrementAndGet()
             maxConcurrent.updateAndGet { maxOf(it, active) }
@@ -143,6 +146,7 @@ internal class FakeYiMuMcpServer : Closeable {
 internal fun ExternalBillModel.queryResponse() = args("bills" to listOf(args(
     "bill_id" to remoteId, "book" to bookName, "category" to category, "sub_category" to subCategory,
     "amount" to money, "fee" to fee, "refunded_amount" to refundedAmount, "type" to type, "time" to time,
-    "account" to account, "to_account" to toAccount, "is_excluded" to isExcluded, "is_reimburse" to isReimburse,
+    "account" to account, "to_account" to toAccount, "not_into_total" to isExcluded, "is_reimburse" to isReimburse,
+    "not_into_budget" to isNotBudget, "location" to location, "currency" to currency,
     "tags" to tagNames(), "remark" to remark,
 ))).toString()

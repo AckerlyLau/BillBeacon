@@ -64,7 +64,7 @@ fun ExternalBillModel.toDedupCandidate(): DedupCandidate? {
     val direction = type.trim().lowercase()
     if (direction !in listOf("expense", "income", "transfer", "repayment") || !money.isFinite()) return null
     return DedupCandidate(
-        direction, money, time, bookName = bookName, accountFrom = account, accountTo = toAccount,
+        direction, money, time, currencyCode = currency.trim(), bookName = bookName, accountFrom = account, accountTo = toAccount,
         remark = remark, cateName = listOf(category, subCategory).filter { it.isNotBlank() }.joinToString(" - "),
         tags = runCatching { JsonParser.parseString(tagsJson).asJsonArray.map { it.asString } }.getOrDefault(emptyList()),
     )

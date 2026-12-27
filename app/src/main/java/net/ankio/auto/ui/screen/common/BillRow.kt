@@ -53,6 +53,7 @@ import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.baseAmountOrNull
 
 /** 账单行展示所需的偏好（便于测试） */
 data class BillRowPrefs(
@@ -112,7 +113,7 @@ fun billRowData(
     }
     val t = BillTool.getType(bill.type)
     val sign = when (t) { BillType.Expend -> "- "; BillType.Income -> "+ "; else -> "" }
-    val cur = bill.displayCurrencyCode().takeIf { it != prefs.baseCurrency }
+    val cur = bill.displayCurrencyCode().takeIf { bill.currency.isNotBlank() && it != prefs.baseCurrency }
     return BillRowData(
         category = category,
         categoryIconName = bill.cateName,
@@ -125,12 +126,13 @@ fun billRowData(
         time = time,
         book = bill.bookName.takeIf { it.isNotEmpty() && it != defaultBookName },
         fee = bill.fee,
-        flagNotCount = prefs.flagNotCount && bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT),
-        flagNotBudget = prefs.flagNotBudget && bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
+        // 偏好只控制编辑入口，账单已有的标记应始终可见。
+        flagNotCount = bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT),
+        flagNotBudget = bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
         tags = bill.getTagList(),
-        conversion = if (!prefs.multiCurrency) null else bill.currencyModel().let { m ->
-            if (cur.isNullOrEmpty() || m.rate <= 0) null
-            else "≈ ${BillTool.formatAmount(bill.money * m.rate)} ${prefs.baseCurrency}"
+        // 一木可能只返回原币代码；没有汇率快照时不能按 1:1 折算。
+        conversion = if (!prefs.multiCurrency || cur.isNullOrEmpty()) null else bill.baseAmountOrNull(prefs.baseCurrency)?.let {
+            "≈ ${BillTool.formatAmount(it)} ${prefs.baseCurrency}"
         },
     )
 }
@@ -190,7 +192,7 @@ private fun BillRowContent(
     val ds = AnkioTheme.design
     val d = billRowData(
         bill,
-        if (detailed) prefs.copy(assetManage = true, flagNotCount = true, flagNotBudget = true) else prefs,
+        if (detailed) prefs.copy(assetManage = true) else prefs,
         if (detailed) "" else stringResource(R.string.setting_default_book),
         DateUtils.stampToDate(bill.time, if (detailed) "yyyy-MM-dd HH:mm" else "HH:mm"),
     ) { id, args -> ctx.getString(id, *args) }

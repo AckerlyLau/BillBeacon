@@ -13,6 +13,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
+import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.time.LocalDate
 import java.time.YearMonth
@@ -74,8 +75,8 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
                 val incoming = window.bills
                 if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
                 val rows = incoming.filter { it.time in from..until }.distinctBy { it.remoteId }
-                refresh(rows, from, until, complete = window.complete, started)
-                project(rows, keyword, recent, degraded = false)
+                val display = refresh(rows, from, until, complete = window.complete, started)
+                project(display, keyword, recent, degraded = false)
             }
         }.getOrElse {
             warn("list", it)
@@ -84,23 +85,29 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
     }
 
     /** 只有完整未过滤的窗口才可裁剪。history 来源给哨兵保留首次分类和查重的机会。 */
-    private suspend fun refresh(rows: List<ExternalBillModel>, start: Long, end: Long, complete: Boolean, started: Long) {
+    private suspend fun refresh(
+        rows: List<ExternalBillModel>, start: Long, end: Long, complete: Boolean, started: Long,
+    ): List<ExternalBillModel> {
         val db = Db.get()
-        db.withTransaction {
+        return db.withTransaction {
             val dao = db.externalBillDao()
             val ids = rows.mapTo(hashSetOf()) { it.remoteId }
             val old = ids.chunked(400).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
-            for (row in rows) {
+            val display = rows.map { row ->
                 if (YiMuSyncBatch.stale(row.remoteId)) invalidResponse()
-                row.mergeRemote(old[row.remoteId], started)?.let { dao.upsert(it) }
+                val cached = old[row.remoteId]
+                row.mergeRemote(cached, started)?.let { dao.upsert(it) }
+                // 展示沿用远端净额与最新远端属性，不直接展示镜像的退款前原额。
+                row
             }
-            if (!complete) return@withTransaction
+            if (!complete) return@withTransaction display
             for (cached in dao.ledgerRange(start, end)) {
                 if (cached.remoteId in ids || cached.reviewState in setOf("pending", "duplicate_suspected") ||
                     cached.syncedAt > started || YiMuSyncBatch.stale(cached.remoteId) ||
                     db.refundMatchDao().hasUnfinishedRefund(cached.remoteId)) continue
                 dao.delete(cached.source, cached.remoteId)
             }
+            display
         }
     }
 
@@ -116,7 +123,7 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
             val local = contexts[row.remoteId]
             val tags = row.tags()
             val display = row.toDisplayBill(local, tags)
-            if (!display.matches(keyword)) return@mapNotNull null
+            if (!display.matches(keyword, row.location)) return@mapNotNull null
             links[display.id] = RemoteBillRef(row.remoteId, tags, local?.id ?: 0L, row.type)
             display
         }
@@ -126,15 +133,17 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
 
     suspend fun monthlyStats(year: Int, month: Int): Map<String, Double> = withContext(Dispatchers.IO) {
         if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month).orEmpty()
+        val period = YearMonth.of(year, month)
         runCatchingExceptCancel {
-            val period = YearMonth.of(year, month)
-            val summary = connection().getOverview(Period(period.atDay(1), period.atEndOfMonth()))
-            if (!summary.income.isFinite() || !summary.expense.isFinite()) invalidResponse()
+            val summary = connection().getPeriodOverview(Period(period.atDay(1), period.atEndOfMonth()))
+            if (!summary.hasIncome || !summary.hasExpense || !summary.income.isFinite() || !summary.expense.isFinite()) {
+                invalidResponse()
+            }
             mapOf("income" to summary.income, "expense" to summary.expense)
         }.getOrElse {
             warn("overview", it)
-            val period = YearMonth.of(year, month)
-            CacheTotals(Db.get().remoteRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)).monthly()
+            val rows = Db.get().remoteRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)
+            CacheTotals(rows, SettingUtils.baseCurrency()).monthly()
         }
     }
 
@@ -145,8 +154,8 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
 
     private fun LocalDate.startMillis() = atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-    private fun BillInfoModel.matches(keyword: String) = keyword.isEmpty() ||
-        listOf(remark, cateName, shopName, shopItem, tags, accountNameFrom, accountNameTo, bookName)
+    private fun BillInfoModel.matches(keyword: String, location: String = "") = keyword.isEmpty() ||
+        listOf(remark, location, cateName, shopName, shopItem, tags, accountNameFrom, accountNameTo, bookName)
             .any { it.contains(keyword, ignoreCase = true) }
 }
 
@@ -163,11 +172,12 @@ fun ExternalBillModel.toDisplayBill(
         "repayment" -> BillType.ExpendRepayment
         else -> BillType.Transfer
     },
-    state = BillState.Synced, money = money, time = time, bookName = bookName,
+    state = BillState.Synced, money = money, currency = currency, time = time, bookName = bookName,
     fee = if ((type == "transfer" || type == "repayment") && fee > 0) -fee else fee,
     cateName = listOf(category, subCategory).filter(String::isNotBlank).joinToString(" - "),
     accountNameFrom = account, accountNameTo = toAccount, remark = remark,
-    flag = if (isExcluded) BillInfoModel.FLAG_NOT_COUNT else BillInfoModel.FLAG_NONE,
+    flag = (if (isExcluded) BillInfoModel.FLAG_NOT_COUNT else 0) or
+        (if (isNotBudget) BillInfoModel.FLAG_NOT_BUDGET else 0),
     shopName = local?.shopName.orEmpty(), shopItem = local?.shopItem.orEmpty(),
     rawAccountNameFrom = local?.rawAccountNameFrom.orEmpty(), rawAccountNameTo = local?.rawAccountNameTo.orEmpty(),
     channel = local?.channel.orEmpty(), extendData = local?.extendData.orEmpty(), ruleName = local?.ruleName.orEmpty(),

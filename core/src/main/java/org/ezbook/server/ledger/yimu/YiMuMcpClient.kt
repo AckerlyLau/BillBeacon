@@ -12,6 +12,7 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.roundAmount
+import java.time.LocalDate
 import java.time.YearMonth
 
 class YiMuMcpClient private constructor(
@@ -82,7 +83,8 @@ class YiMuMcpClient private constructor(
             account = input.account.takeIf { (assetEnabled || it.isNotBlank()) && it != old.account },
             excluded = input.excluded.takeIf { it != old.isExcluded },
         )
-        // 按实际发出的差量更新镜像，未改动的原消费字段（含秒级时间、已退额）参与后续退款核对。
+        // 只应用实际写出的差量。预算标记、地点和币种沿用原单，不能被编辑器缺省值覆盖。
+        // 未改动的原消费字段（含秒级时间、已退额）参与后续退款核对。
         val mirror = old.copy(
             type = patch.type ?: old.type, category = patch.category ?: old.category,
             subCategory = patch.subCategory ?: old.subCategory,
@@ -130,9 +132,21 @@ class YiMuMcpClient private constructor(
         return caps
     }
 
-    suspend fun listBooks() = http.callTool("list_books").items("books").map {
-        val name = it.str("name", "book", "book_name").ifBlank { invalidResponse() }
-        YiMuBook(it.str("id", "book_id").ifBlank { name }, name, it.flag("is_default", "default", "isDefault"), it.str("icon"))
+    suspend fun listBooks(): List<YiMuBook> {
+        val data = http.callTool("list_books")
+        val current = data.str("current_book")
+        val items = data.items("books")
+        val books = items.map {
+            val name = it.str("name", "book", "book_name").ifBlank { invalidResponse() }
+            YiMuBook(
+                it.str("id", "book_id").ifBlank { name }, name,
+                it.flag("is_default", "default", "isDefault"), it.str("icon"),
+            )
+        }
+        val selected = books.firstOrNull { it.name == current } ?: books.firstOrNull { it.id == current }
+            ?: books.getOrNull(items.indexOfFirst { it.flag("current", "is_current", "isCurrent") })
+            ?: return books
+        return books.map { it.copy(isDefault = it == selected) }
     }
 
     suspend fun listCategories(book: String): List<YiMuCategory> {
@@ -160,16 +174,19 @@ class YiMuMcpClient private constructor(
         return categories
     }
 
-    suspend fun listAccounts(book: String? = null, includeInvestments: Boolean = false) =
-        http.callTool("list_accounts", args("book" to book, "include_investments" to includeInvestments))
-            .items("accounts").map {
-                YiMuAccount(
-                    it.str("name", "account", "account_name").ifBlank { invalidResponse() },
-                    it.str("type", "account_type", "kind"),
-                    it.number("credit_limit", "creditLimit", "limit"), it.number("bill_day", "billDay", "billing_day").toInt(),
-                    it.str("icon"),
-                )
-            }
+    suspend fun listAccounts(book: String? = null, includeInvestments: Boolean = false): List<YiMuAccount> {
+        val data = http.callTool("list_accounts", args("book" to book, "include_investments" to includeInvestments))
+        val debts = data.field("debt_accounts")?.items()
+        val accounts = if (debts == null) data.items("accounts") else data.field("accounts")?.items().orEmpty() + debts
+        return accounts.map {
+            YiMuAccount(
+                it.str("name", "account", "account_name").ifBlank { invalidResponse() },
+                it.str("type", "account_type", "kind"),
+                it.number("credit_limit", "creditLimit", "limit"), it.number("bill_day", "billDay", "billing_day").toInt(),
+                it.str("icon"),
+            )
+        }.distinctBy { it.name }
+    }
 
     suspend fun listTags(): List<YiMuTag> {
         val groups = http.callTool("list_tags").items("tags", "groups")
@@ -177,7 +194,9 @@ class YiMuMcpClient private constructor(
             YiMuTag(value.str("name", "tag").ifBlank { invalidResponse() }, group)
         return groups.flatMap { item ->
             val group = item.str("group", "group_name")
-            item.field("tags")?.items()?.map { tag(it, group.ifBlank { item.str("name") }) } ?: listOf(tag(item, group))
+            val children = item.field("tags", "sub_tags", "children")?.items()
+            if (children.isNullOrEmpty()) listOf(tag(item, group))
+            else children.map { tag(it, group.ifBlank { item.str("name", "tag") }) }
         }
     }
 
@@ -193,10 +212,11 @@ class YiMuMcpClient private constructor(
         val data = http.callChecked("query_bills", args(
             "month" to month?.toString(), "start_date" to startDate?.toString(), "end_date" to endDate?.toString(),
             "book" to book, "type" to type, "category" to category, "tag" to tag, "account" to account,
-            "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids,
+            "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids?.map(::mcpId),
             "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
         ), inspectEnvelope = pagination::inspect)
-        val bills = data.items("bills").map { it.queryBill(exact, protectTags) }
+        val defaultBook = data.str("book_name", "book")
+        val bills = data.items("bills").map { it.queryBill(exact, defaultBook, protectTags) }
         pagination.page(bills, offset, previousTotal)
     }
 
@@ -246,13 +266,10 @@ class YiMuMcpClient private constructor(
             AccountFlow(it.str("id", "bill_id"), it.date(), it.number("amount"), it.number("balance"), it.str("remark"))
         }
 
-    suspend fun listDebts(book: String? = null) =
-        http.callTool("list_debts", args("book" to book)).items("debts").map {
-            Debt(it.str("id"), it.str("account", "name"), it.str("type"), it.requiredMoney("amount"), it.optionalMoney("remaining", "balance"))
-        }
+    suspend fun listDebts(): DebtSummary = http.callTool("list_debts").debtSummary()
 
-    suspend fun listReimbursements(book: String? = null) =
-        http.callTool("list_reimbursements", args("book" to book)).items("reimbursements").map {
+    suspend fun listReimbursements() =
+        http.callTool("list_reimbursements").items("reimbursements").map {
             Reimbursement(it.str("bill_id", "id"), it.requiredMoney("amount"), it.str("status"), it.str("remark"))
         }
 
@@ -262,65 +279,50 @@ class YiMuMcpClient private constructor(
         }
 
     suspend fun queryInvestmentRecords(account: String, period: Period) =
-        http.callTool("query_investment_records", period.params("account" to account)).items("investments").map {
+        http.callTool("query_investment_records", period.params("investment" to account)).items("records", "investments").map {
             InvestmentRecord(it.str("id"), it.date(), it.str("type"), it.number("amount"))
         }
 
-    private fun JsonElement.overview(comparison: Boolean = false): Overview {
-        // 部分一木版本的周期对比只提供支出。保留缺失标记，不能向模型报告虚构的零收入。
-        val out = optionalMoney("expense", "total_expense")
-        val incoming = optionalMoney("income", "total_income")
-        if (out == null && incoming == null || !comparison && (out == null || incoming == null)) invalidResponse()
-        val expense = out ?: 0.0
-        val income = incoming ?: 0.0
-        val balance = optionalMoney("balance", "net") ?: (income.toBigDecimal() - expense.toBigDecimal()).toDouble()
-        if (!balance.isFinite()) invalidResponse()
-        return Overview(expense, income, balance, billCount(), out != null, incoming != null)
+    suspend fun getOverview(book: String? = null): Overview {
+        val data = http.callTool("get_overview", args("book" to book))
+        return (data.field("this_month") ?: data).overview()
     }
 
-    suspend fun getOverview(period: Period) = http.callTool("get_overview", period.params()).overview()
-
-    private suspend fun stats(method: String, params: JsonObject, field: String) =
-        http.callTool(method, params).items("stats", field).map {
-            val amount = it.optionalMoney("amount", "total")
-            val expense = it.optionalMoney("expense", "total_expense")
-            val income = it.optionalMoney("income", "total_income")
-            val name = it.str("name", "category", "tag", "date", "period", "time", "day", "week", "month")
-            if (name.isBlank() || amount == null && expense == null && income == null) invalidResponse()
-            Stat(name, amount ?: 0.0, it.billCount(), expense, income, amount != null)
-        }
+    /** get_overview 固定为当月。历史月份和自定义起止日必须按指定区间统计。 */
+    suspend fun getPeriodOverview(period: Period): Overview {
+        val today = LocalDate.now()
+        if (period.startDate == today.withDayOfMonth(1) &&
+            (period.endDate == today || period.endDate == today.withDayOfMonth(today.lengthOfMonth()))
+        ) return getOverview(period.book)
+        return timeStats(period, "month").periodOverview()
+    }
 
     suspend fun getCategoryStats(period: Period, type: String = "expense") =
-        stats("get_category_stats", period.params("type" to type), "categories")
+        http.callTool("get_category_stats", period.params("type" to type)).stats("categories")
+
+    private suspend fun timeStats(period: Period, granularity: String) =
+        http.callTool("get_time_stats", period.params("group_by" to granularity))
 
     suspend fun getTimeStats(period: Period, granularity: String = "day") =
-        stats("get_time_stats", period.params("granularity" to granularity), "periods")
+        timeStats(period, granularity).stats("periods")
 
-    suspend fun getTagStats(period: Period) = stats("get_tag_stats", period.params(), "tags")
+    suspend fun getTagStats(period: Period, type: String? = null) =
+        http.callTool("get_tag_stats", period.params("type" to type)).stats("tags")
 
-    suspend fun getBudget(month: YearMonth, book: String? = null) =
-        http.callTool("get_budget", args("month" to month.toString(), "book" to book)).run {
-            val total = requiredMoney("total", "budget")
-            val spent = requiredMoney("spent", "used")
-            val remaining = optionalMoney("remaining") ?: (total.toBigDecimal() - spent.toBigDecimal()).toDouble()
-            if (!remaining.isFinite()) invalidResponse()
-            Budget(total, spent, remaining)
-        }
+    suspend fun getBudget(month: YearMonth): Budget =
+        http.callTool("get_budget", args("year" to month.year, "month" to month.monthValue)).budget()
 
-    suspend fun comparePeriods(current: Period, previous: Period): Comparison {
-        val result = http.callTool("compare_periods", args("current" to current.params(), "previous" to previous.params()))
-        return Comparison(
-            result.field("current", "period_a")?.overview(comparison = true) ?: invalidResponse(),
-            result.field("previous", "period_b")?.overview(comparison = true) ?: invalidResponse(),
-        )
-    }
+    suspend fun comparePeriods(current: Period, previous: Period, type: String = "expense"): Comparison =
+        http.callTool("compare_periods", args(
+            "a_start_date" to current.startDate.toString(), "a_end_date" to current.endDate.toString(),
+            "b_start_date" to previous.startDate.toString(), "b_end_date" to previous.endDate.toString(),
+            "type" to type, "book" to current.book,
+        )).comparison(type)
 
-    suspend fun getUpcoming(days: Int = 7, book: String? = null) =
-        http.callTool("get_upcoming", args("days" to days, "book" to book)).items("upcoming", "events").map {
+    suspend fun getUpcoming(days: Int = 7) =
+        http.callTool("get_upcoming", args("days" to days)).items("upcoming", "events").map {
             Upcoming(it.str("name", "title"), it.date(), it.optionalMoney("amount"), it.str("type"))
         }
-
-
 }
 
 /** 分页只读取响应包装层，绝不从账单正文、标签和备注推断完整性。 */
@@ -367,7 +369,7 @@ private class BillPagination(private val exact: Boolean) {
                     else -> invalidResponse()
                 })
                 "nextoffset" -> if (!item.isJsonNull) cursor = agree(cursor, count())
-                "total", "totalcount" -> if (!item.isJsonNull) total = agree(total, count())
+                "total", "totalcount", "matchedcount" -> if (!item.isJsonNull) total = agree(total, count())
             }
         }
     }

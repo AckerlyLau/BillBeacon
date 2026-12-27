@@ -30,6 +30,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.math.BigDecimal
 import java.util.Calendar
 
 fun bill(id: Long, type: BillType = BillType.Expend, money: Double = 10.0) = BillInfoModel().apply {
@@ -108,6 +109,22 @@ class BillViewModelTest {
         assertEquals("+ ", r.sign); assertNull(r.fromAccount); assertEquals("餐饮", r.categoryIconName)
     }
 
+    @Test fun savedFlagsDetermineBadgesAndOnlyNotCountAffectsDayNet() {
+        val excluded = bill(1, money = 26.0).apply { flag = BillInfoModel.FLAG_NOT_COUNT }
+        val outsideBudget = bill(2, money = 9.0).apply { flag = BillInfoModel.FLAG_NOT_BUDGET }
+        val both = bill(3).apply { flag = excluded.flag or outsideBudget.flag }
+        assertEquals(BigDecimal("-9.00"), BillDayHeader.net(listOf(excluded, outsideBudget, both), "CNY"))
+        for (enabled in listOf(false, true)) {
+            val prefs = BillRowPrefs(true, "CNY", enabled, enabled, true, false, true)
+            fun badges(row: BillInfoModel) = billRowData(row, prefs, "", "") { _, _ -> "" }
+                .let { it.flagNotCount to it.flagNotBudget }
+            assertEquals(true to false, badges(excluded))
+            assertEquals(false to true, badges(outsideBudget))
+            assertEquals(true to true, badges(both))
+            assertEquals(false to false, badges(bill(4)))
+        }
+    }
+
     @Test fun everyBillTypeKeepsTheOriginalIconNameAndShowsOnlyCurrencyCodes() {
         val prefs = BillRowPrefs(true, "CNY", true, true, false, true, true)
         val currency = CurrencyModel(code = "USD", rate = 7.0).toJson()
@@ -120,6 +137,8 @@ class BillViewModelTest {
         }
         val legacy = bill(2).copy(currency = "USD")
         assertEquals(" USD", billRowData(legacy, prefs, "", "") { _, _ -> "" }.currencySuffix)
+        assertNull(billRowData(legacy, prefs, "", "") { _, _ -> "" }.conversion)
+        assertEquals("", billRowData(bill(3), prefs.copy(baseCurrency = "USD"), "", "") { _, _ -> "" }.currencySuffix)
         val damaged = legacy.copy(currency = """{"code":"USD","rate":""")
         assertEquals("", billRowData(damaged, prefs, "", "") { _, _ -> "" }.currencySuffix)
     }

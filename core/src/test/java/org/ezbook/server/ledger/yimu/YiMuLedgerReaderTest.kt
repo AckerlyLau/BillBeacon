@@ -12,6 +12,7 @@ import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
+import java.time.YearMonth
 
 class YiMuLedgerReaderTest : CoreTestBase() {
     private val time = parseTime("2024-02-29 12:00")!!
@@ -83,6 +84,69 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertEquals(0, db.externalBillDao().count())
     }
 
+    @Test fun locationAndFlagsSurviveAnOfflineReadAndBudgetOnlyBillsStillCount() = scenario { reader ->
+        val rows = listOf(
+            args("bill_id" to 31, "type" to "expense", "time" to time, "amount" to 12.5,
+                "location" to "Gate A", "not_into_budget" to true),
+            args("bill_id" to 32, "type" to "income", "time" to time, "amount" to 30,
+                "location" to "Gate B", "not_into_budget" to true),
+            args("bill_id" to 33, "type" to "expense", "time" to time, "amount" to 4,
+                "currency" to "USD", "not_into_budget" to true, "not_into_total" to true),
+        )
+        respond = { name, _ -> if (name == "query_bills") args("bills" to rows).toString() else null }
+        val live = reader.feb("gate a")
+        assertTrue(live.fromRemote && !live.degraded)
+        assertEquals("31", live.remoteLinks.values.single().remoteId)
+        assertEquals(BillInfoModel.FLAG_NOT_BUDGET, live.rows.single().flag)
+        assertEquals("", live.rows.single().currency)
+        assertEquals(3, db.externalBillDao().count())
+        val foreign = reader.feb().rows.single { it.currency == "USD" }
+        assertEquals(BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET, foreign.flag)
+
+        redirect = true
+        val cached = reader.feb("GATE A")
+        assertTrue(cached.degraded && !cached.fromRemote)
+        assertEquals(live.rows, cached.rows)
+        assertEquals(foreign, reader.feb().rows.single { it.currency == "USD" })
+        assertEquals(mapOf("income" to 30.0, "expense" to 12.5), reader.monthlyStats(2024, 2))
+    }
+
+    @Test fun readerFollowsSparseRemoteOmissionsAndExplicitClears() = scenario { reader ->
+        val dao = db.externalBillDao()
+        dao.insert(remote("legacy").bill().copy(isNotBudget = true, location = "西区", currency = "EUR"))
+        val present = remote("legacy", money = 8.5).apply {
+            addProperty("not_into_budget", true)
+            addProperty("location", "西区")
+            addProperty("currency", "EUR")
+        }
+        nextToolResponse = args("bills" to listOf(present)).toString()
+        val known = reader.feb("西区")
+        assertTrue(known.fromRemote)
+        assertEquals(8.5, known.rows.single().money, 0.0)
+        assertEquals("EUR", known.rows.single().currency)
+        assertTrue(known.rows.single().hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
+
+        // 真机一木取消不计预算、清空地点或切回本位币时会省略这些键，拉取应立即同步清除。
+        val sparse = remote("legacy", money = 9.0)
+        nextToolResponse = args("bills" to listOf(sparse)).toString()
+        val omitted = reader.feb()
+        assertTrue(omitted.fromRemote)
+        assertEquals(9.0, omitted.rows.single().money, 0.0)
+        assertEquals(BillInfoModel.FLAG_NOT_COUNT, omitted.rows.single().flag)
+        assertEquals("", omitted.rows.single().currency)
+        assertEquals("", dao.list().single().location)
+
+        sparse.addProperty("not_into_budget", false)
+        sparse.addProperty("location", "")
+        sparse.addProperty("currency", "")
+        nextToolResponse = args("bills" to listOf(sparse)).toString()
+        val cleared = reader.feb()
+        assertTrue(cleared.fromRemote)
+        assertEquals(BillInfoModel.FLAG_NOT_COUNT, cleared.rows.single().flag)
+        assertEquals("", cleared.rows.single().currency)
+        assertEquals("", dao.list().single().location)
+    }
+
     @Test fun remoteFieldsWinAndDeletedBillsDisappearWithoutCreatingLocalRows() = scenario { reader ->
         val id = BillAPI.put(local)
         link(id)
@@ -107,16 +171,37 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertTrue(reader.feb("old").rows.isEmpty())
         assertEquals(view.remoteLinks.keys, reader.feb().remoteLinks.keys)
         assertEquals(mapOf("income" to 18.0, "expense" to 15.0), reader.monthlyStats(2024, 2))
-        assertEquals("2024-02-01", last("get_overview").str("start_date"))
-        assertEquals("2024-02-29", last("get_overview").str("end_date"))
+        assertEquals("2024-02-01", last("get_time_stats").str("start_date"))
+        assertEquals("2024-02-29", last("get_time_stats").str("end_date"))
+        assertEquals("month", last("get_time_stats").str("group_by"))
         respond = { name, _ ->
-            if (name == "query_bills") """{"bills":[]}""" else """{"income":0,"expense":0}"""
+            if (name == "query_bills") """{"bills":[]}""" else """{"total_income":0,"total_expense":0}"""
         }
         assertTrue(reader.feb().rows.isEmpty())
         assertEquals(0.0, reader.monthlyStats(2024, 2).getValue("income"), 0.0)
         assertEquals(saved, BillAPI.get(id))
         assertEquals(2, BillAPI.range().size)
         assertEquals(0, db.externalBillDao().count())
+    }
+
+    @Test fun monthlyCardReadsCurrentAndHistoricalTotalsAndFallsBackOnlyWhenMissing() = scenario { reader ->
+        val now = YearMonth.now()
+        val dao = db.externalBillDao()
+        dao.insert(remote("recent", 9.5, System.currentTimeMillis()).bill().copy(isExcluded = false))
+        dao.insert(remote("old", 21.5).bill().copy(isExcluded = false))
+        respond = { name, _ -> when (name) {
+            "get_overview" -> """{"income":2,"expense":3,"this_month":{"income":42,"expense":31.5}}"""
+            "get_time_stats" -> """{"total_income":18,"total_expense":7.5,"periods":[]}"""
+            else -> null
+        } }
+        assertEquals(mapOf("income" to 42.0, "expense" to 31.5), reader.monthlyStats(now.year, now.monthValue))
+        assertTrue(last("get_overview").entrySet().isEmpty())
+        assertEquals(mapOf("income" to 18.0, "expense" to 7.5), reader.monthlyStats(2024, 2))
+        assertEquals(listOf("get_overview", "get_time_stats"), calls.map { it.first })
+        respond = { _, _ -> "{}" }
+        assertEquals(mapOf("income" to 0.0, "expense" to 9.5), reader.monthlyStats(now.year, now.monthValue))
+        assertEquals(mapOf("income" to 0.0, "expense" to 21.5), reader.monthlyStats(2024, 2))
+        assertEquals(2, dao.count())
     }
 
     @Test fun pendingQueueDoesNotOverlayRemoteAndLocalModeRetainsFilters() = scenario { reader ->
@@ -164,7 +249,7 @@ class YiMuLedgerReaderTest : CoreTestBase() {
             assertTrue(view.degraded)
             assertTrue(view.rows.isEmpty())
             assertNotNull(BillAPI.get(id))
-            nextToolResponse = args("income" to bad, "expense" to 42).toString()
+            nextToolResponse = args("total_income" to bad, "total_expense" to 42).toString()
             assertEquals(mapOf("income" to 0.0, "expense" to 0.0), reader.monthlyStats(2024, 2))
         }
         nextToolResponse = args("bills" to listOf(remote("zero", 0.0))).toString()

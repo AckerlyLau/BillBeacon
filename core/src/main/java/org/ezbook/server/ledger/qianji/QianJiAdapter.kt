@@ -157,8 +157,10 @@ class QianJiAdapter : ExternalLedger {
             uriBuilder.append("&tag=").append(Uri.encode(billInfoModel.tags))
         }
 
-        if (o.billFlagNotCount || o.billFlagNotBudget) {
-            uriBuilder.append("&flag=").append(billInfoModel.flag)
+        // 只传钱迹支持的两位。即使编辑器开关已关，也不能丢掉账单自带的标记。
+        val flags = billInfoModel.flag and (BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET)
+        if (flags != 0 || o.billFlagNotCount || o.billFlagNotBudget) {
+            uriBuilder.append("&flag=").append(flags)
         }
 
         // TODO 使用记账软件自带的记账面板

@@ -66,6 +66,7 @@ object Db {
             .addMigrations(MIGRATION_21_22)
             .addMigrations(MIGRATION_22_23)
             .addMigrations(MIGRATION_23_24)
+            .addMigrations(MIGRATION_24_25)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     db.execSQL("DELETE FROM SettingModel WHERE `key`=?", arrayOf(Setting.API_KEY))

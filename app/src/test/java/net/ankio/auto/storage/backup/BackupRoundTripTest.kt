@@ -21,6 +21,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.db.Db
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AppDataModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -122,10 +123,10 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     @Test fun restoresV203WithRealV21SchemaAndOriginalBill() = restoreLegacy(21)
     @Test fun restoresV203WithRealV22SchemaAndOriginalBill() = restoreLegacy(22)
-
     @Test fun restoresV203WithRealV23SchemaAndOriginalBill() = restoreLegacy(23)
+    @Test fun restoresV203WithRealV24SchemaAndExternalBill() = restoreLegacy(24)
 
-    @Test fun ruleAuditAndBufferSurviveV24Backup() = runBlocking<Unit> {
+    @Test fun ruleAuditBufferAndExternalFieldsSurviveV25Backup() = runBlocking<Unit> {
         val audit = org.ezbook.server.db.model.RuleChangeAuditModel(
             summary = "test", operationsJson = "[]", beforeJson = "{}", afterJson = "{}"
         )
@@ -133,9 +134,13 @@ class BackupRoundTripTest : AppServerTestBase() {
         val source = db.dataDao().insert(AppDataModel().apply { data = "Synthetic source" })
         val bill = BillInfoModel(money = 32.1, appDataId = source, syncError = "Offline")
         val billId = BillAPI.put(bill)
+        val mirror = ExternalBillModel(source = "yimu_mcp", remoteId = "77", type = "expense",
+            money = 32.1, isNotBudget = true, location = "示例地点", currency = "USD")
+        val remoteId = db.externalBillDao().insert(mirror)
         val out = File(app.cacheDir, "audit.pk")
         drive { BackupFileManager(app).packData(out.absolutePath) }
         db.ruleChangeAuditDao().markUndone(id)
+        db.externalBillDao().delete(mirror.source, mirror.remoteId)
         BillAPI.remove(billId)
         db.dataDao().delete(source)
         drive { BackupFileManager(app).unpackData(out) }
@@ -143,11 +148,15 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(source, BillAPI.get(billId)!!.appDataId)
         assertEquals("Synthetic source", Db.get().dataDao().byId(source)?.data)
         assertEquals("Offline", BillAPI.get(billId)!!.syncError)
+        assertEquals(mirror.copy(id = remoteId), Db.get().externalBillDao().find(mirror.source, mirror.remoteId))
     }
 
     private fun restoreLegacy(version: Int) = runBlocking<Unit> {
         val manager = BackupFileManager(app)
         val id = BillAPI.put(BillInfoModel(money = 108.75, remark = "旧版账单"))
+        val oldMirror = ExternalBillModel(source = "yimu_mcp", remoteId = "501", type = "expense",
+            money = 11.5, bookName = "日常账本", category = "食品餐饮", subCategory = "午餐", isExcluded = true)
+        val mirrorId = if (version == 24) db.externalBillDao().insert(oldMirror) else null
         val out = File(app.cacheDir, "export.pk")
         drive { manager.packData(out.absolutePath) }
         val temp = File(app.cacheDir, "legacy").apply { mkdirs() }
@@ -156,8 +165,15 @@ class BackupRoundTripTest : AppServerTestBase() {
             File("../core/schemas/org.ezbook.server.db.AppDatabase/$version.json").readText()
         ).asJsonObject.getAsJsonObject("database")
         SQLiteDatabase.openDatabase(temp.resolve("auto.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { file ->
-            file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN appDataId")
-            file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN syncError")
+            if (version < 24) {
+                file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN appDataId")
+                file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN syncError")
+            }
+            if (version >= 22) {
+                file.execSQL("ALTER TABLE external_bill DROP COLUMN isNotBudget")
+                file.execSQL("ALTER TABLE external_bill DROP COLUMN location")
+                file.execSQL("ALTER TABLE external_bill DROP COLUMN currency")
+            }
             if (version < 23) file.execSQL("DROP TABLE rule_change_audit")
             if (version == 21) listOf("external_bill", "refund_match", "mcp_write_audit", "ledger_sync_state").forEach {
                 file.execSQL("DROP TABLE $it")
@@ -168,14 +184,15 @@ class BackupRoundTripTest : AppServerTestBase() {
         val old = File(app.cacheDir, "old-v203.pk")
         ZipUtils.zipAll(temp, old.absolutePath, excludeRootDir = true)
         db.settingDao().set("marker", "live")
+        db.externalBillDao().delete(oldMirror.source, oldMirror.remoteId)
         drive { manager.unpackData(old) }
         assertEquals(null, setting("marker"))
         assertEquals(108.75, BillAPI.get(id)!!.money, 0.0)
         assertEquals("旧版账单", BillAPI.get(id)!!.remark)
         assertEquals(0L, BillAPI.get(id)!!.appDataId)
         assertEquals("", BillAPI.get(id)!!.syncError)
-        assertEquals(24, Db.get().openHelper.readableDatabase.version)
-        assertEquals(0, Db.get().externalBillDao().count())
+        assertEquals(25, Db.get().openHelper.readableDatabase.version)
+        assertEquals(listOfNotNull(mirrorId?.let { oldMirror.copy(id = it) }), Db.get().externalBillDao().list())
     }
 
     @Test fun v203WithMissingBillTableCannotReplaceLiveLedger() = runBlocking<Unit> {

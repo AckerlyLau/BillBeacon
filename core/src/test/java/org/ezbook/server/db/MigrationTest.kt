@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -33,9 +34,12 @@ class MigrationTest {
         "AppDataModel" to listOf("image"),
     )
 
+    private fun schema(version: Int) =
+        JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/$version.json").readText())
+            .asJsonObject.getAsJsonObject("database")
+
     private fun statements(version: Int): List<String> {
-        val json = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/${maxOf(version, 21)}.json").readText()).asJsonObject
-        return json.getAsJsonObject("database").getAsJsonArray("entities").flatMap { e ->
+        return schema(maxOf(version, 21)).getAsJsonArray("entities").flatMap { e ->
             val o = e.asJsonObject
             val table = o.get("tableName").asString
             var sql = o.get("createSql").asString.replace("\${TABLE_NAME}", table)
@@ -50,33 +54,45 @@ class MigrationTest {
 
     @After fun close() { runCatching { Db.get().close() } }
 
-    @Test fun migratesActual21WithoutChangingOldTables() = migrateTo24(21)
-    @Test fun migratesActual22WithoutChangingOldTables() = migrateTo24(22)
-    @Test fun migratesActual23WithoutChangingOldTables() = migrateTo24(23)
+    @Test fun migratesActual21WithoutChangingOldTables() = migrateTo25(21)
+    @Test fun migratesActual22WithoutChangingOldTables() = migrateTo25(22)
+    @Test fun migratesActual23WithoutChangingOldTables() = migrateTo25(23)
 
-    private fun migrateTo24(version: Int) {
+    @Test fun migratesActual24AndImportsExternalBillWithoutLosingReview() = migrateTo25(24)
+
+    private fun migrateTo25(version: Int) {
         val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
-        val old = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/${maxOf(version, 21)}.json").readText())
-            .asJsonObject.getAsJsonObject("database")
-        val current = JsonParser.parseString(File("schemas/org.ezbook.server.db.AppDatabase/24.json").readText())
-            .asJsonObject.getAsJsonObject("database")
+        val old = schema(version)
+        val current = schema(25)
         val tables = current.getAsJsonArray("entities").associateBy { it.asJsonObject["tableName"].asString }
         for (entry in old.getAsJsonArray("entities")) {
             val name = entry.asJsonObject["tableName"].asString
             val latest = tables.getValue(name).asJsonObject
-            if (name == "BillInfoModel") {
+            val added = when {
+                name == "BillInfoModel" && version < 24 -> listOf("appDataId", "syncError")
+                name == "external_bill" -> listOf("isNotBudget", "location", "currency")
+                else -> emptyList()
+            }
+            if (added.isEmpty()) {
+                assertEquals(entry, latest)
+            } else {
                 val fields = entry.asJsonObject.getAsJsonArray("fields").toList()
                 assertEquals(fields, latest.getAsJsonArray("fields").take(fields.size))
-                assertEquals(listOf("appDataId", "syncError"),
-                    latest.getAsJsonArray("fields").drop(fields.size).map { it.asJsonObject["columnName"].asString })
-            } else assertEquals(entry, latest)
+                assertEquals(added, latest.getAsJsonArray("fields").drop(fields.size).map { it.asJsonObject["columnName"].asString })
+                assertEquals(entry.asJsonObject["indices"], latest["indices"])
+                assertEquals(entry.asJsonObject["primaryKey"], latest["primaryKey"])
+            }
         }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             statements(version).forEach { db.execSQL(it) }
             old.getAsJsonArray("setupQueries").forEach { db.execSQL(it.asString) }
             db.execSQL("INSERT INTO SettingModel(`key`, value) VALUES('legacy', '账本')")
             db.execSQL("""
-                INSERT INTO BillInfoModel VALUES (
+                INSERT INTO BillInfoModel (
+                    id,type,currency,money,fee,time,shopName,shopItem,cateName,extendData,bookName,
+                    accountNameFrom,accountNameTo,app,groupId,channel,state,remark,auto,ruleName,tags,flag,
+                    rawAccountNameFrom,rawAccountNameTo
+                ) VALUES (
                     41,'Expend','CNY',19.8,-0.1,100,'商户','商品','餐饮','补充','日常','现金','',
                     'demo',-1,'短信','Edited','备注',0,'规则','标签',1,'原账户',''
                 )
@@ -87,6 +103,20 @@ class MigrationTest {
             if (version >= 23) {
                 db.execSQL("INSERT INTO rule_change_audit VALUES (1,'历史','[]','[]','[]',11,0)")
             }
+            if (version == 24) {
+                db.execSQL("UPDATE BillInfoModel SET appDataId=11, syncError='离线' WHERE id=41")
+                db.execSQL("""
+                    INSERT INTO external_bill (
+                        id,source,remoteId,bookName,type,money,refundedAmount,category,subCategory,account,
+                        toAccount,fee,remark,tagsJson,time,isExcluded,isReimburse,origin,reviewState,
+                        suggestedPatchJson,fingerprint,syncedAt
+                    ) VALUES (
+                        71,'yimu_mcp','R','日常账本','expense',19.8,1.5,'食品餐饮','午餐','现金',
+                        '',-0.1,'示例商户','["示例"]',100,1,0,'external_auto','pending',
+                        '{"category":"餐饮"}','sample',101
+                    )
+                """)
+            }
             db.version = version
         }
         val archived = file.copyTo(File(app.cacheDir, "legacy-$version.db"))
@@ -95,19 +125,25 @@ class MigrationTest {
         runBlocking {
             val db = Db.get()
             assertEquals("账本", db.settingDao().query("legacy")!!.value)
-            assertEquals(24, db.openHelper.readableDatabase.version)
+            assertEquals(25, db.openHelper.readableDatabase.version)
             val bill = db.billInfoDao().queryId(41)!!
-            assertEquals(0L, bill.appDataId)
-            assertEquals("", bill.syncError)
             assertEquals(BillInfoModel(
                 id = 41L, type = BillType.Expend, currency = "CNY", money = 19.8, fee = -0.1,
                 time = 100L, shopName = "商户", shopItem = "商品", cateName = "餐饮", extendData = "补充",
                 bookName = "日常", accountNameFrom = "现金", app = "demo", channel = "短信", state = BillState.Edited,
                 remark = "备注", ruleName = "规则", tags = "标签", flag = 1, rawAccountNameFrom = "原账户",
+                appDataId = if (version == 24) 11L else 0L, syncError = if (version == 24) "离线" else "",
             ), bill)
             val expected = if (version >= 23) listOf("历史") else emptyList()
             assertEquals(expected, db.ruleChangeAuditDao().list().map { it.summary })
-            assertEquals(0, db.externalBillDao().count())
+            val mirrors = if (version == 24) listOf(ExternalBillModel(
+                id = 71, source = "yimu_mcp", remoteId = "R", bookName = "日常账本", type = "expense",
+                money = 19.8, refundedAmount = 1.5, category = "食品餐饮", subCategory = "午餐", account = "现金",
+                fee = -0.1, remark = "示例商户", tagsJson = """["示例"]""", time = 100, isExcluded = true,
+                origin = "external_auto", reviewState = "pending", suggestedPatchJson = """{"category":"餐饮"}""",
+                fingerprint = "sample", syncedAt = 101, isNotBudget = false, location = "", currency = "",
+            )) else emptyList()
+            assertEquals(mirrors, db.externalBillDao().list())
             assertEquals(null, db.ledgerSyncStateDao().get())
             val links = db.mcpWriteAuditDao().list()
             if (version >= 22) {
@@ -119,17 +155,19 @@ class MigrationTest {
 
             // 用迁移前的原文件走真实暂存、校验和替换流程，恢复后旧备份仍可再次使用。
             db.billInfoDao().clear()
+            db.externalBillDao().delete("yimu_mcp", "R")
             Db.import(app, archived)
             val restored = Db.get()
-            assertEquals(24, restored.openHelper.readableDatabase.version)
+            assertEquals(25, restored.openHelper.readableDatabase.version)
             assertEquals(bill, restored.billInfoDao().queryId(41))
             assertEquals(links, restored.mcpWriteAuditDao().list())
+            assertEquals(mirrors, restored.externalBillDao().list())
             assertEquals(expected, restored.ruleChangeAuditDao().list().map { it.summary })
             assertArrayEquals(original, archived.readBytes())
         }
     }
 
-    @Test fun migrates18To24PreservingData() {
+    @Test fun migrates18To25PreservingData() {
         val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             statements(18).forEach { db.execSQL(it) }
@@ -141,6 +179,7 @@ class MigrationTest {
             db.version = 18
         }
 
+        val archived = file.copyTo(File(app.cacheDir, "legacy-18.db"))
         Db.init(app)
         runBlocking {
             assertEquals("kept", Db.get().settingDao().query("legacy")?.value)
@@ -148,8 +187,12 @@ class MigrationTest {
             val bill = Db.get().billInfoDao().queryId(id)!!
             assertEquals(0, bill.flag)
             assertEquals("", bill.rawAccountNameFrom)
+            assertEquals(25, Db.get().openHelper.readableDatabase.version)
+            Db.import(app, archived)
+            assertEquals("kept", Db.get().settingDao().query("legacy")?.value)
+            assertEquals(null, Db.get().billInfoDao().queryId(id))
         }
-        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(24, c.getInt(0)) }
+        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(25, c.getInt(0)) }
         Db.get().openHelper.readableDatabase.query("SELECT image FROM AppDataModel").close()
     }
 }

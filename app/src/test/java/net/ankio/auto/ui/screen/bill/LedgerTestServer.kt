@@ -1,5 +1,6 @@
 package net.ankio.auto.ui.screen.bill
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
@@ -14,7 +15,9 @@ internal class LedgerTestServer(server: MockWebServer) : Dispatcher() {
     @Volatile var unavailable = false
     @Volatile var refuseWrite = false
     @Volatile var reply = """{"success":true,"write_log_id":"w2"}"""
-    @Volatile var overview = """{"income":35,"expense":14}"""
+    @Volatile var overview = """{"this_month":{"income":35,"expense":14}}"""
+    @Volatile var statsArguments = JsonObject()
+    @Volatile var queryPage: String? = null
     @Volatile var rows = "[]"
     @Volatile var updated: String = ""
 
@@ -37,8 +40,16 @@ internal class LedgerTestServer(server: MockWebServer) : Dispatcher() {
                 val tool = params["name"].asString
                 tools.add(tool)
                 val data = when (tool) {
-                    "query_bills" -> """{"bills":$rows}"""
-                    "get_overview" -> overview
+                    "query_bills" -> queryPage ?: """{"bills":$rows}"""
+                    "get_overview" -> {
+                        statsArguments = params.getAsJsonObject("arguments")
+                        overview
+                    }
+                    "get_time_stats" -> {
+                        statsArguments = params.getAsJsonObject("arguments")
+                        val month = statsArguments["start_date"]?.asString?.take(7)
+                        """{"total_income":62,"total_expense":9,"periods":[{"period":"$month","income":62,"expense":9}]}"""
+                    }
                     else -> {
                         if (refuseWrite) return MockResponse().setResponseCode(401)
                         updated = params.getAsJsonObject("arguments").toString()

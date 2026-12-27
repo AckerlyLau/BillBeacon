@@ -31,7 +31,7 @@ class OfflineRefundTest : CoreTestBase() {
         fun start(m: YearMonth) = m.atDay(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val rows = db.offlineRows(start(period), start(period.plusMonths(1)) - 1)
         assertEquals(amounts.sorted(), rows.map { it.row.money }.sorted())
-        assertEquals(total, CacheTotals(rows).monthly()["expense"]!!, 0.0)
+        assertEquals(total, CacheTotals(rows, "CNY").monthly()["expense"]!!, 0.0)
         val tool = AgentToolRegistry(db).call(STATS, obj("metric" to "overview", "month" to period.toString()))
         val result = JsonParser.parseString(tool.content).asJsonObject
         assertTrue(result["degraded"].asBoolean)

@@ -25,22 +25,28 @@ abstract class YiMuWrites internal constructor(
             "book", "category", "sub_category")
     }
 
+    // 请求参数只能包含一木写接口支持的字段；确认后再按同一行补回仅供本机保留的信息。
+    private fun ExternalBillModel.withInput(input: BillInput) =
+        copy(isNotBudget = input.notBudget, location = input.location, currency = input.currency)
+
     suspend fun addBill(bill: BillInput, localBillId: Long = 0) =
-        write("add_bill", bill.params(), localBillId)
+        write("add_bill", bill.params(), localBillId) { row, _ -> row.withInput(bill) }
 
     suspend fun addBills(bills: List<BillInput>, localBillId: Long = 0): WriteResult {
         require(bills.size in 1..50)
-        return write("add_bills", args("bills" to bills.map { it.params() }, "create_tags" to true), localBillId)
+        return write("add_bills", args("bills" to bills.map { it.params() }, "create_tags" to true), localBillId) { row, index ->
+            row.withInput(bills[index])
+        }
     }
 
     @Suppress("UNUSED_PARAMETER") // 保留调用签名，协议不支持账本和还款标志。
     suspend fun addTransfer(
         fromAccount: String, toAccount: String, amount: Double, fee: Double, time: Long, remark: String,
-        localBillId: Long = 0, bookName: String = "", repayment: Boolean = false,
+        localBillId: Long = 0, bookName: String = "", repayment: Boolean = false, notBudget: Boolean = false,
     ) = write("add_transfer", args(
         "from_account" to fromAccount, "to_account" to toAccount, "amount" to amount, "fee" to fee,
         "time" to minute(time), "remark" to remark,
-    ), localBillId)
+    ), localBillId) { row, _ -> row.copy(isNotBudget = notBudget) }
 
     suspend fun updateBill(id: String, patch: BillPatch, localBillId: Long = 0) =
         updateBill(id, patch, localBillId, null)
@@ -50,7 +56,7 @@ abstract class YiMuWrites internal constructor(
     ): WriteResult {
         val params = with(patch) {
             args(
-                "id" to id, "type" to type, "amount" to amount, "time" to time?.let(::minute),
+                "id" to mcpId(id), "type" to type, "amount" to amount, "time" to time?.let(::minute),
                 "category" to category, "sub_category" to subCategory, "account" to account, "book" to book,
                 "remark" to remark, "is_excluded" to excluded, "is_reimburse" to reimburse,
             )
@@ -73,13 +79,13 @@ abstract class YiMuWrites internal constructor(
         val removals = remove.cleanTags()
         require(additions.isNotEmpty() || removals.isNotEmpty())
         return write("set_bill_tags", args(
-            "ids" to ids, "add" to additions, "remove" to removals, "create_tags" to createTags,
+            "ids" to ids.map(::mcpId), "add" to additions, "remove" to removals, "create_tags" to createTags,
         ), localBillId, mirror = mirror)
     }
 
     suspend fun deleteBill(id: String, localBillId: Long = 0): WriteResult {
         require(id.isNotBlank())
-        return write("delete_bill", args("id" to id), localBillId)
+        return write("delete_bill", args("id" to mcpId(id)), localBillId)
     }
 
     /** 仅允许真实远端编号进入关联表，排除服务端回显的账单正文。 */
@@ -101,6 +107,7 @@ abstract class YiMuWrites internal constructor(
 
     private suspend fun write(
         action: String, params: JsonObject, localBillId: Long, mirror: ExternalBillModel? = null,
+        decorateAdded: (ExternalBillModel, Int) -> ExternalBillModel = { row, _ -> row },
     ): WriteResult {
         val proof = YiMuWriteTarget(params, action)
         val data = transport.callChecked(action, params, beforeSend = {
@@ -128,7 +135,7 @@ abstract class YiMuWrites internal constructor(
                 for ((index, id) in ids.withIndex()) {
                     val input = inputs.getOrNull(index)
                     if (input != null) {
-                        val row = input.bill()
+                        val row = decorateAdded(input.bill(), index)
                         val transfer = action == "add_transfer"
                         val confirmed = data.field("after", "bill") ?: data
                         val type = if (!transfer) row.type else if (confirmed.str("type") == "repayment") "repayment" else "transfer"

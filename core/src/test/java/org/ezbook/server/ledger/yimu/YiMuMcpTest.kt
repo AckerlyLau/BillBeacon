@@ -102,6 +102,7 @@ class YiMuMcpTest : CoreTestBase() {
         assertEquals(1021, rows.size)
         assertEquals("1020", rows.last().remoteId)
         assertEquals(15.6, rows.first().money, 0.0)
+        assertEquals("日常账本", rows.last().bookName)
         assertTrue(rows.first().isExcluded)
         assertEquals("2026-01-02", last("query_bills").str("start_date"))
         assertEquals("2026-02-03", last("query_bills").str("end_date"))
@@ -126,8 +127,8 @@ class YiMuMcpTest : CoreTestBase() {
         val card = db.assetsDao().query("信用卡")!!
         assertEquals(AssetsType.CREDIT, card.type)
         assertEquals(7, JsonParser.parseString(card.extras).asJsonObject["bill_day"].asInt)
-        assertEquals(AssetsType.BORROWER, db.assetsDao().query("小张")!!.type)
-        assertEquals(AssetsType.CREDITOR, db.assetsDao().query("小赵")!!.type)
+        assertEquals(AssetsType.BORROWER, db.assetsDao().query("报销账户")!!.type)
+        assertEquals(AssetsType.CREDITOR, db.assetsDao().query("贷款账户")!!.type)
         assertEquals("交通", db.tagDao().queryByName("地铁")!!.group)
         val synced = db.ledgerSyncStateDao().get()!!.lastCatalogSyncTime
         assertTrue(synced > 0)
@@ -247,17 +248,121 @@ class YiMuMcpTest : CoreTestBase() {
         val c = YiMuMcpClient(config())
         val p = Period(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31))
         assertEquals("1", c.queryAccountFlow("卡", p).single().id)
-        assertEquals(18.0, c.listDebts().single().amount, 0.0)
+        assertEquals(18.0, c.listDebts().items.single().amount)
         assertEquals("1", c.listReimbursements().single().billId)
         assertEquals("A", c.listInvestments().single().name)
         assertEquals(18.0, c.queryInvestmentRecords("卡", p).single().amount, 0.0)
-        assertEquals(3.0, c.getOverview(p).balance, 0.0)
+        assertEquals(3.0, c.getOverview().balance, 0.0)
         assertEquals(18.0, c.getCategoryStats(p).single().amount, 0.0)
         assertEquals("A", c.getTagStats(p).single().name)
         assertEquals("A", c.getTimeStats(p).single().name)
         assertEquals(200.0, c.getBudget(YearMonth.of(2026, 1)).total, 0.0)
         assertEquals(5.0, c.comparePeriods(p, p).current.expense, 0.0)
         assertEquals("A", c.getUpcoming().single().name)
+        assertFalse(last("get_tag_stats").has("type"))
+        assertTrue(last("list_reimbursements").keySet().isEmpty())
+        assertEquals(args("days" to 7), last("get_upcoming"))
+    }
+
+    @Test fun overviewUsesCurrentCalendarOnlyAndPeriodStatsUseBothDates() = scenario {
+        val c = YiMuMcpClient(config())
+        val today = LocalDate.now()
+        val book = "日常账本"
+        for (end in setOf(today, YearMonth.from(today).atEndOfMonth())) {
+            val summary = c.getPeriodOverview(Period(today.withDayOfMonth(1), end, book))
+            assertEquals(15.0, summary.expense, 0.0)
+            assertEquals(args("book" to book), last("get_overview"))
+        }
+        val range = Period(LocalDate.of(2025, 1, 28), LocalDate.of(2025, 2, 5), book)
+        nextToolResponse = """{"book_name":"日常账本","group_by":"month","total_expense":45.75,"total_income":50,
+            "periods":[{"period":"2025-01","expense":25.75,"income":50},{"period":"2025-02","expense":20,"income":0}]}"""
+        assertEquals(4.25, c.getPeriodOverview(range).balance, 0.0)
+        assertEquals(args("start_date" to "2025-01-28", "end_date" to "2025-02-05",
+            "group_by" to "month", "book" to book), last("get_time_stats"))
+
+        nextToolResponse = """[{"period":"2025-01","expense":0.1,"income":5},{"period":"2025-02","expense":0.2,"income":8}]"""
+        val combined = c.getPeriodOverview(range)
+        assertEquals(0.3, combined.expense, 0.0)
+        assertEquals(13.0, combined.income, 0.0)
+        nextToolResponse = """{"expense":5,"income":12}"""
+        assertEquals(7.0, c.getOverview().balance, 0.0)
+        assertTrue(last("get_overview").keySet().isEmpty())
+    }
+
+    @Test fun monthBudgetDistinguishesUnsetFromZeroAndPreservesCustomBudgets() = scenario {
+        val c = YiMuMcpClient(config())
+        val month = YearMonth.of(2026, 12)
+        nextToolResponse = """{"year":2026,"month":12,"month_budget":null,"tip":"该月未设置预算",
+            "custom_budgets":[{"name":"通勤","amount":80,"used":22,"remaining":58}]}"""
+        val unset = c.getBudget(month)
+        assertEquals(args("year" to 2026, "month" to 12), last("get_budget"))
+        assertFalse(unset.configured)
+        assertEquals("该月未设置预算", unset.tip)
+        assertEquals(CustomBudget("通勤", 80.0, 22.0, 58.0), unset.customBudgets.single())
+        nextToolResponse = """{"month_budget":{"budget":0,"used":0,"remaining":0}}"""
+        assertTrue(c.getBudget(month).configured)
+        nextToolResponse = """{"total":100,"spent":12.75}"""
+        assertEquals(87.25, c.getBudget(month).remaining, 0.0)
+    }
+
+    @Test fun comparisonUsesFlatDatePairsAndKeepsIncomeDistinctFromExpense() = scenario {
+        val c = YiMuMcpClient(config())
+        val current = Period(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 27), "日常账本")
+        val previous = Period(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), "日常账本")
+        nextToolResponse = """{"type":"expense","a":{"total":970.25,"count":61,"daily_average":35.94},
+            "b":{"total":2145.61,"count":70,"daily_average":71.52},"diff":-1175.36,"change_percent":-54.78,"note":"按自然日"}"""
+        val expense = c.comparePeriods(current, previous)
+        assertEquals(args("a_start_date" to "2026-12-01", "a_end_date" to "2026-12-27",
+            "b_start_date" to "2026-11-01", "b_end_date" to "2026-11-30", "type" to "expense",
+            "book" to "日常账本"), last("compare_periods"))
+        assertEquals(970.25, expense.current.expense, 0.0)
+        assertFalse(expense.current.hasIncome)
+        assertEquals(61, expense.current.count)
+        assertEquals(71.52, expense.previous.dailyAverage)
+        assertEquals(-1175.36, expense.diff)
+        assertEquals(-54.78, expense.changePercent)
+        assertEquals("按自然日", expense.note)
+        val income = c.comparePeriods(current, previous, "income")
+        assertEquals("income", last("compare_periods").str("type"))
+        assertFalse(income.previous.hasExpense)
+        assertEquals(10.0, income.previous.income, 0.0)
+        nextToolResponse = """{"current":{"expense":9},"previous":{"expense":4}}"""
+        assertEquals(9.0, c.comparePeriods(current, previous).current.expense, 0.0)
+        nextToolResponse = """{"period_a":{"income":9},"period_b":{"income":4}}"""
+        assertEquals(4.0, c.comparePeriods(current, previous, "income").previous.income, 0.0)
+    }
+
+    @Test fun debtSummaryCarriesTotalsAndKeepsAllThreeKindsOfAccounts() = scenario {
+        val c = YiMuMcpClient(config())
+        nextToolResponse = """{"total_receivable":0,"total_payable":0,"home_loan_remaining_principal":0,
+            "instalment_remaining":0,"note":"无未结债务","lend_accounts":[],"home_loans":[],"instalments":[]}"""
+        assertEquals(DebtSummary(emptyList(), 0.0, 0.0, 0.0, 0.0, "无未结债务"), c.listDebts())
+        assertFalse(last("list_debts").has("book"))
+        nextToolResponse = """{"lend_accounts":[{"name":"借出账户","amount":80}],
+            "home_loans":[{"name":"住房贷款","remaining_principal":600}],
+            "instalments":[{"name":"设备分期","remaining":50}]}"""
+        val items = c.listDebts().items.associateBy { it.type }
+        assertEquals(80.0, items.getValue("lend").amount)
+        assertEquals(600.0, items.getValue("home_loan").remaining)
+        assertEquals(50.0, items.getValue("instalment").remaining)
+        nextToolResponse = """{"debts":[{"account":"示例账户","amount":12}]}"""
+        assertEquals("示例账户", c.listDebts().items.single().account)
+    }
+
+    @Test fun tagsAndInvestmentRecordsAcceptDeviceAndLegacyLists() = scenario {
+        val c = YiMuMcpClient(config())
+        val p = Period(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31))
+        nextToolResponse = """{"tags":[{"name":"通勤","sub_tags":["地铁"]},
+            {"name":"餐饮","children":[{"name":"午餐"}]},{"name":"单项","sub_tags":[]}]}"""
+        assertEquals(listOf(YiMuTag("地铁", "通勤"), YiMuTag("午餐", "餐饮"), YiMuTag("单项", "")), c.listTags())
+        c.getTagStats(p, "income")
+        assertEquals("income", last("get_tag_stats").str("type"))
+        for (key in listOf("records", "investments")) {
+            nextToolResponse = """{"$key":[{"id":2,"amount":18.75}]}"""
+            assertEquals(18.75, c.queryInvestmentRecords("示例投资", p).single().amount, 0.0)
+            assertEquals("示例投资", last("query_investment_records").str("investment"))
+            assertFalse(last("query_investment_records").has("account"))
+        }
     }
 
     @Test fun negativeFeeIsSentAsPositiveAndDiscountIsNotAFee() = scenario {

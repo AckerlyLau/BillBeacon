@@ -13,7 +13,13 @@ import org.junit.Test
 import org.ezbook.server.ledger.local.AutoAdapter
 import org.ezbook.server.ledger.qianji.QianJiAdapter
 import org.ezbook.server.ledger.xiaoxin.XiaoXinAdapter
+import org.ezbook.server.ledger.yimu.BillQuery
+import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 import org.ezbook.server.ledger.yimu.YiMuAdapter
+import org.ezbook.server.ledger.yimu.YiMuMcpClient
+import org.ezbook.server.ledger.yimu.asInput
+import org.ezbook.server.ledger.yimu.localRow
+import org.ezbook.server.ledger.yimu.toDisplayBill
 import org.ezbook.server.ledger.yiyu.YiYuAdapter
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,10 +37,120 @@ class ExternalLedgerTest {
         accountNameFrom = "微信"; bookName = "家庭"; tags = "a,b,"
     }
 
-    private fun sync(a: ExternalLedger, b: BillInfoModel): Uri? {
+    private fun sync(a: ExternalLedger, b: BillInfoModel, options: LedgerSyncOptions = LedgerSyncOptions()): Uri? {
         var result: Uri? = null
-        runBlocking { a.syncBill(b, LedgerSyncOptions()) { result = it; true } }
+        runBlocking { a.syncBill(b, options) { result = it; true } }
         return result
+    }
+
+    private fun queryYiMu(rows: String) = FakeYiMuMcpServer().use { fake ->
+        fake.respond = { tool, _ ->
+            if (tool == "query_bills") """{"book_name":"日常账本","bills":[$rows]}""" else null
+        }
+        runBlocking { YiMuMcpClient(fake.config()).queryBills(BillQuery(includeExcluded = true)).bills }
+    }
+
+    @Test fun yiMuExpenseMapsToEachLedgerAndOfflineRow() {
+        val remote = queryYiMu("""
+            {"bill_id":101,"time":"2026-06-02 12:00","type":"expense","amount":12.5,"category":"食品餐饮-午餐",
+             "account":"钱包","tags":["日常","工作日"],"location":"示例区","currency":"USD",
+             "not_into_total":true,"not_into_budget":true}
+        """).single()
+        assertEquals("示例区", remote.location)
+        val row = remote.toDisplayBill()
+        assertTrue(row.id < 0)
+        assertEquals("食品餐饮 - 午餐", row.cateName)
+        assertEquals("USD", row.currency)
+        assertEquals(BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET, row.flag)
+        val original = row.copy()
+
+        // 展示 ID 不能拿去重复新增。地点只在一木镜像中保留，不拼到备注或 URI。
+        assertNull(sync(YiMuAdapter(), row))
+        val input = row.asInput()
+        assertTrue(input.excluded && input.notBudget)
+        assertEquals("示例区", remote.asInput().location)
+        assertEquals(remote.asInput().copy(location = ""), input)
+        assertEquals(input, row.localRow().asInput())
+        val params = input.params()
+        assertTrue(params["is_excluded"].asBoolean)
+        assertTrue(listOf("not_into_budget", "is_not_budget", "currency", "location").none(params::has))
+
+        val qj = sync(QianJiAdapter(), row, LedgerSyncOptions(
+            featureMultiBook = true, bookCount = { 2 }, featureAssetManage = true,
+            featureMultiCurrency = true, featureTag = true,
+        ))!!
+        assertEquals("3", qj.getQueryParameter("flag"))
+        assertEquals("食品餐饮/::/午餐", qj.getQueryParameter("catename"))
+        assertEquals("日常账本", qj.getQueryParameter("bookname"))
+        assertEquals("钱包", qj.getQueryParameter("accountname"))
+        assertEquals("日常,工作日", qj.getQueryParameter("tag"))
+        assertEquals("USD", qj.getQueryParameter("currency"))
+        assertNull(qj.getQueryParameter("id"))
+
+        val xx = sync(XiaoXinAdapter(), row)!!
+        assertEquals("食品餐饮", xx.getQueryParameter("parent"))
+        assertEquals("午餐", xx.getQueryParameter("child"))
+        assertEquals("钱包", xx.getQueryParameter("account"))
+        assertEquals("日常 工作日", xx.getQueryParameter("tag"))
+        assertEquals("USD", xx.getQueryParameter("currency"))
+
+        val yy = sync(YiYuAdapter(), row)!!
+        assertEquals("午餐", yy.getQueryParameter("category"))
+        assertEquals("钱包", yy.getQueryParameter("asset1"))
+        assertEquals("日常,工作日", yy.getQueryParameter("tags"))
+        assertNull(yy.getQueryParameter("currency"))
+        for (uri in listOf(xx, yy)) {
+            assertEquals("日常账本", uri.getQueryParameter("book"))
+            assertNull(uri.getQueryParameter("flag"))
+        }
+        for (uri in listOf(qj, xx, yy)) assertNull(uri.getQueryParameter("location"))
+        val result = runBlocking { AutoAdapter().syncBill(row, LedgerSyncOptions()) { error("unexpected launch") } }
+        assertTrue(result.success)
+        assertEquals(LedgerChannel.LOCAL, result.channel)
+        assertEquals(original, row)
+    }
+
+    @Test fun separateYiMuFlagsAndBaseCurrenciesReachQianJiAndLocalRows() {
+        val rows = queryYiMu("""
+            {"id":102,"time":"2026-06-02 12:10","type":"expense","amount":8,"category":"食品餐饮-午餐",
+             "account":"钱包","tags":["日常","工作日"],"currency":"","not_into_total":true},
+            {"id":103,"time":"2026-06-02 12:20","type":"expense","amount":9,"currency":"CNY","not_into_budget":true}
+        """).map { it.toDisplayBill() }
+        val options = LedgerSyncOptions(featureMultiCurrency = true)
+        assertEquals(listOf("", "CNY"), rows.map { it.currency })
+        val uris = rows.map { qj(it, options) }
+        assertEquals(listOf("1", "2"), uris.map { it.getQueryParameter("flag") })
+        assertEquals(listOf("CNY", "CNY"), uris.map { it.getQueryParameter("currency") })
+        val local = rows.map { it.localRow() }
+        assertEquals(listOf("CNY", "CNY"), local.map { it.currency })
+        assertEquals(listOf(true, false), local.map { it.isExcluded })
+        assertEquals(listOf(false, true), local.map { it.isNotBudget })
+
+        val draft = rows.first().copy(id = 0)
+        val yimu = sync(YiMuAdapter(), draft)!!
+        assertEquals("日常账本", yimu.getQueryParameter("bookName"))
+        assertEquals("食品餐饮", yimu.getQueryParameter("parentCategory"))
+        assertEquals("午餐", yimu.getQueryParameter("childCategory"))
+        assertEquals("钱包", yimu.getQueryParameter("asset"))
+        assertEquals("日常,工作日", yimu.getQueryParameter("tags"))
+    }
+
+    @Test fun yiMuTransferFeeAndAccountsMatchDestinationConventions() {
+        val transfer = queryYiMu("""
+            {"id":104,"time":"2026-06-02 12:30","type":"transfer","amount":30,"fee":1.25,"account":"账户甲","to_account":"账户乙"}
+        """).single().toDisplayBill()
+        assertEquals(-1.25, transfer.fee, 0.0)
+        val qj = sync(QianJiAdapter(), transfer, LedgerSyncOptions(featureAssetManage = true, featureFee = true))!!
+        val xx = sync(XiaoXinAdapter(), transfer)!!
+        val yy = sync(YiYuAdapter(), transfer)!!
+        assertEquals("31.25", qj.getQueryParameter("money"))
+        assertEquals("1.25", qj.getQueryParameter("fee"))
+        assertEquals("1.25", yy.getQueryParameter("fee"))
+        assertNull(xx.getQueryParameter("fee"))
+        assertEquals("账户乙", qj.getQueryParameter("accountname2"))
+        assertEquals("账户乙", xx.getQueryParameter("account2"))
+        assertEquals("账户乙", yy.getQueryParameter("asset2"))
+        assertEquals(30.0, transfer.money, 0.0)
     }
 
     @Test fun capabilitiesAndLaunchFailures() = runBlocking {

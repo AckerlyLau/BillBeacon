@@ -100,7 +100,10 @@ private suspend fun ExternalBillModel.completeFrom(
 }
 
 internal fun ExternalBillModel.asInput() =
-    BillInput(type, money, time, category, subCategory, account, bookName, remark, tagNames(), isExcluded)
+    BillInput(
+        type, money, time, category, subCategory, account, bookName, remark, tagNames(), isExcluded,
+        notBudget = isNotBudget, location = location, currency = currency,
+    )
 
 /** 调用者持有 reviewGate。自动合并只做差量补全，不删除、不新增、不切换到 URI。 */
 internal suspend fun reconcilePair(

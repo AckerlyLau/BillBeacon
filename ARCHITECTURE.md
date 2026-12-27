@@ -117,7 +117,7 @@ flowchart TD
 
 ## 存储、安全与备份
 
-- Room 使用 `org.ezbook.server.db.AppDatabase` v24。迁移保留 v23 的 19 张表，向 `BillInfoModel` 追加 `appDataId` 和 `syncError`，旧行分别默认 0 和空字符串。清理来源时保留账单引用的 `AppDataModel`。
+- Room 使用 `org.ezbook.server.db.AppDatabase` v25。在 v24 的 `external_bill` 上追加 `isNotBudget`、`location` 和 `currency`，旧行默认不排除预算，地点和币种留空。收支汇总仅由 `isExcluded` 决定是否排除该笔。清理来源时保留账单引用的 `AppDataModel`。
 - `BackupFileManager` 保持 `.pk` v203，通过 `DatabaseAPI.exportSnapshot/restoreSnapshot` 处理 `auto.db`。文件操作由互斥锁串行化。导出使用 `VACUUM INTO` 创建快照，在副本中清除日志和凭据。按键的实际类型导出活跃设置到 `data_dir/shared_prefs/settings.xml`，避免复制 MMKV 的空闲页。导入先在暂存副本上检查数据库身份、执行迁移，并让 Room 按真实的表、列和索引校验结构。偏好目录与清单也须通过暂存校验。数据库替换时保留原库，直到偏好目录安装成功。安装失败回滚目录和数据库。关闭 MMKV 后无论成功或失败均重启应用。临时文件使用保留路径，用户自定义名称的备份不会被前缀清理误删。
 - 禁止系统自动备份及设备迁移。本地和 WebDAV 备份默认不加密，含账单和识别数据。可开启 AES 加密，请在换机或卸载前另存恢复码。恢复支持旧明文 v203 包、旧加密包与原来的 MMKV 目录。普通恢复保留本机已有凭据。用户主动开启加密并选择携带凭据时，重启导入 `device_credentials.json` 中非空的对应项。
 - 自动轮转只处理形如 `backup_1.0.0(203)_1700000000000.pk` 的应用文件，按时间戳决定保留顺序。WebDAV 接受 HTTP(S) 地址，允许免认证私服，可手选标准或改名归档。

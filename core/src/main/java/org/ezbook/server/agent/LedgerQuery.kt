@@ -88,7 +88,7 @@ private fun JsonObject.amount(key: String): Double? = get(key)?.let {
 
 internal data class StatsQuery(
     val metric: String, val book: String?, val window: Window?, val comparison: Window?,
-    val direction: String, val granularity: String, val days: Int,
+    val direction: String?, val granularity: String, val days: Int,
 )
 
 private val rangeKeys = arrayOf("startDate", "endDate", "month")
@@ -99,9 +99,9 @@ internal fun JsonObject.statsQuery(today: LocalDate): StatsQuery {
         "upcoming" -> arrayOf("days")
         "budget" -> arrayOf("month")
         "debts", "investments", "reimbursements" -> emptyArray()
-        "category_stats" -> rangeKeys + "type"
+        "category_stats", "tag_stats" -> rangeKeys + "type"
         "time_stats" -> rangeKeys + "granularity"
-        "compare_periods" -> rangeKeys + arrayOf("compareMonth", "compareStartDate", "compareEndDate")
+        "compare_periods" -> rangeKeys + arrayOf("type", "compareMonth", "compareStartDate", "compareEndDate")
         else -> rangeKeys
     }
     fields("metric", "book", *extra)
@@ -110,7 +110,14 @@ internal fun JsonObject.statsQuery(today: LocalDate): StatsQuery {
         else if (has("compareMonth") || has("compareStartDate") || has("compareEndDate"))
             window(366, today, compare = true)
         else checkNotNull(current).previous()
-    return StatsQuery(metric, filterText("book"), current, previous, choice("type", directions, "expense"),
+    val direction = when (metric) {
+        "category_stats", "compare_periods" -> choice("type", directions, "expense")
+        "tag_stats" -> if (has("type")) choice("type", directions, "expense") else null
+        else -> null
+    }
+    // 一木的全局指标不接受账本筛选，不能把全局结果标成某一账本。
+    val book = filterText("book")?.takeUnless { metric in setOf("budget", "debts", "reimbursements", "upcoming") }
+    return StatsQuery(metric, book, current, previous, direction,
         choice("granularity", granularities, "day"), bounded("days", 7, 1, 90))
 }
 

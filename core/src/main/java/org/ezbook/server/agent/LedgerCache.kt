@@ -23,5 +23,6 @@ internal fun ExternalBillModel.details(privacy: AgentPrivacy): JsonObject {
     return obj("time" to minute(time), "amount" to money, "type" to type, "book" to bookName,
         "category" to if (hidePath) "***" else category, "subCategory" to if (hidePath) "***" else subCategory,
         "account" to account, "toAccount" to toAccount,
-        "remark" to remark, "tags" to labels.take(20), "tagsTruncated" to (labels.size > 20), "isExcluded" to isExcluded)
+        "remark" to remark, "location" to location, "tags" to labels.take(20), "tagsTruncated" to (labels.size > 20),
+        "isExcluded" to isExcluded, "notIntoBudget" to isNotBudget, "currency" to currency.ifBlank { null })
 }

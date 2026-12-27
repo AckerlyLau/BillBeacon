@@ -1,6 +1,7 @@
 package net.ankio.auto.ui.screen.bill
 
 import android.os.Looper
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -11,10 +12,16 @@ import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
 import net.ankio.auto.ui.page.BillPage
+import net.ankio.auto.ui.screen.agent.AnalysisRequest
 import net.ankio.auto.ui.screen.billeditor.BillEditorTags
+import net.ankio.auto.ui.screen.common.BillRow
+import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.ConfirmTags
+import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardContent
+import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardViewModel
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
@@ -31,6 +38,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -68,6 +78,64 @@ class LedgerBillPageTest : AppServerTestBase() {
         db.externalBillDao().insert(org.ezbook.server.db.model.ExternalBillModel(
             source = "yimu_mcp", remoteId = "cached", type = "expense", money = 33.0,
             category = "cached category", time = System.currentTimeMillis()))
+    }
+
+    @Test fun savedBadgesRemainVisibleWithEitherEditorSetting() {
+        val row = bill(1).apply { flag = BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET }
+        val prefs = mutableStateOf(BillRowPrefs(flagNotCount = false, flagNotBudget = false))
+        compose.setContent { TestTheme { BillRow(row, prefs = prefs.value) } }
+        fun checkBadges() {
+            compose.onNodeWithText(app.getString(R.string.bill_flag_not_count)).assertIsDisplayed()
+            compose.onNodeWithText(app.getString(R.string.bill_flag_not_budget)).assertIsDisplayed()
+        }
+        checkBadges()
+        compose.runOnIdle { prefs.value = prefs.value.copy(flagNotCount = true, flagNotBudget = true) }
+        checkBadges()
+    }
+
+    @Test fun remoteTotalExclusionMatchesDayNetAndBudgetOnlyStillCounts() {
+        PrefManager.billFlagNotCount = false
+        PrefManager.billFlagNotBudget = false
+        PrefManager.baseCurrency = "CNY"
+        val day = LocalDate.now()
+        val noon = day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        ledger.queryPage = """{"book_name":"示例账本","matched_count":2,"bills":[
+            {"bill_id":101,"time":$noon,"type":"expense","amount":26,"category":"食品餐饮-午餐","not_into_total":true,"not_into_budget":true},
+            {"bill_id":102,"time":$noon,"type":"expense","amount":9,"category":"交通","not_into_budget":true}
+        ]}"""
+        openPage()
+        await { compose.onAllNodes(remoteRow).fetchSemanticsNodes().size == 2 }
+        val excluded = app.getString(R.string.bill_flag_not_count)
+        val outsideBudget = app.getString(R.string.bill_flag_not_budget)
+        compose.onNode(remoteRow and hasText("食品餐饮 - 午餐")).assertIsDisplayed()
+            .assertTextContains("示例账本").assertTextContains(excluded).assertTextContains(outsideBudget)
+        compose.onNode(remoteRow and hasText("交通")).assertIsDisplayed()
+            .assertTextContains("示例账本").assert(!hasText(excluded)).assertTextContains(outsideBudget)
+        compose.onNode(hasText("-¥9.00") and hasAnyAncestor(hasTestTag(BillDayHeader.tag(day.toString())))).assertIsDisplayed()
+        assertEquals(listOf("query_bills"), ledger.tools)
+    }
+
+    @Test fun monthlyCardUsesThisMonthAndHistoricalAnalysisUsesPeriodTotals() {
+        PrefManager.baseCurrency = "CNY"
+        ledger.overview = """{"income":135,"expense":114,"this_month":{"income":35,"expense":14}}"""
+        compose.setContent {
+            TestTheme { MonthlyCardContent(onNavigateToAiSummary = {}, onNavigateToStatistics = {}) }
+        }
+        await { compose.onAllNodesWithText("¥14.00").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(MonthlyCardTags.CARD).assertIsDisplayed()
+            .assertTextContains("¥35.00").assertTextContains("¥14.00").assertTextContains("¥21.00")
+        assertEquals(listOf("get_overview"), ledger.tools)
+        assertTrue(ledger.statsArguments.keySet().all { it == "book" })
+
+        val month = YearMonth.now().minusMonths(1)
+        val summary = drive { AnalysisRequest.month(month).context() }
+        val start = month.atDay(1).toString()
+        val end = month.atEndOfMonth().toString()
+        assertEquals(app.getString(R.string.agent_period_totals, "$start — $end", "CNY", "62.00", "9.00"), summary)
+        assertEquals(listOf("get_overview", "get_time_stats"), ledger.tools)
+        assertEquals(start, ledger.statsArguments["start_date"].asString)
+        assertEquals(end, ledger.statsArguments["end_date"].asString)
+        assertEquals("month", ledger.statsArguments["group_by"].asString)
     }
 
     @Test fun offlineLedgerIsReadOnlyAndDoesNotShowLocalHistory() {

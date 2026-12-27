@@ -143,6 +143,9 @@ class DuplicateDetectorTest {
         assertEquals("餐饮 - 午餐", external.cateName)
         assertEquals(local.tags, external.tags)
         assertTrue(DuplicateDetector.isPotentialDuplicate(local, external, 0))
+        val otherCurrency = ExternalBillModel(type = "expense", money = 72.0, time = 123, currency = "EUR")
+        assertFalse(DuplicateDetector.isPotentialDuplicate(local, otherCurrency.toDedupCandidate()!!, 0))
+        assertTrue(DuplicateDetector.isPotentialDuplicate(local, otherCurrency.copy(currency = "USD").toDedupCandidate()!!, 0))
         assertNull(ExternalBillModel(type = "unknown", money = 72.0).toDedupCandidate())
         assertNull(ExternalBillModel(type = "expense", money = Double.NaN).toDedupCandidate())
     }

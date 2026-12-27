@@ -46,9 +46,9 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
                 icon = account.icon
                 sort = index
                 type = when (account.type.lowercase()) {
-                    "credit", "credit_card", "creditcard", "信用卡" -> AssetsType.CREDIT
-                    "borrower", "lent", "lend", "receivable", "借出", "应收" -> AssetsType.BORROWER
-                    "creditor", "borrowed", "borrow", "payable", "借入", "应付" -> AssetsType.CREDITOR
+                    "credit", "credit_card", "creditcard", "信用卡", "信贷" -> AssetsType.CREDIT
+                    "borrower", "lent", "lend", "receivable", "借出", "应收", "报销" -> AssetsType.BORROWER
+                    "creditor", "borrowed", "borrow", "payable", "借入", "应付", "贷款" -> AssetsType.CREDITOR
                     else -> AssetsType.NORMAL
                 }
                 if (type == AssetsType.CREDIT) {

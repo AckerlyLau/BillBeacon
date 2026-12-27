@@ -39,6 +39,7 @@ internal suspend fun ExternalBillModel.mergeRemote(
     val adjusted = old.appliedReduction()
     // 已排除跨写入的旧查询。远端手工上调、下调净额时均以最新净额还原原额。
     val gross = if (adjusted > 0) (money + adjusted).roundAmount() else money
+    // 真实一木在 false/空值/本位币时省略字段，故以远端 query_bills 最新值为准。
     return copy(
         id = old.id, origin = old.origin, reviewState = old.reviewState, suggestedPatchJson = old.suggestedPatchJson,
         money = gross, refundedAmount = maxOf(old.refundedAmount, refundedAmount),

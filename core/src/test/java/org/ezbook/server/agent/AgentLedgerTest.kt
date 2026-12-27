@@ -10,7 +10,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-
+import org.ezbook.server.ledger.yimu.YiMuLedgerReader
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -81,28 +81,49 @@ class AgentLedgerTest : CoreTestBase() {
             assertEquals("yimu_mcp", response.string("source"))
             assertEquals(false, response.flag("degraded"))
             assertFalse(response.has("id"))
+            if (metric in setOf("budget", "upcoming", "debts", "reimbursements")) {
+                assertFalse(sent.has("book"))
+                assertFalse(response.has("book"))
+            } else {
+                assertEquals("日常", sent.string("book"))
+                assertEquals("日常", response.string("book"))
+            }
             val now = YearMonth.now()
             when (metric) {
                 "overview" -> {
-                    assertEquals(now.atDay(1).toString(), sent.string("start_date"))
-                    assertEquals(now.atEndOfMonth().toString(), sent.string("end_date"))
+                    assertEquals(setOf("book"), sent.keySet())
+                    val period = response["period"].asJsonObject
+                    assertEquals(now.atDay(1).toString(), period.string("startDate"))
+                    assertEquals(now.atEndOfMonth().toString(), period.string("endDate"))
+                    assertEquals(18.0, response["income"].asDouble, 0.0)
                     assertEquals(15.0, response["expense"].asDouble, 0.0)
                 }
                 "compare_periods" -> {
-                    assertEquals(now.minusMonths(1).atDay(1).toString(), sent["previous"].asJsonObject.string("start_date"))
+                    assertEquals(now.atDay(1).toString(), sent.string("a_start_date"))
+                    assertEquals(now.atEndOfMonth().toString(), sent.string("a_end_date"))
+                    assertEquals(now.minusMonths(1).atDay(1).toString(), sent.string("b_start_date"))
+                    assertEquals(now.minusMonths(1).atEndOfMonth().toString(), sent.string("b_end_date"))
+                    assertEquals("expense", sent.string("type"))
+                    assertEquals("expense", response.string("type"))
+                    assertEquals(5.0, response["current"].asJsonObject["expense"].asDouble, 0.0)
                     assertEquals(10.0, response["previous"].asJsonObject["expense"].asDouble, 0.0)
                     assertFalse(response["previous"].asJsonObject.has("income"))
                 }
                 "budget" -> {
-                    assertEquals(now.toString(), sent.string("month"))
+                    assertEquals(now.year.toLong(), sent.integer("year"))
+                    assertEquals(now.monthValue.toLong(), sent.integer("month"))
+                    assertEquals(true, response.flag("configured"))
                     assertEquals(173.0, response["remaining"].asDouble, 0.0)
                 }
                 else -> assertEquals(1, response["items"].asJsonArray.size())
             }
         }
         assertEquals(7L, mcp.last("get_upcoming").integer("days"))
-        call(STATS, "metric" to "time_stats", "granularity" to "week")
-        assertEquals("week", mcp.last("get_time_stats").string("granularity"))
+        assertFalse(mcp.last("get_tag_stats").has("type"))
+        val legacy = call(STATS, "metric" to "time_stats", "granularity" to "week")
+        assertEquals("day", mcp.last("get_time_stats").string("group_by"))
+        assertFalse(mcp.last("get_time_stats").has("granularity"))
+        assertEquals("A", legacy["items"].asJsonArray.single().asJsonObject.string("name"))
         call(STATS, "metric" to "category_stats", "type" to "income")
         assertEquals("income", mcp.last("get_category_stats").string("type"))
         assertEquals(0, mcp.count.get())
@@ -111,16 +132,227 @@ class AgentLedgerTest : CoreTestBase() {
     @Test fun periodComparisonHandlesLeapYearYearBoundaryAndExplicitWindows() = runBlocking {
         suspend fun checkPeriod(first: String, last: String, vararg fields: Pair<String, String>) {
             call(STATS, "metric" to "compare_periods", "book" to "甲", *fields)
-            val previous = mcp.last("compare_periods")["previous"].asJsonObject
-            assertEquals("甲", previous.string("book"))
-            assertEquals(first, previous.string("start_date"))
-            assertEquals(last, previous.string("end_date"))
+            val sent = mcp.last("compare_periods")
+            assertEquals(setOf("book", "type", "a_start_date", "a_end_date", "b_start_date", "b_end_date"), sent.keySet())
+            assertEquals("甲", sent.string("book"))
+            assertEquals(first, sent.string("b_start_date"))
+            assertEquals(last, sent.string("b_end_date"))
         }
         checkPeriod("2024-02-01", "2024-02-29", "month" to "2024-03")
         checkPeriod("2023-12-01", "2023-12-31", "month" to "2024-01")
         checkPeriod("2024-02-27", "2024-02-29", "startDate" to "2024-03-01", "endDate" to "2024-03-03")
         checkPeriod("2023-02-01", "2023-02-28", "month" to month, "compareMonth" to "2023-02")
         checkPeriod("2023-02-13", "2023-02-14", "compareStartDate" to "2023-02-13", "compareEndDate" to "2023-02-14")
+    }
+
+    @Test fun bookScopedDetailsAndReconciliationUseEnvelopeBookAndJoinedCategory() = runBlocking {
+        local("101", category = "餐饮 - 早餐")
+        mcp.respond = { method, _ ->
+            if (method == "query_bills") """{"book_name":"日常","matched_count":2,"bills":[
+                {"id":101,"time":$start,"type":"expense","category":"餐饮-早餐","amount":10,"not_into_total":true},
+                {"id":102,"time":$start,"type":"expense","category":"出行","amount":3,"not_into_budget":true,
+                 "location":"示例车站","currency":"USD"}
+            ]}""" else null
+        }
+        val result = call(BILLS, "month" to month, "book" to "日常")
+        assertEquals(YIMU, result.string("source"))
+        assertEquals(false, result.flag("degraded"))
+        assertEquals(false, result.flag("truncated"))
+        val rows = result["items"].asJsonArray.map { it.asJsonObject }
+        assertEquals(listOf("日常", "日常"), rows.map { it.string("book") })
+        assertEquals("餐饮", rows.first().string("category"))
+        assertEquals("早餐", rows.first().string("subCategory"))
+        assertEquals(listOf(true, false), rows.map { it.flag("isExcluded") })
+        assertEquals(listOf(false, true), rows.map { it.flag("notIntoBudget") })
+        assertEquals("示例车站", rows.last().string("location"))
+        assertEquals("USD", rows.last().string("currency"))
+        assertTrue(rows.none { it.has("id") || it.has("bill_id") })
+
+        val report = call(RECONCILE, "month" to month, "book" to "日常")
+        assertEquals(true, report.flag("yimuOnline"))
+        val summary = report["summary"].asJsonObject
+        assertEquals(0L, summary.integer("missingInYiMu"))
+        assertEquals(0L, summary.integer("drifted"))
+        assertEquals(1L, summary.integer("yimuOnly"))
+        assertEquals(2, mcp.calls.size)
+        for ((name, args) in mcp.calls) {
+            assertEquals("query_bills", name)
+            assertEquals("日常", args.string("book"))
+            assertEquals(true, args.flag("include_excluded"))
+        }
+        assertEquals(0, db.externalBillDao().count())
+    }
+
+    @Test fun offlineMonthlyAndAgentTotalsExcludeUnpricedForeignAmountsButKeepDetails() = runBlocking {
+        val reader = YiMuLedgerReader(config)
+        mcp.nextToolResponse = """{"book_name":"日常","matched_count":3,"bills":[
+            {"id":101,"time":$start,"type":"expense","category":"餐饮","amount":9,"not_into_budget":true},
+            {"id":102,"time":$start,"type":"expense","category":"交通","amount":12,"currency":"USD","location":"示例车站"},
+            {"id":103,"time":$start,"type":"expense","category":"其他","amount":17,"currency":"EUR","not_into_total":true}
+        ]}"""
+        assertTrue(reader.listGrouped(year = 2024, month = 2).fromRemote)
+        mcp.redirect = true
+        assertEquals(mapOf("expense" to 9.0, "income" to 0.0, "missingRateCount" to 1.0), reader.monthlyStats(2024, 2))
+        for (enabled in listOf(true, false)) {
+            config = config.copy(enabled = enabled)
+            val overview = call(STATS, "month" to month)
+            assertEquals("local_cache", overview.string("source"))
+            assertEquals(9.0, overview["expense"].asDouble, 0.0)
+            assertEquals(1, overview["missingRateCount"].asInt)
+            val byCategory = call(STATS, "metric" to "category_stats", "month" to month)
+            assertEquals(1, byCategory["missingRateCount"].asInt)
+            assertEquals("餐饮", byCategory["items"].asJsonArray.single().asJsonObject.string("name"))
+            val detail = call(BILLS, "month" to month, "keyword" to "示例车站")["items"].asJsonArray.single().asJsonObject
+            assertEquals("USD", detail.string("currency"))
+            assertEquals(12.0, detail["amount"].asDouble, 0.0)
+        }
+    }
+
+    @Test fun overviewUsesCalendarMonthOrExplicitRangeWithoutSubstitutingTodaysTotals() = runBlocking {
+        val today = LocalDate.now()
+        val current = call(STATS, "startDate" to today.withDayOfMonth(1).toString(), "endDate" to today.toString())
+        assertEquals(YIMU, current.string("source"))
+        assertTrue(mcp.last("get_overview").keySet().isEmpty())
+        assertEquals(15.0, current["expense"].asDouble, 0.0)
+        mcp.respond = { method, _ ->
+            if (method == "get_time_stats") """{"total_income":23,"total_expense":12.5,"periods":[]}""" else null
+        }
+        val historical = call(STATS, "startDate" to "2024-02-28", "endDate" to "2024-03-01", "book" to "日常")
+        assertEquals(YIMU, historical.string("source"))
+        assertEquals(12.5, historical["expense"].asDouble, 0.0)
+        assertEquals(23.0, historical["income"].asDouble, 0.0)
+        assertEquals(obj("start_date" to "2024-02-28", "end_date" to "2024-03-01",
+            "book" to "日常", "group_by" to "month"), mcp.last("get_time_stats"))
+        db.externalBillDao().insert(mirror("cached", money = 4.5))
+        mcp.nextToolResponse = "{}"
+        val cached = call(STATS, "month" to month)
+        assertEquals("local_cache", cached.string("source"))
+        assertEquals(true, cached.flag("degraded"))
+        assertEquals(4.5, cached["expense"].asDouble, 0.0)
+    }
+
+    @Test fun weeklyTimeStatsRequestDaysAndSumMoneyStartingMonday() = runBlocking {
+        mcp.respond = { _, _ -> """{"periods":[
+            {"period":"2024-02-06","expense":0.2,"income":0.8,"count":3},
+            {"period":"2024-02-05","expense":0.1,"income":0.1,"count":2},
+            {"period":"2024-02-04","expense":5,"income":3,"count":1}
+        ]}""" }
+        val result = call(STATS, "metric" to "time_stats", "month" to month, "granularity" to "week")
+        assertEquals(YIMU, result.string("source"))
+        assertEquals("week", result.string("granularity"))
+        assertEquals(obj("start_date" to "2024-02-01", "end_date" to "2024-02-29",
+            "group_by" to "day"), mcp.last("get_time_stats"))
+        val weeks = result["items"].asJsonArray.map { it.asJsonObject }
+        assertEquals(listOf("2024-01-29", "2024-02-05"), weeks.map { it.string("name") })
+        assertEquals(5.0, weeks.first()["expense"].asDouble, 0.0)
+        assertEquals(0.3, weeks.last()["expense"].asDouble, 0.0)
+        assertEquals(0.9, weeks.last()["income"].asDouble, 0.0)
+        assertEquals(5L, weeks.last().integer("count"))
+        assertFalse(weeks.last().has("amount"))
+    }
+
+    @Test fun comparisonExposesReturnedDirectionAndStatisticsWithoutInventingAnotherTotal() = runBlocking {
+        mcp.respond = { _, _ -> """{"type":"income","a":{"total":29,"count":3,"daily_average":1},
+            "b":{"total":62,"count":7,"daily_average":2},"diff":-33,"change_percent":-53.23,"note":"收入减少"}""" }
+        val result = call(STATS, "metric" to "compare_periods", "month" to month, "type" to "income")
+        assertEquals("income", mcp.last("compare_periods").string("type"))
+        assertEquals(YIMU, result.string("source"))
+        assertEquals("income", result.string("type"))
+        val a = result["current"].asJsonObject
+        val b = result["previous"].asJsonObject
+        assertEquals(29.0, a["income"].asDouble, 0.0)
+        assertEquals(62.0, b["income"].asDouble, 0.0)
+        assertFalse(a.has("expense") || b.has("expense"))
+        assertEquals(3L, a.integer("count"))
+        assertEquals(7L, b.integer("count"))
+        assertEquals(1.0, a["dailyAverage"].asDouble, 0.0)
+        assertEquals(2.0, b["dailyAverage"].asDouble, 0.0)
+        assertEquals(-33.0, result["diff"].asDouble, 0.0)
+        assertEquals(-53.23, result["changePercent"].asDouble, 0.0)
+        assertEquals("收入减少", result.string("note"))
+    }
+
+    @Test fun unconfiguredBudgetStillReturnsItsTipAndCustomBudgetsOnline() = runBlocking {
+        mcp.respond = { _, _ -> """{"month_budget":null,"tip":"尚未设置月预算","custom_budgets":[
+            {"name":"交通","total":80,"spent":20,"remaining":60},
+            {"name":"${FakeYiMuMcpServer.SECRET}","total":15}]}""" }
+        val result = call(STATS, "metric" to "budget", "month" to month, "book" to "日常")
+        assertEquals(obj("year" to 2024, "month" to 2), mcp.last("get_budget"))
+        assertEquals(YIMU, result.string("source"))
+        assertEquals(true, result.flag("available"))
+        assertEquals(false, result.flag("degraded"))
+        assertEquals(false, result.flag("configured"))
+        assertEquals("尚未设置月预算", result.string("tip"))
+        assertFalse(result.has("book") || result.has("total") || result.has("spent") || result.has("remaining"))
+        val budgets = result["customBudgets"].asJsonArray
+        assertEquals(2, budgets.size())
+        assertEquals(obj("name" to "交通", "total" to 80, "spent" to 20, "remaining" to 60), budgets[0])
+        assertEquals("***", budgets[1].asJsonObject.string("name"))
+        assertFalse(budgets[1].asJsonObject.has("spent"))
+    }
+
+    @Test fun debtSummaryKeepsAllGroupsAndLeavesUnknownAmountsAbsent() = runBlocking {
+        mcp.respond = { _, _ -> """{"total_receivable":30,"total_payable":2,"home_loan_remaining_principal":100,
+            "instalment_remaining":15,"note":"待核对",
+            "lend_accounts":[{"id":17,"account":"借出","amount":30}],
+            "home_loans":[{"name":"住房","remaining_principal":100}],
+            "instalments":[{"name":"${FakeYiMuMcpServer.SECRET}","remaining":15}]}""" }
+        val result = call(STATS, "metric" to "debts", "book" to "日常")
+        assertFalse(mcp.last("list_debts").has("book"))
+        assertFalse(result.has("book"))
+        assertEquals(YIMU, result.string("source"))
+        assertEquals(false, result.flag("degraded"))
+        assertEquals(30.0, result["totalReceivable"].asDouble, 0.0)
+        assertEquals(2.0, result["totalPayable"].asDouble, 0.0)
+        assertEquals(100.0, result["homeLoanRemainingPrincipal"].asDouble, 0.0)
+        assertEquals(15.0, result["instalmentRemaining"].asDouble, 0.0)
+        assertEquals("待核对", result.string("note"))
+        val items = result["items"].asJsonArray.map { it.asJsonObject }
+        assertEquals(3, items.size)
+        assertTrue(items.none { it.has("id") })
+        assertEquals(30.0, items.single { it.string("account") == "借出" }["amount"].asDouble, 0.0)
+        val loan = items.single { it.string("account") == "住房" }
+        assertEquals(100.0, loan["remaining"].asDouble, 0.0)
+        assertFalse(loan.has("amount"))
+        assertEquals(15.0, items.single { it.string("account") == "***" }["remaining"].asDouble, 0.0)
+    }
+
+    @Test fun tagStatsKeepBothDirectionsUnlessFilteredAndOfflineComparisonHonorsType() = runBlocking {
+        mcp.respond = { _, _ -> """{"tags":[{"tag":"活动","amount":12,"count":1}]}""" }
+        val online = call(STATS, "metric" to "tag_stats", "type" to "income", "month" to month)
+        assertEquals("income", mcp.last("get_tag_stats").string("type"))
+        assertEquals(YIMU, online.string("source"))
+        assertEquals("income", online.string("type"))
+        assertEquals(12.0, online["items"].asJsonArray.single().asJsonObject["amount"].asDouble, 0.0)
+        config = config.copy(enabled = false)
+        val dao = db.externalBillDao()
+        val tagged = mirror("cost", money = 9.0).copy(tagsJson = """["活动"]""")
+        dao.insert(tagged)
+        dao.insert(tagged.copy(remoteId = "refund", type = "refund", money = 2.0))
+        dao.insert(tagged.copy(remoteId = "earned", type = "income", money = 12.0))
+        dao.insert(tagged.copy(remoteId = "earlier", type = "income", money = 8.0, time = start - 1))
+        suspend fun tag(vararg filter: Pair<String, String>): JsonObject {
+            val result = call(STATS, "metric" to "tag_stats", "month" to month, *filter)
+            assertEquals("local_cache", result.string("source"))
+            return result["items"].asJsonArray.single().asJsonObject
+        }
+        val all = tag()
+        assertEquals(3L, all.integer("count"))
+        assertEquals(12.0, all["income"].asDouble, 0.0)
+        assertEquals(7.0, all["expense"].asDouble, 0.0)
+        val costs = tag("type" to "expense")
+        assertEquals(2L, costs.integer("count"))
+        assertEquals(7.0, costs["amount"].asDouble, 0.0)
+        assertFalse(costs.has("income"))
+        val earned = tag("type" to "income")
+        assertEquals(1L, earned.integer("count"))
+        assertEquals(12.0, earned["amount"].asDouble, 0.0)
+        val comparison = call(STATS, "metric" to "compare_periods", "month" to month, "type" to "income")
+        assertEquals("income", comparison.string("type"))
+        assertEquals(12.0, comparison["current"].asJsonObject["income"].asDouble, 0.0)
+        assertEquals(8.0, comparison["previous"].asJsonObject["income"].asDouble, 0.0)
+        assertFalse(comparison["current"].asJsonObject.has("expense"))
+        assertEquals(1, mcp.calls.size)
     }
 
     @Test fun badInputsNeverContactMcpOrSilentlyCoerce() = runBlocking {
@@ -141,6 +373,7 @@ class AgentLedgerTest : CoreTestBase() {
         }
         assertEquals("validation", call(BILLS, "minAmount" to 21, "maxAmount" to 20).string("error"))
         for (bad in listOf("category_stats" to ("type" to "all"), "time_stats" to ("granularity" to "year"),
+            "tag_stats" to ("type" to "all"), "compare_periods" to ("type" to "all"),
             "compare_periods" to ("compareMonth" to "2024-02-29"), "upcoming" to ("days" to 91),
             "upcoming" to ("days" to 0), "budget" to ("startDate" to "2024-01-01"))) {
             assertEquals("validation", call(STATS, "metric" to bad.first, bad.second).string("error"))
@@ -229,6 +462,7 @@ class AgentLedgerTest : CoreTestBase() {
                 addProperty("sub_category", "早餐")
                 addProperty("is_excluded", true)
                 addProperty("remark", "咖啡 202604 138123456789")
+                addProperty("location", FakeYiMuMcpServer.SECRET)
                 addProperty("to_account", "余额")
                 addProperty("account", FakeYiMuMcpServer.SECRET)
                 add("tags", json.toJsonTree(listOf("https://host/?secret=1", "Authorization: hidden", "外卖")))
@@ -250,11 +484,32 @@ class AgentLedgerTest : CoreTestBase() {
         assertEquals("早餐", item.string("subCategory"))
         assertEquals(true, item.flag("isExcluded"))
         assertEquals("咖啡 202604 ***", item.string("remark"))
+        assertEquals("***", item.string("location"))
         assertEquals("余额", item.string("toAccount"))
         assertEquals("***", item.string("account"))
         listOf("Authorization", "hidden", "do-not-show", "https://", "138123", FakeYiMuMcpServer.SECRET)
             .forEach { assertFalse(response.toString().contains(it)) }
         assertEquals(0, db.externalBillDao().count())
+    }
+
+    @Test fun cachedLocationSearchKeepsBudgetSeparateFromIncomeAndExpense() = runBlocking {
+        config = config.copy(enabled = false)
+        val dao = db.externalBillDao()
+        val place = "Hall B " + "东区".repeat(45)
+        dao.insert(mirror("out", money = 8.5).copy(isNotBudget = true, location = place))
+        dao.insert(mirror("in", money = 20.0).copy(isNotBudget = true, type = "income", location = "Hall C"))
+        dao.insert(mirror("skip").copy(isExcluded = true, location = "南区"))
+        val page = call(BILLS, "month" to month, "keyword" to "hall b")
+        assertEquals("local_cache", page.string("source"))
+        val item = page["items"].asJsonArray.single().asJsonObject
+        assertEquals(place.take(80), item.string("location"))
+        assertEquals(true, item.flag("notIntoBudget"))
+        assertEquals(false, item.flag("isExcluded"))
+        val totals = call(STATS, "month" to month)
+        assertEquals(2L, totals.integer("count"))
+        assertEquals(20.0, totals["income"].asDouble, 0.0)
+        assertEquals(8.5, totals["expense"].asDouble, 0.0)
+        assertTrue(mcp.calls.isEmpty())
     }
 
     @Test fun offlineBillFilteringIncludesSubcategoryTagsAndEitherAccountBeforePagination() = runBlocking {

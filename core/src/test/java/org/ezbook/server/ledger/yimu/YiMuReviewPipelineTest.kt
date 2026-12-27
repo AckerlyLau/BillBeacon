@@ -12,6 +12,7 @@ import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryMapModel
+import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.testing.CoreTestBase
@@ -23,6 +24,43 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     private val remote = ExternalBillModel(source = "yimu_mcp", remoteId = "E", type = "expense",
         time = time, money = 18.0, category = "餐饮", account = "钱包", tagsJson = """["旧"]""")
     private val local = BillInfoModel(type = BillType.Expend, time = time, money = 18.0, accountNameFrom = "钱包")
+
+    @Test fun mergedCategorySpellingNeedsNeitherReviewNorLinkedBillUpdate() = runBlocking<Unit> {
+        db.categoryRuleDao().insert(CategoryRuleModel().apply {
+            js = """return {category: "食品餐饮 - 午餐"};"""
+        })
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { tool, _ ->
+                if (tool == "query_bills") """
+                    {"book_name":"账本甲","bills":[
+                      {"bill_id":501,"type":"expense","amount":12,"time":"2026-06-02 00:03","category":"食品餐饮-午餐"},
+                      {"bill_id":502,"type":"expense","amount":12,"time":"2026-06-02 00:03","category":"食品餐饮 - 午餐"}
+                    ]}
+                """ else null
+            }
+            val client = YiMuMcpClient(fake.config())
+            val input = BillInfoModel(
+                type = BillType.Expend, money = 12.0, time = time, bookName = "账本甲", cateName = "食品餐饮 - 午餐",
+            ).asInput()
+            val pipe = YiMuReviewPipeline(client)
+            val rows = client.queryBills().bills
+            assertEquals(2, rows.size)
+            // 先证明规则确实命中，防止分类脚本未执行也被当成无差异。
+            val control = rows.first().copy(category = "其他", subCategory = "")
+            val patch = reviewRules(control).changes(control)
+            assertEquals("食品餐饮", patch.str("category"))
+            assertEquals("午餐", patch.str("sub_category"))
+            for (bill in rows) {
+                val saved = pipe.process(bill)!!
+                assertEquals("none", saved.reviewState)
+                assertEquals("食品餐饮", saved.category)
+                assertEquals("午餐", saved.subCategory)
+                client.updateLinkedBill(bill.remoteId, 0, input, assetEnabled = true)
+            }
+            assertTrue(YiMuMcpAPI.pendingReviews().isEmpty())
+            assertEquals(listOf("query_bills"), fake.calls.map { it.first })
+        }
+    }
 
     @Test fun threeIndependentSelfWriteGuardsIncludingMinuteRounding() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->

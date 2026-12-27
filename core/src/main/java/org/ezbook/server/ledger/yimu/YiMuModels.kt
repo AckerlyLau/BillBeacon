@@ -61,6 +61,10 @@ data class BillInput(
     val remark: String = "",
     val tags: List<String> = emptyList(),
     val excluded: Boolean = false,
+    // 仅供本地镜像使用。一木写接口仍只传已确认支持的参数。
+    val notBudget: Boolean = false,
+    val location: String = "",
+    val currency: String = "",
 ) {
     init { require(type == "income" || type == "expense") }
 
@@ -95,7 +99,15 @@ data class WriteResult(val remoteIds: List<String>) {
 }
 
 data class AccountFlow(val id: String, val time: Long, val amount: Double, val balance: Double, val remark: String)
-data class Debt(val id: String, val account: String, val type: String, val amount: Double, val remaining: Double?)
+data class Debt(val id: String, val account: String, val type: String, val amount: Double?, val remaining: Double?)
+data class DebtSummary(
+    val items: List<Debt>,
+    val totalReceivable: Double? = null,
+    val totalPayable: Double? = null,
+    val homeLoanRemainingPrincipal: Double? = null,
+    val instalmentRemaining: Double? = null,
+    val note: String = "",
+)
 data class Reimbursement(val billId: String, val amount: Double, val status: String, val remark: String)
 data class Investment(val id: String, val name: String, val balance: Double, val profit: Double?)
 data class InvestmentRecord(val id: String, val time: Long, val type: String, val amount: Double)
@@ -104,14 +116,21 @@ data class Period(val startDate: LocalDate, val endDate: LocalDate, val book: St
 }
 data class Overview(
     val expense: Double, val income: Double, val balance: Double, val count: Int? = null,
-    val hasExpense: Boolean = true, val hasIncome: Boolean = true,
+    val hasExpense: Boolean = true, val hasIncome: Boolean = true, val dailyAverage: Double? = null,
 )
 data class Stat(
     val name: String, val amount: Double, val count: Int?, val expense: Double?, val income: Double?,
     val hasAmount: Boolean = true,
 )
-data class Budget(val total: Double, val spent: Double, val remaining: Double)
-data class Comparison(val current: Overview, val previous: Overview)
+data class CustomBudget(val name: String, val total: Double?, val spent: Double?, val remaining: Double?)
+data class Budget(
+    val total: Double, val spent: Double, val remaining: Double,
+    val configured: Boolean = true, val tip: String = "", val customBudgets: List<CustomBudget> = emptyList(),
+)
+data class Comparison(
+    val current: Overview, val previous: Overview, val type: String = "expense",
+    val diff: Double? = null, val changePercent: Double? = null, val note: String = "",
+)
 data class Upcoming(val name: String, val time: Long, val amount: Double?, val type: String)
 
 private val minuteFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
@@ -127,6 +146,10 @@ internal fun parseTime(value: String): Long? {
         else LocalDate.parse(text).atStartOfDay(zone).toInstant().toEpochMilli()
     }.getOrNull()
 }
+
+/** 一木的数字账单编号按 integer 发送，兼容使用字符串编号的旧服务。 */
+internal fun mcpId(id: String): Any =
+    if (id.all { it in '0'..'9' }) id.toLongOrNull() ?: id else id
 
 internal fun args(vararg pairs: Pair<String, Any?>) = JsonObject().apply {
     pairs.forEach { (name, value) ->
@@ -184,8 +207,8 @@ internal fun JsonElement.bill(
     amount: Double = number("amount", "money"), protectTags: (String) -> String = { it },
 ): ExternalBillModel = BillFields(this, exact = false).read(amount, protectTags)
 
-internal fun JsonElement.queryBill(exact: Boolean, protectTags: (String) -> String) =
-    BillFields(this, exact).read(null, protectTags)
+internal fun JsonElement.queryBill(exact: Boolean, defaultBook: String = "", protectTags: (String) -> String) =
+    BillFields(this, exact).read(null, protectTags, defaultBook)
 
 /** 只对调用方声明的同义字段比较解析值，null 视为未提供，不搜索其他对象。 */
 private inline fun <T : Any> JsonElement.agreed(vararg keys: String, parse: (JsonElement) -> T): T? {
@@ -215,8 +238,7 @@ private class BillFields(private val row: JsonElement, private val exact: Boolea
         return text(if (value.isJsonObject) value.asJsonObject["name"] ?: invalidResponse() else value)
     }
 
-    private fun label(vararg keys: String) =
-        if (exact) row.agreed(*keys, parse = ::name).orEmpty() else row.str(*keys)
+    private fun label(vararg keys: String) = optionalLabel(*keys).orEmpty()
 
     private fun optionalAmount(vararg keys: String): Double {
         if (!exact) return row.number(*keys)
@@ -241,11 +263,14 @@ private class BillFields(private val row: JsonElement, private val exact: Boolea
         }
     }
 
-    private fun flag(vararg keys: String): Boolean =
-        if (exact) row.agreed(*keys) { flagValue(it) ?: invalidResponse() } ?: false
-        else row.field(*keys)?.let(::flagValue) ?: false
+    private fun flag(vararg keys: String): Boolean? =
+        if (exact) row.agreed(*keys) { flagValue(it) ?: invalidResponse() }
+        else row.field(*keys)?.let(::flagValue)
 
-    fun read(amount: Double?, protectTags: (String) -> String): ExternalBillModel {
+    private fun optionalLabel(vararg keys: String): String? =
+        if (exact) row.agreed(*keys, parse = ::name) else row.field(*keys)?.let(::name)
+
+    fun read(amount: Double?, protectTags: (String) -> String, defaultBook: String = ""): ExternalBillModel {
         val id = arrayOf("bill_id", "id", "remoteId", "remote_id")
         val remoteId = if (exact) row.agreedId(*id)?.takeIf { it.isNotBlank() } ?: invalidResponse()
             else row.str(*id)
@@ -262,16 +287,32 @@ private class BillFields(private val row: JsonElement, private val exact: Boolea
             val joined = if (exact && tags != null) text(tags) else row.str("tags")
             protectTags(joined).split(',')
         }
+        val type = if (exact) row.agreed("type", parse = ::text)?.ifBlank { null } ?: invalidResponse() else row.str("type")
+        var category = label("category")
+        var child = label("sub_category", "subCategory")
+        // 部分一木版本把路径合并成一个字段。收入分类名和显式提供的父子名称按原样保留。
+        if (type != "income" && child.isBlank() && '-' in category) {
+            val parent = category.substringBefore('-').trim()
+            val sub = category.substringAfter('-').trim()
+            if (parent.isNotEmpty() && sub.isNotEmpty()) {
+                category = parent
+                child = sub
+            }
+        }
+        val notBudget = flag("not_into_budget", "is_not_budget", "isNotBudget", "notIntoBudget")
+        val location = optionalLabel("location", "address", "place")
+        val currency = optionalLabel("currency")
         return ExternalBillModel(
-            source = "yimu_mcp", remoteId = remoteId, time = time, money = money,
-            type = if (exact) row.agreed("type", parse = ::text)?.ifBlank { null } ?: invalidResponse() else row.str("type"),
-            bookName = label("book", "book_name"), category = label("category"),
-            subCategory = label("sub_category", "subCategory"), account = label("account", "from_account"),
+            source = "yimu_mcp", remoteId = remoteId, time = time, money = money, type = type,
+            bookName = label("book", "book_name").ifBlank { defaultBook }, category = category,
+            subCategory = child, account = label("account", "from_account"),
             toAccount = label("to_account"), fee = optionalAmount("fee"),
             refundedAmount = optionalAmount("refunded_amount", "refundedAmount"),
             remark = if (exact) row.agreed("remark", parse = ::text).orEmpty() else row.str("remark"),
-            tagsJson = McpJsonRpc.gson.toJson(names.cleanTags()), isExcluded = flag("is_excluded", "excluded", "isExcluded"),
-            isReimburse = flag("is_reimburse", "reimburse"), syncedAt = System.currentTimeMillis(),
+            tagsJson = McpJsonRpc.gson.toJson(names.cleanTags()),
+            isExcluded = flag("not_into_total", "is_excluded", "excluded", "isExcluded") ?: false,
+            isReimburse = flag("is_reimburse", "reimburse") ?: false, syncedAt = System.currentTimeMillis(),
+            isNotBudget = notBudget ?: false, location = location.orEmpty(), currency = currency.orEmpty(),
         ).withFingerprint()
     }
 }

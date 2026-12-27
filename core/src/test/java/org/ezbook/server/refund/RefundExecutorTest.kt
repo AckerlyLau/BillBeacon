@@ -53,6 +53,31 @@ class RefundExecutorTest : CoreTestBase() {
         }
     }
 
+    @Test fun partialRefundRereadReflectsRemoteDetailsAndIncomeBudgetFlag() = runBlocking<Unit> {
+        val bills = db.externalBillDao()
+        bills.insert(origin.copy(isNotBudget = true, location = "示例地点", currency = "USD"))
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { tool, _ ->
+                if (tool == "query_bills") args("bills" to listOf(args(
+                    "id" to origin.remoteId, "type" to origin.type, "amount" to origin.money,
+                    "time" to origin.time, "remark" to "新备注",
+                    "not_into_budget" to true, "location" to "新地点", "currency" to "USD",
+                ))).toString() else null
+            }
+            val payment = refund.copy(flag = BillInfoModel.FLAG_NOT_BUDGET)
+            assertTrue(YiMuMcpAPI.executeRefund(payment, fake.config()).success)
+            val updated = bills.find(origin.source, origin.remoteId)!!
+            assertEquals("新备注", updated.remark)
+            assertTrue(updated.isNotBudget)
+            assertEquals("新地点", updated.location)
+            assertEquals("USD", updated.currency)
+            val link = db.mcpWriteAuditDao().byLocalBill(payment.id).single()
+            val income = bills.find(origin.source, link.remoteBillId)!!
+            assertTrue(income.isNotBudget)
+            assertFalse(income.isExcluded)
+        }
+    }
+
     @Test fun strategyBRecordsOnlyTheIncomeLinkAndDoesNotRepeatAppliedRefunds() = runBlocking<Unit> {
         db.externalBillDao().insert(origin.copy(refundedAmount = 1.0))
         FakeYiMuMcpServer().use { fake ->

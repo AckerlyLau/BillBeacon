@@ -85,7 +85,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     override suspend fun queryPendingBills(billAction: BillAction, bookName: String) = mcpResult { client ->
         val book = bookName.ifBlank { null }
         val rows = when (billAction) {
-            BillAction.SYNC_REIMBURSE_BILL -> client.listReimbursements(book).map { item ->
+            BillAction.SYNC_REIMBURSE_BILL -> client.listReimbursements().map { item ->
                 BookBillModel().apply {
                     remoteId = item.billId
                     money = item.amount
@@ -202,7 +202,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     private suspend fun silentWrite(client: YiMuMcpClient, bill: BillInfoModel): WriteResult = with(bill) {
         if (type == BillType.Transfer || type == BillType.ExpendRepayment) {
             client.addTransfer(accountNameFrom, accountNameTo, money, if (fee < 0) -fee else 0.0, time, remark, id, bookName,
-                repayment = type == BillType.ExpendRepayment)
+                repayment = type == BillType.ExpendRepayment, notBudget = hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
         } else {
             client.addBill(bill.asInput(), id)
         }
@@ -313,6 +313,8 @@ internal fun BillInfoModel.asInput(splitIncome: Boolean = false): BillInput {
     return BillInput(
         if (type == BillType.Expend) "expense" else "income", money, time, parent, child,
         accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList().distinct(),
-        excluded = flag and BillInfoModel.FLAG_NOT_COUNT != 0,
+        excluded = hasFlag(BillInfoModel.FLAG_NOT_COUNT),
+        notBudget = hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
+        currency = if (currency.isBlank()) "" else currencyCode(),
     )
 }

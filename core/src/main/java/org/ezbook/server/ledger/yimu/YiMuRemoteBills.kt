@@ -20,6 +20,7 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.tools.projectAmount
+import org.ezbook.server.tools.roundAmount
 
 /** 展示 ID 永不参与写入。直接编辑/删除只改变远端投影，缓冲区历史保持原样。 */
 internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
@@ -42,11 +43,15 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
         failed("一木账单操作失败，请刷新后重试")
     }
 
-    private suspend fun input(bill: BillInfoModel): BillInput {
+    private suspend fun input(bill: BillInfoModel, original: ExternalBillModel? = null): BillInput {
         if (bill.type !in listOf(BillType.Income, BillType.Expend)) {
             throw McpException(McpException.Kind.TOOL, "转账或还款不支持原位修改，请在一木中处理")
         }
+        // 一木仅回传币种代码。原币种和净额都没改时只提交其他差量，无须也不能假设汇率。
         val amount = projectAmount(bill.money, bill.currency, SettingUtils.baseCurrency())
+            ?: original?.takeIf { it.currency.isNotEmpty() && it.currency == bill.currency }
+                ?.let { (it.money - it.appliedReduction()).roundAmount() }
+                ?.takeIf { it == bill.money }
             ?: throw McpException(McpException.Kind.TOOL, "缺少有效汇率，请先核对外币账单")
         require(amount > 0 && amount.isFinite())
         return bill.asInput(splitIncome = true).copy(amount = amount)
@@ -54,10 +59,10 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
 
     suspend fun update(remoteId: String, bill: BillInfoModel, tags: List<String>, localId: Long) = attempt {
         require(remoteId.isNotBlank() && localId >= 0)
-        val input = input(bill)
         val client = YiMuConnection.client(config)
         val old = client.originalForUpdate(remoteId)
         if (old.type !in setOf("expense", "income")) return@attempt failed("请在一木中编辑转账或还款记录")
+        val input = input(bill, old)
         try {
             client.updateLinkedBill(remoteId, localId, input, assetEnabled = true,
                 original = old.copy(tagsJson = McpJsonRpc.gson.toJson(tags)), amountIsNet = true)

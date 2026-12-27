@@ -37,4 +37,7 @@ data class ExternalBillModel(
     @ColumnInfo(defaultValue = "''") val suggestedPatchJson: String = "",
     val fingerprint: String = "",
     val syncedAt: Long = 0,
+    @ColumnInfo(defaultValue = "0") val isNotBudget: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val location: String = "",
+    @ColumnInfo(defaultValue = "''") val currency: String = "",
 )

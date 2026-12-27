@@ -27,7 +27,9 @@ internal fun BillInfoModel.localRow(): ExternalBillModel {
         },
         time = time, money = money, fee = fee, bookName = bookName, category = category, subCategory = child,
         account = accountNameFrom, toAccount = accountNameTo, remark = remark, tagsJson = McpJsonRpc.gson.toJson(getTagList()),
-        isExcluded = flag and BillInfoModel.FLAG_NOT_COUNT != 0,
+        isExcluded = hasFlag(BillInfoModel.FLAG_NOT_COUNT),
+        isNotBudget = hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
+        currency = currencyCode(),
     )
 }
 
@@ -49,7 +51,7 @@ internal data class CachedBill(
             query.tag?.let { it !in tags() } == true
         ) return false
         val needle = query.keyword ?: return true
-        return (listOf(remark, category, subCategory, path(), bookName, account, toAccount,
+        return (listOf(remark, location, category, subCategory, path(), bookName, account, toAccount,
             context?.shopName.orEmpty(), context?.shopItem.orEmpty()) + tags()).any { it.contains(needle, true) }
     }
 }
@@ -116,7 +118,9 @@ internal suspend fun AppDatabase.offlineRows(start: Long, end: Long): List<Cache
     for (bill in local) {
         if (bill.id in covered || bill.id in replaced) continue
         val amount = projectAmount(bill.money, bill.currency, base)
-        val row = bill.localRow().copy(money = amount ?: bill.money)
+        // 与一木实际写入的本位币金额一起换算币种，避免给折算后的副本保留原币标签而重复记账。
+        val original = bill.localRow()
+        val row = if (amount == null) original else original.copy(money = amount, currency = base)
         val receipt = receipts[bill.id]
         var target = receipt?.takeIf { it in adjustments }
         if (receipt == null && bill.state == BillState.Synced && amount != null) {
@@ -147,8 +151,14 @@ internal suspend fun AppDatabase.offlineRows(start: Long, end: Long): List<Cache
     entries.sortedByDescending { it.row.time }
 }
 
-private fun ExternalBillModel.identity() =
-    listOf(time, type, money, fee, bookName, category, subCategory, account, toAccount, remark, isExcluded, isReimburse, tags().toSortedSet())
+private fun ExternalBillModel.identity(): List<Any> {
+    // 旧退款记录保存了这组字段的摘要。迁移默认值和本地默认 CNY 必须沿用原序列。
+    val original = listOf(time, type, money, fee, bookName, category, subCategory, account, toAccount,
+        remark, isExcluded, isReimburse, tags().toSortedSet())
+    val code = currency.trim().uppercase().ifEmpty { "CNY" }
+    if (!isNotBudget && location.isEmpty() && code == "CNY") return original
+    return original + listOf(isNotBudget, location, code)
+}
 
 internal fun ExternalBillModel.consumptionDigest() = fingerprint(identity())
 
@@ -169,10 +179,21 @@ internal fun RefundMatchModel.matchesBalance(gross: Double, refunded: Double) =
 
 internal val RefundMatchModel.selectionReason get() = if (originDigest == null) reason else reason.substringAfter('|', "")
 
-internal class CacheTotals(rows: List<CachedBill>) {
-    private val relevant = rows.filter { !it.row.isExcluded && (it.row.type in setOf("expense", "income", "refund")) }
-    val missing = relevant.count { it.missingRate }
-    val included = relevant.filterNot { it.missingRate }.map { it.row }
+/** 只在求和时折算。镜像可能只有原币代码，缺少汇率也要保留明细、检索和去重所需的原值。 */
+internal class CacheTotals(rows: List<CachedBill>, base: String) {
+    val included: List<ExternalBillModel>
+    val missing: Int
+
+    init {
+        val relevant = rows.filter { !it.row.isExcluded && it.row.type in setOf("expense", "income", "refund") }
+        included = relevant.mapNotNull { cached ->
+            if (cached.missingRate) return@mapNotNull null
+            val row = cached.row
+            val amount = projectAmount(row.money, row.currency, base) ?: return@mapNotNull null
+            if (amount == row.money) row else row.copy(money = amount, currency = base)
+        }
+        missing = relevant.size - included.size
+    }
 
     fun monthly(): Map<String, Double> = buildMap {
         put("income", included.sumOf { if (it.type == "income") it.money else 0.0 }.roundAmount())

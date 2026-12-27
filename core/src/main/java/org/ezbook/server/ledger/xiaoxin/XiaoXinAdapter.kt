@@ -26,6 +26,7 @@ import android.net.Uri
 import net.ankio.auto.constant.BookFeatures
 
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.model.BillInfoModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -148,11 +149,8 @@ class XiaoXinAdapter : ExternalLedger {
             params["remark"] = billInfoModel.remark
         }
 
-        // 账本
-        if (billInfoModel.bookName.isNotEmpty() &&
-            billInfoModel.bookName != "默认账本" &&
-            billInfoModel.bookName != "日常账本"
-        ) {
+        // 「日常账本」也可能是一木返回的真实名称，仅忽略本地占位名。
+        if (billInfoModel.bookName.isNotBlank() && billInfoModel.bookName != DefaultData.DEFAULT_BOOK_NAME) {
             params["book"] = billInfoModel.bookName
         }
 

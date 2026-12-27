@@ -64,7 +64,7 @@ class YiYuAdapter : ExternalLedger {
         // - type: 0支出/1收入/2转账/3报销
         // - money: 金额（必填，正数，小数点不超过2位）
         // - book: 账本名（可选）
-        // - category: 分类名（收支：传，转账：不传）。优先传 “父/子” 形式
+        // - category: 分类名（收支传末级分类，转账不传）
         // - discount: 优惠金额（仅支出，正数）
         // - asset1/asset2: 账户（转账必填；收支可选，使用 asset1）
         // - fee: 转账手续费（仅转账，正数；当内部 fee<0 时取绝对值）
@@ -77,11 +77,10 @@ class YiYuAdapter : ExternalLedger {
 
         // 2) 可选参数
         val (parent, child) = billInfoModel.categoryPair()
-        // 文档优先推荐 “父/子”，如果没有子类则只传父类
         val category = child.ifEmpty { parent }
         val book = billInfoModel.bookName.trim()
 
-        val tags = billInfoModel.tags.trim(',', ' ').trim()
+        val tags = billInfoModel.getTagList().joinToString(",")
 
         val isTransfer = type == 2
         val asset1 = billInfoModel.accountNameFrom.trim()
