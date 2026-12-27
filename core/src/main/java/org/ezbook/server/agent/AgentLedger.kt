@@ -46,7 +46,7 @@ internal class AgentLedger(
                 val window = args.reconciliationWindow(today)
                 online { client ->
                     YiMuSyncBatch.run {
-                        val rows = client.queryAllBills(window.query()).checked(window)
+                        val rows = client.queryAllBills(window.query(), requireComplete = true).checked(window)
                         db.reconcile(window, rows, evaluator, privacy)
                     }
                 } ?: db.reconcile(window, null, evaluator, privacy)
@@ -147,10 +147,10 @@ internal class AgentLedger(
                     "amount" to it.amount, "type" to it.type)
             })
             "debts" -> statsResult(q, rows = listDebts(q.book).map {
-                obj("type" to it.type, "amount" to it.amount, "remaining" to it.remaining)
+                obj("account" to it.account, "type" to it.type, "amount" to it.amount, "remaining" to it.remaining)
             })
             "reimbursements" -> statsResult(q, rows = listReimbursements(q.book).map {
-                obj("status" to it.status, "amount" to it.amount)
+                obj("status" to it.status, "amount" to it.amount, "remark" to it.remark)
             })
             "investments" -> statsResult(q, rows = listInvestments(q.book).map {
                 obj("name" to it.name, "balance" to it.balance, "profit" to it.profit)

@@ -19,14 +19,12 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
-import net.ankio.auto.R
 import net.ankio.auto.App
 import net.ankio.auto.autoApp
 import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
 import net.ankio.auto.update.UpdateModel
-import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.Throttle
 
@@ -66,14 +64,8 @@ class HomeActivityVm : ViewModel() {
 
     /** 检查规则更新，结果通过 [ruleUpdateModel] 通知 UI；fromUser 时无更新会 Toast */
     fun checkRuleUpdate(fromUser: Boolean = false) {
-        if (fromUser) ToastUtils.info(R.string.check_update)
         viewModelScope.launch {
-            val result = RuleUpdateHelper.check()
-            if (result != null) {
-                ruleUpdateModel.value = result
-            } else if (fromUser) {
-                ToastUtils.error(R.string.no_need_to_update)
-            }
+            RuleUpdateHelper.check(fromUser)?.let { ruleUpdateModel.value = it }
         }
     }
 

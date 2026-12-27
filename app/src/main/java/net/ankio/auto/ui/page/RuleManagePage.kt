@@ -40,7 +40,7 @@ class RuleManagePage : ComposePage() {
         override suspend fun rules(app: String, type: String, creator: String, page: Int, limit: Int, search: String) =
             RuleManageAPI.list(app, type, creator, page, limit, search)
         override suspend fun apps() = RuleManageAPI.apps().keySet().mapNotNull { p -> getAppInfoFromPackageName(p)?.let { p to it.name } }
-        override suspend fun update(rule: RuleModel) { RuleManageAPI.update(rule) }
+        override suspend fun update(rule: RuleModel) { check(RuleManageAPI.update(rule) == 1) }
         override suspend fun delete(id: Int) { RuleManageAPI.delete(id) }
         override suspend fun categoryRules(page: Int, limit: Int) = CategoryRuleAPI.list(page, limit)
         override suspend fun putCategoryRule(rule: CategoryRuleModel) { check(CategoryRuleAPI.put(rule, keepOrder = true) > 0) }

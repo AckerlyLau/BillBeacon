@@ -17,78 +17,78 @@ package net.ankio.auto.storage.backup
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.ankio.auto.R
+import net.ankio.auto.autoApp
 import net.ankio.auto.http.RequestsUtils
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 import okhttp3.Credentials
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.io.File
 
 class WebDAVManager {
 
     private val requestUtils = RequestsUtils()
-    private val backupUrl: String
+    private val directory: HttpUrl
+    private val backupUrl get() = directory.toString()
 
     init {
         val (url, user, password) = synchronized(PrefManager) {
             Triple(PrefManager.webdavUrl.trim(), PrefManager.webdavUser, PrefManager.webdavPassword)
         }
-        require(validWebDAVUrl(url)) { "Invalid WebDAV URL" }
-        backupUrl = "${url.trimEnd('/')}/AutoAccounting"
-
-        // 设置认证
-        requestUtils.addHeader(
-            "Authorization",
-            Credentials.basic(user, password)
-        )
+        directory = autoApp.backupStep(R.string.setting_webdav_config_incomplete) {
+            requireNotNull(configuredHttpUrl(url)).newBuilder().addPathSegment("AutoAccounting").build()
+        }
+        if (user.isNotBlank() || password.isNotEmpty()) {
+            requestUtils.addHeader("Authorization", Credentials.basic(user, password))
+        }
     }
 
-    /**
-     * 上传文件，上传成功后自动清理旧备份
-     */
+    private fun isArchive(name: String) =
+        name.endsWith(".pk", ignoreCase = true) && '/' !in name && '\\' !in name
+
     private fun fileUrl(filename: String): String {
-        require(filename.endsWith(".pk") && '/' !in filename && '\\' !in filename)
-        return backupUrl.toHttpUrl().newBuilder().addPathSegment(filename).build().toString()
+        require(isArchive(filename))
+        return directory.newBuilder().addPathSegment(filename).build().toString()
     }
 
     suspend fun upload(file: File, filename: String): Result<Unit> = withContext(Dispatchers.IO) {
 
         runCatchingExceptCancel {
-            requestUtils.mkcol(backupUrl).getOrNull()
-            requestUtils.put(fileUrl(filename), file).getOrThrow()
-            Logger.d("上传成功")
-            // 上传成功后自动清理旧备份，保持用户配置的文件数量
+            autoApp.backupStep(R.string.webdav_mkcol_failed) {
+                // WebDAV returns 405 when the collection already exists.
+                requestUtils.mkcol(backupUrl).onFailure {
+                    if ((it as? RequestsUtils.HttpException)?.code != 405) throw it
+                }
+            }
+            autoApp.backupStep(R.string.webdav_put_failed) {
+                requestUtils.put(fileUrl(filename), file).getOrThrow()
+            }
             cleanupOldBackups(filename)
             Unit
-        }.onFailure {
-            Logger.e("上传失败")
         }
     }
 
-    /**
-     * 下载文件，只管下载，不管其他
-     * @return Result<Unit> 成功或失败
-     */
     suspend fun download(filename: String, targetFile: File): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatchingExceptCancel {
-                requestUtils.download(fileUrl(filename), targetFile).getOrThrow()
-                Logger.d("下载成功")
-            }.onFailure { Logger.e("下载失败") }
+                autoApp.backupStep(R.string.webdav_get_failed) {
+                    requestUtils.download(fileUrl(filename), targetFile).getOrThrow()
+                }
+            }
         }
 
-    /**
-     * 列举最近一个备份文件
-     * @return 最新的备份文件名，没有则返回null
-     */
-    suspend fun listLatest(): Result<String?> = withContext(Dispatchers.IO) {
+    suspend fun listBackups(): Result<List<String>> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
-            val files = requestUtils.dir(backupUrl).getOrThrow()
-            files.distinct().filter(::isBackup)
-                .maxWithOrNull(backupOrder)
-        }.onFailure { Logger.w("获取最新备份失败") }
+            autoApp.backupStep(R.string.webdav_list_failed) {
+                requestUtils.dir(backupUrl).getOrThrow().distinct().filter(::isArchive)
+                    .sortedWith(backupOrder.reversed())
+            }
+        }
     }
+
+    suspend fun listLatest(): Result<String?> = listBackups().map { it.firstOrNull(::isBackup) }
 
     /**
      * 清理旧备份，只保留用户配置数量的文件
@@ -96,9 +96,7 @@ class WebDAVManager {
     private suspend fun cleanupOldBackups(created: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
             val keepCount = PrefManager.backupKeepCount.coerceAtLeast(1)
-            val files = requestUtils.dir(backupUrl).getOrThrow()
-            val backupFiles = files.distinct().filter(::isBackup)
-                .sortedWith(backupOrder.reversed())
+            val backupFiles = listBackups().getOrThrow().filter(::isBackup)
             if (created in backupFiles.take(keepCount) && backupFiles.size > keepCount) {
                 val filesToDelete = backupFiles.drop(keepCount)
                 Logger.d("清理WebDAV备份: 保留${keepCount}个，删除${filesToDelete.size}个旧文件")
@@ -118,6 +116,6 @@ class WebDAVManager {
         runCatchingExceptCancel {
             requestUtils.delete(fileUrl(filename)).getOrThrow()
             Unit
-        }.onFailure { Logger.w("删除文件失败") }
+        }.onFailure { Logger.w("WebDAV DELETE failed: ${it.javaClass.simpleName}") }
     }
 }

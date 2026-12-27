@@ -197,7 +197,6 @@ class SelectToSpeakService : AccessibilityService() {
             return
         }
         if (!AnalysisUtils.inWhitelist(rawText) || AnalysisUtils.inBlackList(rawText)) return
-        if (!PrefManager.aiBillRecognition) return
         val contentFp = generateFingerprint("$pkg|$activity|$rawText")
         val id = reserve(contentFp, android.os.SystemClock.elapsedRealtime()) ?: return
         OcrService.request(this, manual = false, reservation = id)

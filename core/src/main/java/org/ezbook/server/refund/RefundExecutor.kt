@@ -55,9 +55,6 @@ class RefundExecutor(
         bill: BillInfoModel,
         fallback: suspend () -> LedgerSyncResult = { LedgerSyncResult.failed("一木退款待同步") },
     ): LedgerSyncResult {
-        if (bill.currency.isNotBlank() && projectAmount(bill.money, bill.currency, SettingUtils.baseCurrency()) != bill.money) {
-            return failed("请先按本币确认退款金额")
-        }
         if (YiMuSyncBatch.detached(bill.id)) return failed("关联已变更，请核对后重新保存")
         val previous = if (bill.id > 0) matches.byLocalBill(bill.id) else emptyList()
         previous.firstOrNull { it.status == "applied" }?.let {
@@ -66,13 +63,20 @@ class RefundExecutor(
             else failed("该退款已经完成，请核对原单")
         }
         val ongoing = previous.firstOrNull { it.status == "confirmed" }
-        if (bill.extendData.isBlank() && ongoing == null) return fallback()
+        if (bill.extendData.isBlank() && ongoing == null) {
+            if (previous.any { it.status == "failed" && !it.canReplace() }) return failed("请先核对未完成的退款")
+            // 未关联的退款是普通收入。统一由账本适配器按币种快照换算一次。
+            return fallback()
+        }
+        if (bill.currency.isNotBlank() && projectAmount(bill.money, bill.currency, SettingUtils.baseCurrency()) != bill.money) {
+            return failed("请先按本币确认退款金额")
+        }
         if (!config.enabled || !config.silentWrite) return failed("原单退款需要一木 MCP 静默写入，请开启后重试")
         val target = db.externalBillDao().find("yimu_mcp", bill.extendData)
             ?: return failed("未找到原消费，请刷新后重新选择")
         val choice = ongoing ?: previous.firstOrNull { it.status in setOf("suggested", "failed") }
         if (choice != null && (choice.targetRemoteId != target.remoteId || choice.refundAmount != bill.money ||
-                choice.hasSelection && !choice.reason.startsWith(selectionProof(target.selectionFingerprint())))) {
+                choice.hasSelection && !choice.matchesProof(target))) {
             return failed("原单已变更，请核对后重新选择")
         }
         if (!RefundDetector.isRefundSignal(bill) || !target.eligible(bill)) return failed("原单不可退款或可退余额不足，请重新选择")
@@ -94,7 +98,9 @@ class RefundExecutor(
         suspend fun stillCurrent() = isCurrent?.invoke() != false &&
             (choice?.hasSelection != true || db.billInfoDao().queryId(bill.id)?.let {
                 it.extendData == bill.extendData && it.money == bill.money && it.type == bill.type
-            } == true) && db.externalBillDao().find("yimu_mcp", bill.extendData)?.sameVersion(target) == true
+            } == true) && db.externalBillDao().find("yimu_mcp", bill.extendData)?.let {
+                it.sameVersion(target) && it.eligible(bill)
+            } == true
 
         suspend fun save(state: String, error: String = "") {
             match = match.copy(status = state, errorMessage = error, updatedAt = System.currentTimeMillis())
@@ -105,25 +111,22 @@ class RefundExecutor(
         // confirmed 仅表示已成功完成第一步。失败后按原策略续做，既不重复冲减，也不重复新增收入。
         val refund = bill.money.toBigDecimal().setScale(2, RoundingMode.HALF_UP)
         val net = (expectedNet.toBigDecimal() - refund).setScale(2, RoundingMode.HALF_UP).toDouble()
-        val annotated = "${target.remark} [部分退款¥$refund]".trim()
         val label = if (partial) config.partialRefundTag.ifBlank { "部分退款" } else config.refundDoneTag.ifBlank { "已退款" }
-        val tagged = McpJsonRpc.gson.toJson((target.tagNames() + label).distinct())
         var firstDone = ongoing != null
         var verified = false
         return try {
-            val original = listOf(target.remark, target.remark.take(100), target.category, target.subCategory,
-                target.bookName, target.account, target.toAccount)
-            val client = YiMuConnection.client(config).forSync(::stillCurrent, ReceiptIdFilter(bill, original))
-            val remote = client.readOne(target.remoteId)
-            val expected = when {
-                !firstDone -> target
-                match.strategy == A -> target.copy(remark = annotated)
-                else -> target.copy(tagsJson = tagged)
-            }
+            val connection = YiMuConnection.client(config)
+            val remote = connection.readOne(target.remoteId)
             val amount = if (firstDone && match.strategy == A) net else expectedNet
-            val valid = remote.matchesSelection(expected, amount, applied) ||
-                (firstDone && match.strategy == B && remote.matchesSelection(target, amount, applied))
-            if (!valid || !stillCurrent()) return failed("原单已变更，请核对后重新选择")
+            if (!remote.matchesSelection(target, amount, applied) || !stillCurrent()) {
+                return failed("原单已变更，请核对后重新选择")
+            }
+            // 仅按本地累计冲减还原财务口径。原单备注、分类、账户和标签均沿用写前查询的新值。
+            val original = listOf(remote.remark, remote.remark.take(100), remote.category, remote.subCategory,
+                remote.bookName, remote.account, remote.toAccount)
+            val client = connection.forSync(::stillCurrent, ReceiptIdFilter(bill, original))
+            val annotated = if (firstDone) remote.remark else "${remote.remark} [部分退款¥$refund]".trim()
+            val tagged = McpJsonRpc.gson.toJson((remote.tagNames() + label.trim()).distinct())
             verified = true
             if (match.strategy == A && !partial) {
                 try {
@@ -145,14 +148,18 @@ class RefundExecutor(
             }
             if (!removed) {
                 if (match.strategy == A) tag(client, target, true, bill.id)
-                else if (linkedIncome == null) client.addBill(income(bill, target), bill.id)
+                else if (linkedIncome == null) client.addBill(income(bill, remote), bill.id)
             }
             val digest = applied.firstNotNullOfOrNull { it.originDigest } ?: target.consumptionDigest()
             withContext(NonCancellable) {
                 db.withTransaction {
                     if (!removed) {
-                        val mirror = target.copy(refundedAmount = (target.refundedAmount + bill.money).roundAmount(),
-                            remark = if (match.strategy == A) annotated else target.remark, tagsJson = tagged)
+                        val mirror = remote.copy(
+                            id = target.id, origin = target.origin, reviewState = target.reviewState,
+                            suggestedPatchJson = target.suggestedPatchJson, money = target.money,
+                            refundedAmount = (target.refundedAmount + bill.money).roundAmount(),
+                            remark = if (match.strategy == A) annotated else remote.remark, tagsJson = tagged,
+                        )
                         check(db.externalBillDao().update(mirror.withFingerprint()) == 1)
                     }
                     val balance = (target.refundedAmount + bill.money).roundAmount()
@@ -177,7 +184,7 @@ class RefundExecutor(
     private fun ExternalBillModel.matchesSelection(
         target: ExternalBillModel, expectedNet: Double, applied: List<RefundMatchModel>,
     ): Boolean {
-        if (money != expectedNet || applied.any { it.matchType == "full" }) return false
+        if (isExcluded || money != expectedNet || applied.any { it.matchType == "full" }) return false
         val external = (target.refundedAmount - applied.sumOf { it.refundAmount }).roundAmount()
         if (external < 0 || refundedAmount != external && refundedAmount != target.refundedAmount.roundAmount()) return false
         return copy(money = target.money, refundedAmount = target.refundedAmount).sameVersion(target)

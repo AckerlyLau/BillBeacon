@@ -120,7 +120,7 @@ internal fun AiSettingsFormContent(
     onOpenGetTokenUrl: () -> Unit,
     assistant: Boolean = false,
     loading: Boolean = false,
-    fetchError: Int? = null,
+    fetchError: AiNotice? = null,
 ) {
     val d = AnkioTheme.design
     val custom = stringResource(R.string.agent_custom_endpoint)
@@ -178,7 +178,7 @@ internal fun AiSettingsFormContent(
                     }
                 }
                 if (loading || fetchError != null) {
-                    ThemeText(stringResource(fetchError ?: R.string.loading), d.type.caption,
+                    ThemeText(fetchError?.text() ?: stringResource(R.string.loading), d.type.caption,
                         if (loading) d.colors.accent else d.colors.danger, Modifier.padding(bottom = 10.dp))
                 }
             }
@@ -196,7 +196,7 @@ internal fun AiSettingsFormContent(
                     message = when (testResult) {
                         AiTestResult.NoConfig -> stringResource(R.string.ai_test_no_config)
                         is AiTestResult.Success -> stringResource(R.string.ai_test_success_message) + "\n\n" + testResult.response
-                        AiTestResult.Failed -> stringResource(R.string.ai_test_failed_message)
+                        is AiTestResult.Failed -> testResult.issue.text()
                         is AiTestResult.VisionUnsupported ->
                             stringResource(R.string.ai_test_vision_unsupported, testResult.response)
                     },

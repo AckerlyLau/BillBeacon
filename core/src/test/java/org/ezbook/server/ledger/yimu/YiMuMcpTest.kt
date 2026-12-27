@@ -60,7 +60,13 @@ class YiMuMcpTest : CoreTestBase() {
             assertFalse(failure.toString().contains(secret))
         }
         McpHttpClient.validateEndpoint("http://[::1]:8067/mcp")
-        McpHttpClient.validateEndpoint("https://192.168.2.1", false)
+        for (host in listOf("192.168.2.1", "nas.local", "phone.tailnet.ts.net", "100.64.0.1", "100.127.255.254", "[fd01::2]")) {
+            McpHttpClient.validateEndpoint("https://$host", false)
+            assertTrue(runCatching { McpHttpClient.validateEndpoint("https://$host") }.isFailure)
+        }
+        for (host in listOf("100.63.255.255", "100.128.0.0", "8.8.8.8", "[2001:db8::2]")) {
+            assertTrue(runCatching { McpHttpClient.validateEndpoint("https://$host", false) }.isFailure)
+        }
         assertEquals(0, server.requestCount)
         redirect = true
         assertTrue(runCatching { YiMuMcpClient(config()).ping() }.exceptionOrNull() is McpException)

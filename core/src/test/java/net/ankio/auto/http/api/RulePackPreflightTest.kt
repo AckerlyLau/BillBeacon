@@ -63,6 +63,20 @@ class RulePackPreflightTest : CoreTestBase() {
         reject { install("new") }
     }
 
+    @Test fun scriptFailureNamesTheRuleAndStaleEditsCannotClaimSuccess() = runBlocking<Unit> {
+        val error = runCatching { install("v1", listOf(item("payment").apply { js = invalid })) }
+            .exceptionOrNull() as RulePackFailure
+        assertEquals(RulePackFailure.Stage.SCRIPT, error.stage)
+        assertEquals("payment", error.rule)
+        val rule = item("pay")
+        rule.id = RuleManageAPI.put(rule)
+        assertTrue(rule.id > 0)
+        assertEquals(1, RuleManageAPI.update(rule))
+        RuleManageAPI.delete(rule.id)
+        assertEquals(0, RuleManageAPI.update(rule))
+        assertEquals(0, RuleManageAPI.put(rule))
+    }
+
     @Test fun checksActualRuntimeBundlesWithoutExecutingOrMixingScopes() = runBlocking<Unit> {
         val checked = mutableListOf<String>()
         RuleManageAPI.setRuleCompilerForTest {

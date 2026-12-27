@@ -27,6 +27,7 @@ class DataManagementPrefsTest {
     private val log = mutableListOf<String>()
     private var testing = false
     private val fx = object : DataManagementPrefs.Effects {
+        override fun urlNotice(message: Int) { log += "notice:$message" }
         override fun showRecoveryCode() { log += "key" }
         override fun backupLocal() { log += "backupLocal" }
         override fun restoreLocal() { log += "restoreLocal" }
@@ -83,6 +84,35 @@ class DataManagementPrefsTest {
         assertFalse(url.set("https://user:pass@example.invalid"))
         assertTrue(url.set(" https://example.invalid/dav/  "))
         assertEquals("https://example.invalid/dav/", store.str("setting_webdav_url"))
+        assertTrue(DataManagementPrefs.isWebdavConfigured(store))
+    }
+
+    @Test fun credentialsAreAnExplicitOptionForEncryptedArchivesOnly() {
+        val include = c.find("backup_include_credentials") as SwitchPref
+        assertFalse(include.enabled())
+        c.toggle(include, true)
+        assertFalse(include.get())
+        c.toggle(c.find("backup_encrypt") as SwitchPref, true)
+        assertTrue(include.enabled())
+        assertFalse(include.get())
+        c.toggle(include, true)
+        assertTrue(include.get())
+        assertEquals(listOf("key"), log)
+    }
+
+    @Test fun httpOnHomeNetworksIsSavedWithAdviceAndAuthenticationIsOptional() {
+        for (key in listOf("setting_webdav_url", "bill_export_url")) {
+            val field = c.find(key) as TextPref
+            assertTrue(field.set("http://nas.local:8712/dav"))
+            assertEquals("http://nas.local:8712/dav", store.str(key))
+            assertTrue(field.set("http://100.64.4.5/dav"))
+            assertTrue(field.set("http://127.0.0.1/dav"))
+            assertFalse(field.set("ftp://nas.local/dav"))
+            assertEquals("http://127.0.0.1/dav", store.str(key))
+            assertEquals(listOf("notice:${R.string.backup_cleartext_warning}",
+                "notice:${R.string.backup_cleartext_warning}", "notice:${R.string.backup_invalid_url}"), log)
+            log.clear()
+        }
         assertTrue(DataManagementPrefs.isWebdavConfigured(store))
     }
 

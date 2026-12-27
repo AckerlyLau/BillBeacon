@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.io.File
 import java.util.UUID
@@ -27,19 +28,25 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 class LicenseNetwork {
-    private val client by lazy {
-        RequestsUtils()
-    }
-
     init {
         if (PrefManager.localID.isEmpty()) {
             PrefManager.localID = UUID.randomUUID().toString()
         }
+    }
+
+    // 不同请求的签名和时间戳应一起发送，底层连接池仍由 RequestsUtils 共享。
+    private fun signed(data: Map<String, String>): RequestsUtils {
+        val (signature, timestamp) = generateSignature(data)
+        val client = RequestsUtils()
         client.addHeader("X-Device-Board", Build.BOARD)
         client.addHeader("X-Device-Hardware", Build.HARDWARE)
         client.addHeader("X-Device-Model", Build.MODEL)
         client.addHeader("X-Device-Manufacturer", Build.MANUFACTURER)
         client.addHeader("X-Device-Local-Id", PrefManager.localID)
+        client.addHeader("X-Token", PrefManager.token)
+        client.addHeader("X-Signature", signature)
+        client.addHeader("X-Timestamp", timestamp)
+        return client
     }
 
 
@@ -84,13 +91,9 @@ class LicenseNetwork {
 
         return@withContext runCatchingExceptCancel {
             val uri = "$url/${path.trimStart('/')}"
-            val (signature, timestamp) = generateSignature(postData)
-            client.addHeader("X-Token", PrefManager.token)
-            client.addHeader("X-Signature", signature)
-            client.addHeader("X-Timestamp", timestamp)
-            client.form(uri, postData).getOrThrow()
+            signed(postData).form(uri, postData).getOrThrow()
         }.getOrElse {
-            Logger.e("License POST failed")
+            Logger.e("License POST failed: ${(it as? RequestsUtils.HttpException)?.code ?: it.javaClass.simpleName}")
             ""
         }
     }
@@ -101,17 +104,8 @@ class LicenseNetwork {
         queryData: HashMap<String, String> = hashMapOf(),
     ): String = withContext(Dispatchers.IO) {
 
-        return@withContext runCatchingExceptCancel {
-            val uri = "$url/${path.trimStart('/')}"
-            val (signature, timestamp) = generateSignature(queryData)
-            client.addHeader("X-Token", PrefManager.token)
-            client.addHeader("X-Signature", signature)
-            client.addHeader("X-Timestamp", timestamp)
-            client.get(uri, queryData).getOrThrow()
-        }.getOrElse {
-            Logger.e("License GET failed")
-            ""
-        }
+        val uri = "$url/${path.trimStart('/')}"
+        signed(queryData).get(uri, queryData).getOrThrow()
     }
 
 
@@ -121,19 +115,11 @@ class LicenseNetwork {
         queryData: HashMap<String, String> = hashMapOf(),
     ): Boolean = withContext(Dispatchers.IO) {
 
-        return@withContext runCatchingExceptCancel {
-            val uri =
-                "$url/${path.trimStart('/')}?" + queryData.entries.joinToString("&") { "${it.key}=${it.value}" }
-            val (signature, timestamp) = generateSignature(queryData)
-            client.addHeader("X-Token", PrefManager.token)
-            client.addHeader("X-Signature", signature)
-            client.addHeader("X-Timestamp", timestamp)
-            client.download(uri, file).getOrThrow()
-            true
-        }.getOrElse {
-            Logger.e("License download failed")
-            false
-        }
+        val uri = "$url/${path.trimStart('/')}".toHttpUrl().newBuilder().apply {
+            queryData.forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+        signed(queryData).download(uri.toString(), file).getOrThrow()
+        true
     }
 
     companion object {

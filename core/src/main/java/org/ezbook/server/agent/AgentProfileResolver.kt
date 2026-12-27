@@ -35,25 +35,26 @@ class AgentProfile(
     val maxOutputReserve = outputReserve(contextLength, maxOutputTokens)
     val compactTriggerTokens = compactTriggerTokens(contextLength, maxOutputTokens, compactThreshold)
 
-    val gemini = !endpoint.contains("/openai", true) &&
-        !endpoint.contains("/chat/completions", true) && (provider.contains("gemini", true) ||
-        endpoint.contains("generativelanguage.googleapis.com", true) || endpoint.contains(":generateContent", true) ||
-        endpoint.contains(":streamGenerateContent", true))
+    private val service = endpoint.substringBefore('?')
+    val gemini = !service.contains("/openai", true) &&
+        !service.contains("/chat/completions", true) && (provider.contains("gemini", true) ||
+        service.contains("generativelanguage.googleapis.com", true) || service.contains(":generateContent", true) ||
+        service.contains(":streamGenerateContent", true))
 
     internal fun url(): HttpUrl {
         require(model.isNotBlank() && model.length < 300)
         val base = endpoint.trim().toHttpUrl()
-        require(base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null)
+        require(base.username.isEmpty() && base.password.isEmpty() && base.fragment == null)
         val path = base.encodedPath.trimEnd('/')
         val builder = base.newBuilder()
         if (gemini) {
             val prefix = path.substringBefore("/models/").ifEmpty { "/v1beta" }
             val name = model.removePrefix("models/")
             require(name.matches(Regex("[a-zA-Z0-9_.-]+")))
-            builder.encodedPath("$prefix/models/$name:streamGenerateContent").addQueryParameter("alt", "sse")
+            builder.encodedPath("$prefix/models/$name:streamGenerateContent").setQueryParameter("alt", "sse")
         } else if (!path.endsWith("/chat/completions")) {
             val suffix = when {
-                path.endsWith("/openai") -> ""
+                path.endsWith("/openai") || "/openai/deployments/" in path -> ""
                 path.substringAfterLast('/').matches(Regex("v\\d+(?:beta)?")) -> ""
                 provider == "智谱清言" -> "/paas/v4"
                 else -> "/v1"

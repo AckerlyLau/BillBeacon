@@ -79,7 +79,12 @@ object McpJsonRpc {
             verifyTarget?.invoke(response)
             toolFailure(response, writing = true)
         }
-        val result = response["result"]?.takeIf { it.isJsonObject }?.asJsonObject ?: invalidResponse()
+        val value = response["result"] ?: invalidResponse()
+        val result = when {
+            value.isJsonObject -> value.asJsonObject
+            verifyTarget != null && (value.isJsonNull || jsonBool(value) == true) -> JsonObject()
+            else -> invalidResponse()
+        }
         verifyTarget?.invoke(result)
         return result
     }
@@ -126,6 +131,7 @@ object McpJsonRpc {
         collect(root)
         val payload = selectPayload(root)
         if (payload !== root && payload.isJsonObject) collect(payload.asJsonObject)
+        if (writing && jsonBool(payload) == false) invalidResponse()
     }
 
     private val uncertain = Regex("""(?i)timed?[\s_-]*out|超时|internal[\s_-]+(?:server[\s_-]+)?error|内部错误""")
@@ -135,17 +141,19 @@ object McpJsonRpc {
 
     internal fun toolFailure(
         obj: JsonObject, writing: Boolean = false, parts: List<JsonObject> = envelopes(obj, writing), conflict: Boolean = false,
+        targets: Set<String> = emptySet(),
     ): Nothing {
         val code = parts.firstNotNullOfOrNull { jsonInt(it["code"]) }
-        val reasons = parts.flatMap { it.entrySet() }
+        val raw = parts.flatMap { it.entrySet() }
             .filter { fieldKey(it.key) in messages && jsonBool(it.value) == null }
-            .mapNotNull { it.value.scalar()?.lowercase()?.replace('_', ' ') }
+            .mapNotNull { it.value.scalar() }.filter(String::isNotBlank)
+        val reasons = raw.map { it.lowercase().replace('_', ' ') }
             .map { it.replace(spaces, " ").trimEnd('。', '.', '!', '！') }.filter(String::isNotBlank)
         if (writing && code == -32603) invalidResponse()
         // 拒绝由协议标志确认。只有每条原因都明确指向原账单，才允许清理关联。
         val kind = when {
             reasons.isEmpty() || code in -32602..-32600 || code == -32700 -> McpException.ToolFailure.OTHER
-            reasons.all { missingChinese.matches(it) || missingEnglish.matches(it) } -> McpException.ToolFailure.NOT_FOUND
+            reasons.all { missingBill(it, targets) } -> McpException.ToolFailure.NOT_FOUND
             reasons.all { modifiedBill.matches(it) || !writing && it in setOf("modified", "changed", "edited") } ->
                 McpException.ToolFailure.MODIFIED
             else -> McpException.ToolFailure.OTHER
@@ -155,24 +163,38 @@ object McpJsonRpc {
             throw McpException(McpException.Kind.PROTOCOL, "$message，请核对一木账单")
         }
         if (code == 401 || code == 403) throw McpException(McpException.Kind.AUTH, "MCP 授权失败", code)
-        throw McpException(McpException.Kind.TOOL, kind.message, code, toolFailure = kind)
+        val detail = raw.firstOrNull { kind == McpException.ToolFailure.OTHER && safeMessage(it) }
+        throw McpException(McpException.Kind.TOOL, detail ?: kind.message, code, toolFailure = kind)
+    }
+
+    // 只向用户展示简短的中文业务说明，不转发请求、长编号、账号、凭据或账单正文。
+    private val businessText = Regex("""(?:[\u3400-\u9fff0-9「」“”（），。！？、：, .]|AI|MCP|API){2,64}""")
+    private val privateText = Regex("""\d{5}|令牌|密钥|密码|凭据|口令|商户|备注|账号|卡号|短信|通知内容""")
+    private fun safeMessage(text: String) = text.length <= 64 && text.any { it in '一'..'龥' } &&
+        businessText.matches(text) && !privateText.containsMatchIn(text)
+
+    private fun missingBill(reason: String, targets: Set<String>): Boolean {
+        val match = missingChinese.matchEntire(reason) ?: missingEnglish.matchEntire(reason) ?: return false
+        val id = match.groupValues.drop(1).firstOrNull(String::isNotEmpty)
+        return id == null || targets.isEmpty() || id in targets
     }
 
     // 缺失判定会触发清理镜像和关联，因此只接受完整的肯定句。不能从任意描述、依赖或缓存错误中截词。
     private val spaces = Regex("""\s+""")
     private const val BILL = """(?:(?:该笔?|这笔|对应的?|指定的?|目标|当前|原始?)?账单|原单)"""
     private const val OPERATION = """(?:删除|编辑|修改|更新)"""
+    private const val NUMBER = """(?:\s*#?(\d+))?"""
     private val missingChinese = Regex(
         """(?:(?:无法$OPERATION|${OPERATION}失败|操作失败|错误)\s*[:：，,]\s*)?""" +
-            """(?:$BILL\s*(?:id|编号)?\s*(?:不存在|已(?:经)?(?:被)?(?:手动|人工)?删除)|""" +
-            """(?:找不到|未找到|不存在)$BILL)(?:[，,]\s*无法$OPERATION)?"""
+            """(?:$BILL\s*(?:id|编号)?$NUMBER\s*(?:不存在|已(?:经)?(?:被)?(?:手动|人工)?删除)|""" +
+            """(?:找不到|未找到|不存在)$BILL$NUMBER)(?:[，,]\s*无法$OPERATION)?"""
     )
     private const val SUBJECT = """(?:(?:the|this) )?(?:(?:original|target|requested|specified) )?(?:bill|transaction)"""
     private val missingEnglish = Regex(
         """(?:(?:(?:update|delete) failed|error):\s*)?""" +
-            """(?:$SUBJECT(?: id)? (?:not found|does not exist|no longer exists|""" +
+            """(?:$SUBJECT(?: id)?$NUMBER (?:not found|does not exist|no longer exists|""" +
             """(?:(?:has (?:already )?been|was|is) )?(?:already )?(?:manually )?deleted)|""" +
-            """(?:no such|cannot find|could not find) $SUBJECT)"""
+            """(?:no such|cannot find|could not find) $SUBJECT$NUMBER)"""
     )
     private val modifiedBill = Regex(
         """(?:(?:${BILL}已(?:经)?(?:被)?(?:手动|人工)?|已(?:经)?(?:被)?(?:手动|人工))(?:修改|编辑|变更)|""" +

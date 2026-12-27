@@ -13,6 +13,8 @@ import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillState
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.ezbook.server.db.model.BillInfoModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -38,7 +40,7 @@ class BillExportTest : AppServerTestBase() {
     }
 
     @Test fun retryOnlyTransientFailures() {
-        listOf("network_io", "nas_http_408", "nas_http_429", "nas_http_503").forEach {
+        listOf("network_io", "dns_error", "network_timeout", "connect_error", "nas_http_408", "nas_http_429", "nas_http_503").forEach {
             assertTrue(BillExportWorker.retryable(it))
         }
         listOf("disabled", "token_missing", "nas_http_400", "nas_http_401", "nas_http_403").forEach {
@@ -49,8 +51,8 @@ class BillExportTest : AppServerTestBase() {
     @Test fun preconditionsAreReportedAsShortKinds() {
         PrefManager.billExportEnabled = false
         assertEquals("disabled", kind())
-        enable(url = "http://nas.local/ingest")
-        assertEquals("endpoint_must_be_https", kind())
+        enable(url = "ftp://nas.local/ingest")
+        assertEquals("invalid_endpoint", kind())
         enable(token = " ")
         assertEquals("token_missing", kind())
     }
@@ -72,9 +74,40 @@ class BillExportTest : AppServerTestBase() {
             db.billInfoDao().insert(BillInfoModel().apply { time = nextDay; money = 3.0; state = BillState.Synced })
         }
         val f = drive { BillExporter.exportDay(day) }.exceptionOrNull() as BillExportFailure
-        assertEquals("network_io", f.kind)
+        assertEquals("connect_error", f.kind)
         assertEquals(mapOf("Synced" to 1, "Edited" to 1, "Wait2Edit" to 0), f.stateCounts)
         assertEquals(0, f.posted)
+    }
+
+    @Test fun sameOriginRedirectsKeepPostBodyAuthorizationAndIdempotency() {
+        enable(license.url("/entry").toString(), "synthetic")
+        drive { db.billInfoDao().insert(BillInfoModel(time = day.atStartOfDay(zone).toInstant().toEpochMilli(), money = 12.0)) }
+        listOf(301, 307, 308).forEach { status ->
+            license.enqueue(MockResponse().setResponseCode(status).addHeader("Location", "/inbox"))
+            license.enqueue(MockResponse().setResponseCode(201))
+            assertEquals(1, drive { BillExporter.exportDay(day).getOrThrow().posted })
+            val first = license.takeRequest()
+            val second = license.takeRequest()
+            assertEquals("/inbox", second.path)
+            assertEquals("POST", second.method)
+            assertTrue(first.bodySize > 0)
+            assertEquals(first.body.readUtf8(), second.body.readUtf8())
+            assertEquals("Bearer synthetic", second.getHeader("Authorization"))
+            assertEquals(first.getHeader("Idempotency-Key"), second.getHeader("Idempotency-Key"))
+        }
+    }
+
+    @Test fun crossOriginRedirectDoesNotForwardCredentialsOrBill() {
+        enable(license.url("/private").toString(), "synthetic")
+        drive { db.billInfoDao().insert(BillInfoModel(time = day.atStartOfDay(zone).toInstant().toEpochMilli(), money = 12.0)) }
+        MockWebServer().use { other ->
+            other.enqueue(MockResponse())
+            license.enqueue(MockResponse().setResponseCode(307).addHeader("Location", other.url("/elsewhere")))
+            assertEquals("nas_http_307", kind())
+            assertEquals(0, other.requestCount)
+        }
+        license.enqueue(MockResponse().setResponseCode(503).setBody("private error body"))
+        assertEquals("nas_http_503", kind())
     }
 
     @Test fun snapshotRetainsExactlyOneVersionAndExcludesRecognitionMetadata() = drive {

@@ -33,6 +33,9 @@ interface LogDao {
     @Query("SELECT COALESCE(MAX(id), 0) FROM LogModel")
     suspend fun latestId(): Int
 
+    @Query("SELECT COUNT(*) FROM LogModel WHERE id <= :maxId")
+    suspend fun countThrough(maxId: Int): Int
+
     // Room 会把集合展开为多个绑定参数，只在 IN 中使用集合。
     @Query(
         """

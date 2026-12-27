@@ -15,7 +15,6 @@
 
 package net.ankio.auto.http
 
-import android.net.Uri
 import com.google.gson.JsonObject
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -113,12 +112,11 @@ class RequestsUtils {
         val actualClient =
             if (host.startsWith("127.") || host == "localhost") noProxyClient else client
         actualClient.newCall(request).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val errorMsg = "HTTP ${resp.code}"
                 throw HttpException(resp.code, errorMsg)
             }
-            return body
+            return resp.body?.string().orEmpty()
         }
     }
 
@@ -131,7 +129,7 @@ class RequestsUtils {
     suspend fun get(url: String, query: Map<String, String>? = null): Result<String> =
         runCatchingExceptCancel {
             val httpUrl = url.toHttpUrlOrNull()
-                ?: error("Invalid url: $url")
+                ?: error("Invalid HTTP URL")
 
             val finalUrl = httpUrl.newBuilder().apply {
                 query?.forEach { (k, v) -> addQueryParameter(k, v) }
@@ -296,7 +294,8 @@ class RequestsUtils {
                 val fileElement = fileNodes.item(i) as Element
                 val hrefNode = fileElement.getElementsByTagNameNS("*", "href").item(0) ?: continue
                 // 以 / 结尾的是目录本身，文件名为空会被跳过（与原行为一致）
-                val href = hrefNode.textContent.trim()
+                if (fileElement.getElementsByTagNameNS("*", "collection").length > 0) continue
+                val href = hrefNode.textContent.trim().substringBefore('#').substringBefore('?')
                 val displayName = java.net.URLDecoder.decode(
                     href.substring(href.lastIndexOf("/") + 1).replace("+", "%2B"),
                     "UTF-8"

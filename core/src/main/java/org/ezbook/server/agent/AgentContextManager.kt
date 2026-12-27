@@ -1,10 +1,10 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.AiFailure
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import org.ezbook.server.log.redactSensitiveFields
 import kotlin.math.ceil
 
 /** 会话仅缓存上次测量值与对应估值。原文、密钥和工具结果不会跨轮保存在这里。 */
@@ -51,7 +51,7 @@ private fun String.excerpt(limit: Int): String {
 
 // 普通链接、邮箱、日期直接保留。只在摘要中遮盖长卡号、手机号和流水号，先遮盖再截取。
 private val summaryNumbers = Regex(
-    """(?i)https?://[^\s，；。]+|(?<![\w.+-])[\w.+-]++@[\w.-]+|\d{4}-\d{2}-\d{2}(?![\d-])|(\d(?:[ -]?\d){10,}+)"""
+    """(?i)https?://[^\s，；。]+|(?<![\w.+-])[\w.+-]++@[\w.-]+|\d{4}-\d{2}-\d{2}(?![\d-])|($LONG_NUMBER|(?<!\d)1[3-9]\d{9}(?!\d))"""
 )
 
 /** 每次发送独享。只归纳已完成的问答，当前工具序列从不进入摘要模型。 */
@@ -69,7 +69,7 @@ internal class ConversationContext(
     val steps = mutableListOf<Turn>()
 
     private fun safeSummary(text: String): String {
-        val clean = redactSensitiveFields(privacy.conversation(text), diagnostics = true)
+        val clean = privacy.conversation(text)
         return summaryNumbers.replace(clean) { if (it.groups[1] == null) it.value else "***" }
     }
 
@@ -116,7 +116,7 @@ internal class ConversationContext(
             if (reply.calls.isEmpty()) safeSummary(reply.body.toString().trim()) else ""
         } catch (e: CancellationException) {
             throw e
-        } catch (_: AgentFailure) {
+        } catch (_: AiFailure) {
             ""
         }
         currentCoroutineContext().ensureActive()

@@ -35,7 +35,7 @@ object VersionCacheHelper {
      * @param cacheKey 缓存键
      * @param forceRefresh 是否强制刷新缓存（用于强制更新场景）
      * @param networkCall 网络请求函数，返回JSON字符串
-     * @return 版本信息JsonObject，失败时返回null
+     * @return 版本信息。网络失败或解析异常由调用方区分处理。
      */
     suspend fun getCachedVersion(
         cacheKey: String,
@@ -55,15 +55,10 @@ object VersionCacheHelper {
         }
 
         // 缓存未命中或强制刷新，请求网络
-        return runCatching {
-            val result = networkCall()
-            // 只有包含版本信息的响应才缓存
-            if (result.contains("\"version\"") || result.contains("\"log\"") || result.contains("\"date\"")) {
-                CacheManager.putString(cacheKey, result, VERSION_CACHE_DURATION)
-            }
-
-            Gson().fromJson(result, JsonObject::class.java)
-        }.getOrNull()
+        val result = networkCall()
+        val data = Gson().fromJson(result, JsonObject::class.java)
+        if (data?.has("version") == true) CacheManager.putString(cacheKey, result, VERSION_CACHE_DURATION)
+        return data
     }
 
     /**

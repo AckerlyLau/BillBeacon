@@ -117,7 +117,7 @@ class IntakeBoundariesTest : AppServerTestBase() {
         assertEquals(BillState.Synced, BillAPI.get(row.id)!!.state)
     }
 
-    @Test fun changingOriginOrProviderInvalidatesOnlyTheRelevantDeviceSlot() = drive {
+    @Test fun changingOriginOrProviderRetainsDeviceCredentialsWithoutExportingThemToRoom() = drive {
         with(PrefManager) {
             apiProvider = "provider-a"
             apiUri = "https://FIRST.invalid/v1"
@@ -126,25 +126,25 @@ class IntakeBoundariesTest : AppServerTestBase() {
             billExportToken = "export-origin-marker"
             apiUri = "https://first.invalid:443/v2"
             assertEquals("billing-origin-marker", boundApiKey(apiProvider, "https://first.invalid/v1"))
-            assertEquals("", boundApiKey("provider-b", apiUri))
-            assertEquals("", boundApiKey(apiProvider, "https://first.invalid:444/v2"))
+            assertEquals("billing-origin-marker", boundApiKey("provider-b", apiUri))
+            assertEquals("billing-origin-marker", boundApiKey(apiProvider, "https://first.invalid:444/v2"))
             syncAllToBackend()
             assertNull(db.settingDao().query(Setting.API_KEY))
             apiProvider = "provider-b"
-            assertEquals("", apiKey)
+            assertEquals("billing-origin-marker", apiKey)
             assertEquals("export-origin-marker", billExportToken)
             billExportUrl = "http://first.invalid/upload"
-            assertEquals("", billExportToken)
+            assertEquals("export-origin-marker", billExportToken)
             agentUseCustomModel = true
             agentApiModel = "synthetic"
             agentApiUri = "https://first.invalid/v1"
             agentApiKey = "agent-origin-marker"
             agentApiUri = license.url("/v1").toString()
-            assertEquals("", agentApiKey)
+            assertEquals("agent-origin-marker", agentApiKey)
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
             AgentSettings.client().probe()
             val request = requireNotNull(license.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS))
-            assertFalse("agent-origin-marker" in request.headers.toString())
+            assertEquals("Bearer agent-origin-marker", request.getHeader("Authorization"))
             assertFalse("agent-origin-marker" in request.body.readUtf8())
         }
     }

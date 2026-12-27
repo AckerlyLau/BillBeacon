@@ -51,7 +51,9 @@ class RuleEditV3Page : ComposePage() {
     private var webView: WebView? = null
 
     private object Repo : RuleEditRepository {
-        override suspend fun save(rule: RuleModel) { if (rule.id > 0) RuleManageAPI.update(rule) else check(RuleManageAPI.add(rule) > 0) }
+        override suspend fun save(rule: RuleModel) {
+            check(RuleManageAPI.put(rule) > 0)
+        }
         override suspend fun run(js: String) = JsAPI.run(js)
         override suspend fun aiRegex(testData: String, existingRegex: String) = RegexRuleTool.generateRegexRule(testData, existingRegex)
     }

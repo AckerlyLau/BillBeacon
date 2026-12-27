@@ -72,7 +72,7 @@ class BackTapOcrTriggerService : ICoreService() {
             detector = next
             Logger.d("BackTapOcrTrigger: sensor listener started")
         } else {
-            Logger.e("BackTapOcrTrigger: unavailable (no accelerometer/gyroscope)")
+            Logger.e("BackTapOcrTrigger: failed to start")
         }
     }
 

@@ -45,9 +45,16 @@ class YiMuMcpClient private constructor(
         } ?: conflict()
     }
 
-    internal suspend fun originalForUpdate(id: String): ExternalBillModel =
-        Db.get().externalBillDao().find("yimu_mcp", id)
-            ?: readOne(id).mergeRemote(null)?.copy(origin = "external_auto") ?: conflict()
+    internal suspend fun originalForUpdate(id: String): ExternalBillModel {
+        Db.get().externalBillDao().find("yimu_mcp", id)?.let { return it }
+        // 只读查询失败不能代替 update_bill 对明确目标的缺单回执。
+        val live = try {
+            readOne(id)
+        } catch (e: McpException) {
+            if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) conflict() else throw e
+        }
+        return live.mergeRemote(null)?.copy(origin = "external_auto") ?: conflict()
+    }
 
     /** 只发送本次变化的字段。未知标签需在线读取，不能把丢失快照理解为没有标签。 */
     internal suspend fun updateLinkedBill(
@@ -61,7 +68,7 @@ class YiMuMcpClient private constructor(
         val net = if (amountIsNet) input.amount else (input.amount - reduction).roundAmount()
         if (reduction > 0 && net <= 0) conflict()
         val previousTags = old.tagNames()
-        val tags = input.tags.toSet()
+        val tags = input.tags.cleanTags().toSet()
         val add = tags - previousTags.toSet()
         val remove = previousTags.toSet() - tags
         val type = input.type.takeIf { it != old.type && input.category.isNotBlank() }
@@ -177,7 +184,10 @@ class YiMuMcpClient private constructor(
     suspend fun queryBills(query: BillQuery = BillQuery()): BillPage = queryBills(query) { it }
 
     /** 助手可在逗号分词前检查原始文本，不改变普通查账、镜像或写入使用的字段。 */
-    internal suspend fun queryBills(query: BillQuery, protectTags: (String) -> String): BillPage = with(query) {
+    internal suspend fun queryBills(query: BillQuery, protectTags: (String) -> String): BillPage =
+        fetchPage(query, null, protectTags)
+
+    private suspend fun fetchPage(query: BillQuery, previousTotal: Int?, protectTags: (String) -> String): BillPage = with(query) {
         val exact = !ids.isNullOrEmpty()
         val pagination = BillPagination(exact)
         val data = http.callChecked("query_bills", args(
@@ -187,23 +197,42 @@ class YiMuMcpClient private constructor(
             "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
         ), inspectEnvelope = pagination::inspect)
         val bills = data.items("bills").map { it.queryBill(exact, protectTags) }
-        pagination.page(bills, offset)
+        pagination.page(bills, offset, previousTotal)
     }
 
-    suspend fun queryAllBills(query: BillQuery = BillQuery()) = buildList {
+    suspend fun queryAllBills(query: BillQuery = BillQuery(), requireComplete: Boolean = false): List<ExternalBillModel> {
+        val window = queryWindow(query)
+        if (!window.complete && (requireComplete || !query.ids.isNullOrEmpty())) invalidResponse()
+        return window.bills
+    }
+
+    internal data class BillWindow(val bills: List<ExternalBillModel>, val complete: Boolean)
+
+    /** 翻页时账本可能新增或删除记录。已读行仍可用，但不能凭变化中的窗口推断缺单。 */
+    internal suspend fun queryWindow(query: BillQuery): BillWindow {
+        val rows = linkedMapOf<String, ExternalBillModel>()
         var offset = query.offset
         var total: Int? = null
+        var stable = true
+        var received = 0L
         while (true) {
-            val page = queryBills(query.copy(offset = offset))
-            if (total != null && page.total != null && page.total != total) invalidResponse()
-            if (total == null) total = page.total
-            addAll(page.bills)
-            if (!page.truncated) {
-                // 中间页声明了总数时，末页省略总数也不能把缺页当作查完。
-                if (total != null && query.offset == 0 && map { it.remoteId }.toSet().size != total) invalidResponse()
-                break
+            val page = fetchPage(query.copy(offset = offset), total) { it }
+            if (page.total != null) {
+                if (total != null && page.total != total) stable = false
+                total = page.total
             }
-            if (size > 1_000_000) invalidResponse()
+            received += page.bills.size
+            for (row in page.bills) {
+                if (row.remoteId.isBlank()) invalidResponse()
+                if (rows.put(row.remoteId, row) != null) stable = false
+            }
+            if (!page.truncated) {
+                // 删除发生在翻页之间时，末页可能为空或不再提供 total。
+                if (total != null && query.offset == 0 && rows.size != total) stable = false
+                if (offset != query.offset && page.bills.isEmpty()) stable = false
+                return BillWindow(rows.values.toList(), stable)
+            }
+            if (received > 1_000_000) invalidResponse()
             offset = page.nextOffset ?: invalidResponse()
         }
     }
@@ -343,25 +372,26 @@ private class BillPagination(private val exact: Boolean) {
         }
     }
 
-    fun page(bills: List<ExternalBillModel>, offset: Int): BillPage {
+    fun page(bills: List<ExternalBillModel>, offset: Int, previousTotal: Int?): BillPage {
         val end = offset.toLong() + bills.size
         val expected = total
         val remaining = expected?.let { it > end }
-        if (remaining != null && more != null && more != remaining) invalidResponse()
-        if (expected != null && bills.isNotEmpty() && expected < end) invalidResponse()
+        val changed = !exact && previousTotal != null && expected != null && expected != previousTotal
+        if (!exact && previousTotal != null && bills.isEmpty()) {
+            return BillPage(bills, false, null, expected)
+        }
+        if (!changed && remaining != null && more != null && more != remaining) invalidResponse()
+        if (!changed && expected != null && bills.isNotEmpty() && expected < end) invalidResponse()
         val truncated = more ?: remaining ?: (cursor != null)
         if (!truncated) return BillPage(bills, false, null, expected)
         val next = cursor ?: end.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: invalidResponse()
-        if (next <= offset || bills.isEmpty() || expected != null && next >= expected) invalidResponse()
+        if (next <= offset || bills.isEmpty() || !changed && expected != null && next >= expected) invalidResponse()
         return BillPage(bills, true, next, expected)
     }
 }
 
 
-/** 镜像指纹只标识交易，不含分类、标签等编辑字段。版本核对必须包含这些字段。 */
+/** 与退款选择凭据一致。备注、账户、分类及标签等以写前重读值为准。 */
 internal fun ExternalBillModel.sameVersion(other: ExternalBillModel): Boolean =
-    remoteId == other.remoteId && type == other.type && time == other.time && money == other.money &&
-        bookName == other.bookName && category == other.category && subCategory == other.subCategory &&
-        account == other.account && toAccount == other.toAccount && remark == other.remark &&
-        fee == other.fee && isExcluded == other.isExcluded && isReimburse == other.isReimburse &&
-        refundedAmount == other.refundedAmount && tagNames().toSet() == other.tagNames().toSet()
+    remoteId == other.remoteId && type == other.type && time == other.time &&
+        money == other.money && refundedAmount == other.refundedAmount

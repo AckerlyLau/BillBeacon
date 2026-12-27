@@ -20,24 +20,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.ezbook.server.db.Db
 import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 object DatabaseAPI {
-    suspend fun export(targetFile: File): Boolean = coreCall(false) {
+    // Backup needs the failure type. Avoid host logging here: preference installation closes MMKV.
+    suspend fun exportSnapshot(targetFile: File) = withContext(Dispatchers.IO) {
         Db.export(CoreRuntime.application, targetFile)
-        true
     }
 
-    suspend fun import(sourceFile: File): Boolean = import(sourceFile) {}
-
-    // 安装偏好期间设备存储可能已关闭，禁止走依赖宿主日志的 coreCall。
-    suspend fun import(sourceFile: File, installPreferences: () -> Unit): Boolean = try {
+    suspend fun restoreSnapshot(sourceFile: File, installPreferences: () -> Unit) =
         Db.import(CoreRuntime.application, sourceFile, installPreferences)
-        true
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        false
-    }
+
+    suspend fun export(targetFile: File): Boolean =
+        runCatchingExceptCancel { exportSnapshot(targetFile) }.isSuccess
+
+    suspend fun import(sourceFile: File, installPreferences: () -> Unit = {}): Boolean =
+        runCatchingExceptCancel { restoreSnapshot(sourceFile, installPreferences) }.isSuccess
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         Db.clear(CoreRuntime.application)

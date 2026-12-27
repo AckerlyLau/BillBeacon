@@ -4,17 +4,21 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
-import org.ezbook.server.log.containsSensitiveText
+import org.ezbook.server.log.credentialField
 import org.ezbook.server.log.redactSensitiveFields
 
-private val numbers = Regex("""(?<!\d)(?:\d[ -]?){6,}""")
-private val secrets = Regex("""(?i)bearer|basic\s+|authorization|api[_-]?key|(?:password|token)["']?\s*[:=：]|https?://|[\w.+-]@[\w.-]""")
+// 六位年月或整数金额之间的空格不是卡号分隔符。
+internal const val LONG_NUMBER = """\d{12,}+|(?<!\d)\d{4}(?:[ -]\d{4}){2,4}(?!\d)"""
+private val numbers = Regex(LONG_NUMBER)
 private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
 private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|propose_rule_changes""")
 
-internal fun sampleText(value: String): String {
+internal fun sampleText(value: String): String =
+    if (redactSensitiveFields(value, diagnostics = false) != value) "***" else sampleWithoutCredentials(value)
+
+private fun sampleWithoutCredentials(value: String): String {
     if (timestamp.matches(value)) return value
-    if (secrets.containsMatchIn(value) || instruction.containsMatchIn(value)) return "***"
+    if (instruction.containsMatchIn(value)) return "***"
     return numbers.replace(value, "***").take(80).dropLastWhile { it.isHighSurrogate() }
 }
 
@@ -27,9 +31,7 @@ internal class AgentPrivacy(private val key: String, private val token: String) 
 
     fun redact(value: String): String {
         // 极短的本地占位密钥只做整值匹配，以免把 keyword、expense 等协议字段误判为凭据。
-        fun matches(text: String) = containsSensitiveText(text) { word ->
-            registered.any { it.length >= 6 && it in word } || secrets.containsMatchIn(word)
-        }
+        fun matches(text: String) = conversation(text) != text
         if (value.isNotEmpty() && (value == token || value == key || value in fragments || matches(value) ||
             " - " in value && matches(value.replace(" - ", "-")))) return "***"
         return value
@@ -47,7 +49,7 @@ internal class AgentPrivacy(private val key: String, private val token: String) 
 
     fun sensitive(node: JsonElement, depth: Int = 0): Boolean = when {
         depth > 8 -> true
-        node.isJsonObject -> node.asJsonObject.entrySet().any { (k, v) -> redact(k) != k || sensitive(v, depth + 1) }
+        node.isJsonObject -> node.asJsonObject.entrySet().any { (k, v) -> credentialField(k) || redact(k) != k || sensitive(v, depth + 1) }
         node.isJsonArray -> node.asJsonArray.any { sensitive(it, depth + 1) }
         node.isJsonPrimitive && node.asJsonPrimitive.isString -> redact(node.asString) != node.asString
         else -> false
@@ -60,7 +62,7 @@ internal class AgentPrivacy(private val key: String, private val token: String) 
             node.asJsonObject.entrySet().forEach { (k, v) -> add(k, samples(v)) }
         }
         node.isJsonPrimitive && node.asJsonPrimitive.isString ->
-            JsonPrimitive(if (node.asString.length > 16_384) "***" else sampleText(redact(node.asString)))
+            JsonPrimitive(if (node.asString.length > 16_384) "***" else sampleWithoutCredentials(redact(node.asString)))
         else -> node
     }
 }

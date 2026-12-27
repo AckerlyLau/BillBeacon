@@ -29,12 +29,13 @@ data class ReviewSuggestion(
             "type" to direction, "category" to parent, "sub_category" to child,
             "book" to book.takeIf { it.isNotBlank() && it != row.bookName },
             "account" to account.takeIf { it.isNotBlank() && it != row.account },
-            "tags" to (tags.filter(String::isNotBlank).distinct() - row.tagNames().toSet()).ifEmpty { null },
+            "tags" to (tags.cleanTags() - row.tagNames().toSet()).ifEmpty { null },
         )
     }
 }
 
-internal fun ExternalBillModel.tagNames() = JsonParser.parseString(tagsJson).asJsonArray.map { it.asString }
+internal fun List<String>.cleanTags() = map(String::trim).filter(String::isNotEmpty).distinct()
+internal fun ExternalBillModel.tagNames() = JsonParser.parseString(tagsJson).asJsonArray.map { it.asString }.cleanTags()
 
 /** 复用原分类脚本的六参数入口。没有明确规则的账本、无效分类和兜底 AI 分类不覆盖原单。 */
 internal suspend fun reviewRules(row: ExternalBillModel): ReviewSuggestion {

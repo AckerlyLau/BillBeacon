@@ -87,12 +87,23 @@ class DataRulesViewModel(private val repo: RuleRepository, private val toast: (I
 
     fun setEnabled(rule: RuleModel, on: Boolean) {
         rule.enabled = on; version++
-        viewModelScope.launch { repo.update(rule); toast(if (on) R.string.rule_enabled_successfully else R.string.rule_disabled_successfully) }
+        saveToggle(rule, if (on) R.string.rule_enabled_successfully else R.string.rule_disabled_successfully)
     }
 
     fun setAutoRecord(rule: RuleModel, on: Boolean) {
         rule.autoRecord = on; version++
-        viewModelScope.launch { repo.update(rule); toast(if (on) R.string.auto_record_enabled_successfully else R.string.auto_record_disabled_successfully) }
+        saveToggle(rule, if (on) R.string.auto_record_enabled_successfully else R.string.auto_record_disabled_successfully)
+    }
+
+    private fun saveToggle(rule: RuleModel, success: Int) {
+        viewModelScope.launch {
+            runCatchingExceptCancel { repo.update(rule) }
+                .onSuccess { toast(success) }
+                .onFailure {
+                    toast(R.string.rule_update_not_saved)
+                    list.reload()
+                }
+        }
     }
 
     fun requestDelete(rule: RuleModel) { pendingDelete = rule }

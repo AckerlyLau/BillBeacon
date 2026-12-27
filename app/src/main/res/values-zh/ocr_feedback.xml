@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors. SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="ocr_busy">正在识别账单，请稍候</string>
+    <string name="ocr_unlock_first">请解锁后再识别账单</string>
+    <string name="ocr_landscape_paused">横屏免打扰已暂停识别，请切换到竖屏</string>
+    <string name="ocr_matching_rules">正在匹配账单规则…</string>
+    <string name="ocr_no_bill">未识别到有效账单</string>
+    <string name="ocr_screenshot_failed">截图失败，请检查无障碍权限或页面是否允许截图</string>
+</resources>

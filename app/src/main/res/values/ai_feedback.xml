@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="ai_failure_auth">Authentication failed. Check the API key and permissions.</string>
+    <string name="ai_failure_endpoint">Model or endpoint not found. Check the URL and model name.</string>
+    <string name="ai_failure_quota">Rate limit or quota reached. Check your quota and try again later.</string>
+    <string name="ai_failure_timeout">The AI request timed out. Please try again.</string>
+    <string name="ai_failure_dns">Cannot resolve the AI server address. Check the URL and network.</string>
+    <string name="ai_failure_tls">Cannot establish a secure connection. Check the server certificate.</string>
+    <string name="ai_failure_network">Cannot connect to the AI service. Check your network.</string>
+    <string name="ai_failure_parse">Cannot read the model response. Check the API format.</string>
+    <string name="ai_failure_redirect">Blocked a redirect to a different server. Enter the final endpoint URL.</string>
+    <string name="ai_failure_config">Invalid AI settings. Check the URL and model name.</string>
+    <string name="ai_failure_service">The AI request failed. Check the endpoint or try again later.</string>
+    <string name="agent_history_counts">Updated %1$d · Skipped %2$d · Failed %3$d · Not attempted %4$d</string>
+</resources>

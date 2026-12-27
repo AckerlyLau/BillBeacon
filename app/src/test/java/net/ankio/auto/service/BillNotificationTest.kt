@@ -112,11 +112,26 @@ class BillNotificationTest : AppServerTestBase() {
         result(bill.copy(currency = "CNY", money = -5.5), "餐饮 · -¥5.50")
     }
 
+    @Test fun slashCategoriesAndLongSafeMessagesStayReadable() {
+        for (category in listOf("餐饮/外卖", "水/电/煤")) {
+            BillNotification.showResult(app, bill.copy(cateName = category))
+            assertEquals("$category · -¥25.00", text(7201))
+        }
+        for (reason in listOf("HTTP/1.1 503", "I/O 错误")) {
+            BillNotification.showSyncFailed(app, reason)
+            assertEquals(reason, text(7205))
+        }
+        BillNotification.showResult(app, bill.copy(cateName = "水".repeat(30) + "🍵/电"))
+        assertEquals("水".repeat(30) + "… · -¥25.00", text(7201))
+        BillNotification.showSyncFailed(app, "失败".repeat(60))
+        assertEquals("失败".repeat(60).take(79) + "…", text(7205))
+    }
+
     @Test fun unsafeDetailsAndLongResponsesAreReplacedWithReadableFallbacks() {
         val fallback = app.getString(R.string.buffer_submit_failed)
         PrefManager.yimuMcpToken = "sample-credential-839"
         for (reason in listOf("", "Authorization: Bearer hidden", "失败 sample-credential-839",
-            "连接失败 http://localhost/private", "remark=私密正文", """{"message":"原始响应"}""", "失败".repeat(60))) {
+            "连接失败 http://localhost/private", "remark=私密正文", """{"message":"原始响应"}""", "失败".repeat(60) + " sk-synthetic")) {
             BillNotification.showSyncFailed(app, reason)
             assertEquals(fallback, text(7205))
         }

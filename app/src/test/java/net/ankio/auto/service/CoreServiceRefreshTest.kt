@@ -1,6 +1,23 @@
 package net.ankio.auto.service
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.Continuation
+import net.ankio.auto.R
+import net.ankio.auto.http.api.JsAPI
+import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.constant.DataType
+import org.ezbook.server.models.BillResultModel
+import org.ezbook.server.models.ResultModel
+import net.ankio.auto.service.ocr.OcrTools
+import net.ankio.auto.service.ocr.PageSignature
+import net.ankio.auto.service.ocr.PageSignatureManager
+import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import android.os.Looper
 import android.provider.Settings
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
@@ -41,7 +58,9 @@ class CoreServiceRefreshTest : AppServerTestBase() {
     // 只隔离主机 JVM 无法加载的 ARM 模型与传感器，实际创建服务、浮窗并投递 Intent。
     @Implements(value = OcrProcessor::class, isInAndroidSdk = false)
     class NoNativeOcr {
-        @Implementation fun loadEngine() = Unit
+        var text = "模拟支付成功 28.00"
+        @Implementation fun loadEngine(requested: Long) = Unit
+        @Implementation fun startProcess(bitmap: Bitmap, continuation: Continuation<String>): Any = text
     }
 
     @Implements(value = TapBackDetector::class, isInAndroidSdk = false)
@@ -51,6 +70,123 @@ class CoreServiceRefreshTest : AppServerTestBase() {
         @Implementation fun start() { starts++ }
         @Implementation fun stop() { stops++ }
         @Implementation fun isStarted() = starts > stops
+    }
+
+    @Implements(value = OcrTools::class, isInAndroidSdk = false)
+    class Capture {
+        var allowed = true
+        @Implementation fun takeScreenshot(outFile: File, continuation: Continuation<Boolean>): Any {
+            if (!allowed) return false
+            val image = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
+            return outFile.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test @Config(shadows = [Capture::class, NoNativeOcr::class, Sensors::class])
+    fun rememberedPageAndBackTapReachLocalRecognitionWithAiOff() {
+        val pkg = "test.local.pay"
+        PrefManager.apply {
+            aiBillRecognition = false
+            aiVisionRecognition = true
+            featureAiAvailable = false
+            ocrAccessibilityAutoTrigger = true
+            ocrAccessibilityKeepAlive = true
+            ocrBackTapTrigger = true
+            appWhiteList = mutableListOf(pkg)
+            dataFilter = "支付成功"
+            dataFilterBlacklist = ""
+        }
+        PageSignatureManager.add(PageSignature(pkg, "PayPage"))
+        val core = Robolectric.buildService(CoreService::class.java).create()
+        val access = Robolectric.buildService(SelectToSpeakService::class.java).create()
+        try {
+            val service = access.get()
+            ReflectionHelpers.setStaticField(SelectToSpeakService::class.java, "instance", service)
+            Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "${app.packageName}/${SelectToSpeakService::class.java.name}")
+            shadowOf(service).setRootInActiveWindow(AccessibilityNodeInfo().apply {
+                text = "页面支付成功"; packageName = pkg
+            })
+            for (type in listOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+                service.onAccessibilityEvent(AccessibilityEvent(type).apply { packageName = pkg; className = "PayPage" })
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(550, TimeUnit.MILLISECONDS)
+            val children = getField<List<Any>>(core.get(), "services")
+            val processor = children.filterIsInstance<OcrService>().single()
+            fun recognize(previous: Long): Long {
+                val request = requireNotNull(shadowOf(app).nextStartedService)
+                assertFalse(request.getBooleanExtra("manual", true))
+                core.get().onStartCommand(request, 0, 1)
+                val stored = requireNotNull(waitForData(previous))
+                assertEquals(pkg, stored.app)
+                assertEquals("模拟支付成功 28.00", stored.data)
+                assertTrue(stored.image.isBlank())
+                drive {
+                    kotlinx.coroutines.withTimeout(4000) {
+                        while (getField<Boolean>(processor, "ocrDoing")) kotlinx.coroutines.delay(10)
+                    }
+                }
+                return stored.id
+            }
+            val id = recognize(0L)
+            val trigger = children.filterIsInstance<BackTapOcrTriggerService>().single()
+            val detector = getField<TapBackDetector>(trigger, "detector")
+            getField<() -> Unit>(detector, "onDoubleBackTap").invoke()
+            assertTrue(recognize(id) > id)
+        } finally {
+            core.destroy()
+            access.destroy()
+        }
+    }
+
+    @Implements(value = JsAPI::class, isInAndroidSdk = false)
+    class AiLimit {
+        @Implementation fun analysis(
+            type: DataType, data: String, appPackage: String, fromAppData: Boolean, manual: Boolean,
+            continuation: Continuation<ResultModel<BillResultModel>>,
+        ): Any = ResultModel<BillResultModel>(404, AiFailure.from(Exception("hidden"), 429).message.orEmpty())
+    }
+
+    @Test @Config(shadows = [Capture::class, NoNativeOcr::class, Sensors::class, AiLimit::class])
+    fun manualCaptureFailuresUseSystemToastAndReleaseTheLock() {
+        PrefManager.ocrShowAnimation = false
+        PrefManager.ocrAccessibilityKeepAlive = true
+        val core = Robolectric.buildService(CoreService::class.java).create()
+        val access = Robolectric.buildService(SelectToSpeakService::class.java).create()
+        try {
+            ReflectionHelpers.setStaticField(SelectToSpeakService::class.java, "instance", access.get())
+            Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "${app.packageName}/${SelectToSpeakService::class.java.name}")
+            access.get().onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                packageName = "test.local.pay"; className = "PayPage"
+            })
+            val ocr = getField<List<Any>>(core.get(), "services").filterIsInstance<OcrService>().single()
+            val capture = Shadow.extract<Capture>(OcrTools)
+            val detector = Shadow.extract<NoNativeOcr>(getField<Lazy<OcrProcessor>>(ocr, "processor").value)
+            PrefManager.dataFilter = "支付成功"
+            PrefManager.dataFilterBlacklist = ""
+            PrefManager.featureAiAvailable = true
+            PrefManager.aiVisionRecognition = false
+            val errors = listOf(app.getString(R.string.ocr_screenshot_failed), app.getString(R.string.ocr_error_empty_result),
+                AiFailure.from(Exception(), 429).message)
+            for ((step, expected) in errors.withIndex()) {
+                PrefManager.aiBillRecognition = step == 2
+                capture.allowed = step != 0
+                detector.text = if (step == 1) "" else "模拟支付成功"
+                val intent = Intent().putExtra("intentType", IntentType.OCR.name).putExtra("manual", true)
+                core.get().onStartCommand(intent, 0, 1)
+                shadowOf(Looper.getMainLooper()).idleFor(550, TimeUnit.MILLISECONDS)
+                drive {
+                    kotlinx.coroutines.withTimeout(4000) {
+                        while (getField<Boolean>(ocr, "ocrDoing")) kotlinx.coroutines.delay(10)
+                    }
+                }
+                assertEquals(expected, ShadowToast.getTextOfLatestToast())
+            }
+        } finally {
+            core.destroy()
+            access.destroy()
+        }
     }
 
     private fun overlays() = WindowInspector.getGlobalWindowViews().filter {
@@ -167,14 +303,12 @@ class CoreServiceRefreshTest : AppServerTestBase() {
         PrefManager.aiVisionRecognition = true
         PrefManager.aiBillRecognition = true
         PrefManager.featureAiAvailable = false
-        assertFalse(OcrService.visionEnabled(true))
-        assertFalse(OcrService.visionEnabled(false))
+        assertFalse(OcrService.visionEnabled())
         PrefManager.featureAiAvailable = true
         PrefManager.aiBillRecognition = false
-        assertTrue(OcrService.visionEnabled(true))
-        assertFalse(OcrService.visionEnabled(false))
+        assertFalse(OcrService.visionEnabled())
         PrefManager.aiBillRecognition = true
-        assertTrue(OcrService.visionEnabled(false))
+        assertTrue(OcrService.visionEnabled())
     }
 
     @Test fun permissionFailureDoesNotLatchCaptureAndHiddenSuccessStillCompletes() {
@@ -188,12 +322,17 @@ class CoreServiceRefreshTest : AppServerTestBase() {
                 shadowOf(Looper.getMainLooper()).idle()
                 assertFalse(getField<Boolean>(ocr, "ocrDoing"))
                 assertNull(shadowOf(app).nextStartedActivity)
+                assertEquals(app.getString(R.string.ocr_error_accessibility_not_ready), ShadowToast.getTextOfLatestToast())
             }
             val views = net.ankio.auto.service.ocr.OcrViews()
             var count = 0
             for (allowed in listOf(false, true)) {
                 ShadowSettings.setCanDrawOverlays(allowed)
                 PrefManager.ocrShowAnimation = !allowed
+                views.showError(app, "automatic failure")
+                assertNotEquals("automatic failure", ShadowToast.getTextOfLatestToast())
+                views.showError(app, "manual failure $allowed", manual = true)
+                assertEquals("manual failure $allowed", ShadowToast.getTextOfLatestToast())
                 views.showSuccess(app, "success") { count++ }
                 assertNull(getField<Any?>(views, "host"))
             }
@@ -237,13 +376,17 @@ class CoreServiceRefreshTest : AppServerTestBase() {
             PrefManager.aiBillRecognition = false
             ocr.onStartCommand(request, 0, 0)
             runCurrent()
+            assertTrue(getField<Boolean>(ocr, "ocrDoing"))
+            advanceTimeBy(11_000)
             assertFalse(getField<Boolean>(ocr, "ocrDoing"))
             PrefManager.aiBillRecognition = true
-            ocr.onStartCommand(request, 0, 1)
+            PrefManager.ocrShowAnimation = false
+            ocr.onStartCommand(Intent(request).putExtra("manual", true), 0, 1)
             advanceTimeBy(1000)
             assertTrue(getField<Boolean>(ocr, "ocrDoing"))
             advanceTimeBy(10_000)
             assertFalse(getField<Boolean>(ocr, "ocrDoing"))
+            assertEquals(app.getString(R.string.ocr_error_no_foreground_app), ShadowToast.getTextOfLatestToast())
             ocr.onStartCommand(request, 0, 2)
             advanceTimeBy(1000)
             assertTrue(getField<Boolean>(ocr, "ocrDoing"))

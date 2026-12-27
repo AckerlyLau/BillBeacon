@@ -18,6 +18,39 @@ class WriteReceiptTest : CoreTestBase() {
     private val mirrors get() = db.externalBillDao()
     private val input = BillInput("expense", 12.0, now, "食品")
 
+    @Test fun normalIdsAndEmptyRpcSuccessAllowTargetedWritesAndNormalizedTags() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            val id = "B2026-8888"
+            server.nextToolResponse = """{"bill_id":"$id"}"""
+            assertEquals(listOf(id), client.addBill(input.copy(tags = listOf("2026"), remark = "8888"), 4).remoteIds)
+            server.nextToolResponse = "{}"
+            client.updateBill(id, BillPatch(remark = "调整"))
+            server.nextToolResponse = """{"after":{"tags":[" 早餐 ","早餐"," "]}}"""
+            client.setBillTags(listOf(id), listOf(" 早餐 ", "早餐", " "), listOf("晚餐 "))
+            assertEquals("早餐", server.last("set_bill_tags")["add"].asJsonArray.single().asString)
+            server.nextToolResponse = "{}"
+            client.deleteBill(id)
+            assertNull(mirrors.find("yimu_mcp", id))
+            assertEquals(listOf("add_bill", "update_bill", "set_bill_tags", "delete_bill"), server.calls.map { it.first })
+        }
+    }
+
+    @Test fun onlyTheSpecifiedBillCanBeMissingAndBusinessHintsExcludeCredentials() {
+        fun denied(text: String) = runCatching {
+            YiMuWriteTarget(args("id" to "12345"), "delete_bill").check(args("success" to false, "message" to text))
+        }.exceptionOrNull() as McpException
+        for (message in listOf("账单 #12345 不存在", "Bill 12345 not found", "未找到账单 #12345")) {
+            assertEquals(McpException.ToolFailure.NOT_FOUND, denied(message).toolFailure)
+        }
+        for (message in listOf("账单 #12346 不存在", "Bill 12346 not found", "not found", "分类不存在")) {
+            assertEquals(McpException.ToolFailure.OTHER, denied(message).toolFailure)
+        }
+        assertEquals("分类「外卖」不存在", denied("分类「外卖」不存在").message)
+        assertEquals("未开启允许AI记账", denied("未开启允许AI记账").message)
+        assertFalse(denied("参数错误 token=TEST_SECRET").message!!.contains("TEST_SECRET"))
+    }
+
     @Test fun conflictingAddsCannotCreateLinksOrFallBack() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val config = server.config().copy(fallbackUri = true)

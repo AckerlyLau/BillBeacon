@@ -58,23 +58,23 @@ object YiMuMcpAPI {
         config: YiMuMcpConfig, remoteId: String, localBillId: Long = 0L,
     ): LedgerSyncResult = YiMuRemoteBills(config).delete(remoteId, localBillId)
 
-    suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig): List<ExternalBillModel> {
+    suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig, manual: Boolean = true): List<ExternalBillModel> {
         val client = if (config.enabled) runCatchingExceptCancel { YiMuConnection.client(config) }.getOrNull() else null
-        return RefundCandidateFinder(client).find(bill)
+        return RefundCandidateFinder(client).find(bill, manual)
     }
 
     suspend fun matchRefund(bill: BillInfoModel, config: YiMuMcpConfig) = YiMuSyncBatch.run {
-        RefundMatchTool().match(bill, refundCandidates(bill, config), config)
+        RefundMatchTool().match(bill, refundCandidates(bill, config, manual = false), config)
     }
 
     fun refundFingerprint(row: ExternalBillModel): String = row.selectionFingerprint()
 
     suspend fun saveRefundDraft(
-        bill: BillInfoModel, matchId: Long, selectionFingerprint: String = "",
+        bill: BillInfoModel, matchId: Long, selectionFingerprint: String = "", previousAmount: Double? = null,
     ): Long {
         val draft = BillAPI.snapshot(bill)
         return BillAPI.putChecked(draft) { id ->
-            saveSelection(draft.copy(id = id), matchId, selectionFingerprint)
+            saveSelection(draft.copy(id = id), matchId, selectionFingerprint, previousAmount)
         }.also { if (it > 0) YiMuSyncBatch.invalidate(it) }
     }
 

@@ -172,6 +172,7 @@ object Setting {
 
     // -------- 自动备份 --------
     const val AUTO_BACKUP = "auto_backup"                           // 自动备份
+    const val BACKUP_INCLUDE_CREDENTIALS = "backup_include_credentials"
     const val BACKUP_KEEP_COUNT = "setting_backup_keep_count"      // 备份保留数量
 
     // -------- 本地备份 --------

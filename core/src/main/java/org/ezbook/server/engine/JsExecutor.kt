@@ -58,7 +58,12 @@ open class JsExecutor : Closeable {
         }
     }
 
-    open suspend fun run(code: String, data: String = ""): String =
+    open suspend fun run(code: String, data: String = ""): String = execute(code, data, debug = false)
+
+    /** 调试返回安全的错误类型和行号。识别路径仍用空结果触发下一条规则。 */
+    internal suspend fun debug(code: String) = execute(code, "", debug = true)
+
+    private suspend fun execute(code: String, data: String, debug: Boolean): String =
         runCatchingExceptCancel {
             CoreProcess.ensureJsLoaded()
             ServerLog.d("执行JS")
@@ -91,15 +96,15 @@ open class JsExecutor : Closeable {
                     // 执行脚本：优先返回 evaluate 结果，否则回退到 print 收集
                     val result = ctx.evaluate(code, "bill.js", JSValue::class.java)
                     currentCoroutineContext().ensureActive()
-                    check(!overflow)
+                    check(!overflow) { "JS output limit" }
                     output.toString().ifEmpty { (result as? JSString)?.string.orEmpty() }
                 }
             }
         }.getOrElse {
-            // 失败时打印详细错误，包含异常与堆栈，便于定位问题；返回空串让上层决定回退策略
             currentCoroutineContext().ensureActive()
-            ServerLog.e("JS 执行失败")
-            ""
+            val reason = jsDiagnostic(it)
+            ServerLog.e(reason)
+            if (debug) reason else ""
         }
 
     /** 云规则预检只生成字节码，不执行脚本、不注入数据或注册宿主函数。 */
@@ -132,6 +137,21 @@ open class JsExecutor : Closeable {
     }
 
     override fun close() {}
+}
+
+/** QuickJS 异常可带脚本原文和账单，只取固定类别与源位置。 */
+internal fun jsDiagnostic(error: Throwable): String {
+    val message = error.message.orEmpty()
+    val detail = when {
+        error is LinkageError -> "QuickJS 加载失败"
+        "JS output limit" in message -> "输出超过 1 MiB"
+        "interrupted" in message -> "执行超过 3 秒"
+        "out of memory" in message -> "脚本内存不足"
+        else -> Regex("""\b(Syntax|Reference|Type|Range|Internal|URI|Eval)Error\b""")
+            .find(message)?.value ?: "执行异常"
+    }
+    val location = Regex("""bill\.js:\d+(?::\d+)?""").find(message)?.value
+    return listOfNotNull("JS 执行失败", detail, location).joinToString(" · ")
 }
 
 /** 单次识别或试跑的单调时钟预算，QuickJS 轮询时也同时观察调用方取消。 */

@@ -65,9 +65,15 @@ object Logger : BaseLogger() {
 
     private val scope = CoroutineScope(SupervisorJob())
 
+    private const val PAGE_SIZE = 1000
+    private const val MAX_PAGES = 20
     private val submitted = AtomicLong()
+    private val dropped = AtomicLong()
     private val processed = MutableStateFlow(0L)
-    private val queue = Channel<LogModel>(256, BufferOverflow.DROP_OLDEST) {
+    private val queue = Channel<LogModel>(256, BufferOverflow.DROP_OLDEST) { recordDrop() }
+
+    private fun recordDrop() {
+        dropped.incrementAndGet()
         processed.update { it + 1 }
     }
 
@@ -106,7 +112,7 @@ object Logger : BaseLogger() {
             LogLevel.FATAL -> "F"
             else -> "D"
         }
-        return "[$timestamp] $level/${logModel.app}/${logModel.location}: ${LogPrivacy.clean(logModel.message)}"
+        return LogPrivacy.clean("[$timestamp] $level/${logModel.app}/${logModel.location}: ${logModel.message}")
     }
 
     override fun logcatFormater(
@@ -130,7 +136,7 @@ object Logger : BaseLogger() {
 
     override fun onLogModel(model: LogModel) {
         submitted.incrementAndGet()
-        if (!queue.trySend(model).isSuccess) processed.update { it + 1 }
+        if (!queue.trySend(model).isSuccess) recordDrop()
     }
 
 
@@ -140,7 +146,7 @@ object Logger : BaseLogger() {
      * @param context 应用上下文
      * @return 系统信息字符串
      */
-    private suspend fun generateSystemInfo(context: Context): String {
+    private fun generateSystemInfo(drops: Long, truncated: Int): String {
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
         val appVersion = "${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
         val androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
@@ -162,6 +168,8 @@ object Logger : BaseLogger() {
             appendLine("核心版本: ${CoreRuntime.versionName}")
             appendLine("安卓版本: $androidVersion")
             appendLine("设备信息: $deviceInfo")
+            if (drops > 0) appendLine("本次进程日志队列丢弃 $drops 条")
+            if (truncated > 0) appendLine("导出分页上限截断 $truncated 条较早日志")
             appendLine("=".repeat(60))
             appendLine()
         }
@@ -190,13 +198,14 @@ object Logger : BaseLogger() {
         val file = File(dir, "BillBeacon_$date.log")
 
         BufferedWriter(FileWriter(file, false)).use { writer ->
-            writer.append(LogPrivacy.clean(generateSystemInfo(context)))
+            val truncated = (LogAPI.countThrough(maxId) - PAGE_SIZE * MAX_PAGES).coerceAtLeast(0)
+            writer.append(LogPrivacy.clean(generateSystemInfo(dropped.get(), truncated)))
             var index = 1
             do {
-                val logs = LogAPI.list(index, 1000, maxId = maxId)
+                val logs = LogAPI.list(index, PAGE_SIZE, maxId = maxId)
                 logs.forEach { writer.append(formatLog(it)).append('\n') }
                 index++
-            } while (logs.size == 1000 && index <= 20)
+            } while (logs.size == PAGE_SIZE && index <= MAX_PAGES)
         }
 
         return file

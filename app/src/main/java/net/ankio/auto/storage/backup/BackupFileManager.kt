@@ -18,7 +18,6 @@ package net.ankio.auto.storage.backup
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -57,38 +56,31 @@ class BackupFileManager(private val context: Context) {
 
     internal suspend fun pack(workspace: File, filename: String, loading: LoadingUtils? = null) {
         val data = File(workspace, "snapshot").apply { check(mkdir()) }
-        PrefManager.migrateCredentials()
-        SettingAPI.clearLocalSecrets()
         loading?.setText(R.string.backup_database)
-        exportDatabase(data)
+        context.backupStep(R.string.backup_error) {
+            SettingAPI.clearLocalSecrets()
+            DatabaseAPI.exportSnapshot(data.resolve("auto.db"))
+        }
         loading?.setText(R.string.backup_preferences)
-        PrefManager.flushForBackup()
-        PreferencesSnapshot.backup(File(context.applicationInfo.dataDir), data)
-        createIndexFile(data)
+        val password = if (PrefManager.backupEncrypt) {
+            context.backupStep(R.string.backup_key_damaged) { BackupKey.current() }
+        } else null
+        context.backupStep(R.string.backup_preferences_failed) {
+            PrefManager.migrateCredentials()
+            PreferencesSnapshot.backup(context.dataDir, data, PrefManager.settingsForBackup())
+            val credentials = if (password != null && PrefManager.backupIncludeCredentials) {
+                PrefManager.credentialsForBackup()
+            } else emptyMap()
+            if (credentials.isNotEmpty()) {
+                data.resolve(RestoreHandoff.CREDENTIALS).writeText(Gson().toJson(credentials))
+            }
+            createIndexFile(data, credentials.isNotEmpty())
+        }
         currentCoroutineContext().ensureActive()
         loading?.setText(R.string.backup_compressing)
-        // Refuse stale bytes from legacy MMKV, database pages or copied preferences.
-        val secrets = PrefManager.credentialsForBackup()
-        if (secrets.isNotEmpty()) verifySnapshot(data, secrets)
-        val password = if (PrefManager.backupEncrypt) BackupKey.current() else null
-        ZipUtils.zipAll(data, filename, password, excludeRootDir = true,
-            comment = password?.let { BackupKey.ARCHIVE_TAG })
-    }
-
-    private fun verifySnapshot(data: File, secrets: List<String>) {
-        val buffer = CharArray(65536)
-        val overlap = secrets.maxOf { it.length }
-        for (file in data.walkTopDown().filter { it.isFile }) {
-            file.reader().use { reader ->
-                var tail = ""
-                while (true) {
-                    val count = reader.read(buffer)
-                    if (count < 0) break
-                    val value = tail + String(buffer, 0, count)
-                    check(secrets.none { value.contains(it) })
-                    tail = value.takeLast(overlap)
-                }
-            }
+        context.backupStep(R.string.backup_compress_failed) {
+            ZipUtils.zipAll(data, filename, password, excludeRootDir = true,
+                comment = password?.let { BackupKey.ARCHIVE_TAG })
         }
     }
 
@@ -96,70 +88,67 @@ class BackupFileManager(private val context: Context) {
         workspace: File, file: File, loading: LoadingUtils? = null, recoveryCode: String? = null,
     ) {
         val data = File(workspace, "snapshot").apply { check(mkdir()) }
-        try {
-            loading?.setText(R.string.restore_extracting)
+        loading?.setText(R.string.restore_extracting)
+        val encrypted = context.backupStep(R.string.restore_extract_failed) {
             ZipUtils.unzip(file.absolutePath, data.absolutePath, recoveryCode?.trim()?.ifEmpty { null })
-            loading?.setText(R.string.restore_validating)
-            validateBackup(data)
-            val staged = PreferencesSnapshot.stage(data, File(context.applicationInfo.dataDir), workspace)
-            val marker = PrefManager.restoreMarker()
-            currentCoroutineContext().ensureActive()
-            loading?.setText(R.string.restore_database)
-            withContext(Dispatchers.Main.immediate) { loading?.close() }
-            withContext(NonCancellable) {
-                var committed = false
-                var marked = false
-                try {
-                    CacheManager.clear()
-                    committed = DatabaseAPI.import(data.resolve("auto.db")) {
-                        // 在目录切换前写标记，即使在重启窗口被系统终止，也不能复用旧端点的密钥。
-                        check(marker.createNewFile())
-                        marked = true
-                        PrefManager.closeForRestore()
-                        staged.install()
-                    }
-                    check(committed)
-                    file.delete()
-                    if (!BackupGate.closed) PrefManager.migrateCredentials()
-                } finally {
-                    try {
-                        if (!committed) {
-                            staged.rollback()
-                            if (marked) marker.delete()
+        }
+        loading?.setText(R.string.restore_validating)
+        val handoff = RestoreHandoff(context)
+        val pending = context.backupStep(R.string.restore_archive_failed) {
+            val include = validateBackup(data) &&
+                "auto.index" in encrypted && RestoreHandoff.CREDENTIALS in encrypted
+            handoff.prepare(workspace, if (include) data.resolve(RestoreHandoff.CREDENTIALS) else null)
+        }
+        val staged = context.backupStep(R.string.restore_preferences_failed) {
+            PreferencesSnapshot.stage(data, context.dataDir, workspace)
+        }
+        currentCoroutineContext().ensureActive()
+        loading?.setText(R.string.restore_database)
+        withContext(Dispatchers.Main.immediate) { loading?.close() }
+        withContext(NonCancellable) {
+            var committed = false
+            try {
+                CacheManager.clear()
+                context.backupStep(R.string.restore_database_failed) {
+                    DatabaseAPI.restoreSnapshot(data.resolve("auto.db")) {
+                        context.backupStep(R.string.restore_preferences_failed) {
+                            PrefManager.closeForRestore()
+                            staged.install()
+                            handoff.install(pending)
                         }
-                        workspace.deleteRecursively()
-                    } finally {
-                        if (BackupGate.closed) SystemUtils.restart()
                     }
                 }
+                committed = true
+                file.delete()
+                if (!BackupGate.closed) handoff.onStartup()
+            } finally {
+                try {
+                    if (!committed) {
+                        try {
+                            staged.rollback()
+                        } finally {
+                            handoff.rollback()
+                        }
+                    }
+                } finally {
+                    workspace.deleteRecursively()
+                    if (BackupGate.closed) SystemUtils.restart()
+                }
             }
-        } catch (_: ZipUtils.WrongPassword) {
-            throw RestoreBackupException(context.getString(R.string.restore_password_error))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RestoreBackupException) {
-            throw e
-        } catch (_: Exception) {
-            throw RestoreBackupException(context.getString(R.string.restore_archive_failed))
-        }
-    }
-
-    private suspend fun exportDatabase(backupDir: File) {
-        if (!DatabaseAPI.export(File(backupDir, "auto.db"))) {
-            throw RestoreBackupException(context.getString(R.string.backup_error))
         }
     }
 
     /**
      * 创建索引文件
      */
-    private fun createIndexFile(backupDir: File) {
+    private fun createIndexFile(backupDir: File, includeCredentials: Boolean) {
         val indexData = mapOf(
             "version" to SUPPORT_VERSION,
             "versionName" to BuildConfig.VERSION_NAME,
             "packageName" to BuildConfig.APPLICATION_ID,
             "packageVersion" to BuildConfig.VERSION_CODE,
             "backupType" to "fullDataDir",
+            "includeCredentials" to includeCredentials,
         )
 
         val json = Gson().toJson(indexData)
@@ -172,7 +161,7 @@ class BackupFileManager(private val context: Context) {
     /**
      * 验证备份文件
      */
-    private fun validateBackup(backupDir: File) {
+    private fun validateBackup(backupDir: File): Boolean {
         val indexFile = File(backupDir, "auto.index")
         require(indexFile.isFile && indexFile.length() in 1..65536)
         for (name in listOf(PreferencesSnapshot.SNAPSHOT_PREFS_PATH, PreferencesSnapshot.SNAPSHOT_MMKV_PATH)) {
@@ -204,5 +193,7 @@ class BackupFileManager(private val context: Context) {
         optionalString("packageName", BuildConfig.APPLICATION_ID, PrefManager.LEGACY_PACKAGE_NAME)
         optionalString("backupType", "fullDataDir")
         require(backupDir.resolve("auto.db").isFile)
+        val include = backupInfo["includeCredentials"]
+        return include != null && include.isJsonPrimitive && include.asJsonPrimitive.isBoolean && include.asBoolean
     }
 }

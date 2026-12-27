@@ -97,7 +97,11 @@ internal class DataDialogs(private val host: ComposePage) {
                     else BaseSheetDialog.create<BillEditorDialog>(requireContext())
                         .setBillInfo(bill)
                         .setOnConfirm { }.setOnCancel { _ -> }.show()
-                } ?: ToastUtils.error(R.string.no_rule_hint)
+                } ?: when {
+                    result.msg.startsWith("AI ") -> ToastUtils.error(result.msg)
+                    result.code >= 500 -> ToastUtils.error(R.string.rule_test_failed)
+                    else -> ToastUtils.error(R.string.no_rule_hint)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

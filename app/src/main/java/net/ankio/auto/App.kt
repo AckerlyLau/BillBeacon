@@ -31,6 +31,7 @@ import net.ankio.auto.service.OverlayService
 import net.ankio.auto.service.overlay.InProcessBillOverlayHost
 import net.ankio.auto.utils.AppForegroundTracker
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.storage.backup.RestoreHandoff
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.CoroutineUtils
 import net.ankio.auto.utils.ExceptionHandler
@@ -94,7 +95,7 @@ open class App : Application() {
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
         registerActivityLifecycleCallbacks(AppForegroundTracker)
         registerBillDispatcher()
-        PrefManager.migrateCredentials()
+        val restoreNotice = RestoreHandoff(this).onStartup()
         CoreRuntime.setApiKeyProvider { PrefManager.apiKey }
         CoreRuntime.setBoundApiKeyProvider(PrefManager::boundApiKey)
         CoreRuntime.init(this)
@@ -104,6 +105,7 @@ open class App : Application() {
         pruneBillCache()
         ExceptionHandler.init(this)
         initUI()
+        restoreNotice?.let { ToastUtils.error(it) }
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }
         BillExportScheduler.configure(this)

@@ -69,17 +69,23 @@ class TapBackDetector(
     @Synchronized
     fun start() {
         if (started) return
-        val model = forcedBuiltinModel ?: TapDeviceModelResolver.resolve(appContext)
-        val samsung = model.isSamsungRegi()
-        if (accelerometer == null || !samsung && gyroscope == null) return
         try {
+            val model = forcedBuiltinModel ?: TapDeviceModelResolver.resolve(appContext)
+            val samsung = model.isSamsungRegi()
+            if (accelerometer == null || !samsung && gyroscope == null) {
+                TapLogger.w(SUB, if (accelerometer == null) "Accelerometer unavailable" else "Gyroscope unavailable")
+                return
+            }
             val looper = sensorLooper ?: HandlerThread("tap-back-sensor").also {
                 ownedSensorThread = it
                 it.start()
             }.looper
             val handler = Handler(looper).also { sensorHandler = it }
             val interpreter = TapTfClassifier(appContext.assets, model).also { classifier = it }
-            if (!interpreter.available) return
+            if (!interpreter.available) {
+                TapLogger.w(SUB, "Back tap model unavailable")
+                return
+            }
             val runtime = if (samsung) {
                 SamsungBackTapDetectionService(false, mapColumbusNoiseToSamsungMultiplier(sensitivity),
                     interpreter).also { it.reset(false) }
@@ -92,8 +98,10 @@ class TapBackDetector(
                 active, sensor, SensorManager.SENSOR_DELAY_FASTEST, handler
             )
             started = register(accelerometer) && (samsung || register(checkNotNull(gyroscope)))
-        } catch (_: Exception) {
-            TapLogger.w(SUB, "Sensor registration failed")
+            if (started) TapLogger.i(SUB, "Back tap sensors registered")
+            else TapLogger.w(SUB, "Sensor registration refused")
+        } catch (e: Exception) {
+            TapLogger.w(SUB, "Back tap startup failed: ${e.javaClass.simpleName}")
         } finally {
             if (!started) stop()
         }

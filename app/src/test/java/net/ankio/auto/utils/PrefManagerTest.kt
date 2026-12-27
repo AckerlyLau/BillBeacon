@@ -80,8 +80,31 @@ class PrefManagerTest {
             if ((prefs.all.keys + PrefManager.testSecretKeys() - before).isEmpty()) keyOwners.getOrPut("<reused by ${p.name}>") { mutableListOf() } += p.name
         }
         assertEquals("getter/setter 不一致的设置项", emptyList<String>(), mismatched)
+        // Exercise every typed read used for MMKV export, including preferences from older installs.
+        assertEquals(prefs.all, PrefManager.settingsForBackup())
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }
         assertEquals("与其他设置项共用存储键的设置项", emptyList<String>(), reused)
+    }
+
+    @Test fun legacyAndEditedEndpointsKeepDeviceSecrets() {
+        prefs.edit().putString("setting_webdav_host", "http://nas.local:5005/")
+            .putString("setting_webdav_path", "/dav").commit()
+        assertEquals("http://nas.local:5005/dav", PrefManager.webdavUrl)
+        PrefManager.webdavPassword = "device-password"
+        PrefManager.webdavUrl = "http://100.64.1.2:5005/dav"
+        assertEquals("device-password", PrefManager.webdavPassword)
+        prefs.edit().putString(Setting.WEBDAV_URL, "old-invalid-address").commit()
+        assertEquals("old-invalid-address", PrefManager.webdavUrl)
+        val pasted = net.ankio.auto.http.api.YiMuMcpAPI.parseConfig(
+            "http://192.168.1.5:8067/mcp Bearer synthetic-token")
+        PrefManager.yimuMcpUrl = pasted.endpoint
+        PrefManager.yimuMcpToken = pasted.token
+        PrefManager.yimuMcpUrl = requireNotNull(pasted.suggestedLoopback)
+        assertEquals("synthetic-token", PrefManager.yimuMcpToken)
+        PrefManager.agentApiKey = "assistant"
+        PrefManager.agentApiProvider = "different"
+        PrefManager.agentApiUri = "https://gateway.invalid/v1"
+        assertEquals("assistant", PrefManager.agentApiKey)
     }
 
     @Test fun upstreamReportsAreOptInEvenWithRuleDownloadsEnabled() {

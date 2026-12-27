@@ -29,9 +29,9 @@ class AiResolveFormValuesTest {
     }
 
     @org.junit.Test
-    fun otherProviderUsesDefaultsAndClearsKey() {
+    fun otherProviderUsesDefaultsAndKeepsUserKey() {
         val r = resolveFormValues(AiSavedConfig("DeepSeek", "sk", "https://api.deepseek.com", "deepseek-chat"), "ChatGPT", info)
-        org.junit.Assert.assertEquals(AiSavedConfig("ChatGPT", "", "https://api.openai.com", "gpt-3.5-turbo"), r)
+        org.junit.Assert.assertEquals(AiSavedConfig("ChatGPT", "sk", "https://api.openai.com", "gpt-3.5-turbo"), r)
     }
 }
 

@@ -1,5 +1,6 @@
 package org.ezbook.server.refund
 
+import com.google.gson.JsonParser
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -7,36 +8,58 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.yimu.fingerprint
 import org.ezbook.server.ledger.yimu.selectionReason
-import org.ezbook.server.ledger.yimu.tagNames
 
 /** 与 sameVersion 一致，包括累计退款，但排除镜像行号、拉取时间和复核状态。 */
 internal fun ExternalBillModel.selectionFingerprint() = fingerprint(
-    source, remoteId, bookName, type, money, refundedAmount, category, subCategory,
-    account, toAccount, fee, remark, tagNames().toSortedSet(), time, isExcluded, isReimburse,
+    remoteId, type, money, refundedAmount, time,
 )
 
 // 在建议理由前保存不可逆的来源标记，展示时只还原理由。
 // 不占用回执号，未附着的后台建议（localBillId=0）本身不能授权同步。
-private const val PREFIX = "selection-v2:"
+private const val PREFIX = "selection-v3:"
+private const val LEGACY = "selection-v2:"
 internal fun selectionProof(version: String) = PREFIX + version + "|"
 
-internal val RefundMatchModel.hasSelection get() = selectionReason.startsWith(PREFIX)
+internal val RefundMatchModel.hasSelection get() = selectionReason.startsWith(PREFIX) || selectionReason.startsWith(LEGACY)
+
+internal fun RefundMatchModel.matchesProof(target: ExternalBillModel): Boolean {
+    if (!selectionReason.startsWith(LEGACY)) return selectionReason.startsWith(selectionProof(target.selectionFingerprint()))
+    // 仅校验升级前待同步的旧凭据，避免已冲减、待补标签的退款在升级后无法续做。
+    val previous = with(target) {
+        val tags = JsonParser.parseString(tagsJson).asJsonArray.map { it.asString }.toSortedSet()
+        fingerprint(source, remoteId, bookName, type, money, refundedAmount, category, subCategory,
+            account, toAccount, fee, remark, tags, time, isExcluded, isReimburse)
+    }
+    return selectionReason.startsWith("$LEGACY$previous|")
+}
 
 internal fun RefundMatchModel.canReplace() =
     status in setOf("undone", "superseded", "suggested", "isolated", "failed") && writeLogIdsJson == "[]"
 
 /** 由 putChecked 的同一事务执行。任何一项失配均连同本地账单一起回滚。 */
-internal suspend fun saveSelection(bill: BillInfoModel, matchId: Long, version: String) {
+internal suspend fun saveSelection(
+    bill: BillInfoModel, matchId: Long, version: String, previousAmount: Double? = null,
+) {
     require(matchId >= 0 && bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank())
     val db = Db.get()
     val matches = db.refundMatchDao()
     val audit = db.mcpWriteAuditDao()
     val target = checkNotNull(db.externalBillDao().find("yimu_mcp", bill.extendData))
-    check(target.eligible(bill) && target.selectionFingerprint() == version)
+    check(target.eligible(bill))
     check(!matches.hasUnfinishedRefund(target.remoteId) && audit.activeForBill(bill.id).isEmpty())
     val previous = matches.byLocalBill(bill.id)
     check(previous.all { it.canReplace() })
-    val proof = selectionProof(version)
+    val currentVersion = target.selectionFingerprint()
+    val proof = selectionProof(currentVersion)
+    if (previousAmount == null) {
+        check(version == currentVersion)
+    } else {
+        // 重新打开草稿微调退款金额时，只能复用同一笔原单原有的有效选择。
+        check(matchId == 0L && version.isEmpty() && previous.any {
+            it.status in setOf("suggested", "failed") && it.targetRemoteId == target.remoteId &&
+                it.refundAmount == previousAmount && it.matchesProof(target)
+        })
+    }
     val now = System.currentTimeMillis()
     val selected = if (matchId > 0) {
         checkNotNull(matches.byId(matchId)).also {

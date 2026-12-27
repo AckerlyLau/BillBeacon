@@ -116,6 +116,16 @@ class DiagnosticsGuardTest : AppServerTestBase() {
         }
     }
 
+    @Test fun multilineDiagnosticsKeepNonPrivateLinesWithoutLeakingCredentialsOrBillValues() {
+        val text = "trace=begin Basic 套餐 basic plan\n账户：PRIVATE_1\n商户：PRIVATE_2\n" +
+            "备注：PRIVATE_3\nbody: PRIVATE_4\nAuthorization: Basic YTpi\n" +
+            "sk-PRIVATE_5\nbasic ZmFrZTpmYWtl\ntrace=end"
+        for ((sink, result) in logSinks { Logger.w(text) }) {
+            assertTrue(sink, "trace=begin Basic 套餐 basic plan" in result && "trace=end" in result)
+            assertFalse(sink, "PRIVATE_" in result || "YTpi" in result || "ZmFrZTpmYWtl" in result)
+        }
+    }
+
     @Test fun authenticationAndBillFieldsArePrivateAcrossLogcatRoomAndExport() {
         val samples = listOf(
             "Authorization: Bearer PRIVATE_AUTH", "Basic PRIVATE_BASIC", "api_key=PRIVATE_API",
@@ -123,7 +133,7 @@ class DiagnosticsGuardTest : AppServerTestBase() {
             "https://test:PRIVATE_LOGIN@example.invalid/ledger", "https://example.invalid/path?token=PRIVATE_QUERY",
             "shopName=PRIVATE_STORE; shopItem=PRIVATE_ITEM", "accountNameFrom=PRIVATE_ACCOUNT",
             "remark=PRIVATE_NOTE with spaces END_MARKER", "短信正文：PRIVATE_SMS",
-            "rawText=PRIVATE_FIRST\nPRIVATE_LINE2", "rawText=交易提醒，尾号为PRIVATE_CARD",
+            "body:\nPRIVATE_MESSAGE", "rawText=PRIVATE_FIRST\nPRIVATE_LINE2", "rawText=交易提醒，尾号为PRIVATE_CARD",
             Gson().toJson(mapOf("remark" to "PRIVATE_DETAIL with spaces END_MARKER")),
         )
         val sinks = logSinks {

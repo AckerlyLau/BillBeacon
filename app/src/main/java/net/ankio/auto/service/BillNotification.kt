@@ -65,12 +65,14 @@ object BillNotification {
             summary(reason, 80) ?: context.getString(R.string.buffer_submit_failed)
         }
 
-    // 错误来自应用已归一化的同步结果。遇到凭据、路径、结构化正文或过长内容时整段退回通用文案。
-    private val unsafe = Regex("""(?i)[/\\{}]|authorization|bearer|api[_ -]?key|token\s*[:=]""")
+    // 先完整检测再截短，避免只露出密钥前缀。分类路径、I/O 和版本号中的斜杠是正常文字。
+    private val unsafe = Regex("""(?i)https?://|[{\[]\s*["']|authorization|bearer\s|api[_ -]?key|token\s*[:=]""")
 
-    private fun summary(value: String, limit: Int): String? = value.trim().takeIf {
-        it.isNotEmpty() && it.length <= limit && it.none(Char::isISOControl) &&
-            !unsafe.containsMatchIn(it) && LogPrivacy.clean(it) == it
+    private fun summary(value: String, limit: Int): String? {
+        val text = value.trim()
+        if (text.isEmpty() || text.any(Char::isISOControl) || unsafe.containsMatchIn(text) ||
+            LogPrivacy.clean(text) != text) return null
+        return if (text.length <= limit) text else text.take(limit - 1).trimEnd { it.isHighSurrogate() } + "…"
     }
 
     private inline fun post(context: Context, id: Int, action: String, title: Int, text: () -> String) {

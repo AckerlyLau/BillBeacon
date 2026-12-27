@@ -1,6 +1,7 @@
 package org.ezbook.server.agent
 
 import androidx.room.withTransaction
+import org.ezbook.server.ai.AiDns
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import org.ezbook.server.log.redactSensitiveFields
@@ -61,10 +62,10 @@ class AgentBoundariesTest : CoreTestBase() {
         assertEquals(80.0, db.externalBillDao().find("yimu_mcp", "X")!!.money, 0.0)
     }
 
-    @Test fun noRawCurrencyMixOrPrivateBodyInModelSamples() = runBlocking<Unit> {
+    @Test fun currencyRatesAndAccountContextInModelSamples() = runBlocking<Unit> {
         val foreign = row.copy(currency = """{"code":"USD","baseCurrency":"CNY","rate":7.0}""")
         val wrong = row.copy(currency = """{"code":"USD","baseCurrency":"EUR","rate":0.9}""")
-        db.billInfoDao().insert(row)
+        db.billInfoDao().insert(row.copy(state = BillState.Edited, accountNameTo = "零钱"))
         db.billInfoDao().insert(foreign)
         db.billInfoDao().insert(wrong)
         val result = overview()
@@ -74,7 +75,7 @@ class AgentBoundariesTest : CoreTestBase() {
         assertEquals(80.0, localReader.monthlyStats(month.year, month.monthValue)["expense"]!!, 0.0)
         for (name in listOf(BILLS, RECONCILE, "search_recent_bills")) {
             val text = AgentToolRegistry(db).call(name, obj()).content
-            for (marker in listOf("示例路", "123456", row.accountNameFrom)) assertFalse(text.contains(marker))
+            for (marker in listOf("示例路", "123456", row.accountNameFrom, "零钱")) assertTrue(name, text.contains(marker))
         }
         FakeYiMuMcpServer().use { server ->
             val ledger = YiMuAdapter { server.config() }
@@ -97,7 +98,22 @@ class AgentBoundariesTest : CoreTestBase() {
             assertTrue(text.startsWith("核对") && text.endsWith("消费"))
             assertFalse(listOf("Sj3def", "user:", "secret", "private-token").any { it in text })
         }
-        assertEquals("验证码 ***", sampleText("验证码 123456"))
+        assertEquals("202604 金额 100000", sampleText("202604 金额 100000"))
+        assertEquals("卡 ***", sampleText("卡 123456789012"))
+        assertEquals("卡 ***", sampleText("卡 6222 0000 0000 1234"))
+    }
+
+    @Test fun legitimateKeywordSearchSurvivesAndOnlyCredentialValuesAreRejected() {
+        val privacy = AgentPrivacy("registered-credential", "registered-token")
+        val plain = "Basic 套餐 basic plan @茶店 202604 https://demo.invalid/100000"
+        assertEquals(plain, sampleText(plain))
+        assertFalse(privacy.sensitive(obj("keyword" to plain)))
+        for (value in listOf("sk-sample_test_123", "Bearer sample", "Authorization: Basic YTpi",
+            "Basic ZmFrZTpmYWtl", "password=never-share", "registered-token", "registered-credential")) {
+            assertTrue(privacy.sensitive(obj("keyword" to value)))
+            assertEquals("***", privacy.redact(value))
+        }
+        assertTrue(privacy.sensitive(obj("credentials" to obj("api_key" to "private"))))
     }
 
     @Test fun diagnosticsPreservePlainContextAndMaskEscapedFields() {
@@ -179,7 +195,7 @@ class AgentBoundariesTest : CoreTestBase() {
             "Authorization: $json", "test-agent%252Bkey")) {
             assertEquals("***", privacy.conversation("核对 $field"))
         }
-        assertEquals("***", redactSensitiveFields("notice rawText=普通通知\n下一行明细", diagnostics = true))
+        assertEquals("notice ***", redactSensitiveFields("notice rawText=普通通知\n下一行明细", diagnostics = true))
         assertEquals("notice ***", redactSensitiveFields("notice rawText=交易提醒，账户尾号为私密标记", true))
         for (line in listOf("SMS parse failed", "SMS skipped: body empty",
             "SMS skipped: no keyword matched", "SMS skipped: blacklist matched",
@@ -191,7 +207,7 @@ class AgentBoundariesTest : CoreTestBase() {
     @Test fun dualStackPrefersTheIpv4MockAndStopImmediatelyAllowsNextRequest() = runBlocking<Unit> {
         val ipv4 = InetAddress.getByName("127.0.0.1")
         val v6 = InetAddress.getByName("::1")
-        val dns = AgentDns(object : Dns {
+        val dns = AiDns(object : Dns {
             override fun lookup(hostname: String) = listOf(v6, ipv4)
         })
         assertEquals(listOf(ipv4), dns.lookup("localhost"))

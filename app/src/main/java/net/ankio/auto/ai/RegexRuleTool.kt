@@ -105,10 +105,10 @@ object RegexRuleTool {
 
         // 调用AI生成规则，链式处理结果
         return AiAPI.request(SYSTEM_PROMPT, userInput)
-            .getOrNull()
-            ?.replace("```json", "")
-            ?.replace("```", "")
-            ?.let { cleanedJson ->
+            .getOrThrow()
+            .replace("```json", "")
+            .replace("```", "")
+            .let { cleanedJson ->
                 runCatching { Gson().fromJson(cleanedJson, JsonObject::class.java) }.getOrNull()
             }
     }

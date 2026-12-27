@@ -43,21 +43,23 @@ object ZipUtils {
             check(temp.renameTo(target))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Logger.w("ZIP create failed: ${e.javaClass.simpleName}")
             throw java.io.IOException("Archive creation failed")
         } finally {
             temp.delete()
         }
     }
 
+    /** Returns the names actually encrypted in the archive, including for mixed ZIP files. */
     fun unzip(
         zipFilePath: String,
         desDirectory: String,
         password: String? = null,
         callback: ((String) -> Unit)? = null
-    ) {
+    ): Set<String> {
         try {
-            ZipFile(zipFilePath).use { zip ->
+            return ZipFile(zipFilePath).use { zip ->
                 check(zip.isValidZipFile && zip.fileHeaders.isNotEmpty())
                 val paths = mutableSetOf<String>()
                 for (header in zip.fileHeaders) {
@@ -73,6 +75,7 @@ object ZipUtils {
                 }
                 zip.extractAll(desDirectory)
                 zip.fileHeaders.forEach { callback?.invoke(it.fileName) }
+                zip.fileHeaders.filter { it.isEncrypted }.mapTo(mutableSetOf()) { it.fileName }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -81,6 +84,7 @@ object ZipUtils {
         } catch (e: Exception) {
             if (e is net.lingala.zip4j.exception.ZipException &&
                 e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD) throw WrongPassword()
+            Logger.w("ZIP extract failed: ${e.javaClass.simpleName}")
             throw java.io.IOException("Archive extraction failed")
         }
     }

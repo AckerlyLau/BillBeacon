@@ -18,6 +18,7 @@ package net.ankio.auto.service
 import android.app.PendingIntent
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.widget.Toast
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
 import org.ezbook.server.intent.OCRIntent
@@ -41,6 +42,9 @@ class OcrTileService : TileService() {
             startActivityAndCollapse(
                 PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             )
-        }.onFailure { Logger.e("Tile OCR trigger failed") }
+        }.onFailure {
+            Logger.e("Tile OCR trigger failed: ${it.javaClass.simpleName}")
+            Toast.makeText(this, R.string.ocr_shortcut_disabled_message, Toast.LENGTH_SHORT).show()
+        }
     }
 }

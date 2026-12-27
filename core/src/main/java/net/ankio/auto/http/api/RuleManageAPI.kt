@@ -33,6 +33,11 @@ import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
 
+/** 阶段与规则标识供宿主展示。异常消息不包含 JS、原始数据库错误或用户数据。 */
+class RulePackFailure(val stage: Stage, val rule: String? = null) : IllegalStateException(stage.name) {
+    enum class Stage { METADATA, COMPILER, SCRIPT, CHANGED, STORAGE }
+}
+
 object RuleManageAPI {
     @Volatile private var testCompiler: Pair<AppDatabase, (String) -> Unit>? = null
 
@@ -62,15 +67,15 @@ object RuleManageAPI {
         rules: List<RuleModel>, commonJs: String, categoryJs: String, categories: List<String>, version: String,
     ) {
         require(commonJs.isNotBlank() && categoryJs.isNotBlank() && version.isNotBlank())
-        val names = categories.toSet()
-        require(names.isNotEmpty() && names.size == categories.size && names.all { it.isNotBlank() && it == it.trim() })
+        val names = categories.mapTo(linkedSetOf()) { it.trim() }
+        require(names.isNotEmpty() && names.size == categories.size && names.all { it.isNotBlank() })
         val incoming = rules.map { item ->
             RuleModel().apply {
-                creator = item.creator
-                systemRuleName = item.systemRuleName
-                name = item.name
-                app = item.app
-                type = item.type
+                creator = item.creator.trim()
+                systemRuleName = item.systemRuleName.trim()
+                name = item.name.trim()
+                app = item.app.trim()
+                type = item.type.trim()
                 js = item.js
                 struct = item.struct
                 enabled = item.enabled
@@ -104,8 +109,9 @@ object RuleManageAPI {
             preflight(db, commonJs, categoryJs, custom, incoming)
             db.withTransaction {
                 // 预检不持有写锁。若期间优先级、开关或分类脚本发生变化，拒绝提交过期预检。
-                check(Db.get() === db && dao.systemSlots() == old)
-                check(db.categoryRuleDao().loadEnabled().map { it.js } == custom)
+                if (Db.get() !== db || dao.systemSlots() != old ||
+                    db.categoryRuleDao().loadEnabled().map { it.js } != custom
+                ) throw RulePackFailure(RulePackFailure.Stage.CHANGED)
                 for (rule in incoming) {
                     if (rule.id == 0) check(dao.insert(rule) > 0)
                     else check(dao.update(rule) == 1)
@@ -115,15 +121,17 @@ object RuleManageAPI {
                 db.settingDao().apply {
                     set(Setting.JS_COMMON, commonJs)
                     set(Setting.JS_CATEGORY, categoryJs)
-                    set(Setting.RULE_VERSION, version)
+                    set(Setting.RULE_VERSION, version.trim())
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: RulePackFailure) {
+            throw error
         } catch (_: LinkageError) {
-            throw IllegalStateException("Rule compiler unavailable")
+            throw RulePackFailure(RulePackFailure.Stage.COMPILER)
         } catch (_: Exception) {
-            throw IllegalStateException("Rule pack installation failed")
+            throw RulePackFailure(RulePackFailure.Stage.STORAGE)
         }
     }
 
@@ -132,19 +140,25 @@ object RuleManageAPI {
     ) = withContext(Dispatchers.Default) {
         val fixture = testCompiler?.takeIf { it.first === db }?.second
         JsExecutor().use { js ->
-            suspend fun compile(code: String) {
+            suspend fun compile(label: String, code: String) {
                 currentCoroutineContext().ensureActive()
-                if (fixture == null) js.compileOnly(code) else fixture(code)
+                try {
+                    if (fixture == null) js.compileOnly(code) else fixture(code)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    throw RulePackFailure(RulePackFailure.Stage.SCRIPT, label)
+                }
             }
-            compile(common)
-            compile(category)
-            compile(RuleGenerator.buildCategoryJs(common, category, custom))
+            compile("common.js", common)
+            compile("category.js", category)
+            compile("category.js + custom", RuleGenerator.buildCategoryJs(common, category, custom))
             // DAO 按 id 降序加载，新插入的行排在旧行之前。同一来源的启用和禁用规则分开运行。
             val ordered = incoming.filter { it.id == 0 }.asReversed() +
                 incoming.filter { it.id != 0 }.sortedByDescending { it.id }
             for (group in ordered.groupBy { Triple(it.app, it.type, it.enabled) }.values) {
-                for (rule in group) compile(RuleGenerator.buildRuleJs(common, listOf(rule)))
-                if (group.size > 1) compile(RuleGenerator.buildRuleJs(common, group))
+                for (rule in group) compile(rule.systemRuleName, RuleGenerator.buildRuleJs(common, listOf(rule)))
+                if (group.size > 1) compile(group.joinToString(limit = 3) { it.systemRuleName }, RuleGenerator.buildRuleJs(common, group))
             }
             currentCoroutineContext().ensureActive()
         }
@@ -173,15 +187,11 @@ object RuleManageAPI {
         settingDao().set(Setting.MANAGED_CATEGORIES, gson.toJson(next))
     }
 
-    suspend fun put(rule: RuleModel): Int = coreCall(0) {
-        if (rule.id == 0) Db.get().ruleDao().insert(rule).toInt() else {
-            Db.get().ruleDao().update(rule)
-            rule.id
-        }
-    }
+    suspend fun put(rule: RuleModel): Int =
+        if (rule.id == 0) add(rule) else if (update(rule) == 1) rule.id else 0
 
     suspend fun add(rule: RuleModel): Int = coreCall(0) { Db.get().ruleDao().insert(rule).toInt() }
-    suspend fun update(rule: RuleModel) = coreCall(Unit) { Db.get().ruleDao().update(rule) }
+    suspend fun update(rule: RuleModel): Int = coreCall(0) { Db.get().ruleDao().update(rule) }
     suspend fun delete(id: Int) = coreCall(Unit) { Db.get().ruleDao().delete(id) }
 
     suspend fun updateAllAutoRecord(autoRecord: Boolean) = coreCall(Unit) {

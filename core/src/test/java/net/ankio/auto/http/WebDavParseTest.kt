@@ -26,6 +26,16 @@ class WebDavParseTest {
         assertEquals(expected, r.parseResponse(xml("", """xmlns="DAV:"""")))
     }
 
+    @Test fun ignoreCollectionsAndKeepEncodedManualArchiveNames() {
+        val result = r.parseResponse("""<d:multistatus xmlns:d="DAV:">
+            <d:response><d:href>/a/backup_4(203)_1700000000000.pk</d:href>
+                <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+            </d:response>
+            <d:response><d:href>/a/my%20copy%23%3F.pk?version=4</d:href></d:response>
+        </d:multistatus>""")
+        assertEquals(listOf("my copy#?.pk"), result)
+    }
+
     @Test fun plusSignKeptLiterally() {
         val x = """<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a/b+c.pk</d:href></d:response></d:multistatus>"""
         assertEquals(listOf("b+c.pk"), r.parseResponse(x))

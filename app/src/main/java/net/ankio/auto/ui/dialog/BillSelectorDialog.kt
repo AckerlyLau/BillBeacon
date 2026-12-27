@@ -63,10 +63,9 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
 
     private var fingerprints = emptyMap<String, String>()
 
-    /** A preexisting ID is not a fresh selection, even when another ledger uses the same ID. */
+    /** 预选只在本次查询仍有对应可退原单、且用户明确确认时才生效。 */
     internal fun setRefundEditor(editor: BillEditorState) = apply {
         val input = editor.refundInput
-        if (editor.selectionFingerprint.isBlank()) selectedBills.clear()
         setRefund(editor.bill.copy(), editor.recommendationFor()) { id, expense ->
             if (editor.refundInput != input || !editor.canMatch || PrefManager.refundConfig() == null ||
                 id.isNotBlank() && (expense == null || id !in fingerprints)) {
@@ -80,9 +79,8 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
     private suspend fun fetch(): List<BookBillModel> {
         val input = refund ?: return AppAdapterManager.adapter().syncWaitBills(billType, bookName).bills
         val config = PrefManager.refundConfig() ?: return emptyList()
-        val rows = decision?.candidates?.takeIf { it.isNotEmpty() }
-            ?: YiMuMcpAPI.refundCandidates(input, config)
-        if (PrefManager.refundConfig() == null) {
+        val rows = YiMuMcpAPI.refundCandidates(input, config)
+        if (PrefManager.refundConfig() != config) {
             ToastUtils.warn(R.string.yimu_refund_reselect)
             return emptyList()
         }
@@ -108,7 +106,7 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         }
         LaunchedEffect(state) { state.refresh() }
         BillSelector(state) {
-            if (onRefund != null && (state.loading || !state.interacted)) {
+            if (onRefund != null && (state.loading || !state.interacted && it.isEmpty())) {
                 dismiss()
                 return@BillSelector
             }

@@ -20,7 +20,6 @@ import net.ankio.auto.service.YiMuSentinelCoordinator
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import android.content.ComponentName
 import android.content.Context.MODE_PRIVATE
@@ -30,7 +29,6 @@ import android.content.SharedPreferences
 import com.tencent.mmkv.MMKV
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.storage.backup.BackupGate
-import net.ankio.auto.storage.backup.validWebDAVUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.App
@@ -135,6 +133,56 @@ object PrefManager {
         LogPrivacy.clearForTest()
         checkedLegacyRoom = false
         prefOverride = preferences
+    }
+
+    // MMKV 不保存类型标签，getAll() 不受支持。按实际读写契约枚举，包含升级前已写入的键。
+    private val booleanSettings = setOf(
+        Setting.MANUAL_SYNC, Setting.ALLOW_BACKGROUND_URI_LAUNCH, Setting.AUTO_RECORD_BILL,
+        Setting.LANDSCAPE_DND, Setting.AUTO_GROUP, Setting.AUTO_TRANSFER_RECOGNITION,
+        Setting.AI_BILL_RECOGNITION, Setting.AI_VISION_RECOGNITION, Setting.SHOW_RULE_NAME,
+        Setting.SETTING_FEE, Setting.SETTING_TAG, Setting.BILL_FLAG_NOT_COUNT,
+        Setting.BILL_FLAG_NOT_BUDGET, Setting.AUTO_CREATE_CATEGORY, Setting.AI_CATEGORY_RECOGNITION,
+        Setting.SETTING_ASSET_MANAGER, Setting.SETTING_CURRENCY_MANAGER, Setting.SETTING_REIMBURSEMENT,
+        Setting.SETTING_DEBT, Setting.AUTO_ASSET_MAPPING, Setting.AI_ASSET_MAPPING,
+        Setting.SETTING_BOOK_MANAGER, Setting.AGENT_USE_CUSTOM_MODEL, Setting.AGENT_THINKING_ENABLED,
+        Setting.YIMU_MCP_ENABLED, Setting.YIMU_MCP_LOOPBACK_ONLY, Setting.YIMU_MCP_SILENT_WRITE,
+        Setting.YIMU_MCP_FALLBACK_URI, Setting.YIMU_SENTINEL_NOTIFY, Setting.YIMU_SENTINEL_PAY_NOTIFY,
+        Setting.YIMU_SYNC_ON_APP_OPEN, Setting.YIMU_SYNC_WORK_ENABLED, Setting.YIMU_REFUND_AI_ENABLED,
+        Setting.SHOW_SUCCESS_POPUP, Setting.BILL_RESULT_NOTIFICATION, Setting.BILL_ATTENTION_NOTIFICATION,
+        Setting.SHOW_DUPLICATED_POPUP, Setting.OCR_BACK_TAP_TRIGGER, Setting.OCR_ACCESSIBILITY_AUTO_TRIGGER,
+        Setting.OCR_SHOW_ANIMATION, Setting.OCR_ACCESSIBILITY_KEEP_ALIVE, Setting.USE_ROUND_STYLE,
+        Setting.IS_EXPENSE_RED, Setting.IS_INCOME_UP, Setting.CONFIRM_DELETE_BILL,
+        Setting.FEATURE_AI_AVAILABLE, Setting.AI_MONTHLY_SUMMARY, Setting.RULE_MATCH_INCLUDE_DISABLED,
+        Setting.AUTO_BACKUP, Setting.USE_WEBDAV, Setting.CHECK_APP_UPDATE,
+        Setting.CHECK_RULE_UPDATE, Setting.ENABLE_UPSTREAM_RULE_REPORT, Setting.DEBUG_MODE,
+        Setting.KEEP_ALIVE_OVERLAY, Setting.HIDE_FROM_RECENTS, Setting.NO_FOREGROUND_SERVICE,
+        Setting.IGNORE_ASSET, Setting.HIDE_ICON, "home_privacy_mode",
+        "backup_encrypt", Setting.BACKUP_INCLUDE_CREDENTIALS, "bill_export_enabled",
+        "help_documentation_opened",
+    )
+    private val integerSettings = setOf(
+        Setting.DELAYED_SYNC_THRESHOLD, Setting.AUTO_GROUP_TIME_THRESHOLD, Setting.AUTO_TRANSFER_TIME_THRESHOLD,
+        Setting.AGENT_CONTEXT_LENGTH, Setting.AGENT_MAX_OUTPUT_TOKENS, Setting.AGENT_COMPACT_THRESHOLD,
+        Setting.LOCAL_BILL_CACHE_DAYS, Setting.YIMU_SYNC_WORK_HOURS, Setting.FLOAT_TIMEOUT_OFF,
+        Setting.BACKUP_KEEP_COUNT, Setting.INTRO_INDEX,
+    )
+
+    @Synchronized
+    internal fun settingsForBackup(): Map<String, Any> {
+        val store = pref
+        val keys = if (store is MMKV) store.allKeys().orEmpty().asList() else store.all.keys
+        return buildMap {
+            for (key in keys) {
+                if (key == MMKV_MIGRATED_FLAG || key in Setting.credentialKeys) continue
+                val value = when (key) {
+                    in booleanSettings -> store.getBoolean(key, false)
+                    in integerSettings -> store.getInt(key, 0)
+                    Setting.LAST_BACKUP_TIME -> store.getLong(key, 0L)
+                    else -> store.getString(key, null) ?: continue
+                }
+                put(key, value)
+            }
+        }
     }
 
     /** 备份前刷盘，确保 MMKV 内存修改全部落入 files/mmkv */
@@ -404,7 +452,7 @@ object PrefManager {
     /** 仅在同时选择一木并启用 MCP 时，使用远端账本及短期识别缓存。 */
     fun usesYiMuLedger() = AppAdapterManager.adapter().capabilities.isBidirectionalMcp
 
-    // 助手密钥仅保存在设备私有区。端点和能力缓存随本地偏好备份。
+    // 助手密钥独立存放。端点和能力缓存随本地偏好备份。
     var agentUseCustomModel: Boolean
         get() = getBoolean(Setting.AGENT_USE_CUSTOM_MODEL, DefaultData.AGENT_USE_CUSTOM_MODEL)
         set(value) = putBoolean(Setting.AGENT_USE_CUSTOM_MODEL, value)
@@ -412,15 +460,12 @@ object PrefManager {
     @set:Synchronized
     var agentApiProvider: String
         get() = getString(Setting.AGENT_API_PROVIDER, DefaultData.AGENT_API_PROVIDER)
-        set(value) {
-            if (value != agentApiProvider) invalidate(Setting.AGENT_API_KEY)
-            putString(Setting.AGENT_API_PROVIDER, value)
-        }
+        set(value) = putString(Setting.AGENT_API_PROVIDER, value)
 
     @set:Synchronized
     var agentApiUri: String
         get() = getString(Setting.AGENT_API_URI, DefaultData.AGENT_API_URI)
-        set(value) = endpoint(Setting.AGENT_API_URI, agentApiUri, value.trim(), Setting.AGENT_API_KEY)
+        set(value) = putString(Setting.AGENT_API_URI, value.trim())
 
     var agentApiKey: String
         get() = deviceSecret(Setting.AGENT_API_KEY)
@@ -500,7 +545,7 @@ object PrefManager {
     @set:Synchronized
     var yimuMcpUrl: String
         get() = getString(Setting.YIMU_MCP_URL, McpHttpClient.DEFAULT_ENDPOINT)
-        set(value) = endpoint(Setting.YIMU_MCP_URL, yimuMcpUrl, value.trim(), Setting.YIMU_MCP_TOKEN)
+        set(value) = putString(Setting.YIMU_MCP_URL, value.trim())
 
     // 独立 MMKV 命名空间，随设备保留。禁止写入设置表或 .pk 偏好快照。
     private val mcpSecrets by lazy {
@@ -542,39 +587,19 @@ object PrefManager {
         return migrated
     }
 
-    // Binding changes clear the credential first. A stopped process can never expose an
-    // old credential to a new origin, including while Room synchronization is in flight.
-    internal fun origin(uri: String): String {
-        if (uri.isBlank()) return ""
-        val url = uri.trim().toHttpUrlOrNull() ?: return "invalid:$uri"
-        return "${url.scheme}://${url.host}:${url.port}"
-    }
+    @Suppress("UNUSED_PARAMETER")
+    internal fun boundApiKey(provider: String, uri: String): String = apiKey
 
+    /** 普通升级允许迁移历史设置；恢复时只接受独立加密条目，不从旧包的普通偏好取凭据。 */
     @Synchronized
-    internal fun boundApiKey(provider: String, uri: String): String =
-        if (provider == apiProvider && origin(uri) == origin(apiUri)) apiKey else ""
-
-    private fun endpoint(key: String, old: String, value: String, secret: String) {
-        if (origin(old) != origin(value)) invalidate(secret)
-        putString(key, value)
-    }
-
-    @Synchronized
-    private fun invalidate(key: String) {
-        if (pref.contains(key) || (if (prefOverride == null) mcpSecrets.contains(key) else key in testSecrets)) {
-            putDeviceSecret(key, "")
-        }
-    }
-
-    // The marker lives outside restored directories. Never adopt credentials from a legacy
-    // snapshot, even on a restore to the same phone. Clear it only after durable removal.
-    internal fun restoreMarker() = File(autoApp.noBackupFilesDir, "reset-restored-credentials")
-
-    @Synchronized
-    internal fun migrateCredentials() {
-        val marker = restoreMarker()
-        if (marker.exists()) Setting.credentialKeys.forEach(::invalidate)
+    internal fun migrateCredentials(restored: Map<String, String>? = null) {
         val keys = Setting.credentialKeys
+        if (restored != null) {
+            if (keys.any(pref::contains)) pref.edit(commit = true) { keys.forEach(::remove) }
+            restored.forEach { (key, value) ->
+                if (key in keys && value.isNotEmpty()) putDeviceSecret(key, value)
+            }
+        }
         keys.forEach { deviceSecret(it) }
         val old = autoApp.getSharedPreferences(SETTINGS_STORE_ID, MODE_PRIVATE)
         if (keys.any(old::contains)) {
@@ -582,12 +607,11 @@ object PrefManager {
             keys.forEach(edit::remove)
             check(edit.commit())
         }
-        if (marker.exists()) check(marker.delete())
     }
 
     @Synchronized
     internal fun credentialsForBackup() =
-        Setting.credentialKeys.map(::deviceSecret).filter { it.length >= 6 }.distinct()
+        Setting.credentialKeys.associateWith(::deviceSecret).filterValues { it.isNotEmpty() }
 
     var yimuMcpToken: String
         get() = deviceSecret(Setting.YIMU_MCP_TOKEN)
@@ -798,10 +822,7 @@ object PrefManager {
     @set:Synchronized
     var apiProvider: String
         get() = getString(Setting.API_PROVIDER, DefaultData.API_PROVIDER)
-        set(value) {
-            if (value != apiProvider) invalidate(Setting.API_KEY)
-            putString(Setting.API_PROVIDER, value)
-        }
+        set(value) = putString(Setting.API_PROVIDER, value)
 
     /** 统一 API Key（与核心 SettingUtils.apiKey 对齐） */
     var apiKey: String
@@ -812,7 +833,7 @@ object PrefManager {
     @set:Synchronized
     var apiUri: String
         get() = getString(Setting.API_URI, DefaultData.API_URI)
-        set(value) = endpoint(Setting.API_URI, apiUri, value.trim(), Setting.API_KEY)
+        set(value) = putString(Setting.API_URI, value.trim())
 
     /** 直连模型（与核心 SettingUtils.apiModel 对齐） */
     var apiModel: String
@@ -898,7 +919,7 @@ object PrefManager {
         get() {
             // 先尝试读取新配置
             val url = getString(Setting.WEBDAV_URL, "").trim()
-            if (pref.contains(Setting.WEBDAV_URL)) return url.takeIf(::validWebDAVUrl).orEmpty()
+            if (pref.contains(Setting.WEBDAV_URL)) return url
 
             // 兼容性：如果新配置为空，尝试从旧配置迁移
             val oldHost = runCatching {
@@ -915,7 +936,6 @@ object PrefManager {
                 val path = oldPath?.trim('/') ?: ""
                 val migratedUrl = if (path.isNotEmpty()) "$host/$path" else host
 
-                if (!validWebDAVUrl(migratedUrl)) return ""
                 // 写入新配置
                 putString(Setting.WEBDAV_URL, migratedUrl)
 
@@ -930,10 +950,7 @@ object PrefManager {
 
             return DefaultData.WEBDAV_URL
         }
-        set(value) {
-            val url = value.trim()
-            endpoint(Setting.WEBDAV_URL, webdavUrl, url.takeIf(::validWebDAVUrl).orEmpty(), Setting.WEBDAV_PASSWORD)
-        }
+        set(value) = putString(Setting.WEBDAV_URL, value.trim())
 
     /** WebDAV 用户名 */
     @set:Synchronized
@@ -1117,10 +1134,13 @@ object PrefManager {
         get() = getBoolean("home_privacy_mode", false)
         set(value) = putBoolean("home_privacy_mode", value)
 
-    /** Side-channel bill export is opt-in and keeps its credential on device. */
     var backupEncrypt: Boolean
         get() = getBoolean("backup_encrypt", false)
         set(value) = putBoolean("backup_encrypt", value)
+
+    var backupIncludeCredentials: Boolean
+        get() = getBoolean(Setting.BACKUP_INCLUDE_CREDENTIALS, false)
+        set(value) = putBoolean(Setting.BACKUP_INCLUDE_CREDENTIALS, value)
 
     var billExportEnabled: Boolean
         get() = getBoolean("bill_export_enabled", false)
@@ -1129,7 +1149,7 @@ object PrefManager {
     @set:Synchronized
     var billExportUrl: String
         get() = getString("bill_export_url", "")
-        set(value) = endpoint("bill_export_url", billExportUrl, value.trim(), Setting.BILL_EXPORT_TOKEN)
+        set(value) = putString("bill_export_url", value.trim())
 
     var billExportToken: String
         get() = deviceSecret(Setting.BILL_EXPORT_TOKEN)

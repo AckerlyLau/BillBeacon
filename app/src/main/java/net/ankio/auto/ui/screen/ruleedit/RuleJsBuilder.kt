@@ -21,6 +21,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.engine.RuleGenerator
 
 /** 规则编辑器的纯逻辑：表单 → 规则 JS、可执行测试脚本 */
 object RuleJsBuilder {
@@ -42,8 +43,7 @@ object RuleJsBuilder {
     fun parseForm(raw: String?): JsonObject? =
         if (raw == null || raw == "null") null else runCatching { Gson().fromJson(raw, JsonObject::class.java) }.getOrNull()
 
-    private val identifier = Regex("""[\p{L}_$][\p{L}\p{N}_$]*""")
-    private fun ruleIdentifier(value: String) = value.also { require(identifier.matches(it)) }
+    private fun ruleIdentifier(value: String) = value.also { require(RuleGenerator.validIdentifier(it)) }
 
     fun ruleJs(f: JsonObject): String {
         val gson = Gson()
@@ -109,15 +109,11 @@ object RuleJsBuilder {
             const data = window.data || '';
             const rules = window.rules || [];
             for (const rule of rules) {
-                try {
-                    const result = rule.obj.get(data);
-                    if (result && result.money && parseFloat(result.money) > 0) {
-                        result.ruleName = rule.name;
-                        print(JSON.stringify(result));
-                        break;
-                    }
-                } catch (e) {
-                    print("Rule execution failed");
+                const result = rule.obj.get(data);
+                if (result && result.money && parseFloat(result.money) > 0) {
+                    result.ruleName = rule.name;
+                    print(JSON.stringify(result));
+                    break;
                 }
             }
         """.trimIndent()

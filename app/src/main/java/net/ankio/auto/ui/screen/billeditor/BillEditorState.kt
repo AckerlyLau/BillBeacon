@@ -65,8 +65,8 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     var selectionFingerprint: String = ""
         private set
     val refundMatchId: Long get() = refund?.takeIf {
-        selectionFingerprint.isNotBlank() &&
-            it.matchedCandidate?.remoteId == bill.extendData
+        val row = it.matchedCandidate
+        row != null && row.remoteId == bill.extendData && selectionFingerprint == YiMuMcpAPI.refundFingerprint(row)
     }?.matchId ?: 0L
 
     fun recommendationFor() =
@@ -94,7 +94,15 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
 
     fun beginMatch(): Boolean {
         val input = refundInput
-        if (saving || chosenByUser && matchInput == input) return false
+        if (saving) return false
+        if (chosenByUser && (matchInput == input || features.yiMu &&
+                input.type in listOf(BillType.IncomeRefund, BillType.Income) &&
+                matchInput.type in listOf(BillType.IncomeRefund, BillType.Income))) {
+            // 手选（含显式解绑）优先于自动匹配。输入变化后仅作废旧建议，不丢失手选凭据。
+            if (matchInput != input) refund = null
+            matchInput = input
+            return false
+        }
         if (autoLinked == bill.extendData || chosenByUser && matchInput != input && features.yiMu &&
             matchInput.type in listOf(BillType.IncomeRefund, BillType.Income)) {
             edit { extendData = "" }
@@ -164,7 +172,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         val sameInput = merged.matchInput() == matchInput
         val linked = selectedRefund ?: autoLinked
         if (features.yiMu && linked != null && matchInput.type in listOf(BillType.IncomeRefund, BillType.Income)) {
-            if (sameInput) merged.extendData = linked
+            if (sameInput || chosenByUser && merged.type in listOf(BillType.IncomeRefund, BillType.Income)) merged.extendData = linked
             else if (merged.extendData == linked) merged.extendData = ""
         }
         bill = merged

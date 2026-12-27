@@ -51,6 +51,7 @@ private fun ExternalBillModel.uncategorized() =
 
 private fun ExternalBillModel.example(local: BillInfoModel? = null) = obj(
     "time" to minute(time), "amount" to money, "type" to type, "book" to bookName,
+    "account" to account, "toAccount" to toAccount, "remark" to remark,
     "category" to path(), "shopName" to local?.shopName, "shopItem" to local?.shopItem,
 )
 

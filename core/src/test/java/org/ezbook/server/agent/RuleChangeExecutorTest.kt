@@ -671,7 +671,11 @@ class RuleChangeExecutorTest : CoreTestBase() {
                 } else null }
                 for (base in listOf(mirror(), changed)) {
                     db.externalBillDao().update(base.copy(id = id))
-                    assertEquals(0, executor.correctHistory(applied, fake.config()).updated)
+                    val skipped = executor.correctHistory(applied, fake.config())
+                    assertEquals(0, skipped.updated)
+                    assertEquals(1, skipped.skipped)
+                    assertEquals(0, skipped.failed)
+                    assertTrue(skipped.remaining.corrections.isEmpty())
                 }
             }
             assertEquals(List(4) { "query_bills" }, fake.calls.map { it.first })
@@ -773,10 +777,14 @@ class RuleChangeExecutorTest : CoreTestBase() {
             }
             val partial = executor.correctHistory(applied, fake.config())
             assertEquals(1, partial.updated)
+            assertEquals(0, partial.skipped)
+            assertEquals(1, partial.failed)
             assertEquals(applied.corrections.drop(1), partial.remaining.corrections)
             assertEquals(applied.auditId, partial.remaining.auditId)
             val retry = executor.correctHistory(partial.remaining, fake.config())
             assertEquals(2, retry.updated)
+            assertEquals(0, retry.skipped)
+            assertEquals(0, retry.failed)
             assertTrue(retry.remaining.corrections.isEmpty())
             assertTrue(db.mcpWriteAuditDao().list().isEmpty())
             assertEquals(4, writes)

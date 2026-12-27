@@ -44,11 +44,19 @@ fun containsSensitiveText(value: String, matches: (String) -> Boolean): Boolean 
 private const val CREDENTIAL = """authorization|[\w-]*(?:token|password|passwd|secret|api[_\s+-]*key)|密码|口令|令牌|密钥"""
 private const val BILL = """remark|shop_?(?:name|item)|(?:raw_?)?account(?:_?name\w*)?|body|sms|raw[_-]?text|merchant|备注|商户|账户|短信正文"""
 private const val QUOTED = """"(?:[^"\\]++|\\.)*+"|'(?:[^'\\]++|\\.)*+'"""
-private val header = Regex("""(?i)\b(?:bearer|basic)[\s+]++[^\s,;，；&"']++""")
+// Basic 在自然语言中常作套餐名。只有认证头或独立的长凭证才按鉴权信息处理。
+private val header = Regex(
+    """(?i)\b(?:bearer[\s+]++[^\s,;，；&"']++|(?:authorization["']?\s*[:=：]\s*["']?basic[\s+]++[^\s,;，；&"']++)|basic[\s+]++(?:[a-z0-9+/_-]{10,}={0,2}|[a-z0-9+/]{2,}={1,2})|sk-[\w.+/-]++=*)"""
+)
 private val privateUrl = Regex("""(?i)https?://(?:[^\s/@?#，；]+@|[^\s，；]*[?&](?:$CREDENTIAL|auth|key|pwd|signature)=)[^\s，；]*""")
 private val objectValue = Regex("""(?i)(?<![\w-])(?:$CREDENTIAL)["']?\s*[:=：]\s*[\[{]""")
 private val credentials = Regex("""(?i)(?<![\w-])(?:$CREDENTIAL)["']?\s*[:=：]\s*+(?:$QUOTED|[^\s,;，；&]++)""")
-private val billFields = Regex("""(?is)(?<![\w-])(?:$BILL)["']?\s*[:=：]\s*+(?:$QUOTED|.*?(?=[,;]\s*[\w-]+\s*[:=]|$))""")
+private val billFields = Regex("""(?im)(?<![\w-])(?:$BILL)["']?[ \t]*[:=：][ \t]*+(?:$QUOTED|.*?(?=[,;][ \t]*[\w-]+[ \t]*[:=]|$))""")
+
+private val rawMessage = Regex("""(?im)(?<![\w-])(?:sms|raw[_-]?text|短信正文|body(?=["']?[ \t]*[:=：][ \t]*\r?\n))["']?[ \t]*[:=：][ \t]*(?!["'])[^\r\n]*+(?:\r?\n(?![ \t]*[\w.-]+[ \t]*[:=：])[^\r\n]*+)++""")
+
+internal fun credentialField(key: String) = credentialName.matches(key)
+private val credentialName = Regex("""(?i)$CREDENTIAL""")
 
 /** 优先替换原值，避免字段分隔符切断已登记的凭据。仅诊断日志隐藏账单字段。 */
 fun redactSensitiveFields(value: String, diagnostics: Boolean, registered: Collection<String> = emptyList()): String {
@@ -62,10 +70,11 @@ fun redactSensitiveFields(value: String, diagnostics: Boolean, registered: Colle
     }
     for (pattern in short) text = pattern.replace(text, "***")
     if (objectValue.containsMatchIn(text)) return "***"
+    // 短信/原始通知正文可能跨行，直到下一条有明确字段名的诊断才可恢复。
+    if (diagnostics) text = rawMessage.replace(text, "***")
     text = privateUrl.replace(text, "***")
     text = credentials.replace(header.replace(text, "***"), "***")
     if (diagnostics) {
-        if (('\n' in text || '\r' in text) && billFields.containsMatchIn(text)) return "***"
         text = billFields.replace(text, "***")
     }
 

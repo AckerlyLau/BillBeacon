@@ -108,7 +108,10 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(50, JsonParser.parseString(recent).asJsonObject.getAsJsonArray("items").size())
         assertEquals(30, JsonParser.parseString(query("search_recent_bills")).asJsonObject.getAsJsonArray("items").size())
         assertTrue("镜像" in recent)
-        listOf("6222022", "HIDE_REMOTE", "敏感备注", "Authorization", "mock-credential", "原始商户报文").forEach {
+        assertTrue("敏感备注" in recent && "原始商户报文" in recent)
+        val byRemark = query("search_recent_bills", obj("keyword" to "原始商户报文"))
+        assertTrue("镜像" in byRemark && "敏感备注" !in byRemark)
+        listOf("6222022", "HIDE_REMOTE", "Authorization", "mock-credential").forEach {
             assertFalse(recent.contains(it))
         }
         assertEquals(3, db.ruleRows().size)
@@ -233,7 +236,11 @@ class AgentLoopTest : CoreTestBase() {
                 val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
                 val history = List(4) { next() }.last().toString()
                 assertTrue("misclassifiedCandidates" in history && "其他" in history)
-                assertFalse("咖啡" in history) // 纯镜像的备注不能代替本地识别商户
+                assertTrue("咖啡" in history)
+                // 纯镜像可返回备注，但不能将其标作识别到的商户。
+                val normalized = history.replace("\\\"", "\"")
+                assertTrue(""""remark":"咖啡"""" in normalized)
+                assertFalse(""""shopName":"咖啡"""" in normalized)
                 assertFalse("secret-id" in history)
                 assertTrue(db.ruleRows().isEmpty())
                 assertTrue(executor.history().all { it.undone })
@@ -252,7 +259,7 @@ class AgentLoopTest : CoreTestBase() {
         val tools = AgentToolRegistry(db) { YiMuMcpConfig(token = token) }
         db.externalBillDao().insert(ExternalBillModel(source = YIMU, remoteId = "privateID", type = "expense",
             time = System.currentTimeMillis(), category = json.toJson(mapOf("text" to token)), remark = key,
-            account = "Authorization: Bearer $key", bookName = "13800001234", tagsJson = json.toJson(listOf(key))))
+            account = "Authorization: Bearer $key", bookName = "138000012345", tagsJson = json.toJson(listOf(key))))
         for (mode in listOf("native", "react")) {
             val inputs = listOf(obj("keyword" to token), obj("keyword" to key), obj())
             for (args in inputs) {
@@ -332,11 +339,11 @@ class AgentLoopTest : CoreTestBase() {
         }
     }
 
-    @Test fun eightParallelCallsShareTheSameLimitAsSequentialSteps() = runBlocking {
-        enqueue(choice(obj("tool_calls" to List(8) { call("list_catalog", index = it) })))
+    @Test fun sixteenParallelCallsShareTheSameLimitAsSequentialSteps() = runBlocking {
+        enqueue(choice(obj("tool_calls" to List(16) { call("list_catalog", index = it) })))
         enqueue(reply("完成"))
         val events = AgentLoop(client(), registry).run("读目录").toList()
-        assertEquals(8, events.filterIsInstance<AgentEvent.ToolRunning>().size)
+        assertEquals(16, events.filterIsInstance<AgentEvent.ToolRunning>().size)
         assertEquals(AgentEvent.Finished, events.last())
         assertTrue(db.ruleChangeAuditDao().list().isEmpty())
     }
@@ -423,10 +430,10 @@ class AgentLoopTest : CoreTestBase() {
         }
     }
 
-    @Test fun hardCapEightRequestsEvenOnInfiniteToolCalls() = runBlocking {
-        repeat(8) { enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"))))) }
+    @Test fun hardCapSixteenRequestsEvenOnInfiniteToolCalls() = runBlocking {
+        repeat(16) { enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"))))) }
         val events = AgentLoop(client(), registry).run("repeat").toList()
-        assertEquals(8, server.requestCount)
+        assertEquals(16, server.requestCount)
         assertEquals(AgentEvent.Failed("limit"), events.last())
     }
 
@@ -486,6 +493,50 @@ class AgentLoopTest : CoreTestBase() {
             db.logDao().loadPage(300, 0).joinToString { it.message }
         for (secret in listOf("mock-credential", "Authorization", "Bearer ", "敏感账单")) assertFalse(secret in output)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun reactUnderstandsShortPrefacesToFencedAndPlainObjects() = runBlocking {
+        val args = obj("keyword" to "Basic 套餐 @茶店 http://demo.invalid/202604")
+        val tool = obj("action" to "tool", "name" to "search_recent_bills", "args" to args)
+        for (text in listOf("我先查账：\n```json\n$tool\n```", "我将查询近期账单。$tool")) {
+            enqueue(reply(text))
+            enqueue(reply("""查询完毕：{"action":"final","answer":"结果 {0}"}"""))
+            val events = AgentLoop(client(mode = "react"), registry).run("查账").toList()
+            assertEquals("search_recent_bills", events.filterIsInstance<AgentEvent.ToolRunning>().single().name)
+            assertEquals("结果 {0}", events.filterIsInstance<AgentEvent.TextDelta>().single().text)
+            next()
+            val history = next().toString()
+            assertTrue("Basic 套餐" in history && "invalid_arguments" !in history)
+        }
+    }
+
+    @Test fun azureQueryAndSameOriginRedirectRetainAuthenticationButExternalRedirectStops() = runBlocking<Unit> {
+        val endpoint = server.url("/openai/deployments/m?api-version=2024-10-21")
+        val profile = AgentProfile("ChatGPT", endpoint.toString(), key, "m")
+        val query = "api-version=2024-10-21"
+        assertTrue(profile.modelUrls().all { it.query == query })
+        for (status in listOf(301, 302, 307, 308)) {
+            server.enqueue(MockResponse().setResponseCode(status).setHeader("Location", "/target?$query"))
+            enqueue(reply("ok"))
+            assertEquals(AgentEvent.Finished, AgentLoop(AgentLlmClient(profile), registry).run("查账").toList().last())
+            val original = server.takeRequest()
+            assertEquals("/openai/deployments/m/chat/completions?$query", original.path)
+            val forwarded = server.takeRequest()
+            assertEquals("Bearer $key", forwarded.getHeader("Authorization"))
+            assertEquals("POST", forwarded.method)
+            assertEquals("/target?$query", forwarded.path)
+            assertTrue(original.bodySize > 0 && original.body == forwarded.body)
+        }
+        MockWebServer().use { other ->
+            other.enqueue(MockResponse().setResponseCode(401))
+            for (provider in listOf("Gemini", "ChatGPT")) {
+                server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", other.url("/leak")))
+                val events = AgentLoop(client(provider = provider), registry).run("查账").toList()
+                assertEquals(AgentEvent.Failed("redirect"), events.last())
+                assertFalse(key in events.toString())
+            }
+            assertEquals(0, other.requestCount)
+        }
     }
 
     @Test fun reactTreatsExamplesAndNonActionObjectsAsText() = runBlocking {

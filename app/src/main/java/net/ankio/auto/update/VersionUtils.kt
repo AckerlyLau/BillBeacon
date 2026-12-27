@@ -58,7 +58,9 @@ object VersionUtils {
     fun fromJSON(jsonObject: JsonObject?): UpdateModel? {
         if (jsonObject == null) return null
         fun value(key: String) = jsonObject.get(key)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-        val version = value("version").takeIf { it.isNotBlank() } ?: return null
+        val version = value("version").trim().takeIf {
+            removeChannelSuffix(it).replace("_", "").split(".").all { part -> part.toLongOrNull() != null }
+        } ?: return null
         return UpdateModel(
             value("log"),
             value("date"),

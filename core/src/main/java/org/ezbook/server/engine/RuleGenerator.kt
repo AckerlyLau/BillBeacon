@@ -25,13 +25,13 @@ import org.ezbook.server.settings.SettingUtils
  * 从 Room 读取启用的规则并组装兼容云规则的脚本
  */
 object RuleGenerator {
-    private val identifier = Regex("[a-zA-Z_$][a-zA-Z0-9_$]*")
+    private val identifier = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")
     private val keywords = ("await break case catch class const continue debugger default delete do else enum " +
         "export extends false finally for function if import in instanceof let new null return static super " +
         "switch this throw true try typeof var void while with yield implements interface package private " +
         "protected public").split(' ').toSet()
 
-    internal fun validIdentifier(name: String) = identifier.matches(name) && name !in keywords
+    fun validIdentifier(name: String) = identifier.matches(name) && name !in keywords
 
     // 生成 hook的 js代码
     // creator: "system" 生成系统规则，"user" 生成用户规则；为兼容旧接口，默认使用启用规则（保持原行为）

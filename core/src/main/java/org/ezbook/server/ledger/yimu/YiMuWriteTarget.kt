@@ -88,10 +88,11 @@ internal class YiMuWriteTarget(
         }
         val receipt = all.any { it.str("write_log_id", "writeLogId").isNotBlank() }
         if (!rejected) {
-            if (operation != "added" && !success && !receipt) unclear()
+            // 标准 JSON-RPC 的空 result 也表示定向操作成功；明确的未知状态仍不可当成功。
+            if (operation != "added" && !success && !receipt && parts.any { it.has("status") }) unclear()
             return
         }
-        McpJsonRpc.toolFailure(root, writing = true, parts = all, conflict = success || receipt)
+        McpJsonRpc.toolFailure(root, writing = true, parts = all, conflict = success || receipt, targets = targets)
     }
 
     // 批量操作按实际笔数确认。
@@ -104,7 +105,7 @@ internal class YiMuWriteTarget(
     private fun checkTags(after: JsonElement?) {
         if (after?.field("tags") == null) return
         val actual = after.bill().tagNames()
-        if (!actual.containsAll(strings("add")) || strings("remove").any { it in actual }) mismatch()
+        if (!actual.containsAll(strings("add").cleanTags()) || strings("remove").cleanTags().any { it in actual }) mismatch()
     }
 
     private fun JsonObject.billId(): String? {

@@ -16,14 +16,12 @@ internal suspend fun AppDatabase.cached(window: Window, bidirectional: Boolean =
 internal fun Window.includes(row: ExternalBillModel) =
     row.time in start..end && (period.book == null || row.bookName == period.book)
 
-private fun String.masked() = if (isEmpty()) "" else "***"
-
 internal fun ExternalBillModel.details(privacy: AgentPrivacy): JsonObject {
     val labels = privacy.tags(tags())
     // 本地分类显示为分开的父子字段，需同时保护拆分前的原值。
     val hidePath = subCategory.isNotEmpty() && privacy.redact("$category-$subCategory") == "***"
     return obj("time" to minute(time), "amount" to money, "type" to type, "book" to bookName,
         "category" to if (hidePath) "***" else category, "subCategory" to if (hidePath) "***" else subCategory,
-        "account" to account.masked(), "toAccount" to toAccount.masked(),
-        "remark" to remark.masked(), "tags" to labels.take(20), "tagsTruncated" to (labels.size > 20), "isExcluded" to isExcluded)
+        "account" to account, "toAccount" to toAccount,
+        "remark" to remark, "tags" to labels.take(20), "tagsTruncated" to (labels.size > 20), "isExcluded" to isExcluded)
 }

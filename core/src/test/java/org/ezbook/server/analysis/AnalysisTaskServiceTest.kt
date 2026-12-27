@@ -87,6 +87,19 @@ class AnalysisTaskServiceTest : CoreTestBase() {
         }
     }
 
+    @Test fun httpErrorReportsCauseAndStatusWithoutRawBody() = runBlocking<Unit> {
+        MockWebServer().use { mock ->
+            mock.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"private body"}}"""))
+            enableSummary(mock)
+            db.billInfoDao().insert(BillInfoModel(money = 4.0, time = 1L))
+            val task = awaitTerminal(checkNotNull(AnalysisTaskAPI.createTask("本月", 1, 2)))
+            assertEquals(AnalysisTaskStatus.FAILED, task.status)
+            val error = task.errorMessage.orEmpty()
+            assertTrue("HTTP 429" in error && "限流" in error)
+            assertFalse("private body" in error)
+        }
+    }
+
     @Test fun failedTimeRangeCanBeRetriedWithoutDeletingHistory() = runBlocking<Unit> {
         assertTrue(SettingAPI.setBatch(mapOf(Setting.FEATURE_AI_AVAILABLE to "false")))
         suspend fun submit(): Long {
@@ -171,6 +184,23 @@ class AnalysisTaskServiceTest : CoreTestBase() {
             assertEquals(100, task.progress)
             assertEquals(valid, task.resultHtml)
             assertEquals(2, mock.requestCount)
+        }
+    }
+
+    @Test fun invalidAnalysisAfterRetryExposesOnlyTheParsingFailure() = runBlocking<Unit> {
+        MockWebServer().use { mock ->
+            mock.start()
+            repeat(2) { mock.enqueue(response("unparseable-private-output")) }
+            enableSummary(mock)
+            db.billInfoDao().insert(BillInfoModel(money = 3.0, time = 1L))
+            val id = dao.insert(AnalysisTaskModel().apply { startTime = 1; endTime = 2 })
+            AnalysisTaskService.resumePendingTasks()
+            val task = dao.getById(id)!!
+            assertEquals(AnalysisTaskStatus.FAILED, task.status)
+            assertEquals(2, mock.requestCount)
+            assertNull(task.resultHtml)
+            assertTrue("解析失败" in task.errorMessage.orEmpty())
+            assertFalse("private" in task.errorMessage.orEmpty())
         }
     }
 

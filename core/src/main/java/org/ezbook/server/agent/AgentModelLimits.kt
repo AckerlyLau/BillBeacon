@@ -11,7 +11,7 @@ data class ModelLimitsResult(val contextLength: Int?, val maxOutputTokens: Int?,
 /** 从已经验证的对话地址派生路径。用户输入的模型 ID 只能作为路径段，不能更改主机或查询参数。 */
 internal fun AgentProfile.modelUrls(): List<HttpUrl> {
     val chat = url()
-    if (gemini) return listOf(chat.newBuilder().query(null)
+    if (gemini) return listOf(chat.newBuilder().removeAllQueryParameters("alt")
         .encodedPath(chat.encodedPath.substringBeforeLast(":streamGenerateContent")).build())
     val list = chat.newBuilder().encodedPath(chat.encodedPath.trimEnd('/').removeSuffix("/chat/completions") + "/models").build()
     val segments = model.split('/')

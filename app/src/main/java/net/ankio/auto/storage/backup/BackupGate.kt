@@ -34,23 +34,15 @@ private fun backupTime(name: String) =
 internal fun isBackup(name: String) = backupTime(name) != null
 internal val backupOrder = compareBy<String>(::backupTime).thenBy { it }
 
-internal fun validWebDAVUrl(raw: String): Boolean {
-    val url = raw.trim()
-    val parsed = url.toHttpUrlOrNull() ?: return false
-    if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
-        parsed.query != null || parsed.fragment != null) return false
-    if (parsed.isHttps) return url.startsWith("https://", true)
-    if (!url.startsWith("http://", true)) return false
-    val host = parsed.host
-    if (host == "localhost" || host == "::1") return true
-    // Literal addresses only. Never grant a cleartext exception based on a DNS answer.
-    if (':' in host) return host.substringBefore(':').toIntOrNull(16) in 0xfc00..0xfdff
-    val parts = host.split('.')
-    if (parts.size != 4) return false
-    val octets = parts.map { part ->
-        part.toIntOrNull()?.takeIf { it in 0..255 && it.toString() == part } ?: return false
-    }
-    return octets[0] == 127 || octets[0] == 10 ||
-        (octets[0] == 192 && octets[1] == 168) ||
-        (octets[0] == 172 && octets[1] in 16..31)
+/** Credentials have their own device-only fields. DNS and private network ranges are user choices. */
+internal fun configuredHttpUrl(raw: String): okhttp3.HttpUrl? {
+    val value = raw.trim()
+    if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return null
+    return value.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
 }
+
+internal fun validWebDAVUrl(raw: String) = configuredHttpUrl(raw) != null
+
+internal fun warnCleartext(url: okhttp3.HttpUrl): Boolean =
+    !url.isHttps && url.host != "localhost" && url.host != "::1" &&
+        !url.host.matches(Regex("""127(\.\d{1,3}){3}"""))

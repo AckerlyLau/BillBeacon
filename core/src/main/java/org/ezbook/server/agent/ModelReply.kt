@@ -1,5 +1,6 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.AiFailure
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -30,7 +31,7 @@ internal class ModelReply(private val thinking: Boolean) {
     private var pending = ""
 
     fun frame(frame: JsonObject, emit: (AgentDelta) -> Unit) {
-        if (frame["error"]?.isJsonNull == false) throw AgentFailure("response")
+        if (frame["error"]?.isJsonNull == false) throw AiFailure("response")
         // OpenAI 的最后一个 SSE 事件可能仅含 usage，Gemini 则可能在各分片更新累计值。
         val usage = frame["usage"].objectOrNull() ?: frame["usageMetadata"].objectOrNull()
         if (usage != null) {
@@ -67,7 +68,7 @@ internal class ModelReply(private val thinking: Boolean) {
                 }
             }
         }
-        if (functions.size > AgentLoop.maxSteps || body.length + thought.length > 256_000) throw AgentFailure("limit")
+        if (functions.size > AgentLoop.maxSteps || body.length + thought.length > 256_000) throw AiFailure("limit")
     }
 
     private fun reasoning(piece: String, emit: (AgentDelta) -> Unit) {
@@ -101,7 +102,7 @@ internal class ModelReply(private val thinking: Boolean) {
 
     fun finish(emit: (AgentDelta) -> Unit) {
         accept("", emit, end = true)
-        if (body.isBlank() && functions.isEmpty()) throw AgentFailure("empty")
+        if (body.isBlank() && functions.isEmpty()) throw AiFailure("empty")
         emit(AgentDelta.Finished)
     }
 }

@@ -20,16 +20,16 @@ internal fun ExternalBillModel.eligible(bill: BillInfoModel) =
         money - refundedAmount + 0.005 >= bill.money
 
 class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
-    suspend fun find(bill: BillInfoModel) = YiMuSyncBatch.run { findCandidates(bill) }
+    suspend fun find(bill: BillInfoModel, manual: Boolean = false) = YiMuSyncBatch.run { findCandidates(bill, manual) }
 
-    private suspend fun findCandidates(bill: BillInfoModel): List<ExternalBillModel> {
+    private suspend fun findCandidates(bill: BillInfoModel, manual: Boolean): List<ExternalBillModel> {
         val dao = Db.get().externalBillDao()
         val keywords = listOf(bill.shopName, bill.shopItem, bill.remark)
             .flatMap { it.split(Regex("退款|退货|原路退回|[\\s，,：:]+")) }.filter { it.length >= 2 }
         var online = client
         var coveredStart: Long? = null
         var coveredRows = emptyList<ExternalBillModel>()
-        for (days in listOf(30L, 90L)) {
+        for (days in if (manual) listOf(90L) else listOf(30L, 90L)) {
             val start = bill.time - TimeUnit.DAYS.toMillis(days)
             val queryStarted = System.currentTimeMillis()
             val remote = online?.let {
@@ -52,13 +52,13 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                 }.distinctBy { it.remoteId }
                 val mirrors = valid.map { it.remoteId }.filter { it in knownIds }
                     .chunked(500).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
-                val selected = valid.mapNotNull { row ->
+                val ranked = valid.mapNotNull { row ->
                     if (row.remoteId !in knownIds) return@mapNotNull row
                     val previous = mirrors[row.remoteId]
                     if (YiMuSyncBatch.stale(row.remoteId)) previous else row.mergeRemote(previous, queryStarted)
                 }.filter { it.eligible(bill) }
                     .sortedWith(compareByDescending<ExternalBillModel> { score(it, bill, keywords) }.thenByDescending { it.time })
-                    .take(12)
+                val selected = if (manual) ranked else ranked.take(12)
                 // history 仅提供编辑期间的原单快照，不抢占下次增量复核。
                 selected.filter { it.remoteId in knownIds }.forEach { dao.upsert(it) }
                 selected

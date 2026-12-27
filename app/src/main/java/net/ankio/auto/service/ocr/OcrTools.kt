@@ -12,7 +12,8 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withTimeoutOrNull
 import net.ankio.auto.R
 import net.ankio.auto.utils.AppForegroundTracker
-import net.ankio.auto.ui.utils.ToastUtils
+import android.widget.Toast
+import net.ankio.auto.autoApp
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import net.ankio.auto.storage.Logger
@@ -90,9 +91,8 @@ object OcrTools {
     suspend fun requestPermission(): Boolean {
         if (hasPermission()) return true
         withContext(Dispatchers.Main) {
-            if (!AppForegroundTracker.isForeground() || runCatching { openSettings() }.isFailure) {
-                ToastUtils.warn(R.string.ocr_error_accessibility_not_ready)
-            }
+            Toast.makeText(autoApp, R.string.ocr_error_accessibility_not_ready, Toast.LENGTH_SHORT).show()
+            if (AppForegroundTracker.isForeground()) runCatching { openSettings() }
         }
         return false
     }

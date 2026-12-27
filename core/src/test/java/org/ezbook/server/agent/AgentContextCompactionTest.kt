@@ -198,14 +198,14 @@ class AgentContextCompactionTest : CoreTestBase() {
         assertEquals(3, server.requestCount)
     }
 
-    @Test fun summaryAndFallbackRedactCredentialsAndBillFieldsButKeepNormalConversation() = runBlocking {
-        val original = "2026-12-12 消费 123.45 查看 https://safe.invalid/123456789123 与 123456789123@example.org"
+    @Test fun summaryAndFallbackRetainUsefulBillContextAndRedactCredentials() = runBlocking {
+        val original = "2026-12-12 消费 123.45，202604 100000 查看 https://safe.invalid/123456789123 与 123456789123@example.org"
         val question = "请复查卡号 6222 0000 0000 1234 在 $original"
         val previous = "旧约定 13100000000 api_key=$key"
         val history = listOf(ConversationPair("提炼 $token $question", """{"remark":"PrivateRemark","shopName":"PrivateShop"}""")) + pairs(2)
         val events = mutableListOf<AgentEvent>()
         for (success in listOf(true, false)) {
-            if (success) ok(reply("账本A $original，9988-7766-5544-3210，$key，Authorization: Bearer $token，account=PrivateAccount"))
+            if (success) ok(reply("账本A $original，9988-7766-5544-3210，$key，Authorization: Bearer $token\n账户：PrivateAccount\n备注：basic plan"))
             else error(500, "PrivateRawResponse $key")
             ok()
             val result = loop(client(context = 4096)).run(question, history, previous).toList()
@@ -226,9 +226,11 @@ class AgentContextCompactionTest : CoreTestBase() {
             }
             val all = events.toString() + request + subsequent + ShadowLog.getLogs().joinToString { it.msg } +
                 db.logDao().loadPage(200, 0).joinToString { it.message }
-            for (secret in listOf(key, token, "PrivateRemark", "PrivateShop", "PrivateAccount", "PrivateRawResponse")) {
-                assertFalse(secret in all)
-            }
+            assertTrue("PrivateRemark" in request.toString() && "PrivateShop" in request.toString())
+            if (success) assertTrue("账户：PrivateAccount" in summary && "备注：basic plan" in summary)
+            for (secret in listOf(key, token, "PrivateRawResponse")) assertFalse(secret in all)
+            val logs = ShadowLog.getLogs().joinToString { it.msg } + db.logDao().loadPage(200, 0).joinToString { it.message }
+            for (privateText in listOf("PrivateRemark", "PrivateShop", "PrivateAccount")) assertFalse(privateText in logs)
         }
     }
 

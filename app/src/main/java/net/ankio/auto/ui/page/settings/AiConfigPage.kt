@@ -65,6 +65,7 @@ import net.ankio.auto.ui.screen.common.SectionLabel
 import net.ankio.auto.ui.screen.intro.ai.AiResultCard
 import net.ankio.auto.ui.screen.intro.ai.AiSavedConfig
 import net.ankio.auto.ui.screen.intro.ai.AiSettingsForm
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.intro.ai.FormRow
 import net.ankio.auto.ui.screen.intro.ai.InlineField
@@ -350,10 +351,13 @@ private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
 @Composable
 private fun CapabilityProbe(draft: AiSavedConfig, enabled: Boolean) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var issue by remember { mutableStateOf<AiNotice?>(null) }
     var status by remember { mutableIntStateOf(R.string.agent_probe_note) }
     val busy = status == R.string.loading
     ThemePrimaryButton(
         onClick = {
+            issue = null
             status = R.string.loading
             scope.launch {
                 try {
@@ -361,9 +365,11 @@ private fun CapabilityProbe(draft: AiSavedConfig, enabled: Boolean) {
                     ToastUtils.info(status)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     status = R.string.agent_connection_error
-                    ToastUtils.warn(status)
+                    val failure = AiNotice.from(e)
+                    issue = failure
+                    ToastUtils.warn(failure.text(context))
                 }
             }
         },
@@ -372,7 +378,7 @@ private fun CapabilityProbe(draft: AiSavedConfig, enabled: Boolean) {
         modifier = Modifier.fillMaxWidth().testTag(PrefsTags.item("agentProbe")),
     )
     AiResultCard(
-        title = stringResource(R.string.ai_test_result), message = stringResource(status),
+        title = stringResource(R.string.ai_test_result), message = issue?.text() ?: stringResource(status),
         success = when (status) {
             R.string.agent_native_ok -> true
             R.string.agent_connection_error -> false

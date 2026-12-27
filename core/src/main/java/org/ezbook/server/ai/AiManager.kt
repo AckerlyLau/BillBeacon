@@ -22,7 +22,12 @@ import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.runCatchingExceptCancel
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import net.ankio.ai.AiLog
+import net.ankio.ai.providers.BaseOpenAIProvider
+import net.ankio.ai.providers.GeminiProvider
+import net.ankio.ai.providers.MiMoProvider
+import net.ankio.ai.providers.QWenProvider
 
 /**
  * AI 管理器（核心门面）。
@@ -44,12 +49,20 @@ class AiManager(private val source: AiConfigSource? = null) {
         return net.ankio.ai.AiManager(Snapshot(name, uri, model, key))
     }
 
-    private fun safe(error: Throwable): Throwable {
-        if (error is CancellationException) throw error
-        val code = HTTP.find(error.message.orEmpty())?.groupValues?.get(1)
-        val kind = error.javaClass.simpleName.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) } ?: "Exception"
-        ServerLog.w("AI request failed type=$kind" + if (code != null) " httpCode=$code" else "")
-        return IllegalStateException("AI request failed")
+    private suspend fun <T> checked(stage: String, block: suspend () -> T): T {
+        var status: Int? = null
+        val capture = AiLog.capture { http, error ->
+            if (http != null) status = http
+            if (ServerLog.debugMode || CoreProcess.debugPackage) {
+                val code = http?.let { "http_$it" } ?: error?.let { AiFailure.from(it).code } ?: "response"
+                ServerLog.d("AI SDK $stage: $code")
+            }
+        }
+        return runCatchingExceptCancel { withContext(capture) { block() } }.getOrElse {
+            val failure = AiFailure.from(it, status)
+            ServerLog.w("AI $stage: ${failure.message}")
+            throw failure
+        }
     }
 
     /** 获取所有可用的AI提供者名称 */
@@ -59,8 +72,14 @@ class AiManager(private val source: AiConfigSource? = null) {
     suspend fun getProvider(providerName: String): BaseAIProvider = requestManager(providerName).getProvider(providerName)
 
     suspend fun getAvailableModels(providerName: String): List<String> =
-        runCatchingExceptCancel { requestManager(providerName).getAvailableModels(providerName) }
-            .getOrElse { throw safe(it) }
+        checked("models") {
+            val provider = getProvider(providerName)
+            // SDK 的在线列表会将 HTTP 错误变成空列表。复用助手请求通道，静态目录仍由 SDK 提供。
+            if (provider is GeminiProvider || provider is BaseOpenAIProvider &&
+                provider !is QWenProvider && provider !is MiMoProvider) {
+                AiHttp.listModels(provider.getApiUri(), provider.getApiKey(), provider is GeminiProvider)
+            } else provider.getAvailableModels()
+        }
 
     suspend fun getProviderInfo(providerName: String): HashMap<String, String> =
         delegate.getProviderInfo(providerName)
@@ -75,8 +94,10 @@ class AiManager(private val source: AiConfigSource? = null) {
         provider: BaseAIProvider? = null,
         image: String = ""
     ): Result<String> = runCatchingExceptCancel {
-        (if (provider == null) requestManager() else delegate).request(system, user, provider, image).getOrThrow()
-    }.fold({ Result.success(it) }, { Result.failure(safe(it)) })
+        checked("completion") {
+            (if (provider == null) requestManager() else delegate).request(system, user, provider, image).getOrThrow()
+        }
+    }
 
     /** 发送流式请求到当前AI服务 */
     suspend fun requestStream(
@@ -86,13 +107,12 @@ class AiManager(private val source: AiConfigSource? = null) {
         image: String = "",
         onChunk: (String) -> Unit
     ) {
-        runCatchingExceptCancel {
+        checked("stream") {
             (if (provider == null) requestManager() else delegate).requestStream(system, user, provider, image, onChunk)
-        }.getOrElse { throw safe(it) }
+        }
     }
 
     companion object {
-        private val HTTP = Regex("""^(?:HTTP |Request failed: |Failed to get models: )([45]\d{2})\b""")
         @Volatile
         private var instance: AiManager? = null
 

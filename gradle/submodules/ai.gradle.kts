@@ -12,11 +12,17 @@ plugins {
 }
 
 // 上游 AiEnv.kt 将响应正文和异常直接转发给 Logcat，且不提供日志开关。
-// 仅在宿主构建里提供同接口的无日志实现，所有 provider 仍使用子模块的原始代码。
+// 宿主只接收错误分类和状态码，并对 SDK 与助手使用相同的重定向策略。
 val hostAiDir = layout.buildDirectory.dir("generated/source/hostAi")
 val hostAiSources = tasks.register<Sync>("prepareHostAiSources") {
+    // Sync 默认仅跟踪复制输入，宿主适配变化时也必须重新生成。
+    inputs.file(rootProject.file("gradle/submodules/ai.gradle.kts"))
     from(layout.projectDirectory.dir("src/main/java")) {
         exclude("**/net/ankio/ai/AiEnv.kt")
+        // SDK 未开放客户端注入。仅在构建副本里替换构造入口，保留各服务商的超时和协议设置。
+        filesMatching("net/ankio/ai/providers/BaseAIProvider.kt") {
+            filter { line: String -> line.replace("OkHttpClient.Builder()", "net.ankio.ai.AiEnv.httpBuilder()") }
+        }
     }
     into(hostAiDir)
 }

@@ -60,6 +60,43 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         }
     }
 
+    @Test fun manualCheckDistinguishesNetworkInvalidMetadataAndCurrentVersion() {
+        PrefManager.ruleVersion = "v1.0.0"
+        fun checkNow(): String {
+            assertNull(drive { RuleUpdateHelper.check(fromUser = true) })
+            ShadowLooper.idleMainLooper()
+            return org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
+        }
+        license.enqueue(MockResponse().setResponseCode(503).setBody("private-response"))
+        val unavailable = checkNow()
+        assertTrue(unavailable.contains("HTTP 503"))
+        assertFalse(unavailable.contains("private-response"))
+        license.enqueue(MockResponse().setBody("""{"version":"unknown"}"""))
+        assertTrue(checkNow().contains(app.getString(net.ankio.auto.R.string.rule_invalid_format)))
+        license.enqueue(MockResponse().setBody("""{"version":" v1.0.0 "}"""))
+        assertEquals(app.getString(net.ankio.auto.R.string.no_need_to_update), checkNow())
+    }
+
+    @Test fun linkedCacheRootAndPaddedFieldsAreSupportedWithoutAcceptingTraversal() = drive {
+        buildZip(null)
+        val dist = File(app.cacheDir, "src-dist")
+        val link = java.nio.file.Files.createSymbolicLink(app.cacheDir.resolve("alias").toPath(), dist.toPath())
+        try {
+            val index = dist.resolve("rules.json")
+            index.writeText(index.readText().replace("wx_pay", " wx_pay ").replace("wx.js", " ./wx.js "))
+            dist.resolve("category.json").writeText("""[" 餐饮 "]""")
+            RuleUpdateHelper.applyPack(link.toFile(), "v1")
+            assertTrue(db.ruleDao().loadAllSystem().any { it.systemRuleName == "wx_pay" })
+            assertEquals("餐饮", db.categoryMapDao().loadWithoutLimit().single().name)
+            index.writeText(index.readText().replace("./wx.js", "../src-dist/wx.js"))
+            val error = runCatching { RuleUpdateHelper.applyPack(link.toFile(), "v2") }.exceptionOrNull()
+            assertEquals("wx_pay", (error as net.ankio.auto.http.api.RulePackFailure).rule)
+            assertEquals("v1", db.settingDao().query(Setting.RULE_VERSION)?.value)
+        } finally {
+            java.nio.file.Files.delete(link)
+        }
+    }
+
     @Test fun checkReturnsNewerOnlyAndClearsCacheOnFailure() = runBlocking {
         serve("v1.0.0", ByteArray(0))
         PrefManager.ruleVersion = "v0.9.0"

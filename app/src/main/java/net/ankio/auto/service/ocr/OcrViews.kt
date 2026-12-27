@@ -37,7 +37,7 @@ import net.ankio.auto.utils.PrefManager
 /**
  * OCR状态提示横幅
  *
- * 整个OCR流程的唯一状态出口，承载所有阶段的状态展示：
+ * 展示各阶段的状态。无法显示横幅时，手动识别错误由系统 Toast 提示。
  * - 加载中：转圈 + 文字（OCR识别 / AI识别）
  * - 成功：✓ + 金额，3秒后回调
  * - 错误：✗ + 错误信息（白名单/截图/识别失败等），3秒后自动关闭
@@ -105,8 +105,11 @@ class OcrViews {
      * @param context 服务上下文（横幅未创建时用于初始化）
      * @param text 错误提示文本
      */
-    fun showError(context: Context, text: String) {
-        if (!ensureView(context, text)) return
+    fun showError(context: Context, text: String, manual: Boolean = false) {
+        if (!ensureView(context, text)) {
+            if (manual) android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         switchToResult(OcrPhase.ERROR, text)
         resetTimeout(3_000) { dismiss() }
     }

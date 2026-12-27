@@ -33,9 +33,9 @@ class PreferencesSnapshotTest {
         File(this, path).apply { parentFile?.mkdirs(); writeText(text) }
 
     @Test
-    fun backup_copiesSharedPrefsAndMmkvOnly() {
+    fun backup_keepsIndependentXmlButReplacesLegacySettingsAndExcludesMmkv() {
         val dataDir = tmp.newFolder("data")
-        dataDir.write("shared_prefs/settings.xml", "<map/>")
+        dataDir.write("shared_prefs/settings.xml", "<map><string name=\"stale\">old</string></map>")
         dataDir.write("shared_prefs/theme_prefs.xml", "<map><string name=\"ui_mode\">miuix</string></map>")
         dataDir.write("files/mmkv/settings", "mmkv-bin")
         dataDir.write("files/mmkv/settings.crc", "mmkv-crc")
@@ -43,27 +43,31 @@ class PreferencesSnapshotTest {
         dataDir.write("cache/big.bin", "x")
         val backupDir = tmp.newFolder("backup")
 
-        assertTrue(PreferencesSnapshot.backup(dataDir, backupDir))
-        assertEquals("<map/>", File(backupDir, "data_dir/shared_prefs/settings.xml").readText())
-        assertEquals("mmkv-bin", File(backupDir, "data_dir/files/mmkv/settings").readText())
-        assertEquals("mmkv-crc", File(backupDir, "data_dir/files/mmkv/settings.crc").readText())
+        PreferencesSnapshot.backup(dataDir, backupDir, mapOf("live" to "new"))
+        val settings = backupDir.resolve("data_dir/shared_prefs/settings.xml").readText()
+        assertTrue("live" in settings && "stale" !in settings)
+        assertTrue(backupDir.resolve("data_dir/shared_prefs/theme_prefs.xml").isFile)
+        assertFalse(backupDir.resolve("data_dir/files/mmkv").exists())
         assertFalse(File(backupDir, "data_dir/cache").exists())
         assertFalse(File(backupDir, "data_dir/files/other.txt").exists())
     }
 
     @Test
-    fun backup_withOnlyMmkvReturnsTrue() {
+    fun backup_withOnlyMmkvUsesTypedSnapshot() {
         val dataDir = tmp.newFolder("data")
         dataDir.write("files/mmkv/settings", "mmkv-only")
         val backupDir = tmp.newFolder("backup")
 
-        assertTrue(PreferencesSnapshot.backup(dataDir, backupDir))
-        assertEquals("mmkv-only", File(backupDir, "data_dir/files/mmkv/settings").readText())
+        PreferencesSnapshot.backup(dataDir, backupDir, mapOf("days" to 7))
+        assertTrue(backupDir.resolve("data_dir/shared_prefs/settings.xml").readText().contains("<int"))
+        assertFalse(backupDir.resolve("data_dir/files/mmkv").exists())
     }
 
     @Test
-    fun backup_withoutPrefsReturnsFalse() {
-        assertFalse(PreferencesSnapshot.backup(tmp.newFolder("data"), tmp.newFolder("backup")))
+    fun backup_withoutPrefsStillSuppliesAnEmptySettingsMap() {
+        val backup = tmp.newFolder("backup")
+        PreferencesSnapshot.backup(tmp.newFolder("data"), backup, emptyMap())
+        assertTrue(backup.resolve("data_dir/shared_prefs/settings.xml").readText().contains("<map"))
     }
 
     @Test
@@ -135,7 +139,7 @@ class PreferencesSnapshotTest {
         src.write("files/mmkv/settings", "mmkv-roundtrip")
         src.write("files/mmkv/settings.crc", "crc-roundtrip")
         val backupDir = tmp.newFolder("backup")
-        PreferencesSnapshot.backup(src, backupDir)
+        PreferencesSnapshot.backup(src, backupDir, mapOf("active" to true))
 
         val dst = tmp.newFolder("dst")
         PreferencesSnapshot.restore(backupDir, dst)
@@ -143,9 +147,7 @@ class PreferencesSnapshotTest {
             File(src, "shared_prefs/theme_prefs.xml").readText(),
             File(dst, "shared_prefs/theme_prefs.xml").readText()
         )
-        assertEquals(
-            File(src, "files/mmkv/settings").readText(),
-            File(dst, "files/mmkv/settings").readText()
-        )
+        assertFalse(File(dst, "files/mmkv/settings").exists())
+        assertTrue(dst.resolve("shared_prefs/settings.xml").readText().contains("active"))
     }
 }

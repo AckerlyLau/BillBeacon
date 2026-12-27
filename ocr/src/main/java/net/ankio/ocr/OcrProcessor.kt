@@ -65,13 +65,14 @@ open class OcrProcessor : Closeable {
      * @param context 任意 [Context]；内部使用 [Context.getApplicationContext]。
      */
     suspend fun attach(context: Context) = apply {
+        val requested = engine.currentGeneration
         withContext(Dispatchers.IO) {
             appCtx = context.applicationContext
-            loadEngine()
+            loadEngine(requested)
         }
     }
 
-    private fun loadEngine() = engine.load { createEngine() }
+    private fun loadEngine(requested: Long) = engine.load(requested) { createEngine() }
 
     private fun createEngine(): OCR? {
         val gpuEngine = OCR()
@@ -83,14 +84,16 @@ open class OcrProcessor : Closeable {
                 Device.GPU
             )
         }.getOrElse {
-            emit("OCR GPU init failed", Log.WARN)
+            emit("OCR GPU init failed: ${it.javaClass.simpleName}", Log.WARN)
             false
         }
         if (gpuOk) {
             emit("OCR engine ready on GPU", Log.DEBUG)
             return gpuEngine
         }
-        runCatching { gpuEngine.release() }
+        runCatching { gpuEngine.release() }.onFailure {
+            emit("OCR GPU release failed: ${it.javaClass.simpleName}", Log.WARN)
+        }
         emit("OCR GPU init failed; retrying on CPU", Log.WARN)
         val engine = OCR()
         val cpuOk = runCatching {
@@ -100,7 +103,10 @@ open class OcrProcessor : Closeable {
                 ImageSize.Size720,
                 Device.CPU
             )
-        }.getOrElse { false }
+        }.getOrElse {
+            emit("OCR CPU init failed: ${it.javaClass.simpleName}", Log.ERROR)
+            false
+        }
         if (cpuOk) {
             emit("OCR engine ready on CPU", Log.DEBUG)
             return engine
@@ -183,11 +189,9 @@ open class OcrProcessor : Closeable {
                 val result = engine.use { it.detectBitmap(bitmap, drawMode) } ?: return@withContext ""
                 val overlay = result.drawBitmap
                 try {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            if (debugEnabled && drawMode == DrawModel.Box) saveDebugImage(overlay ?: bitmap)
-                            else if (!debugEnabled) File(appCtx.cacheDir, "images_ocr").deleteRecursively()
-                        }.onFailure { emit("OCR debug image unavailable", Log.WARN) }
+                    if (drawMode == DrawModel.Box && debugEnabled) withContext(Dispatchers.IO) {
+                        runCatching { saveDebugImage(overlay ?: bitmap) }
+                            .onFailure { emit("OCR debug image unavailable: ${it.javaClass.simpleName}", Log.WARN) }
                     }
                     result.text
                 } finally {
@@ -196,8 +200,8 @@ open class OcrProcessor : Closeable {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            emit("OCR inference failed", Log.ERROR)
+        } catch (e: Exception) {
+            emit("OCR inference failed: ${e.javaClass.simpleName}", Log.ERROR)
             throw IllegalStateException("OCR inference failed")
         }
     }
@@ -212,33 +216,56 @@ open class OcrProcessor : Closeable {
 internal class NativeEngine<T : Any>(private val dispose: (T) -> Unit) {
     private val lock = ReentrantLock()
     private var handle: T? = null
-    @Volatile private var released = false
+    // release 不等待推理完成。排在旧一轮的 load 不得重开，后续显式 load 则可复用。
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var loadedAt = 0L
 
-    fun load(create: () -> T?) = locked {
-        if (!released && handle == null) handle = create()
+    val currentGeneration get() = generation.get()
+
+    fun load(requested: Long = currentGeneration, create: () -> T?) {
+        locked {
+            if (requested != generation.get()) return@locked
+            disposeStale()
+            if (handle == null) {
+                loadedAt = requested
+                handle = create()
+            }
+        }
     }
 
     fun <R> use(block: (T) -> R): R = locked {
-        check(!released) { "OCR closed" }
+        check(loadedAt == generation.get()) { "OCR closed" }
         block(checkNotNull(handle) { "OCR not initialized" })
     }
 
     private fun <R> locked(block: () -> R): R = try {
         lock.withLock(block)
     } finally {
-        // 解锁后复查，覆盖 release 与解锁同时发生的情况。
-        if (released) release()
+        if (loadedAt != generation.get()) tryDispose()
     }
 
     fun release() {
-        released = true
-        if (lock.isHeldByCurrentThread || !lock.tryLock()) return
-        try {
-            val previous = handle
-            handle = null
-            if (previous != null) dispose(previous)
-        } finally {
-            lock.unlock()
-        }
+        generation.incrementAndGet()
+        tryDispose()
+    }
+
+    private fun tryDispose() {
+        if (lock.isHeldByCurrentThread) return
+        do {
+            val requested = generation.get()
+            if (!lock.tryLock()) return
+            try {
+                disposeStale()
+            } finally {
+                lock.unlock()
+            }
+        } while (requested != generation.get())
+    }
+
+    private fun disposeStale() {
+        if (loadedAt == generation.get()) return
+        val previous = handle ?: return
+        handle = null
+        dispose(previous)
     }
 }

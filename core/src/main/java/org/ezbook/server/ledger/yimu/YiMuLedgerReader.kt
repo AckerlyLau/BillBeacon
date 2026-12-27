@@ -69,10 +69,12 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
         runCatchingExceptCancel {
             YiMuSyncBatch.run {
                 val started = System.currentTimeMillis()
-                val incoming = if (recent) connection().queryBills(query).bills else connection().queryAllBills(query)
+                val window = if (recent) YiMuMcpClient.BillWindow(connection().queryBills(query).bills, false)
+                    else connection().queryWindow(query)
+                val incoming = window.bills
                 if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
                 val rows = incoming.filter { it.time in from..until }.distinctBy { it.remoteId }
-                refresh(rows, from, until, complete = !recent, started)
+                refresh(rows, from, until, complete = window.complete, started)
                 project(rows, keyword, recent, degraded = false)
             }
         }.getOrElse {

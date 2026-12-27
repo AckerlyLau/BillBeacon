@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import org.ezbook.server.analysis.AnalysisParams
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.constant.DataType
+import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.models.BillResultModel
 import org.ezbook.server.models.ResultModel
 import org.ezbook.server.runtime.CoreRuntime
@@ -43,11 +44,10 @@ object JsAPI {
                 manual = manual,
             )
             BillService().use { it.analyze(params, CoreRuntime.application) }
-        }.getOrElse { ResultModel<BillResultModel>(500, it.message ?: "未知错误", null) }
+        }.getOrElse { ResultModel<BillResultModel>(500, coreFailure(it), null) }
     }
 
-    suspend fun run(js: String): String = coreCall("") {
-        CoreRuntime.ensureJsLoaded()
-        BillService().use { it.executeJs(js) }
+    suspend fun run(js: String): String = withContext(Dispatchers.Default) {
+        JsExecutor().use { it.debug(js) }
     }
 }

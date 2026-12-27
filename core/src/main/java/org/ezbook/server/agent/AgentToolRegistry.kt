@@ -109,14 +109,16 @@ class AgentToolRegistry(
                 val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
                 val base = SettingUtils.baseCurrency()
                 db.samples(days, System.currentTimeMillis()).mapNotNull { (b, remote) ->
+                    val remark = remote?.remark ?: b.remark
                     if (!b.cateName.contains(category, true) ||
                         !b.accountNameFrom.contains(account, true) && !b.accountNameTo.contains(account, true) ||
-                        !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName)
+                        !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName, remark)
                     ) return@mapNotNull null
                     val amount = remote?.money ?: b.baseAmountOrNull(base)
                     mapOf("time" to fmt.format(b.time), "amount" to amount, "missingRate" to (amount == null),
                         "type" to b.type.name,
                         "shopName" to b.shopName, "shopItem" to b.shopItem,
+                        "account" to b.accountNameFrom, "toAccount" to b.accountNameTo, "remark" to remark,
                         "category" to b.cateName, "ruleName" to b.ruleName)
                 }
             }

@@ -69,9 +69,11 @@ abstract class YiMuWrites internal constructor(
         localBillId: Long, mirror: ExternalBillModel?,
     ): WriteResult {
         require(ids.size in 1..100 && ids.none(String::isBlank))
-        require(add.isNotEmpty() || remove.isNotEmpty())
+        val additions = add.cleanTags()
+        val removals = remove.cleanTags()
+        require(additions.isNotEmpty() || removals.isNotEmpty())
         return write("set_bill_tags", args(
-            "ids" to ids, "add" to add, "remove" to remove, "create_tags" to createTags,
+            "ids" to ids, "add" to additions, "remove" to removals, "create_tags" to createTags,
         ), localBillId, mirror = mirror)
     }
 

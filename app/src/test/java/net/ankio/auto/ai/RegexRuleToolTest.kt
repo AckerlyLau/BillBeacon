@@ -41,6 +41,15 @@ class RegexRuleToolTest : AppServerTestBase() {
         assertTrue(body, body.contains("金额：12元") && body.contains("现有正则") && body.contains("old.*"))
     }
 
+    @Test fun rejectedRequestPropagatesSafeReasonToRuleEditor() {
+        configure()
+        license.enqueue(MockResponse().setResponseCode(401).setBody("private-response"))
+        val error = drive { runCatching { RegexRuleTool.generateRegexRule("data") }.exceptionOrNull() }
+        assertTrue(error is org.ezbook.server.ai.AiFailure)
+        assertTrue("401" in error!!.message.orEmpty())
+        assertTrue("private-response" !in error.stackTraceToString())
+    }
+
     @Test fun blankInputAndGarbageReturnNull() {
         configure()
         assertNull(drive { RegexRuleTool.generateRegexRule("  ") })

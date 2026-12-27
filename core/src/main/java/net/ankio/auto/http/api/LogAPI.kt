@@ -38,6 +38,8 @@ object LogAPI {
         export(Db.get().logDao().latestId())
     }
 
+    suspend fun countThrough(maxId: Int): Int = Db.get().logDao().countThrough(maxId)
+
     // 日志缓冲队列
     private val buffer = mutableListOf<LogModel>()
     private var lastFlushTime = System.currentTimeMillis()

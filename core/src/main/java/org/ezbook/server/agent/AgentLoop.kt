@@ -1,5 +1,6 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.AiFailure
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.Strictness
@@ -30,7 +31,7 @@ class AgentLoop(
     private val tools: AgentToolRegistry = AgentToolRegistry(),
     private val contextManager: AgentContextManager = AgentContextManager(),
 ) {
-    internal companion object { const val maxSteps = 8 }
+    internal companion object { const val maxSteps = 16 }
 
     private fun nativeTools() = when (client.profile.mode) {
         "native" -> true
@@ -92,7 +93,7 @@ class AgentLoop(
                         AgentDelta.Finished -> Unit
                     }
                 }
-            } catch (e: AgentFailure) {
+            } catch (e: AiFailure) {
                 if (e.code == "context_overflow" && !recovered) {
                     recovered = true
                     emergency = true
@@ -116,14 +117,14 @@ class AgentLoop(
             } else {
                 val action = parseAction(text)
                 when (action?.textField("action")) {
-                    "tool" -> listOf(ToolRequest("", action.textField("name") ?: throw AgentFailure("response"), action["args"]?.toString() ?: "{}"))
+                    "tool" -> listOf(ToolRequest("", action.textField("name") ?: throw AiFailure("response"), action["args"]?.toString() ?: "{}"))
                     "final" -> {
-                        val final = action.textField("answer")?.takeIf { it.isNotBlank() } ?: throw AgentFailure("response")
+                        val final = action.textField("answer")?.takeIf { it.isNotBlank() } ?: throw AiFailure("response")
                         emit(AgentEvent.TextDelta(final))
                         emptyList()
                     }
                     else -> {
-                        if (text.isBlank()) throw AgentFailure("response")
+                        if (text.isBlank()) throw AiFailure("response")
                         emit(AgentEvent.TextDelta(answer.recoveredFinal() ?: text))
                         emptyList()
                     }
@@ -138,7 +139,7 @@ class AgentLoop(
             val config = tools.config()
             val privacy = AgentPrivacy(profile.key, config.token)
             for (request in requests) {
-                if (++used > maxSteps) throw AgentFailure("limit")
+                if (++used > maxSteps) throw AiFailure("limit")
                 val label = toolLabels[request.name]
                 // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
                 val call = request.copy(id = privacy.redact(request.id), name = if (label == null) "unknown" else request.name,
@@ -168,12 +169,12 @@ class AgentLoop(
             context.steps += Turn("assistant", if (native) privacy.conversation(text) else "",
                 historyCalls, results, privacy.conversation(reply.thought.toString()))
         }
-        throw AgentFailure("limit")
+        throw AiFailure("limit")
     }.safeFailures()
 
     private fun Flow<AgentEvent>.safeFailures() = catch { error ->
         if (error is CancellationException) throw error
-        emit(AgentEvent.Failed((error as? AgentFailure)?.code ?: "unavailable"))
+        emit(AgentEvent.Failed((error as? AiFailure)?.code ?: "unavailable"))
     }
 
     private fun JsonObject.textField(name: String) = get(name)
@@ -181,10 +182,16 @@ class AgentLoop(
 
     private fun parseAction(text: String): JsonObject? {
         val envelope = text.trim()
-        val body = if (envelope.startsWith("```") && envelope.endsWith("```") && envelope.length >= 6) {
-            envelope.drop(3).dropLast(3).removePrefix("json").trim()
-        } else envelope
-        if (!body.startsWith('{') || !body.endsWith('}')) return null
+        // 允许模型先用一两句说明下一步。只接受单一完整对象，示例后的说明或并列指令仍按正文展示。
+        val start = envelope.indexOf('{')
+        if (start !in 0..256) return null
+        val prefix = envelope.take(start)
+        val body = if ("```" in prefix) {
+            val language = prefix.substringAfter("```").trim()
+            if (!envelope.endsWith("```") || language.isNotEmpty() && !language.equals("json", true)) return null
+            envelope.substring(start, envelope.length - 3).trimEnd()
+        } else envelope.substring(start)
+        if (!body.endsWith('}')) return null
         // 禁止宽松解析把未加引号的 tool 变为指令。重复协议字段也不接受。
         return runCatching {
             JsonReader(body.reader()).use { reader ->

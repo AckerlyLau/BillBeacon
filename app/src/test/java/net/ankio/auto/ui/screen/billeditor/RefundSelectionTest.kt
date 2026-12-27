@@ -84,7 +84,7 @@ class RefundSelectionTest : AppServerTestBase() {
                                 val fields = exactAliasFields?.let { exact ->
                                     if (query.has("ids")) exact else """"remote_id":"330","money":50,"refundedAmount":0"""
                                 } ?: """"bill_id":"330","amount":$remoteAmount"""
-                                """{"structuredContent":{"bills":[{$fields,"type":"expense","time":${now - 60000},"category":"服饰","remark":"$path-$revision","account":"card-$revision","book":"primary"}]}}"""
+                                """{"structuredContent":{"bills":[{$fields,"type":"expense","time":${now - 60000 - revision},"category":"服饰","remark":"$path-$revision","account":"card-$revision","book":"primary"}]}}"""
                             }
                             else -> {
                                 val args = params.getAsJsonObject("arguments")
@@ -140,12 +140,20 @@ class RefundSelectionTest : AppServerTestBase() {
         prepareSave()
         val result = CompletableDeferred<SaveResult>()
         BillTool.saveBill(bill.copy(), refundMatchId = refundMatchId,
-            selectionFingerprint = selectionFingerprint, onResult = { result.complete(it) }, onComplete = ::finishSave)
+            selectionFingerprint = selectionFingerprint, reuseSelectedRefund = chosenByUser, onResult = { result.complete(it) }, onComplete = ::finishSave)
         return drive { withTimeout(4000) { result.await() } }
     }
 
     private fun queued() = drive { BillAPI.syncResult().getOrThrow() }
     private fun sync() = drive { BillTool.syncBill(BillAPI.syncResult().getOrThrow().single()).success }
+
+    @Test fun unlinkedForeignRefundIsConvertedOnceWhenSyncingFromTheEditor() {
+        val fx = bill().copy(money = 10.0, currency = """{"code":"USD","baseCurrency":"CNY","rate":7.2}""")
+        assertEquals(SaveResult.Saved, editor(fx).save())
+        assertTrue(sync())
+        assertEquals(listOf("/A add_bill income 72.0"), writes)
+        assertTrue(drive { db.refundMatchDao().list().isEmpty() })
+    }
 
     @Test fun manualChoiceSurvivesRemarkReloadAndSyncs() {
         val state = editor()
@@ -245,17 +253,22 @@ class RefundSelectionTest : AppServerTestBase() {
         assertTrue(writes.isEmpty())
     }
 
-    @Test fun inputChangeOrUnlinkDiscardsSelectionProof() {
+    @Test fun inputChangesPreserveSelectionAndOnlyExplicitUnlinkDropsProof() {
         val state = editor()
         state.pick()
+        val proof = state.selectionFingerprint
         state.onAmount("19")
-        state.beginMatch()
-        assertEquals("", state.selectionFingerprint)
-        assertEquals("", state.bill.extendData)
-        state.pick()
+        state.edit { shopName = "新商户"; accountNameFrom = "现金"; time += 500 }
+        assertFalse(state.beginMatch())
+        assertEquals(proof, state.selectionFingerprint)
+        assertEquals("330", state.bill.extendData)
         assertEquals(SaveResult.Saved, state.save())
+        val edited = editor(queued().single())
+        edited.onAmount("18")
+        assertEquals(SaveResult.Saved, edited.save())
+        assertEquals(18.0, selection(queued().single()).refundAmount, 0.0)
         val reopened = editor(queued().single())
-        reopened.pick()
+        assertEquals("330", reopened.bill.extendData)
         reopened.chooseRefund("")
         assertEquals("", reopened.selectionFingerprint)
         assertEquals(SaveResult.Saved, reopened.save())
@@ -269,17 +282,17 @@ class RefundSelectionTest : AppServerTestBase() {
     }
     private fun visible(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
     private fun click(tag: String) = compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
-    private fun openPicker() {
+    private fun openPicker(preselected: Boolean = false) {
         click(BillEditorTags.BILLS)
         await { visible(BillSelectorTags.row("330")) }
-        click(BillSelectorTags.row("330"))
+        if (!preselected) click(BillSelectorTags.row("330"))
     }
 
     private fun selectInDialog(source: BillInfoModel, saved: (BillInfoModel) -> Unit) {
         // 先显示唯一的 Compose 根，随后用实际选择按钮作为就绪条件。
         compose.runOnUiThread { BillEditorDialog.showLedgerBill(compose.activity, source, null, saved) }
         await { visible(BillEditorTags.BILLS) }
-        openPicker()
+        openPicker(preselected = source.extendData.isNotBlank())
         click(BillSelectorTags.OK)
         await { !visible(BillSelectorTags.OK) && visible("refund:unlink") }
     }
@@ -323,7 +336,7 @@ class RefundSelectionTest : AppServerTestBase() {
         val before = reads.get()
         remoteAmount = 8.0
         assertTrue(drive { YiMuMcpAPI.refundCandidates(source, PrefManager.yimuConfig()).isEmpty() })
-        assertTrue("both candidate windows must have been read", reads.get() >= before + 2)
+        assertEquals("one manual 90-day search", before + 1, reads.get())
     }
 
     private fun staleAfterRefresh(amount: Double) {
@@ -371,8 +384,8 @@ class RefundSelectionTest : AppServerTestBase() {
 
     @Test fun fullRefundRechecksTheRemoteAmountWithoutAnotherSearch() = staleAtSource(50.0) { remoteAmount = 8.0 }
     @Test fun partialRefundRechecksTheRemoteAmountWithoutAnotherSearch() = staleAtSource(15.0) { remoteAmount = 8.0 }
-    @Test fun fullRefundRechecksAnUnchangedAmountWithANewAccount() = staleAtSource(50.0) { revision++ }
-    @Test fun partialRefundRechecksAnUnchangedAmountWithANewAccount() = staleAtSource(15.0) { revision++ }
+    @Test fun fullRefundRechecksAnUnchangedAmountWithANewTime() = staleAtSource(50.0) { revision++ }
+    @Test fun partialRefundRechecksAnUnchangedAmountWithANewTime() = staleAtSource(15.0) { revision++ }
 
     // 选择器只收到 remote_id / money / refundedAmount，写前按 ID 精确读取时才出现其他同义字段。
     private fun verifyPickerAliases(exact: String, refund: Double = 50.0, accepted: Boolean = false) {
@@ -550,7 +563,7 @@ class RefundSelectionTest : AppServerTestBase() {
         assertNull(confirmed)
         assertTrue(queued().isEmpty())
         assertTrue(writes.isEmpty())
-        openPicker()
+        openPicker(preselected = true)
         click(BillSelectorTags.OK)
         await { !visible(BillSelectorTags.OK) }
         click(BillEditorTags.SAVE)

@@ -55,7 +55,7 @@ class BillExportWorker(context: Context, params: WorkerParameters) : CoroutineWo
     companion object {
         const val KEY_DAY = "export_day"
         internal fun retryable(kind: String?): Boolean =
-            kind in setOf("network_io", "nas_http_408", "nas_http_429") ||
+            kind in setOf("network_io", "network_timeout", "connect_error", "dns_error", "nas_http_408", "nas_http_429") ||
                 kind?.removePrefix("nas_http_")?.toIntOrNull() in 500..599
         const val KEY_DAY_OFFSET = "day_offset"
     }

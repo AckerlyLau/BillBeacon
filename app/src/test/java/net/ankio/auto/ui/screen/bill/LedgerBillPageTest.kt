@@ -146,6 +146,20 @@ class LedgerBillPageTest : AppServerTestBase() {
         assertEquals(listOf("query_bills"), ledger.tools)
     }
 
+    @Test fun safeBusinessRefusalIsVisibleAndLeavesTheEditorOpen() {
+        ledger.reply = """{"success":false,"message":"分类「外卖」不存在"}"""
+        openPage()
+        waitRemote()
+        compose.onNode(remoteRow).performClick()
+        await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
+        compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
+        compose.onNodeWithTag(BillEditorTags.SAVE).performScrollTo().performClick()
+        await { ShadowToast.getTextOfLatestToast() == "分类「外卖」不存在" }
+        compose.onNodeWithTag(BillEditorTags.SAVE).assertExists()
+        assertEquals(listOf("query_bills", "update_bill"), ledger.tools)
+        assertTrue(runBlocking { BillAPI.range().isEmpty() })
+    }
+
     @Test fun remoteEditorWritesOnlyAnUpdateAndRefreshes() {
         openPage()
         waitRemote()

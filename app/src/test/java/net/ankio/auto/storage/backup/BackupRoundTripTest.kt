@@ -46,7 +46,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         drive { BackupFileManager(app).packData(out.absolutePath) }
         val extracted = app.cacheDir.resolve("retention-check")
         ZipUtils.unzip(out.path, extracted.path)
-        val stored = extracted.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("it.xml")
+        val stored = extracted.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("settings.xml")
         assertTrue(stored.readText().contains(Setting.LOCAL_BILL_CACHE_DAYS))
         db.settingDao().set(Setting.LOCAL_BILL_CACHE_DAYS, "30")
         drive { BackupFileManager(app).unpackData(out) }
@@ -342,7 +342,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         }
     }
 
-    @Test fun defaultArchiveIsPortableAndRestoreInvalidatesCredentials() {
+    @Test fun defaultArchiveIsPortableAndRestorePreservesExistingDeviceCredentials() {
         val manager = BackupFileManager(app)
         val archive = app.cacheDir.resolve("portable-default.pk")
         assertFalse(PrefManager.backupEncrypt)
@@ -355,8 +355,165 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.webdavPassword = "private-dav"
         PrefManager.yimuMcpToken = "private-yimu"
         drive { manager.unpackData(archive) }
-        assertTrue(listOf(PrefManager.apiKey, PrefManager.agentApiKey, PrefManager.billExportToken,
-            PrefManager.webdavPassword, PrefManager.yimuMcpToken).all(String::isEmpty))
+        assertEquals(listOf("private-model-key", "private-assistant-key", "private-export", "private-dav", "private-yimu"),
+            listOf(PrefManager.apiKey, PrefManager.agentApiKey, PrefManager.billExportToken,
+                PrefManager.webdavPassword, PrefManager.yimuMcpToken))
+    }
+
+    @Test fun typedXmlIgnoresDeadMmkvAndDoesNotScanBillsForPasswordSubstrings() {
+        val manager = BackupFileManager(app)
+        val file = app.cacheDir.resolve("active.pk")
+        val password = "123456"
+        PrefManager.webdavPassword = password
+        PrefManager.backupIncludeCredentials = true // no effect without encryption
+        PrefManager.localBillCacheDays = 7
+        PrefManager.lastBackupTime = 4_000_000_000L
+        PrefManager.autoBackup = true
+        PrefManager.aiBillRecognitionPrompt = "A < B & C\n你好"
+        app.getSharedPreferences("it", 0).edit().putBoolean("_mmkv_migrated_v1", true).commit()
+        app.filesDir.resolve("mmkv").apply { mkdirs() }.resolve("settings").writeText("dead-$password")
+        val id = drive {
+            val id = BillAPI.put(BillInfoModel(money = 23.0, remark = "order-$password"))
+            manager.packData(file.path)
+            id
+        }
+        val out = app.cacheDir.resolve("active")
+        ZipUtils.unzip(file.path, out.path)
+        assertFalse(out.resolve(RestoreHandoff.CREDENTIALS).exists())
+        assertFalse(out.resolve(PreferencesSnapshot.SNAPSHOT_MMKV_PATH).exists())
+        val xml = out.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("settings.xml")
+        assertFalse(password in xml.readText())
+        xml.copyTo(app.dataDir.resolve("shared_prefs/fresh.xml"))
+        val prefs = app.getSharedPreferences("fresh", 0)
+        assertEquals(7, prefs.getInt(Setting.LOCAL_BILL_CACHE_DAYS, 0))
+        assertEquals(4_000_000_000L, prefs.getLong(Setting.LAST_BACKUP_TIME, 0L))
+        assertTrue(prefs.getBoolean(Setting.AUTO_BACKUP, false))
+        assertEquals(PrefManager.aiBillRecognitionPrompt, prefs.getString(Setting.AI_BILL_RECOGNITION_PROMPT, ""))
+        assertFalse(prefs.contains("_mmkv_migrated_v1"))
+        assertTrue(Setting.credentialKeys.none(prefs::contains))
+        drive { manager.unpackData(file) }
+        assertEquals("order-$password", drive { BillAPI.get(id) }!!.remark)
+    }
+
+    @Test fun encryptedCredentialsRequireOptInAndOnlyReplaceIncludedSlots() {
+        val manager = BackupFileManager(app)
+        val archive = app.cacheDir.resolve("portable-credentials.pk")
+        PrefManager.backupEncrypt = true
+        assertFalse(PrefManager.backupIncludeCredentials)
+        PrefManager.apiKey = "source-api"
+        PrefManager.webdavPassword = "pin"
+        drive { manager.packData(archive.path) }
+        net.lingala.zip4j.ZipFile(archive).use { assertNull(it.getFileHeader(RestoreHandoff.CREDENTIALS)) }
+        PrefManager.backupIncludeCredentials = true
+        drive { manager.packData(archive.path) }
+        val code = BackupKey.current()
+        val opened = app.cacheDir.resolve("portable-open")
+        val encrypted = ZipUtils.unzip(archive.path, opened.path, code)
+        assertTrue(RestoreHandoff.CREDENTIALS in encrypted)
+        val values = JsonParser.parseString(opened.resolve(RestoreHandoff.CREDENTIALS).readText()).asJsonObject
+        assertEquals(setOf(Setting.API_KEY, Setting.WEBDAV_PASSWORD), values.keySet())
+        PrefManager.apiKey = "device-api"
+        PrefManager.billExportToken = "device-export"
+        PrefManager.webdavPassword = ""
+        drive { manager.unpackData(archive, code) }
+        assertEquals("source-api", PrefManager.apiKey)
+        assertEquals("pin", PrefManager.webdavPassword)
+        assertEquals("device-export", PrefManager.billExportToken)
+        assertFalse(app.noBackupFilesDir.resolve("restore-pending.json").exists())
+
+        // Even an index copied from an opted-in archive cannot authorize a plaintext credential file.
+        PrefManager.apiKey = "keep-api"
+        ZipUtils.zipAll(opened, archive.path, excludeRootDir = true)
+        drive { manager.unpackData(archive) }
+        assertEquals("keep-api", PrefManager.apiKey)
+        val index = opened.resolve("auto.index")
+        index.writeText(JsonParser.parseString(index.readText()).asJsonObject.apply {
+            remove("includeCredentials")
+        }.toString())
+        ZipUtils.zipAll(opened, archive.path, code, excludeRootDir = true)
+        drive { manager.unpackData(archive, code) }
+        assertEquals("keep-api", PrefManager.apiKey)
+    }
+
+    @Test fun handoffIsPrivateConsumedOnceAndDoesNotAdoptLegacyMmkvCredentials() {
+        val handoff = RestoreHandoff(app)
+        val prefs = app.getSharedPreferences("it", 0)
+        PrefManager.yimuMcpToken = "keep-local"
+        prefs.edit().putString(Setting.API_KEY, "stale").putString(Setting.YIMU_MCP_TOKEN, "old").commit()
+        val candidate = handoff.prepare(app.cacheDir, null)
+        handoff.install(candidate)
+        assertNull(handoff.onStartup())
+        assertEquals("", PrefManager.apiKey)
+        assertEquals("keep-local", PrefManager.yimuMcpToken)
+        val credentials = app.cacheDir.resolve("values.json")
+        credentials.writeText("""{"${Setting.API_KEY}":"explicit"}""")
+        handoff.install(handoff.prepare(app.cacheDir, credentials))
+        assertTrue(app.noBackupFilesDir.resolve("restore-pending.json").exists())
+        try {
+            BackupGate.closed = true
+            handoff.rollback()
+        } finally {
+            BackupGate.closed = false
+        }
+        assertFalse(app.noBackupFilesDir.resolve("restore-pending.json").exists())
+        assertEquals(net.ankio.auto.R.string.restore_rolled_back, handoff.onStartup())
+        assertNull(handoff.onStartup())
+        assertEquals("", PrefManager.apiKey)
+    }
+
+    @Test fun restoreConsumesRecoveryOnlyAfterLocalCopyOrDavDownload() {
+        val manager = RestoreManager(app)
+        var uses = 0
+        val consume = { uses++; "a".repeat(32) }
+        val missing = app.cacheDir.resolve("missing.pk")
+        assertTrue(drive { manager.restoreFromLocal(android.net.Uri.fromFile(missing), consume) }.isFailure)
+        PrefManager.webdavUrl = license.url("/dav").toString()
+        license.enqueue(MockResponse().setResponseCode(404))
+        assertTrue(drive { manager.restoreFromWebDAV("renamed.pk", consume) }.isFailure)
+        assertEquals(0, uses)
+        license.enqueue(MockResponse().setBody("broken archive"))
+        val bad = drive { manager.restoreFromWebDAV("renamed.pk", consume) } as BackupResult.Failure
+        assertEquals(app.getString(net.ankio.auto.R.string.restore_extract_failed), bad.message)
+        assertEquals(1, uses)
+    }
+
+    @Test fun corruptRecoveryKeyDoesNotRegenerateOrOverwriteIt() {
+        val key = app.noBackupFilesDir.resolve("backup-key").apply { writeText("damaged") }
+        PrefManager.backupEncrypt = true
+        assertTrue(runCatching { BackupKey.current() }.isFailure)
+        val error = runCatching { drive { BackupFileManager(app).packData(app.cacheDir.resolve("bad.pk").path) } }.exceptionOrNull()
+        assertEquals(app.getString(net.ankio.auto.R.string.backup_key_damaged), error?.message)
+        assertEquals("damaged", key.readText())
+    }
+
+    @Test fun davAnonymousRestoresManualNamesAndDistinguishesCollectionFromUploadErrors() {
+        PrefManager.webdavUrl = license.url("/dav/").toString()
+        val dav = WebDAVManager()
+        val old = "backup_4.0(203)_1700000000001.pk"
+        val latest = "backup_1.0(203)_1800000000001.pk"
+        val name = "手工 + 副本.pk"
+        val xml = listOf("other.txt", "%E6%89%8B%E5%B7%A5%20+%20%E5%89%AF%E6%9C%AC.pk", latest, old).joinToString("") {
+            "<response><href>/dav/AutoAccounting/$it</href></response>"
+        }
+        license.enqueue(MockResponse().setResponseCode(207).setBody("""<multistatus xmlns="DAV:">$xml</multistatus>"""))
+        assertEquals(listOf(latest, old, name), drive { dav.listBackups().getOrThrow() })
+        val list = license.takeRequest()
+        assertNull(list.getHeader("Authorization"))
+        assertEquals("/dav/AutoAccounting", list.path)
+        license.enqueue(MockResponse().setBody("archive"))
+        drive { dav.download(name, app.cacheDir.resolve("manual.pk")).getOrThrow() }
+        val get = license.takeRequest()
+        assertEquals(name, get.requestUrl!!.pathSegments.last())
+        assertNull(get.getHeader("Authorization"))
+        val file = app.cacheDir.resolve("save.pk").apply { writeText("unused") }
+        license.enqueue(MockResponse().setResponseCode(403).setBody("private body"))
+        val mk = drive { dav.upload(file, latest) }.exceptionOrNull()!!.message.orEmpty()
+        assertTrue("MKCOL" in mk && "403" in mk && "private body" !in mk)
+        assertEquals(3, license.requestCount)
+        license.enqueue(MockResponse().setResponseCode(405))
+        license.enqueue(MockResponse().setResponseCode(507))
+        val put = drive { dav.upload(file, latest) }.exceptionOrNull()!!.message.orEmpty()
+        assertTrue("PUT" in put && "507" in put)
     }
 
     @Test fun incompatibleManifestAndUnwritablePreferencesNeverReplaceTheLiveDatabase() {
@@ -432,8 +589,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertTrue(validWebDAVUrl("http://127.0.0.1/dav"))
         assertTrue(validWebDAVUrl("http://[::1]:8080/dav"))
         assertTrue(validWebDAVUrl("http://172.31.2.1/dav"))
-        assertFalse(validWebDAVUrl("http://172.32.2.1/dav"))
-        assertFalse(validWebDAVUrl("http://public.invalid/dav"))
+        assertTrue(validWebDAVUrl("http://172.32.2.1/dav"))
+        assertTrue(validWebDAVUrl("http://public.invalid/dav"))
         assertFalse(validWebDAVUrl("https://user:pwd@public.invalid/dav"))
         val removed = java.util.concurrent.CopyOnWriteArrayList<String>()
         var uploaded = ""
@@ -444,7 +601,7 @@ class BackupRoundTripTest : AppServerTestBase() {
                     "PUT" -> uploaded = path.substringAfterLast("/")
                     "DELETE" -> removed.add(path.substringAfterLast("/"))
                     "PROPFIND" -> {
-                        val rows = listOf(uploaded, "other.pk", "backup_4(203)_999.pk",
+                        val rows = listOf(uploaded, "other.pk", "manually-renamed.pk", "backup_4(203)_999.pk",
                             "backup_4(203)_1500000000000.pk").joinToString("") {
                             "<d:response><d:href>/dav/AutoAccounting/$it</d:href></d:response>"
                         }

@@ -124,7 +124,13 @@ class YiMuMcpPage : PrefsPage() {
         localSuggestion?.let { url ->
             ConfirmSheet(
                 getString(R.string.yimu_lan), getString(R.string.yimu_lan_note, url),
-                onConfirm = { updateEndpoint(url); controller.invalidate() },
+                onConfirm = {
+                    // 建议地址已经验证过；只切换地址，保留刚粘贴的令牌。
+                    PrefManager.yimuMcpUrl = url
+                    localSuggestion = null
+                    probeResult = null
+                    controller.invalidate()
+                },
                 onDismiss = { localSuggestion = null },
             )
         }

@@ -30,7 +30,11 @@ class YiMuMcpConfigParserTest {
             val cfg = YiMuMcpConfigParser.parse("http://$it:9999/mcp\ntoken=any")
             assertEquals("http://127.0.0.1:9999/mcp", cfg.suggestedLoopback)
         }
-        listOf("1.2.3.4", "172.32.0.1", "172.15.0.1", "www.example.com", "bad:pass@localhost").forEach {
+        // 域名可以导入，但仅允许连接到解析出的内网地址。
+        val config = YiMuMcpConfigParser.parse("http://nas.local:8067/mcp\ntoken=any")
+        assertEquals("http://nas.local:8067/mcp", config.endpoint)
+        assertFalse(org.ezbook.server.ledger.mcp.McpHttpClient.allowedAddress(java.net.InetAddress.getByAddress(byteArrayOf(1,2,3,4))))
+        listOf("1.2.3.4", "172.32.0.1", "172.15.0.1", "bad:pass@localhost").forEach {
             val error = runCatching { YiMuMcpConfigParser.parse("http://$it:8067/mcp\ntoken=secret") }.exceptionOrNull()
             assertNotNull(error)
             assertFalse(error!!.stackTraceToString().contains("secret"))

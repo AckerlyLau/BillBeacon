@@ -54,6 +54,19 @@ class OcrProcessorStateTest {
         // 多次 release 不应抛异常
     }
 
+    @Test fun queuedLoadCannotResurrectAReleasedEngine() {
+        val disposed = mutableListOf<Int>()
+        val engine = NativeEngine<Int> { disposed += it }
+        val ticket = engine.currentGeneration
+        engine.release()
+        engine.load(ticket) { error("obsolete attach") }
+        engine.load { 17 }
+        engine.load(ticket) { error("obsolete attach") }
+        assertEquals(17, engine.use { it })
+        engine.release()
+        assertEquals(listOf(17), disposed)
+    }
+
     @Test fun lateLoadIsDisposedExactlyOnce() = verifyDeferredClose(loading = true)
 
     @Test fun inferenceOwnsTheHandleUntilItReturns() = verifyDeferredClose(loading = false)
@@ -83,10 +96,14 @@ class OcrProcessorStateTest {
             assertEquals(0, calls.get())
             resume.countDown()
             work.get(5, TimeUnit.SECONDS)
-            engine.load { error("must not reopen") }
-            engine.release()
             assertEquals(1, calls.get())
             assertTrue(runCatching { engine.use { it } }.isFailure)
+            engine.load { 42 }
+            engine.load { error("already loaded") }
+            assertEquals(42, engine.use { it })
+            engine.release()
+            engine.release()
+            assertEquals(2, calls.get())
         } finally {
             resume.countDown()
             pool.shutdownNow()

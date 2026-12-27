@@ -16,13 +16,19 @@
 package net.ankio.auto.storage.backup
 
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
+import org.ezbook.server.constant.Setting
+import org.w3c.dom.Element
 
 /**
  * 备份包中用户配置（shared_prefs 与 MMKV）的读写，纯文件操作，不依赖 Context，便于单元测试。
  *
  * 备份包结构：
- * - 新版（MMKV）：data_dir/files/mmkv/... + data_dir/shared_prefs/...
- * - 中间版（XML 快照）：data_dir/shared_prefs/...
+ * - 旧版（MMKV）：data_dir/files/mmkv/... + data_dir/shared_prefs/...
+ * - 当前版本（XML 快照）：data_dir/shared_prefs/...
  * - 旧版：根目录 settings.xml
  */
 object PreferencesSnapshot {
@@ -33,26 +39,45 @@ object PreferencesSnapshot {
 
     enum class RestoreResult { Snapshot, Legacy, Nothing }
 
-    /**
-     * 把 [dataDir]/shared_prefs（含主题等配置）与 [dataDir]/files/mmkv（PrefManager 主配置）
-     * 复制到 [backupDir] 下的对应快照目录。
-     * @return 至少复制了一个配置目录时返回 true，两者都不存在时返回 false
-     */
-    fun backup(dataDir: File, backupDir: File): Boolean {
-        var copied = false
-        val prefsDir = File(dataDir, "shared_prefs")
-        if (prefsDir.exists()) {
-            val snapshot = File(backupDir, SNAPSHOT_PREFS_PATH)
-            prefsDir.copyRecursively(snapshot, overwrite = true)
-            deleteBackupXmlFiles(snapshot)
-            copied = true
+    /** 只打包活跃设置和独立的 XML 偏好，不复制 MMKV 空闲页、旧 settings.xml 或 .bak。 */
+    fun backup(dataDir: File, backupDir: File, settings: Map<String, Any>) {
+        val snapshot = backupDir.resolve(SNAPSHOT_PREFS_PATH)
+        check(snapshot.mkdirs())
+        val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val writer = TransformerFactory.newInstance().newTransformer()
+        val document = builder.newDocument()
+        val root = document.createElement("map")
+        document.appendChild(root)
+        for ((key, value) in settings) {
+            val tag = when (value) {
+                is String -> "string"
+                is Int -> "int"
+                is Long -> "long"
+                is Boolean -> "boolean"
+                else -> error("Unsupported preference type")
+            }
+            val node = document.createElement(tag)
+            node.setAttribute("name", key)
+            if (value is String) node.textContent = value else node.setAttribute("value", value.toString())
+            root.appendChild(node)
         }
-        val mmkvDir = File(dataDir, "files/mmkv")
-        if (mmkvDir.exists()) {
-            mmkvDir.copyRecursively(File(backupDir, SNAPSHOT_MMKV_PATH), overwrite = true)
-            copied = true
+        writer.transform(DOMSource(document), StreamResult(snapshot.resolve(LEGACY_SETTINGS_FILE)))
+
+        for (file in dataDir.resolve("shared_prefs").listFiles().orEmpty()) {
+            if (!file.isFile || file.extension != "xml" || file.name == LEGACY_SETTINGS_FILE) continue
+            val target = snapshot.resolve(file.name)
+            val prefs = builder.parse(file)
+            val map = prefs.documentElement
+            var removed = false
+            for (i in map.childNodes.length - 1 downTo 0) {
+                val child = map.childNodes.item(i) as? Element ?: continue
+                if (child.getAttribute("name") in Setting.credentialKeys) {
+                    map.removeChild(child)
+                    removed = true
+                }
+            }
+            if (removed) writer.transform(DOMSource(prefs), StreamResult(target)) else file.copyTo(target)
         }
-        return copied
     }
 
     /**

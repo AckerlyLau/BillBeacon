@@ -1,6 +1,7 @@
 package net.ankio.auto.http.api
 
 import kotlinx.coroutines.runBlocking
+import org.ezbook.server.log.ServerLog
 import org.ezbook.server.testing.CoreTestBase
 import org.ezbook.server.constant.*
 import org.ezbook.server.db.model.*
@@ -27,6 +28,27 @@ class AiApiTest : CoreTestBase() {
     @Before fun startMock() = mock.start()
     @After fun stopMock() = mock.shutdown()
 
+    @Test fun diagnosticsContainOnlySafeStageAndCause() = runBlocking<Unit> {
+        val previous = ServerLog.extendLoggerPrinter
+        val debug = ServerLog.debugMode
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        try {
+            ServerLog.debugMode = true
+            ServerLog.extendLoggerPrinter = { logs.add(it) }
+            mock.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"message":"private-response"}}"""))
+            val result = AiAPI.request("private-prompt", "private-user", "ChatGPT", "private-key", uri)
+            val failure = result.exceptionOrNull() ?: error("Expected HTTP failure")
+            assertTrue(coreFailure(failure).contains("HTTP 403"))
+            assertTrue(logs.any { "AI SDK completion: http_403" in it })
+            assertFalse(logs.any { "private-" in it })
+            val invalid = coreFailure(IllegalArgumentException("private-data"))
+            assertTrue("AiApiTest" in invalid && "invalid argument" in invalid && "private-data" !in invalid)
+        } finally {
+            ServerLog.extendLoggerPrinter = previous
+            ServerLog.debugMode = debug
+        }
+    }
+
     @Test fun providerInfoNeverChangesConfiguration() = runBlocking<Unit> {
         val names = AiAPI.getProviders()
         assertTrue(names.containsAll(listOf("ChatGPT", "Gemini")))
@@ -50,7 +72,7 @@ class AiApiTest : CoreTestBase() {
         assertTrue(body, body.contains("gpt-x") && body.contains("\"S\"") && body.contains("\"U\""))
         mock.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":{"message":"boom"}}"""))
         val error = AiAPI.request("S", "U", "ChatGPT", "", uri).exceptionOrNull()
-        assertTrue(error.toString(), error?.message == "AI request failed")
+        assertTrue(error?.message?.contains("HTTP 500") == true && "boom" !in error.message.orEmpty())
     }
 
     @Test fun modelsList() = runBlocking<Unit> {
@@ -58,6 +80,30 @@ class AiApiTest : CoreTestBase() {
             .setBody("""{"data":[{"id":"m-a"},{"id":"m-b"}]}"""))
         assertEquals(listOf("m-a", "m-b"), AiAPI.getModels("ChatGPT", "k", uri))
         assertNull(db.settingDao().query(Setting.API_KEY))
+    }
+
+    @Test fun recognitionSdkNeverForwardsCredentialsOrBillContentToAnotherOrigin() = runBlocking<Unit> {
+        MockWebServer().use { other ->
+            other.start()
+            for (provider in listOf("Gemini", "ChatGPT")) {
+                other.enqueue(MockResponse().setResponseCode(403))
+                mock.enqueue(MockResponse().setResponseCode(307).setHeader("Location", other.url("/cross-site")))
+                val failure = AiAPI.request("s", "private-bill", provider, "private-key", uri, "m").exceptionOrNull()
+                val request = mock.takeRequest()
+                if (provider == "Gemini") assertEquals("private-key", request.getHeader("x-goog-api-key"))
+                else assertEquals("Bearer private-key", request.getHeader("Authorization"))
+                assertEquals("redirect", (failure as? org.ezbook.server.ai.AiFailure)?.code)
+                assertEquals(0, other.requestCount)
+            }
+        }
+    }
+
+    @Test fun geminiModelListPreservesGatewayAndUsesHeaderAuthentication() = runBlocking<Unit> {
+        mock.enqueue(MockResponse().setBody("""{"models":[{"name":"models/fast"}]}"""))
+        assertEquals(listOf("models/fast"), AiAPI.getModels("Gemini", "model-key", "$uri/proxy?region=local"))
+        val request = mock.takeRequest()
+        assertEquals("/proxy/v1beta/models?region=local", request.path)
+        assertEquals("model-key", request.getHeader("x-goog-api-key"))
     }
 
     private fun success() = MockResponse().setHeader("Content-Type", "text/event-stream")
@@ -73,7 +119,7 @@ class AiApiTest : CoreTestBase() {
         assertEquals(0, mock.requestCount)
         assertEquals(listOf("你", "好\n世界"), flow.toList())
         val error = runCatching { flow.toList() }.exceptionOrNull()
-        assertTrue(error.toString(), error?.message == "AI request failed")
+        assertTrue(error?.message?.contains("HTTP 401") == true && "bad key" !in error.message.orEmpty())
     }
 
     @Test fun cancellationDoesNotWaitForSlowFirstChunk() = runBlocking<Unit> {
@@ -101,13 +147,26 @@ class AiApiTest : CoreTestBase() {
         received.clear()
         mock.enqueue(failure())
         collect()
-        assertTrue(received.single() == "AI request failed")
+        assertTrue("HTTP 401" in received.single() && "bad key" !in received.single())
         received.clear()
         mock.enqueue(success())
         assertTrue(runCatching { collect(true) }.exceptionOrNull() is CancellationException)
         assertTrue(received.isEmpty())
         mock.enqueue(success().throttleBody(48, 50, TimeUnit.MILLISECONDS))
         assertEquals(listOf("你"), stream().take(1).toList())
+    }
+
+    @Test fun omittedKeyUsesCurrentCredentialOnEditedEndpointWhileExplicitEmptyRemovesIt() = runBlocking<Unit> {
+        org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "saved-local" }
+        assertTrue(SettingAPI.setBatch(mapOf(Setting.API_PROVIDER to "DeepSeek", Setting.API_URI to mock.url("/old").toString())))
+        for (draft in listOf<String?>(null, "", "custom")) {
+            mock.enqueue(failure())
+            val result = AiAPI.request("s", "u", "ChatGPT", draft, uri, "m")
+            assertTrue(result.isFailure)
+            val sent = mock.takeRequest().getHeader("Authorization").orEmpty()
+            if (draft == "") assertTrue(sent.isBlank()) else assertEquals("Bearer ${draft ?: "saved-local"}", sent)
+        }
+        assertNull(db.settingDao().query(Setting.API_KEY))
     }
 
     @Test fun temporaryProfilesLeaveLiveConfigurationUntouchedForAllRequestTypes() = runBlocking<Unit> {

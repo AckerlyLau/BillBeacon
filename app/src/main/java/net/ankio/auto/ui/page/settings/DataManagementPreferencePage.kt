@@ -15,7 +15,13 @@
 
 package net.ankio.auto.ui.page.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.mutableStateOf
@@ -23,8 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
+import net.ankio.theme.sheet.ThemeBottomSheet
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import net.ankio.auto.storage.backup.BackupGate
 import net.ankio.auto.storage.backup.BackupKey
@@ -48,7 +54,6 @@ import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.storage.backup.BackupResult
 import net.ankio.auto.storage.backup.RestoreManager
 import net.ankio.auto.storage.backup.WebDAVManager
-import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.screen.prefs.DataManagementPrefs
 import net.ankio.auto.ui.utils.ToastUtils
@@ -78,12 +83,12 @@ class DataManagementPreferencePage : PrefsPage() {
         controller.invalidate()
     }
 
-    private var recoveryCode: String? = null
-    private fun consumeCode() = recoveryCode.also { recoveryCode = null }
+    private val recoveryCode = AtomicReference<String?>()
+    private fun consumeCode() = recoveryCode.getAndSet(null)
+    private val archives = mutableStateOf(emptyList<String>())
 
     private val restoreFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val code = consumeCode()
-        uri?.let { launchUi { toast(restoreManager.restoreFromLocal(it, code), R.string.restore_success) } }
+        uri?.let { launchUi { toast(restoreManager.restoreFromLocal(it, ::consumeCode), R.string.restore_success) } }
     }
 
     private val backupFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -96,12 +101,19 @@ class DataManagementPreferencePage : PrefsPage() {
         }
     }
 
-    private val showCode = mutableStateOf(false)
+    private val showCode = mutableStateOf<String?>(null)
 
     private val effects = object : DataManagementPrefs.Effects {
         override val exportTesting get() = this@DataManagementPreferencePage.exportTesting
-        override fun prepareRecovery(code: String) { recoveryCode = code }
-        override fun showRecoveryCode() { showCode.value = true }
+        override fun prepareRecovery(code: String) { recoveryCode.set(code) }
+        override fun urlNotice(message: Int) = ToastUtils.warn(message)
+        override fun showRecoveryCode() {
+            try {
+                showCode.value = BackupKey.current()
+            } catch (_: Exception) {
+                ToastUtils.error(R.string.backup_key_damaged)
+            }
+        }
         override fun backupLocal() {
             if (PrefManager.localBackupPath.isEmpty() || !hasAccessPermission()) {
                 isBackupTriggered = true
@@ -120,20 +132,11 @@ class DataManagementPreferencePage : PrefsPage() {
             if (!DataManagementPrefs.isWebdavConfigured(DataManagementPrefs.store())) {
                 ToastUtils.error(autoApp.getString(R.string.setting_webdav_config_incomplete)); return
             }
-            val host = activity as? HomeActivity ?: return
-            val manager = restoreManager
-            val code = consumeCode()
             launchUi {
                 try {
-                    val list = WebDAVManager().listLatest()
-                    val latest = list.getOrNull()
-                    when {
-                        list.isFailure -> {
-                            ToastUtils.error(DataManagementPrefs.webdavErrorMessage(autoApp, list.exceptionOrNull()))
-                        }
-                        latest != null -> toast(manager.restoreFromWebDAV(host, latest, code), R.string.restore_success)
-                        else -> ToastUtils.error(autoApp.getString(R.string.backup_not_found))
-                    }
+                    val files = WebDAVManager().listBackups().getOrThrow()
+                    if (files.isEmpty()) ToastUtils.error(R.string.backup_not_found)
+                    else archives.value = files
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -149,8 +152,9 @@ class DataManagementPreferencePage : PrefsPage() {
                     BillExporter.exportDay(LocalDate.now(ZoneId.of("Asia/Shanghai"))).fold(
                         onSuccess = { ToastUtils.info(autoApp.getString(R.string.setting_bill_export_test_success, it.pulled, it.posted)) },
                         onFailure = {
-                            val kind = (it as? BillExportFailure)?.kind ?: autoApp.getString(R.string.unknown_error)
-                            ToastUtils.error(autoApp.getString(R.string.setting_bill_export_test_failed, kind))
+                            val reason = (it as? BillExportFailure)?.description(autoApp)
+                                ?: autoApp.getString(R.string.backup_export_failed)
+                            ToastUtils.error(autoApp.getString(R.string.setting_bill_export_test_failed, reason))
                         },
                     )
                 } finally {
@@ -165,16 +169,38 @@ class DataManagementPreferencePage : PrefsPage() {
 
     @androidx.compose.runtime.Composable
     override fun Header() {
-        if (showCode.value) {
-            Dialog(
-                onDismissRequest = { showCode.value = false },
-                properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
-            ) {
+        DisposableEffect(Unit) {
+            onDispose {
+                recoveryCode.set(null)
+                showCode.value = null
+                archives.value = emptyList()
+            }
+        }
+        if (archives.value.isNotEmpty()) {
+            ThemeBottomSheet(onDismissRequest = { archives.value = emptyList() }) {
+                val design = AnkioTheme.design
+                Column(Modifier.padding(16.dp)) {
+                    ThemeText(stringResource(R.string.backup_choose_archive), design.type.body, design.colors.text)
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(archives.value, key = { it }) { filename ->
+                            ThemeText(filename, design.type.body, design.colors.text,
+                                Modifier.fillMaxWidth().clickable {
+                                    archives.value = emptyList()
+                                    launchUi {
+                                        toast(restoreManager.restoreFromWebDAV(filename, ::consumeCode), R.string.restore_success)
+                                    }
+                                }.padding(vertical = 16.dp))
+                        }
+                    }
+                }
+            }
+        }
+        showCode.value?.let { key ->
+            Dialog(onDismissRequest = { showCode.value = null }) {
                 ThemeCard {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val design = AnkioTheme.design
                         ThemeText(stringResource(R.string.backup_key_info), design.type.rowSub, design.colors.muted)
-                        val key = androidx.compose.runtime.remember { BackupKey.current() }
                         androidx.compose.foundation.text.selection.SelectionContainer {
                             ThemeText(key, design.type.body, design.colors.text)
                         }
@@ -185,7 +211,7 @@ class DataManagementPreferencePage : PrefsPage() {
                             }
                             autoApp.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(clip)
                         }, text = stringResource(R.string.backup_copy_code))
-                        ThemePrimaryButton(onClick = { showCode.value = false }, text = stringResource(R.string.sure_msg))
+                        ThemePrimaryButton(onClick = { showCode.value = null }, text = stringResource(R.string.sure_msg))
                     }
                 }
             }

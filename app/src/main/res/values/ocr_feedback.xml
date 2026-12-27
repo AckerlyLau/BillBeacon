@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors. SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="ocr_busy">Already scanning. Please wait.</string>
+    <string name="ocr_unlock_first">Unlock your phone before scanning.</string>
+    <string name="ocr_landscape_paused">Scanning is paused in landscape. Rotate to portrait.</string>
+    <string name="ocr_matching_rules">Matching bill rules…</string>
+    <string name="ocr_no_bill">No bill recognized</string>
+    <string name="ocr_screenshot_failed">Screenshot failed. Check accessibility access and whether this screen allows screenshots.</string>
+</resources>

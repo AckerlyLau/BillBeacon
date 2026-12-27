@@ -37,8 +37,8 @@ internal suspend fun ExternalBillModel.mergeRemote(
     // 查询与写回可以并发。跨过写入或删除的旧快照，以及未完成的冲减，不能覆盖原始总额。
     if (refunds.hasUnfinishedRefund(remoteId) || refunds.preserveSnapshot(remoteId, queryStarted)) return old
     val adjusted = old.appliedReduction()
-    // 即使服务短暂返回冲减前的旧金额，也不允许扩大可退余额。
-    val gross = if (adjusted > 0) minOf(old.money, (money + adjusted).roundAmount()) else money
+    // 已排除跨写入的旧查询。远端手工上调、下调净额时均以最新净额还原原额。
+    val gross = if (adjusted > 0) (money + adjusted).roundAmount() else money
     return copy(
         id = old.id, origin = old.origin, reviewState = old.reviewState, suggestedPatchJson = old.suggestedPatchJson,
         money = gross, refundedAmount = maxOf(old.refundedAmount, refundedAmount),
@@ -69,14 +69,15 @@ class YiMuBillPuller(
         val start = if (days == null && last in 1..end) last - 300_000
             else end - TimeUnit.DAYS.toMillis((days ?: 7).toLong())
         val queryStarted = System.currentTimeMillis()
-        val rows = client.queryAllBills(BillQuery(
+        val window = client.queryWindow(BillQuery(
             startDate = localDate(start), endDate = localDate(end), includeExcluded = true,
         ))
+        val rows = window.bills
         // 先校验全部页面，缺少时间的行无法判断归属，不能当作窗口外的旧单跳过。
         if (rows.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() }) invalidResponse()
         val incoming = rows.filter { it.time in start..end }.distinctBy { it.remoteId }.sortedBy { it.time }
         val fresh = incoming.mapNotNull { pipeline.process(it, queryStarted) }
-        state.billsSynced(end)
+        if (window.complete) state.billsSynced(end)
         val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
         return PullResult(fresh, incoming.size).also {
             ServerLog.i("YiMu pullAndReview windowDays=$windowDays windowMs=${end - start} fetched=${rows.size} " +

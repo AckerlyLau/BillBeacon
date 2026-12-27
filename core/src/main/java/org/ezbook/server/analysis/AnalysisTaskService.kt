@@ -2,6 +2,7 @@ package org.ezbook.server.analysis
 
 import androidx.room.withTransaction
 import org.ezbook.server.ai.AiManager
+import org.ezbook.server.ai.AiFailure
 import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
@@ -122,18 +123,19 @@ object AnalysisTaskService {
 
             val prompt = SettingUtils.aiSummaryPrompt()
             suspend fun request() = AiManager.getInstance().request(prompt, userInput)
-                .getOrElse { error("AI分析失败") }
+                .getOrThrow()
             val first = request()
             val content = extractJsonObject(first) ?: run {
                 ServerLog.w("AI分析结果不是合法 JSON，重试一次，ID: $taskId")
                 val retry = request()
-                extractJsonObject(retry) ?: retry
+                extractJsonObject(retry) ?: throw AiFailure("response")
             }
             dao.updateProgress(taskId, 90)
             finish(db, taskId, content)
         }.onFailure {
-            ServerLog.e("执行AI分析任务失败，ID: $taskId")
-            finish(db, taskId, error = "AI分析失败，请重试")
+            val failure = AiFailure.from(it)
+            ServerLog.e("AI analysis task $taskId: ${failure.message}")
+            finish(db, taskId, error = "AI分析失败：${failure.message}")
         }
     }
 

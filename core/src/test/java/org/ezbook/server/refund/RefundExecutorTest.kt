@@ -23,6 +23,36 @@ class RefundExecutorTest : CoreTestBase() {
 
     private suspend fun balance() = db.externalBillDao().find(origin.source, origin.remoteId)!!.refundedAmount
 
+    @Test fun unlinkedForeignRefundUsesRecordedRateOnceAndRejectsMissingRate() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { tool, _ -> if (tool == "query_bills") """{"bills":[]}""" else null }
+            val standalone = refund.copy(extendData = "", money = 10.0, currency = "USD")
+            assertFalse(YiMuMcpAPI.executeRefund(standalone, fake.config()).success)
+            assertTrue(fake.calls.isEmpty())
+            val fx = standalone.copy(currency = """{"code":"USD","baseCurrency":"CNY","rate":7.2}""")
+            assertTrue(YiMuMcpAPI.executeRefund(fx, fake.config()).success)
+            assertEquals(listOf("add_bill"), fake.calls.map { it.first }.filterNot { it == "query_bills" })
+            assertEquals("income", fake.last("add_bill").str("type"))
+            assertEquals(72.0, fake.last("add_bill")["amount"].asDouble, 0.001)
+            assertTrue(db.refundMatchDao().list().isEmpty())
+        }
+    }
+
+    @Test fun partialRefundPreservesLatestRemoteMetadataAndOnlyAddsTheRefundTag() = runBlocking<Unit> {
+        db.externalBillDao().insert(origin)
+        FakeYiMuMcpServer().use { fake ->
+            fake.refundOrigin = origin.copy(remark = "新备注", category = "新分类", tagsJson = """["新标签"]""")
+            val cfg = fake.config().copy(refundStrategy = "strategy_a")
+            assertTrue(YiMuMcpAPI.executeRefund(refund, cfg).success)
+            assertEquals("新备注 [部分退款¥24.51]", fake.last("update_bill").str("remark"))
+            assertTrue(fake.last("set_bill_tags")["remove"].asJsonArray.none())
+            val mirror = db.externalBillDao().find(origin.source, origin.remoteId)!!
+            assertEquals("新分类", mirror.category)
+            assertEquals("新备注 [部分退款¥24.51]", mirror.remark)
+            assertEquals("""["新标签","部分退款"]""", mirror.tagsJson)
+        }
+    }
+
     @Test fun strategyBRecordsOnlyTheIncomeLinkAndDoesNotRepeatAppliedRefunds() = runBlocking<Unit> {
         db.externalBillDao().insert(origin.copy(refundedAmount = 1.0))
         FakeYiMuMcpServer().use { fake ->
@@ -188,11 +218,13 @@ class RefundExecutorTest : CoreTestBase() {
                 org.ezbook.server.ledger.yimu.YiMuMcpClient(config)
             ) { org.ezbook.server.ledger.yimu.ReviewSuggestion() }
             pipe.process(origin, started)
-            pipe.process(origin)
             assertEquals(60.0, db.externalBillDao().find(origin.source, "O1")!!.money, 0.001)
             val over = refund.copy(id = 12, money = 50.0)
             assertTrue(RefundCandidateFinder().find(over).isEmpty())
             assertFalse(YiMuMcpAPI.executeRefund(over, config).success)
+            pipe.process(origin.copy(money = 55.49))
+            assertEquals(80.0, db.externalBillDao().find(origin.source, "O1")!!.money, 0.001)
+            assertEquals(24.51, balance(), 0.001)
         }
     }
 

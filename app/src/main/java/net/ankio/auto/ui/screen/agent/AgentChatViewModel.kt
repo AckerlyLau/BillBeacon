@@ -26,6 +26,7 @@ import org.ezbook.server.agent.AgentLoop
 import org.ezbook.server.agent.AgentToolRegistry
 import org.ezbook.server.agent.AppliedChanges
 import org.ezbook.server.agent.ConversationPair
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import org.ezbook.server.agent.RuleChangeExecutor
 import org.ezbook.server.agent.RuleChangePlan
 import org.ezbook.server.constant.DefaultData
@@ -37,12 +38,14 @@ internal class ChatTurn(val question: String) {
     var text by mutableStateOf("")
     var thinking by mutableStateOf("")
     var tool by mutableStateOf("")
-    var error by mutableStateOf(0)
+    var error by mutableStateOf<AiNotice?>(null)
     var plan by mutableStateOf<RuleChangePlan?>(null)
     var selected by mutableStateOf(emptySet<Int>())
     var applied by mutableStateOf<AppliedChanges?>(null)
     var undone by mutableStateOf(false)
     var corrected by mutableStateOf<Int?>(null)
+    var skipped by mutableStateOf(0)
+    var failed by mutableStateOf(0)
 
     // 只有完整结束的回答进入下轮历史。停止或失败时，部分正文仍可在屏幕上回看。
     var pair by mutableStateOf<ConversationPair?>(null)
@@ -55,7 +58,7 @@ internal class ChatTurn(val question: String) {
             text.isBlank() -> summary
             else -> "$text\n$summary"
         }
-        if (error == 0 && answer.isNotBlank()) pair = ConversationPair(question, answer)
+        if (error == null && answer.isNotBlank()) pair = ConversationPair(question, answer)
     }
 }
 
@@ -86,7 +89,7 @@ internal class AgentChatViewModel : ViewModel() {
         private set
     var compacting by mutableStateOf(false)
         private set
-    var compactError by mutableStateOf(0)
+    var compactError by mutableStateOf<AiNotice?>(null)
         private set
     val canCompact: Boolean
         get() = !running && !saving && turns.count { it.pair != null } - compactedCount >= 2
@@ -123,7 +126,7 @@ internal class AgentChatViewModel : ViewModel() {
         compactedCount = 0
         usedTokens = 0
         usageMeasured = false
-        compactError = 0
+        compactError = null
         contextManager = AgentContextManager()
     }
 
@@ -142,7 +145,7 @@ internal class AgentChatViewModel : ViewModel() {
     private fun generate(turn: ChatTurn?) {
         // 只在完整问答序列上计数，未完成的气泡不占摘要的轮次，也不重复发送已压缩原文。
         val history = turns.asSequence().mapNotNull { it.pair }.drop(compactedCount).toList()
-        compactError = 0
+        compactError = null
         compacting = turn == null
         running = true
         generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
@@ -202,12 +205,8 @@ internal class AgentChatViewModel : ViewModel() {
     }
 
     private fun fail(turn: ChatTurn?, code: String = "") {
-        val error = when {
-            code == "context_overflow" -> R.string.agent_context_overflow
-            turn == null -> R.string.agent_compact_failed
-            code == "limit" -> R.string.agent_limit
-            else -> R.string.agent_connection_error
-        }
+        val fallback = if (turn == null) R.string.agent_compact_failed else R.string.agent_connection_error
+        val error = AiNotice.from(code, fallback)
         if (turn == null) compactError = error else turn.error = error
     }
 
@@ -255,6 +254,8 @@ internal class AgentChatViewModel : ViewModel() {
             try {
                 val result = withContext(Dispatchers.IO) { executor.correctHistory(applied, PrefManager.yimuConfig()) }
                 turn.corrected = (turn.corrected ?: 0) + result.updated
+                turn.skipped += result.skipped
+                turn.failed = result.failed
                 turn.applied = result.remaining
                 if (result.remaining.corrections.isNotEmpty()) ToastUtils.warn(R.string.agent_history_failure)
             } catch (e: CancellationException) {

@@ -26,14 +26,12 @@ import net.ankio.auto.App
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
-import net.ankio.auto.http.RequestsUtils
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.utils.LoadingUtils
 import net.ankio.auto.utils.CoroutineUtils.withIO
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.Throttle
 import java.io.File
-import java.io.FileInputStream
 
 class BackupManager(private val context: Context) {
     private fun generateBackupFilename(): String =
@@ -72,16 +70,8 @@ class BackupManager(private val context: Context) {
         }
     } catch (e: CancellationException) {
         throw e
-    } catch (e: RequestsUtils.HttpException) {
-        BackupResult.Failure(when (e.code) {
-            401, 403 -> context.getString(R.string.webdav_error_auth, e.code)
-            404 -> context.getString(R.string.webdav_error_path_not_found, e.code)
-            else -> context.getString(R.string.webdav_error_request_failed, e.code, "")
-        })
-    } catch (_: SecurityException) {
-        BackupResult.Failure(context.getString(R.string.backup_error_permission))
-    } catch (_: Exception) {
-        BackupResult.Failure(context.getString(R.string.backup_error_unknown, context.getString(R.string.unknown_error)))
+    } catch (e: Exception) {
+        BackupResult.Failure(context.backupFailure(R.string.backup_compress_failed, e))
     }
 
     private fun hasValidBackupPath(): Boolean {
@@ -105,25 +95,17 @@ class BackupManager(private val context: Context) {
      * 保存备份文件到用户选择的目录
      */
     private fun saveToUserDirectory(backupFile: File, filename: String, uri: Uri) {
-        
-        val documentUri = DocumentsContract.buildDocumentUriUsingTree(
-            uri,
-            DocumentsContract.getTreeDocumentId(uri)
-        )
-
-        val newFileUri = DocumentsContract.createDocument(
-            context.contentResolver,
-            documentUri,
-            "application/${BackupFileManager.SUFFIX}",
-            filename
-        ) ?: throw RuntimeException(context.getString(R.string.backup_error_create_file))
-
-        // 写入文件内容
-        context.contentResolver.openOutputStream(newFileUri)?.use { outputStream ->
-            FileInputStream(backupFile).use { inputStream ->
-                inputStream.copyTo(outputStream)
+        val newFileUri = context.backupStep(R.string.backup_error_create_file) {
+            val parent = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+            checkNotNull(DocumentsContract.createDocument(
+                context.contentResolver, parent, "application/${BackupFileManager.SUFFIX}", filename
+            ))
+        }
+        context.backupStep(R.string.backup_error_write_file) {
+            checkNotNull(context.contentResolver.openOutputStream(newFileUri)).use { output ->
+                backupFile.inputStream().use { it.copyTo(output) }
             }
-        } ?: throw RuntimeException(context.getString(R.string.backup_error_write_file))
+        }
     }
 
     /**

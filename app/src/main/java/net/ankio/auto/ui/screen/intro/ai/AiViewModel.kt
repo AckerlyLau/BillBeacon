@@ -36,7 +36,7 @@ import org.ezbook.server.log.redactSensitiveFields
 sealed class AiTestResult {
     object NoConfig : AiTestResult()
     data class Success(val response: String) : AiTestResult()
-    object Failed : AiTestResult()
+    data class Failed(val issue: AiNotice) : AiTestResult()
     /** 已连通，但回复未描述测试图片：模型不支持视觉 */
     data class VisionUnsupported(val response: String) : AiTestResult()
 }
@@ -54,7 +54,7 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
         private set
     var createKeyUri by mutableStateOf("")
         private set
-    var fetchError by mutableStateOf<Int?>(null)
+    var fetchError by mutableStateOf<AiNotice?>(null)
         private set
     var testResult by mutableStateOf<AiTestResult?>(null)
         private set
@@ -83,7 +83,7 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
         isLoading = false
     }
 
-    private fun request(onFailure: () -> Unit, block: suspend () -> Unit) {
+    private fun request(onFailure: (Exception) -> Unit, block: suspend () -> Unit) {
         if (isLoading) return
         isLoading = true
         requestJob = viewModelScope.launch {
@@ -91,8 +91,8 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
                 block()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                if (isActive) onFailure()
+            } catch (error: Exception) {
+                if (isActive) onFailure(error)
             } finally {
                 if (isActive) isLoading = false
             }
@@ -111,13 +111,13 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
         if (provider == value) return
         val selected = if (assistant) {
             synchronized(PrefManager) {
-                PrefManager.agentApiProvider = value // 同时清掉原服务商密钥
+                PrefManager.agentApiProvider = value
                 PrefManager.agentApiUri = ""
                 PrefManager.agentApiModel = ""
             }
-            AiSavedConfig(value, "", "", "")
+            AiSavedConfig(value, token, "", "")
         } else {
-            savedConfig(false).takeIf { it.provider == value } ?: AiSavedConfig(value, "", "", "")
+            savedConfig(false).takeIf { it.provider == value }?.copy(apiKey = token) ?: AiSavedConfig(value, token, "", "")
         }
         createKeyUri = ""
         change(selected)
@@ -132,11 +132,8 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
 
     fun updateApiUri(value: String) {
         val uri = value.trim()
-        val key = if (assistant) synchronized(PrefManager) {
-            PrefManager.agentApiUri = uri
-            PrefManager.agentApiKey
-        } else if (PrefManager.origin(apiUri) == PrefManager.origin(uri)) token else ""
-        change(draft.copy(apiUri = uri, apiKey = key))
+        if (assistant) PrefManager.agentApiUri = uri
+        change(draft.copy(apiUri = uri))
     }
 
     fun updateModel(value: String) {
@@ -150,15 +147,15 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
         fetchError = null
         val config = draft
         if (config.provider.isBlank() && config.apiUri.isBlank()) {
-            fetchError = R.string.ai_endpoint_required
+            fetchError = AiNotice(R.string.ai_endpoint_required)
             return
         }
-        request(onFailure = { fetchError = R.string.ai_models_unavailable }) {
+        request(onFailure = { fetchError = AiNotice.from(it) }) {
             models = withContext(Dispatchers.Default) {
                 AiAPI.getModels(config.sdkProvider, config.apiKey, config.apiUri)
                     .filter { it.isNotBlank() && config.redact(it) == it }.distinct()
             }
-            if (models.isEmpty()) fetchError = R.string.ai_models_unavailable
+            if (models.isEmpty()) fetchError = AiNotice(R.string.ai_models_unavailable)
         }
     }
 
@@ -193,7 +190,7 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
             testResult = AiTestResult.NoConfig
             return
         }
-        request(onFailure = { testResult = AiTestResult.Failed }) {
+        request(onFailure = { testResult = AiTestResult.Failed(AiNotice.from(it)) }) {
             fetchError = null
             testResult = null
             val result = AiAPI.request(
@@ -205,16 +202,12 @@ class AiViewModel(internal val assistant: Boolean = false) : ViewModel() {
                 model = config.model.trim(),
                 image = image
             )
-            if (result.isSuccess) {
-                val response = config.redact(result.getOrNull().orEmpty())
-                val short = response.take(100) + if (response.length > 100) "..." else ""
-                testResult = if (validate != null && !validate(response)) AiTestResult.VisionUnsupported(short)
-                else AiTestResult.Success(short)
-                persist(config)
-                PrefManager.featureAiAvailable = true
-            } else {
-                testResult = AiTestResult.Failed
-            }
+            val response = config.redact(result.getOrThrow())
+            val short = response.take(100) + if (response.length > 100) "..." else ""
+            testResult = if (validate != null && !validate(response)) AiTestResult.VisionUnsupported(short)
+            else AiTestResult.Success(short)
+            persist(config)
+            PrefManager.featureAiAvailable = true
         }
     }
 
@@ -257,7 +250,7 @@ internal data class AiSavedConfig(
 /**
  * 计算表单在选中 [providerName] 时应显示的值：
  * 与已保存的提供商相同 → 保留已保存的地址/令牌/模型（空值用提供商默认补齐）；
- * 切换到其他提供商 → 使用该提供商默认地址与模型，令牌清空。
+ * 切换到其他提供商 → 使用该提供商默认地址与模型，沿用用户当前令牌。
  */
 internal fun resolveFormValues(saved: AiSavedConfig, providerName: String, info: Map<String, String>): AiSavedConfig {
     val defUri = info["apiUri"].orEmpty()
@@ -265,7 +258,7 @@ internal fun resolveFormValues(saved: AiSavedConfig, providerName: String, info:
     return if (saved.provider == providerName) {
         saved.copy(apiUri = saved.apiUri.ifBlank { defUri }, model = saved.model.ifBlank { defModel })
     } else {
-        AiSavedConfig(providerName, "", defUri, defModel)
+        AiSavedConfig(providerName, saved.apiKey, defUri, defModel)
     }
 }
 

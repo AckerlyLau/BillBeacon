@@ -31,6 +31,39 @@ class YiMuLedgerReaderTest : CoreTestBase() {
     private val LedgerBillView.rows get() = groups.flatMap { it.bills }
     private suspend fun YiMuLedgerReader.feb(key: String = "") = listGrouped(year = 2024, month = 2, keyword = key)
 
+    @Test fun changingTotalKeepsUniqueLiveRowsWithoutPruningOrAdvancingTheSentinel() = scenario { reader ->
+        val dao = db.externalBillDao()
+        dao.insert(ExternalBillModel(source = "yimu_mcp", remoteId = "unseen", time = time, type = "expense", money = 4.0))
+        respond = { name, query ->
+            if (name != "query_bills") null
+            else if (query["offset"].asInt == 0) args("bills" to listOf(remote("1")), "total" to 2, "has_more" to true).toString()
+            else args("bills" to listOf(remote("1"), remote("2")), "total" to 3, "has_more" to false).toString()
+        }
+        val result = reader.feb()
+        assertTrue(result.fromRemote && !result.degraded)
+        assertEquals(setOf("1", "2"), result.remoteLinks.values.map { it.remoteId }.toSet())
+        assertNotNull(dao.find("yimu_mcp", "unseen"))
+        val client = YiMuMcpClient(config())
+        assertTrue(runCatching { client.queryAllBills(requireComplete = true) }.isFailure)
+        val before = db.ledgerSyncStateDao().get()?.lastBillSyncTime
+        YiMuBillPuller(client, YiMuReviewPipeline(client) { ReviewSuggestion() }).pullAndReview()
+        assertEquals(before, db.ledgerSyncStateDao().get()?.lastBillSyncTime)
+    }
+
+    @Test fun emptyTailAfterDeletionDoesNotTurnAnIncompleteListIntoADeletion() = scenario { reader ->
+        val dao = db.externalBillDao()
+        dao.insert(ExternalBillModel(source = "yimu_mcp", remoteId = "other", time = time, type = "expense", money = 4.0))
+        respond = { _, query ->
+            if (query["offset"].asInt == 0) args("bills" to listOf(remote("1")), "total" to 2).toString()
+            else """{"bills":[],"has_more":false}"""
+        }
+        val result = reader.feb()
+        assertTrue(result.fromRemote && !result.degraded)
+        assertEquals("1", result.remoteLinks.values.single().remoteId)
+        assertNotNull(dao.find("yimu_mcp", "other"))
+        assertEquals(listOf(0, 1), calls.map { it.second["offset"].asInt })
+    }
+
     @Test fun bufferProjectionUsesLedgerFieldsWithoutTouchingStorage() = runBlocking<Unit> {
         val external = ExternalBillModel(id = 27, source = "yimu_mcp", remoteId = "receipt", type = "repayment",
             time = time, money = 30.25, fee = 1.5, bookName = "家庭", category = "金融", subCategory = "还款",

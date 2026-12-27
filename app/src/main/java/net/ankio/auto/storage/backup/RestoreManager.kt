@@ -19,38 +19,42 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
-import net.ankio.auto.exceptions.RestoreBackupException
-import net.ankio.auto.http.RequestsUtils
-import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.utils.LoadingUtils
 import java.io.File
 
 class RestoreManager(private val context: Context) {
-    suspend fun restoreFromLocal(uri: Uri, recoveryCode: String? = null): BackupResult<Unit> = restore(context, R.string.restore_preparing, recoveryCode) { file ->
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw RestoreBackupException(context.getString(R.string.restore_error_open_file))
-        input.use { source -> file.outputStream().use { source.copyTo(it) } }
-    }
+    suspend fun restoreFromLocal(uri: Uri, consumeCode: () -> String? = { null }): BackupResult<Unit> =
+        restore(R.string.restore_preparing, consumeCode) { file ->
+            val input = context.backupStep(R.string.restore_error_open_file) {
+                checkNotNull(context.contentResolver.openInputStream(uri))
+            }
+            context.backupStep(R.string.restore_error_read_file) {
+                input.use { source -> file.outputStream().use { source.copyTo(it) } }
+            }
+        }
 
-    suspend fun restoreFromWebDAV(activity: HomeActivity, filename: String, recoveryCode: String? = null): BackupResult<Unit> =
-        restore(activity, R.string.restore_webdav, recoveryCode) { file ->
+    suspend fun restoreFromWebDAV(filename: String, consumeCode: () -> String? = { null }): BackupResult<Unit> =
+        restore(R.string.restore_webdav, consumeCode) { file ->
             WebDAVManager().download(filename, file).getOrThrow()
         }
 
     private suspend fun restore(
-        host: Context, title: Int, recoveryCode: String?, copy: suspend (File) -> Unit
+        title: Int, consumeCode: () -> String?, copy: suspend (File) -> Unit
     ): BackupResult<Unit> = try {
         BackupGate.run(context) { workspace ->
             val loadingUtils = withContext(Dispatchers.Main.immediate) {
-                runCatching { LoadingUtils(host) }.getOrNull()
+                runCatching { LoadingUtils(context) }.getOrNull()
             }
             val target = File(workspace, "restore.pk")
             try {
                 loadingUtils?.show(title)
                 copy(target)
-                BackupFileManager(context).unpack(workspace, target, loadingUtils, recoveryCode)
+                currentCoroutineContext().ensureActive()
+                BackupFileManager(context).unpack(workspace, target, loadingUtils, consumeCode())
                 BackupResult.Success(Unit)
             } finally {
                 target.delete()
@@ -59,12 +63,7 @@ class RestoreManager(private val context: Context) {
         }
     } catch (e: CancellationException) {
         throw e
-    } catch (e: RestoreBackupException) {
-        BackupResult.Failure(e.message.orEmpty())
-    } catch (e: RequestsUtils.HttpException) {
-        val key = if (e.code == 401 || e.code == 403) R.string.webdav_error_auth else R.string.webdav_error_server_error
-        BackupResult.Failure(context.getString(key, e.code))
-    } catch (_: Exception) {
-        BackupResult.Failure(context.getString(R.string.restore_archive_failed))
+    } catch (e: Exception) {
+        BackupResult.Failure(context.backupFailure(R.string.restore_archive_failed, e))
     }
 }

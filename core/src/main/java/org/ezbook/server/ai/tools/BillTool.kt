@@ -21,6 +21,7 @@ import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.tools.extractJsonObject
 import org.ezbook.server.tools.roundAmount
 import org.ezbook.server.ai.AiManager
+import org.ezbook.server.ai.AiFailure
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.constant.BillType
@@ -46,7 +47,7 @@ class BillTool {
 
     /**
      * 执行 AI 账单识别
-     * @return Result.success(bill) 成功，Result.success(null) 未解析到有效账单，Result.failure 仅返回固定提示
+     * @return Result.success(bill) 成功，Result.success(null) 未解析到有效账单，Result.failure 仅传递安全失败原因
      */
     suspend fun execute(
         data: String,
@@ -93,8 +94,9 @@ $rawDataBlock
             parseAiBill(raw, referenceTime)
         }
         if (result.isSuccess) return result
-        ServerLog.e("AI bill recognition failed")
-        return Result.failure(IllegalStateException("AI bill recognition failed"))
+        val failure = AiFailure.from(result.exceptionOrNull()!!)
+        ServerLog.e("AI bill recognition: ${failure.message}")
+        return Result.failure(failure)
     }
 }
 
@@ -113,8 +115,9 @@ internal suspend fun parseAiBill(
     val parsed = timeText.takeIf { it.isNotBlank() }?.let { runCatching { DateUtils.toEpochMillis(it) }.getOrNull() }
     val code = text("currency").trim().uppercase().takeIf { it.matches(Regex("[A-Z]{3}")) } ?: "CNY"
     val base = SettingUtils.baseCurrency().trim().uppercase()
-    val currency = if (SettingUtils.featureMultiCurrency()) rate(code, base)
-        else CurrencyModel(code, base, 1.0, System.currentTimeMillis())
+    // 与 BillService 一致，异币种关闭汇率查询时保留原币并交由同步入口提示核对。
+    val currency = if (code != base && SettingUtils.featureMultiCurrency()) rate(code, base)
+        else CurrencyModel(code, base, if (code == base) 1.0 else 0.0, System.currentTimeMillis())
     return BillInfoModel(
         type = BillType.entries.find { it.name == text("type") } ?: BillType.Expend,
         money = kotlin.math.abs(value), fee = amount("fee") ?: 0.0,

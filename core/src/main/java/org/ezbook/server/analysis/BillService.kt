@@ -412,8 +412,8 @@ class BillService(
             ServerLog.d("AI disabled, skip")
             return null to null
         }
-        // 手动触发时跳过 AI 识别开关检查，用户主动发起的请求应尽力返回结果
-        if (!manual && !SettingUtils.aiBillRecognition()) {
+        // 手动截图只表示允许本地 OCR，不能据此把截图或文字发送给 AI。
+        if ((!manual || dataType == DataType.OCR) && !SettingUtils.aiBillRecognition()) {
             ServerLog.d("AI bill recognition disabled, skip")
             return null to null
         }
@@ -438,8 +438,9 @@ class BillService(
                 }
             },
             onFailure = {
-                ServerLog.e("AI analysis failed")
-                null to "AI bill recognition failed"
+                val reason = (it as? org.ezbook.server.ai.AiFailure)?.message ?: "AI bill recognition failed"
+                ServerLog.e("AI analysis failed: $reason")
+                null to reason
             }
         )
     }
@@ -499,14 +500,15 @@ class BillService(
             channel = json.safeGetString("channel")
 
             // 构造 CurrencyModel：获取币种代码并查询汇率
-            val rawCurrency = json.safeGetString("currency").uppercase().ifEmpty { "CNY" }
+            val rawCurrency = json.safeGetString("currency").trim().uppercase().ifEmpty { "CNY" }
             val multiCurrency = SettingUtils.featureMultiCurrency()
-            val baseCurrency = SettingUtils.baseCurrency()
+            val baseCurrency = SettingUtils.baseCurrency().trim().uppercase()
             currency = if (multiCurrency && rawCurrency != baseCurrency) {
                 // 多币种启用且币种不同，获取汇率
                 CurrencyService.buildCurrencyModel(rawCurrency, baseCurrency).toJson()
             } else {
-                // 未开启多币种或同币种，直接构造默认模型
+                // 未启用多币种时保留原币种，缺汇率由同步入口提醒核对，不能默认按 1:1 入账。
+                if (rawCurrency != baseCurrency) ServerLog.w("Foreign bill requires an exchange rate; multi-currency is off")
                 CurrencyModel(
                     code = rawCurrency,
                     baseCurrency = baseCurrency,

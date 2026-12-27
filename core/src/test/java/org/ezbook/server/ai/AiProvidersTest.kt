@@ -64,12 +64,12 @@ class AiProvidersTest : CoreTestBase() {
         assertTrue(mock.takeRequest().body.readUtf8().contains("\"stream\":true"))
 
         mock.enqueue(openAiOk("ok"))
-        ai.request("s", "u", p, image = "data:image/png;base64,AAAA").getOrThrow()
+        assertEquals("ok", ai.request("s", "u", p, image = "data:image/png;base64,AAAA").getOrThrow())
         assertTrue(mock.takeRequest().body.readUtf8().contains("image_url"))
 
         mock.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad key"}}"""))
         val err = ai.request("s", "u", p).exceptionOrNull()!!.message!!
-        assertEquals("AI request failed", err)
+        assertTrue("HTTP 401" in err && "bad key" !in err)
 
         mock.enqueue(MockResponse().setBody("""{"choices":[]}"""))
         assertTrue(ai.request("s", "u", p).isFailure)
@@ -80,7 +80,8 @@ class AiProvidersTest : CoreTestBase() {
         assertEquals(listOf("gpt-a", "gpt-b"), ai.getAvailableModels("ChatGPT"))
         assertTrue(mock.takeRequest().path!!.endsWith("/v1/models"))
         mock.enqueue(MockResponse().setResponseCode(500))
-        assertTrue(ai.getAvailableModels("ChatGPT").isEmpty())
+        val error = runCatching { ai.getAvailableModels("ChatGPT") }.exceptionOrNull()
+        assertTrue(error is AiFailure && error.code == "http_500")
         val info = ai.getProviderInfo("ChatGPT")
         assertTrue(info.toString(), info.isNotEmpty())
     }
@@ -123,7 +124,31 @@ class AiProvidersTest : CoreTestBase() {
         assertEquals("ab", out.toString())
         mock.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":"1302","message":"限流"}}"""))
         val e = ai.request("s", "u", p).exceptionOrNull()
-        assertEquals("AI request failed", e?.message)
+        assertTrue(e is AiFailure && e.code == "http_429" && "1302" !in e.message.orEmpty())
+    }
+
+    @Test fun foreignCurrencyDoesNotAssumeParityWhenExchangeLookupIsDisabled() = runBlocking<Unit> {
+        set(Setting.SETTING_CURRENCY_MANAGER, "false")
+        set(Setting.SETTING_BASE_CURRENCY, "USD")
+        for (code in listOf("EUR", "USD")) {
+            val parsed = org.ezbook.server.ai.tools.parseAiBill("""{"currency":"$code","money":7}""", 123) { _, _ ->
+                error("unexpected exchange lookup")
+            }!!
+            val currency = parsed.currencyModel()
+            assertEquals(code, currency.code)
+            assertEquals("USD", currency.baseCurrency)
+            assertEquals(if (code == "USD") 1.0 else 0.0, currency.rate, 0.0)
+        }
+    }
+
+    @Test fun safeFailuresSeparateParsingNetworkAndTimeout() = runBlocking<Unit> {
+        mock.enqueue(MockResponse().setBody("sensitive-body"))
+        val error = ai.request("s", "u", ai.getProvider("ChatGPT")).exceptionOrNull()
+        assertTrue(error is AiFailure && error.code == "response")
+        assertFalse("sensitive-body" in error!!.stackTraceToString())
+        assertEquals("timeout", AiFailure.from(java.net.SocketTimeoutException("private")).code)
+        assertEquals("network", AiFailure.from(java.net.ConnectException("private")).code)
+        assertEquals("dns", AiFailure.from(java.net.UnknownHostException("private")).code)
     }
 
     @Test fun recognitionMustNeverForwardProviderBodiesOrKeysToLogcat() = runBlocking<Unit> {
@@ -139,6 +164,7 @@ class AiProvidersTest : CoreTestBase() {
         mock.enqueue(MockResponse().setResponseCode(403)
             .setBody("""{"error":{"message":"Authorization: Bearer $key $name"}}"""))
         val failure = requireNotNull(analyze().exceptionOrNull())
+        assertTrue(failure is AiFailure && failure.code == "http_403")
         val logs = org.robolectric.shadows.ShadowLog.getLogs().joinToString { it.msg + it.throwable } +
             db.logDao().loadPage(500, 0).joinToString { it.message } + failure.stackTraceToString()
         for (text in listOf(key, name, input, "Authorization: Bearer")) assertFalse(text in logs)

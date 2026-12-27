@@ -328,6 +328,26 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithText(failure).assertDoesNotExist()
     }
 
+    @Test fun chatShowsStatusWithoutErrorBodyAndModelDraftKeepsKeyAcrossProviders() {
+        val vm = AiViewModel()
+        vm.updateToken("local-key")
+        vm.updateApiUri("https://")
+        vm.updateApiUri(license.url("/v1").toString())
+        assertTrue(vm.token == "local-key")
+        vm.updateProvider("DeepSeek")
+        assertTrue(vm.token == "local-key")
+        vm.updateToken("")
+        assertTrue(vm.token.isEmpty())
+
+        open()
+        license.enqueue(MockResponse().setResponseCode(429).setBody("private-429-body"))
+        compose.field("agent:input").performTextInput("对账")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:send") && license.requestCount == 1 }
+        compose.onNodeWithText("HTTP 429 · " + app.getString(R.string.ai_failure_quota)).assertIsDisplayed()
+        compose.onNodeWithText("private-429-body", substring = true).assertDoesNotExist()
+    }
+
     @Test fun overflowErrorIsReadableAndFailedQuestionIsNotInFutureHistory() {
         open()
         repeat(2) {
@@ -476,8 +496,9 @@ class AgentChatPageTest : AppServerTestBase() {
         PrefManager.apiKey = "base-test-key"
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
+        val savedIndependent = PrefManager.agentApiKey
         chooseSetting("agentProvider", "DeepSeek")
-        assertTrue(PrefManager.agentApiKey.isEmpty())
+        assertTrue(PrefManager.agentApiKey == savedIndependent)
         chooseSetting("agentProvider", app.getString(R.string.agent_custom_endpoint))
         click(PrefsTags.item("agentFetch"))
         compose.onNodeWithText(app.getString(R.string.ai_endpoint_required)).assertExists()
@@ -528,7 +549,7 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(license.url("/base/v1").toString(), PrefManager.apiUri)
         assertTrue(PrefManager.apiKey == "base-test-key")
         editSetting("agentUri", "http://127.0.0.1:1/v1")
-        assertTrue(PrefManager.agentApiKey.isEmpty())
+        assertTrue(PrefManager.agentApiKey == key)
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
     }
 
@@ -661,7 +682,8 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithText("test-agent-", substring = true).assertDoesNotExist()
         license.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"银行敏感标记"}}"""))
         click(PrefsTags.item("agentFetch"))
-        waitUntil { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
+        val unauthorized = "HTTP 401 · " + app.getString(R.string.ai_failure_auth)
+        waitUntil { compose.onAllNodesWithText(unauthorized).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("银行敏感标记", substring = true).assertDoesNotExist()
         assertEquals("custom-m", PrefManager.agentApiModel)
         editSetting("agentModel", "manual-after-failure")
@@ -674,8 +696,9 @@ class AgentChatPageTest : AppServerTestBase() {
         assertNull(runBlocking { db.settingDao().query(Setting.AGENT_API_KEY) })
         license.enqueue(MockResponse().setResponseCode(500).setBody("Authorization: Bearer ${PrefManager.agentApiKey} 银行敏感标记"))
         click(PrefsTags.item("agentProbe"))
-        waitUntil { ShadowToast.getTextOfLatestToast() == app.getString(R.string.agent_connection_error) }
-        compose.onNodeWithText(app.getString(R.string.agent_connection_error)).assertExists()
+        val serviceError = "HTTP 500 · " + app.getString(R.string.ai_failure_service)
+        waitUntil { ShadowToast.getTextOfLatestToast() == serviceError }
+        compose.onNodeWithText(serviceError).assertExists()
         compose.onNodeWithText("银行敏感标记", substring = true).assertDoesNotExist()
         val report = drive { Logger.packageLogs(app).readText() } +
             ShadowLog.getLogs().joinToString { it.msg } + runBlocking { db.logDao().loadPage(1000, 0).joinToString { it.message } }

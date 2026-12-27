@@ -120,19 +120,19 @@ class BillEditorLogicTest {
         }
     }
 
-    @Test fun handoffThatChangesRefundAmountInvalidatesThePreviouslySelectedId() {
+    @Test fun handoffThatChangesRefundAmountKeepsTheManualChoice() {
         val row = bill(BillType.IncomeRefund)
         val state = BillEditorState(row, BillEditorFeatures(yiMu = true), false, false)
         state.chooseRefund("old")
         state.reload(row.copy(money = 44.0))
-        assertEquals("", state.bill.extendData)
-        assertEquals(false, state.chosenByUser)
+        assertEquals("old", state.bill.extendData)
+        assertTrue(state.chosenByUser)
         assertEquals("44", state.amountText)
         state.chooseRefund("new")
         state.edit { shopItem = "不同的商品" }
         state.prepareSave()
-        assertEquals("", state.bill.extendData)
-        assertEquals(false, state.chosenByUser)
+        assertEquals("new", state.bill.extendData)
+        assertTrue(state.chosenByUser)
     }
 
     @Test fun mergedRowAndSignedFeeRefreshWithoutAcceptingInvalidMoney() {
@@ -263,9 +263,9 @@ class BillEditorScreenTest {
         compose.onNodeWithText("¥88.5 · 食品 · 原消费摘要", substring = true).assertExists()
         compose.runOnIdle {
             state.onAmount("9")
-            assertTrue(state.beginMatch())
-            assertEquals("", state.bill.extendData)
-            assertEquals(null, state.manualExpense)
+            assertEquals(false, state.beginMatch())
+            assertEquals("manual", state.bill.extendData)
+            assertEquals(remote, state.manualExpense)
         }
     }
 

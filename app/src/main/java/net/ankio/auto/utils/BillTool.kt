@@ -258,6 +258,7 @@ object BillTool {
 
     fun saveBill(
         bill: BillInfoModel, refundMatchId: Long = 0, selectionFingerprint: String = "",
+        reuseSelectedRefund: Boolean = false,
         onResult: (SaveResult) -> Unit = {},
         onComplete: (() -> Unit)? = null,
     ) {
@@ -280,15 +281,21 @@ object BillTool {
                     return@launchIO
                 }
                 // 旧单只改备注等字段可以保留原关联，不能把随草稿带来的新 ID 当作可信选择。
+                var previousAmount: Double? = null
                 if (!newSelection && refundTarget && PrefManager.refundConfig() != null) {
                     val stored = if (bill.id > 0) BillAPI.get(bill.id) else null
-                    if (stored == null || stored.type != bill.type || stored.extendData != bill.extendData ||
-                        stored.money != BillAPI.snapshot(bill).money) {
+                    if (stored == null || stored.type != bill.type || stored.extendData != bill.extendData) {
                         outcome = SaveResult.Changed
                         return@launchIO
                     }
+                    if (stored.money != BillAPI.snapshot(bill).money) {
+                        outcome = SaveResult.Changed
+                        if (!reuseSelectedRefund) return@launchIO
+                        previousAmount = stored.money
+                    }
                 }
                 val savedId = when {
+                    previousAmount != null -> YiMuMcpAPI.saveRefundDraft(bill, 0, previousAmount = previousAmount)
                     newSelection -> {
                         outcome = SaveResult.Changed
                         if (!refundTarget || selectionFingerprint.isBlank() || PrefManager.refundConfig() == null) return@launchIO

@@ -16,6 +16,7 @@ import javax.net.SocketFactory
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
@@ -52,8 +53,14 @@ class McpHttpClient private constructor(
             val parts = host.split('.').map { it.toIntOrNull() ?: return false }
             if (parts.size != 4 || parts.any { it !in 0..255 } || parts.joinToString(".") != host) return false
             return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168) ||
-                (parts[0] == 172 && parts[1] in 16..31)
+                (parts[0] == 172 && parts[1] in 16..31) || (parts[0] == 100 && parts[1] in 64..127)
         }
+
+        private fun isUla(address: InetAddress) =
+            address.address.size == 16 && (address.address.first().toInt() and 0xfe) == 0xfc
+
+        internal fun allowedAddress(address: InetAddress) =
+            address.isLoopbackAddress || isUla(address) || isPrivateIpv4(address.hostAddress.orEmpty())
 
         private fun reject(): Nothing = throw SecurityException("MCP 地址不符合本机或局域网访问限制")
 
@@ -63,10 +70,14 @@ class McpHttpClient private constructor(
                 uri.rawQuery != null || uri.rawFragment != null || uri.rawAuthority?.contains('@') == true
             ) reject()
             val host = uri.host?.lowercase()?.removeSurrounding("[", "]") ?: reject()
-            if (host !in setOf("127.0.0.1", "localhost", "::1") &&
-                (loopbackOnly || !isPrivateIpv4(host))) reject()
             val parsed = endpoint.toHttpUrlOrNull() ?: reject()
-            if (parsed.host != host) reject()
+            if (parsed.host != host && ':' !in host) reject()
+            if (parsed.host in setOf("127.0.0.1", "localhost", "::1")) return parsed
+            if (loopbackOnly) reject()
+            // 字面 IP 直接校验。内网域名（包括 MagicDNS）在实际解析时限制连接地址。
+            if (':' in parsed.host) {
+                if (!isUla(InetAddress.getByName(parsed.host))) reject()
+            } else if (parsed.host.all { it.isDigit() || it == '.' } && !isPrivateIpv4(parsed.host)) reject()
             return parsed
         }
 
@@ -91,7 +102,7 @@ class McpHttpClient private constructor(
             .dns(object : Dns {
                 override fun lookup(hostname: String) =
                     if (hostname == "localhost") listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
-                    else Dns.SYSTEM.lookup(hostname)
+                    else Dns.SYSTEM.lookup(hostname).filter(::allowedAddress).ifEmpty { throw UnknownHostException("MCP 地址未解析到局域网") }
             })
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
@@ -233,6 +244,9 @@ class McpHttpClient private constructor(
             if ((method == "initialize" || method == "notifications/initialized") && failure.unavailable) {
                 throw McpException(failure.kind, "一木 MCP 握手失败", failure.code,
                     failure.httpCode, failure.ioFailure, safeToFallback = true)
+            }
+            if (failure.kind == McpException.Kind.TOOL && redact(failure.message.orEmpty()) != failure.message) {
+                throw McpException(failure.kind, failure.toolFailure.message, failure.code, toolFailure = failure.toolFailure)
             }
             throw failure
         }

@@ -74,10 +74,13 @@ class RuleChangeExecutor(
     suspend fun correctHistory(applied: AppliedChanges, config: YiMuMcpConfig): HistoryResult {
         var updated = 0
         var processed = 0
+        var inFlight = 0
         try {
             val client = YiMuConnection.client(config)
             for (group in applied.corrections.chunked(50)) {
+                inFlight = group.size
                 val bills = client.queryAllBills(BillQuery(ids = group.map { it.remoteId }, includeExcluded = true))
+                inFlight = 1
                 for (target in group) {
                     run {
                         val mirror = db.externalBillDao().byId(target.mirrorId) ?: return@run
@@ -108,11 +111,16 @@ class RuleChangeExecutor(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            // 已成功和复核时失效的项目都不再提交。仅保留中断项及尚未处理的项目。
+        } catch (error: Exception) {
+            // 查询失败只计本组，写入失败只计当笔。还没尝试的目标和失败项一起保留供下次确认。
+            org.ezbook.server.log.ServerLog.w("History correction interrupted: ${error.javaClass.simpleName}")
+            val remaining = AppliedChanges(applied.auditId, applied.corrections.drop(processed))
+            return HistoryResult(updated, processed - updated, inFlight, remaining)
         }
-        return HistoryResult(updated, AppliedChanges(applied.auditId, applied.corrections.drop(processed)))
+        return HistoryResult(updated, processed - updated, 0, AppliedChanges(applied.auditId, emptyList()))
     }
 }
 
-class HistoryResult internal constructor(val updated: Int, val remaining: AppliedChanges)
+class HistoryResult internal constructor(
+    val updated: Int, val skipped: Int, val failed: Int, val remaining: AppliedChanges,
+)

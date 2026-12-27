@@ -1,0 +1,20 @@
+<resources>
+    <string name="rule_update_not_saved">Rule not saved. Check that it still exists and retry.</string>
+    <string name="rule_check_failed">Could not check for rule updates</string>
+    <string name="rule_prepare_failed">Could not prepare rule cache</string>
+    <string name="rule_download_failed">Rule download failed</string>
+    <string name="rule_unpack_failed">Could not unpack rules. Check activation or download again.</string>
+    <string name="rule_install_failed">Rule installation failed</string>
+    <string name="rule_version_failed">Rules installed, but version could not be saved</string>
+    <string name="rule_compiler_failed">Could not load QuickJS</string>
+    <string name="rule_script_failed">Script compilation failed (%1$s)</string>
+    <string name="rule_changed">Rules changed during validation. Retry the update.</string>
+    <string name="rule_storage_failed">Database write failed. Changes rolled back.</string>
+    <string name="rule_dns_failed">Host name not found</string>
+    <string name="rule_tls_failed">TLS connection failed</string>
+    <string name="rule_timeout">Request timed out</string>
+    <string name="rule_connect_failed">Cannot connect to the server</string>
+    <string name="rule_invalid_format">Missing or invalid data</string>
+    <string name="rule_metadata_failed">Rule %1$s is incomplete or invalid</string>
+    <string name="rule_io_failed">Could not read or write rule data</string>
+</resources>

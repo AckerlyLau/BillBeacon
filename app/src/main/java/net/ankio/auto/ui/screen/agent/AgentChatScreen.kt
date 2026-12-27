@@ -96,8 +96,8 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settin
             manualTurn = last?.id
             vm.compactNow()
         }
-        if (vm.compactError != 0) {
-            ThemeText(stringResource(vm.compactError), text.footnote1, color.error, Modifier.padding(horizontal = 16.dp))
+        vm.compactError?.let { issue ->
+            ThemeText(issue.text(), text.footnote1, color.error, Modifier.padding(horizontal = 16.dp))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("agent:list"), state = scroll,
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -130,7 +130,7 @@ internal fun AgentChatScreen(vm: AgentChatViewModel, back: (() -> Unit)?, settin
                         if (expanded) ThemeText(turn.thinking, text.body2, color.onSurfaceVariant)
                     }
                     if (turn.text.isNotEmpty()) ThemeText(turn.text, text.body1, color.onSurface)
-                    if (turn.error != 0) ThemeText(stringResource(turn.error), text.body2, color.error)
+                    turn.error?.let { issue -> ThemeText(issue.text(), text.body2, color.error) }
                     if (turn.plan != null) PlanCard(vm, turn)
                 }
             }
@@ -262,8 +262,7 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
         }
         turn.corrected?.let {
             val remaining = turn.applied?.corrections?.size ?: 0
-            val status = if (remaining > 0) stringResource(R.string.agent_history_partial, it, remaining)
-                else stringResource(R.string.agent_corrected, it)
+            val status = stringResource(R.string.agent_history_counts, it, turn.skipped, turn.failed, remaining - turn.failed)
             ThemeText(status, text.footnote1, colors.onSurfaceVariant)
         }
     }

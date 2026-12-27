@@ -257,10 +257,10 @@ private class BillFields(private val row: JsonElement, private val exact: Boolea
             ?.takeIf { it > 0 } ?: invalidResponse() else row.date()
         val tags = row.field("tags")
         val names = if (tags?.isJsonArray == true) tags.asJsonArray.map {
-            name(it).also { value -> if (exact && value.isBlank()) invalidResponse() }
+            if (it.isJsonNull) "" else name(it)
         } else {
             val joined = if (exact && tags != null) text(tags) else row.str("tags")
-            protectTags(joined).split(',').filter(String::isNotBlank)
+            protectTags(joined).split(',')
         }
         return ExternalBillModel(
             source = "yimu_mcp", remoteId = remoteId, time = time, money = money,
@@ -270,7 +270,7 @@ private class BillFields(private val row: JsonElement, private val exact: Boolea
             toAccount = label("to_account"), fee = optionalAmount("fee"),
             refundedAmount = optionalAmount("refunded_amount", "refundedAmount"),
             remark = if (exact) row.agreed("remark", parse = ::text).orEmpty() else row.str("remark"),
-            tagsJson = McpJsonRpc.gson.toJson(names), isExcluded = flag("is_excluded", "excluded", "isExcluded"),
+            tagsJson = McpJsonRpc.gson.toJson(names.cleanTags()), isExcluded = flag("is_excluded", "excluded", "isExcluded"),
             isReimburse = flag("is_reimburse", "reimburse"), syncedAt = System.currentTimeMillis(),
         ).withFingerprint()
     }

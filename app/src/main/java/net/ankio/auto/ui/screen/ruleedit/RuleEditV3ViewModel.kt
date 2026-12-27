@@ -27,6 +27,8 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.ai.AiFailure
+import net.ankio.auto.storage.LogPrivacy
 
 interface RuleEditRepository {
     suspend fun save(rule: RuleModel)
@@ -64,6 +66,7 @@ class RuleEditV3ViewModel(
         if (saving) return
         val f = form(raw) ?: return
         val js = runCatching { RuleJsBuilder.ruleJs(f) }.getOrElse { onEvent(RuleEditEvent.Toast(R.string.rule_save_failed)); return }
+        rule.systemRuleName = f.get("systemRuleName").asString
         rule.struct = Gson().toJson(f)
         rule.name = f.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: rule.name
         rule.js = js
@@ -71,7 +74,10 @@ class RuleEditV3ViewModel(
         viewModelScope.launch {
             runCatchingExceptCancel { repo.save(rule) }
                 .onSuccess { onEvent(RuleEditEvent.Toast(R.string.js_saved, error = false)); onEvent(RuleEditEvent.Saved) }
-                .onFailure { saving = false; onEvent(RuleEditEvent.Toast(R.string.rule_save_failed)) }
+                .onFailure {
+                    saving = false
+                    onEvent(RuleEditEvent.Toast(if (rule.id > 0) R.string.rule_update_not_saved else R.string.rule_save_failed))
+                }
         }
     }
 
@@ -84,7 +90,7 @@ class RuleEditV3ViewModel(
         viewModelScope.launch {
             runCatchingExceptCancel { repo.run(exec) }
                 .onSuccess { if (it.isNotBlank()) onEvent(RuleEditEvent.Result(RuleJsBuilder.pretty(it))) else onEvent(RuleEditEvent.Toast(R.string.no_rule_hint)) }
-                .onFailure { onEvent(RuleEditEvent.Toast(R.string.error_text)) }
+                .onFailure { onEvent(RuleEditEvent.Toast(R.string.rule_test_failed)) }
             busy = null
         }
     }
@@ -96,11 +102,15 @@ class RuleEditV3ViewModel(
         val regex = f.get("regex")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
         busy = R.string.rule_ai_generating
         viewModelScope.launch {
-            val r = runCatchingExceptCancel { repo.aiRegex(testData, regex) }.getOrNull()
+            val result = runCatchingExceptCancel { repo.aiRegex(testData, regex) }
             busy = null
+            val r = result.getOrNull()
+            val reason = (result.exceptionOrNull() as? AiFailure)?.message
+                ?: r?.get("error")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?.let { LogPrivacy.clean(it).take(120) }
             when {
-                r == null -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))
-                r.has("error") -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed_with_reason, r.get("error").asString))
+                !reason.isNullOrBlank() -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed_with_reason, reason))
+                r == null || r.has("error") -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))
                 else -> {
                     r.addProperty("testData", testData)
                     runJs?.invoke("webviewCallback.setData($r)")

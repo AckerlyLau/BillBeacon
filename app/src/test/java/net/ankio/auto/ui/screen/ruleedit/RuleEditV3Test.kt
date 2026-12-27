@@ -44,7 +44,8 @@ private class FakeRepo : RuleEditRepository {
     var runResult = "{\"money\":\"12\"}"
     var ai: JsonObject? = JsonObject().apply { addProperty("regex", "x") }
     var lastJs = ""
-    override suspend fun save(rule: RuleModel) { saved += rule }
+    var failSave = false
+    override suspend fun save(rule: RuleModel) { check(!failSave); saved += rule }
     override suspend fun run(js: String): String { lastJs = js; return runResult }
     override suspend fun aiRegex(testData: String, existingRegex: String) = ai
 }
@@ -82,6 +83,31 @@ class RuleEditV3ViewModelTest {
         assertEquals("10", bill["money"].asString)
         for (name in listOf("type", "shopItem", "accountNameFrom", "accountNameTo", "currency", "timeText"))
             assertEquals(literal, bill[name].asString)
+    }
+
+    @Test fun failedEditKeepsDraftAndDoesNotNavigateUntilSaved() = runTest {
+        val repo = FakeRepo().apply { failSave = true }
+        val events = mutableListOf<RuleEditEvent>()
+        val draft = RuleModel().apply { id = 42 }
+        val vm = RuleEditV3ViewModel(draft, repo) { events += it }
+        vm.save(FORM)
+        advanceUntilIdle()
+        assertEquals(RuleEditEvent.Toast(R.string.rule_update_not_saved), events.single())
+        assertEquals("N", draft.name)
+        repo.failSave = false
+        vm.save(draft.struct)
+        advanceUntilIdle()
+        assertEquals(RuleEditEvent.Saved, events.last())
+    }
+
+    @Test fun identifierMatchesCoreAndRuntimeErrorCanReachDebugger() {
+        for (key in listOf("规则_1", "rule_1", "class", "a-b", "x;")) {
+            val form = RuleJsBuilder.parseForm(FORM)!!.apply { addProperty("systemRuleName", key) }
+            val script = runCatching { RuleJsBuilder.ruleJs(form) }
+            assertEquals(org.ezbook.server.engine.RuleGenerator.validIdentifier(key), script.isSuccess)
+        }
+        val executable = RuleJsBuilder.executableJs("r", "T", "const r = { get() { throw Error(); } }")
+        assertTrue("catch" !in executable)
     }
 
     @Test fun repeatedSaveOnlyCommitsOnceAndReleasesScript() = runTest {

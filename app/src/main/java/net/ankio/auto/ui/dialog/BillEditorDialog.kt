@@ -188,7 +188,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                         val rule = RuleManageAPI.list("", "", "", 1, 1, BillEditorLogic.ruleSearchKey(bill.ruleName)).firstOrNull()
                         if (rule == null) { ToastUtils.error(R.string.rule_not_found); return@launch }
                         rule.enabled = false
-                        RuleManageAPI.put(rule)
+                        check(RuleManageAPI.put(rule) > 0)
                         ToastUtils.info(R.string.rule_disabled_successfully)
                         state?.ruleDisabled = true
                     }.onFailure { ToastUtils.error(R.string.rule_disable_failed) }
@@ -224,7 +224,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val createRule = s.shouldRememberCategory()
         updating = true
         BillTool.saveBill(snapshot, refundMatchId = s.refundMatchId,
-            selectionFingerprint = s.selectionFingerprint,
+            selectionFingerprint = s.selectionFingerprint, reuseSelectedRefund = s.chosenByUser,
             onResult = { result ->
                 if (result == BillTool.SaveResult.Saved) {
                     rememberSettings(snapshot, category, asset, createRule)
@@ -296,7 +296,9 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                         (failure as? McpException)?.toolFailure == McpException.ToolFailure.NOT_FOUND ->
                         ToastUtils.warn(R.string.yimu_edit_gone)
                     else -> {
-                        ToastUtils.error(R.string.yimu_edit_failed)
+                        val reason = result.getOrNull()?.reason?.takeIf(String::isNotBlank)
+                            ?: (failure as? McpException)?.message
+                        if (reason != null) ToastUtils.error(reason) else ToastUtils.error(R.string.yimu_edit_failed)
                         return@launch
                     }
                 }

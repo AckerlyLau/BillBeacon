@@ -15,6 +15,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
+import org.ezbook.server.ledger.yimu.fingerprint
 import org.ezbook.server.ledger.yimu.queryResponse
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
@@ -29,9 +30,9 @@ class RefundSelectionTest : CoreTestBase() {
     private val mirrors get() = db.externalBillDao()
     private val writes get() = db.mcpWriteAuditDao()
 
-    private suspend fun FakeYiMuMcpServer.select(name: String): ExternalBillModel {
+    private suspend fun FakeYiMuMcpServer.select(name: String, time: Long = now - 30000): ExternalBillModel {
         respond = { tool, _ ->
-            if (tool == "query_bills") """{"bills":[{"bill_id":"611","type":"expense","amount":31,"time":${now - 30000},"remark":"$name"}]}"""
+            if (tool == "query_bills") """{"bills":[{"bill_id":"611","type":"expense","amount":31,"time":$time,"remark":"$name"}]}"""
             else null
         }
         return YiMuMcpAPI.refundCandidates(draft, config()).single()
@@ -47,13 +48,48 @@ class RefundSelectionTest : CoreTestBase() {
         assertFalse(result.success)
     }
 
+    @Test fun handPickingSearchesAllNinetyDaysEvenWhenThereAreManyRecentExpenses() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val older = now - 70 * 86_400_000L
+            val rows = (1..14).joinToString(",") { i ->
+                val date = if (i == 14) older else now - i
+                """{"bill_id":"$i","type":"expense","amount":31,"time":$date}"""
+            }
+            server.respond = { _, _ -> """{"bills":[$rows]}""" }
+            assertEquals(12, RefundCandidateFinder(org.ezbook.server.ledger.yimu.YiMuMcpClient(server.config())).find(draft).size)
+            assertEquals(14, YiMuMcpAPI.refundCandidates(draft, server.config()).size)
+            assertEquals(listOf(30L, 90L).map { org.ezbook.server.ledger.yimu.localDate(now - it * 86_400_000L).toString() },
+                server.calls.map { it.second["start_date"].asString })
+        }
+    }
+
+    @Test fun previousReleasePendingTagResumesWithoutASecondReduction() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val original = server.select("initial")
+            val partial = draft.copy(money = 10.0)
+            val saved = partial.copy(id = save(partial, original))
+            val legacy = with(original) {
+                fingerprint(source, remoteId, bookName, type, money, refundedAmount, category, subCategory,
+                    account, toAccount, fee, remark, emptySet<String>(), time, isExcluded, isReimburse)
+            }
+            val row = matches.byLocalBill(saved.id).single()
+            matches.update(row.copy(strategy = RefundExecutor.A, status = "confirmed", reason = "selection-v2:$legacy|"))
+            server.refundOrigin = original.copy(money = 21.0, remark = "另有新备注")
+            assertTrue(YiMuMcpAPI.executeRefund(saved, server.config()).success)
+            assertEquals(listOf("set_bill_tags"), server.business())
+            assertEquals("另有新备注", mirrors.find("yimu_mcp", "611")!!.remark)
+        }
+    }
+
     @Test fun selectionUsesFullVersionAtSaveAndBeforeSending() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val selected = server.select("one")
             val cfg = server.config().copy(refundStrategy = "strategy_a")
             val mirror = mirrors.find("yimu_mcp", "611")!!
-            val changed = mirror.copy(tagsJson = """["new"]""")
+            val changed = mirror.copy(money = 35.0)
             assertNotEquals(YiMuMcpAPI.refundFingerprint(mirror), YiMuMcpAPI.refundFingerprint(changed))
+            val relabeled = mirror.copy(tagsJson = """["new"]""", category = "外卖", remark = "edited")
+            assertEquals(YiMuMcpAPI.refundFingerprint(mirror), YiMuMcpAPI.refundFingerprint(relabeled))
             val id = save(draft, selected)
             assertTrue(id > 0)
             val saved = draft.copy(id = id)
@@ -63,7 +99,7 @@ class RefundSelectionTest : CoreTestBase() {
             blocked(saved, cfg)
             mirrors.update(mirror)
             val result = YiMuMcpAPI.executeRefund(saved, cfg, org.ezbook.server.ledger.LedgerSyncOptions(
-                isCurrent = { mirrors.update(mirror.copy(remark = "two")); true }))
+                isCurrent = { mirrors.update(mirror.copy(time = mirror.time - 1)); true }))
             assertFalse(result.success)
             assertTrue(server.business().isEmpty())
             assertTrue(writes.list().isEmpty())
@@ -79,10 +115,10 @@ class RefundSelectionTest : CoreTestBase() {
         FakeYiMuMcpServer().use { server ->
             val cfg = server.config().copy(refundStrategy = "strategy_a")
             var excluded = "1.0"
-            var reimburse = "false"
+            var excludedNow = "true"
             server.respond = { tool, args ->
                 if (tool == "query_bills") {
-                    val flags = if (args.has("ids")) """"excluded":false,"reimburse":$reimburse"""
+                    val flags = if (args.has("ids")) """"excluded":$excludedNow,"reimburse":false"""
                         else """"is_excluded":$excluded,"is_reimburse":"1.00""""
                     """{"bills":[{"bill_id":"611","type":"expense","amount":31,"time":${now - 30000},$flags}]}"""
                 } else null
@@ -97,7 +133,7 @@ class RefundSelectionTest : CoreTestBase() {
             assertTrue(server.business().isEmpty())
             assertEquals(prior, matches.byLocalBill(saved.id).single())
             assertTrue(writes.list().isEmpty())
-            reimburse = "true"
+            excludedNow = "false"
             assertTrue(YiMuMcpAPI.executeRefund(saved, cfg).success)
             assertEquals(listOf("delete_bill"), server.business())
         }
@@ -168,9 +204,7 @@ class RefundSelectionTest : CoreTestBase() {
                 chosen.copy(money = 30.0).queryResponse(),
                 chosen.copy(money = 41.0).queryResponse(),
                 chosen.copy(refundedAmount = 1.0).queryResponse(),
-                chosen.copy(remark = "different").queryResponse(),
-                chosen.copy(tagsJson = """["changed"]""").queryResponse(),
-                chosen.copy(category = "new").queryResponse(),
+                chosen.copy(type = "income").queryResponse(),
                 chosen.copy(isExcluded = true).queryResponse(),
                 chosen.copy(time = chosen.time + 1).queryResponse(),
             )
@@ -192,7 +226,7 @@ class RefundSelectionTest : CoreTestBase() {
             blocked(saved, cfg)
             assertEquals(prior, matches.byLocalBill(saved.id).single())
             assertTrue(writes.list().isEmpty() && server.business().isEmpty())
-            val fresh = server.select("replacement")
+            val fresh = server.select("replacement", chosen.time - 1)
             blocked(saved, cfg)
             assertEquals(saved.id, save(saved, fresh))
             repeat(2) { assertTrue(YiMuMcpAPI.executeRefund(saved, cfg).success) }
@@ -205,7 +239,7 @@ class RefundSelectionTest : CoreTestBase() {
         FakeYiMuMcpServer().use { server ->
             val selected = server.select("old")
             val saved = draft.copy(id = BillAPI.put(draft))
-            server.refundOrigin = selected.copy(account = "different")
+            server.refundOrigin = selected.copy(time = selected.time - 100)
             for (strategy in listOf("strategy_a", RefundExecutor.B)) {
                 blocked(saved, server.config().copy(refundStrategy = strategy))
             }
@@ -262,7 +296,7 @@ class RefundSelectionTest : CoreTestBase() {
             val late = async(Dispatchers.IO) { runCatching { tool.match(saved, listOf(selected), a.config()) } }
             try {
                 withTimeout(5000) { entered.await() }
-                b.select("second")
+                b.select("second", selected.time - 10)
             } finally { release.complete(Unit) }
             assertTrue(late.await().isFailure)
             blocked(saved, b.config())
