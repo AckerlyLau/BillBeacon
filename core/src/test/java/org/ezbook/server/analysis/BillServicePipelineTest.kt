@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import com.google.gson.Gson
+import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.ai.tools.AssetTool
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillState
@@ -14,15 +15,24 @@ import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.db.model.SettingModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.analysis.AnalysisParams
+import org.ezbook.server.ledger.yimu.AutoMergeSummary
+import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.YiMuMcpClient
+import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
+import org.ezbook.server.ledger.yimu.queryResponse
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -134,6 +144,79 @@ class BillServicePipelineTest : CoreTestBase() {
             assertEquals(parent.syncError, saved.syncError)
         }
         assertEquals(0, ai.requestCount)
+    }
+
+    private suspend fun prepareGroupedPayment(): ExternalBillModel {
+        set(Setting.AUTO_GROUP, "true")
+        set(Setting.AI_ASSET_MAPPING, "false")
+        set(Setting.DEFAULT_BOOK_NAME, "日常")
+        db.bookNameDao().insertOrReplace(BookNameModel().apply { remoteId = "10"; name = "日常" })
+        for ((index, label) in listOf("其他", "餐饮").withIndex()) {
+            db.categoryDao().insert(CategoryModel().apply {
+                remoteId = (index + 1).toString()
+                remoteBookId = "10"
+                name = label
+                type = BillType.Expend
+            })
+        }
+        return ExternalBillModel(source = "yimu_mcp", remoteId = "1001", type = "expense", time = now,
+            money = 15.0, account = "储蓄卡1234", category = "其他", bookName = "日常", remark = "示例小店")
+    }
+
+    @Test fun originalAiCategoryStillNeedsReviewAfterAnUnclassifiedNotificationJoins() = runBlocking<Unit> {
+        val row = prepareGroupedPayment()
+        enqueueAi("""{"type":"Expend","money":15,"shopName":"示例小店","cateName":"餐饮","channel":"银行短信"}""")
+        val first = analyze("com.android.phone", """{"text":"示例小店消费15元"}""").data!!.billInfoModel
+        assertTrue(first.generateByAi())
+        js.bill = """{"type":"Expend","money":15,"channel":"微信","time":${first.time},"cateName":"其他"}"""
+        val next = analyze("com.tencent.mm", """{"text":"已支付15元"}""").data!!.billInfoModel
+        assertEquals(first.id, next.groupId)
+        val parent = db.billInfoDao().queryId(first.id)!!
+        assertEquals("餐饮", parent.cateName)
+        assertFalse(parent.generateByAi())
+        FakeYiMuMcpServer().use { mcp ->
+            val review = YiMuReviewPipeline(YiMuMcpClient(mcp.config())).process(row)
+            assertEquals("duplicate_suspected", review?.reviewState)
+            assertTrue(mcp.calls.isEmpty())
+        }
+    }
+
+    @Test fun lateAiChildNeedsReviewEvenAfterBeingCopiedToASyncedSmsParent() = runBlocking<Unit> {
+        val row = prepareGroupedPayment()
+        val dao = db.billInfoDao()
+        val parentId = dao.insert(BillInfoModel(app = "com.android.phone", type = BillType.Expend, auto = true,
+            channel = "银行短信", time = row.time, money = row.money, state = BillState.Edited,
+            bookName = row.bookName, accountNameFrom = row.account, cateName = row.category))
+        FakeYiMuMcpServer().use { mcp ->
+            mcp.respond = { tool, _ -> if (tool == "query_bills") row.queryResponse() else null }
+            val config = mcp.config()
+            YiMuReviewPipeline(YiMuMcpClient(config)).process(row)
+            assertEquals(BillState.Synced, dao.queryId(parentId)?.state)
+            enqueueAi("""{"type":"Expend","money":15,"shopName":"示例小店","cateName":"餐饮","channel":"微信"}""")
+            val notification = AnalysisParams("com.tencent.mm", "NOTICE", false,
+                """{"title":"微信支付","text":"示例小店消费15元"}""")
+            val child = BillService(db).use { it.analyze(notification, app) }.data!!.billInfoModel
+            assertEquals(parentId, child.groupId)
+            assertTrue(dao.queryGroup(parentId).single().generateByAi())
+            assertEquals("餐饮", dao.queryId(parentId)?.cateName)
+
+            // 父单现在展示合并名称，不能据此把同一份 AI 结果当成独立的分类依据。
+            YiMuMcpAPI.reviewMerged(config, parentId)
+            assertEquals(listOf("query_bills"), mcp.calls.map { it.first })
+            val pending = YiMuMcpAPI.pendingReviews().single()
+            assertEquals("duplicate_suspected", pending.reviewState)
+            assertEquals("其他", pending.category)
+            assertEquals(AutoMergeSummary(0, 1), YiMuMcpAPI.autoMergeDuplicates(config))
+            assertEquals(listOf("query_bills", "query_bills"), mcp.calls.map { it.first })
+
+            val aggressive = config.copy(mergeLevel = "aggressive")
+            assertEquals(AutoMergeSummary(1, 0), YiMuMcpAPI.autoMergeDuplicates(aggressive))
+            val update = mcp.calls.single { it.first == "update_bill" }.second
+            assertEquals(setOf("id", "category"), update.keySet())
+            assertEquals("餐饮", update["category"].asString)
+            assertEquals(1, db.mcpWriteAuditDao().activeForBill(parentId).size)
+            assertEquals(1, ai.requestCount)
+        }
     }
 
     @Test fun repeatedRawDataIsSkipped() {

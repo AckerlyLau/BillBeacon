@@ -55,7 +55,8 @@ class RpcWriteOutcomeTest : CoreTestBase() {
                     else -> remote.queryResponse()
                 }
             }
-            suspend fun submit() = YiMuAdapter { server.config() }.syncBill(bill, LedgerSyncOptions()) {
+            // 关闭自动补全，超时重试发现已入账时仍须停在原来的人工确认分支。
+            suspend fun submit() = YiMuAdapter { server.config().copy(mergeLevel = "off") }.syncBill(bill, LedgerSyncOptions()) {
                 error("unexpected URI")
             }
             val first = submit()

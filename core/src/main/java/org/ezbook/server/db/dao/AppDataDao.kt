@@ -57,6 +57,10 @@ interface AppDataDao {
     @Query("SELECT * FROM AppDataModel WHERE id=:id")
     suspend fun byId(id: Long): AppDataModel?
 
+    // 合并后只需恢复首个来源的规则名，不加载短信正文或 OCR 图片。
+    @Query("SELECT rule FROM AppDataModel WHERE id=:id")
+    suspend fun ruleById(id: Long): String?
+
     // 识别账单及外部复核仍引用的来源，不受最近 2000 条限制。
     @Query("""
         DELETE FROM AppDataModel WHERE id NOT IN (SELECT id FROM AppDataModel ORDER BY id DESC LIMIT 2000)

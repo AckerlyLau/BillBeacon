@@ -23,6 +23,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,6 +34,7 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.BillNotification
+import net.ankio.auto.service.YiMuSentinelCoordinator
 import net.ankio.auto.ui.screen.billeditor.rememberBillSettings
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
@@ -168,6 +170,7 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     var busy by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     private var loading: Job? = null
+    val duplicateCount get() = entries.count { it is BufferEntry.DuplicateReview }
     val visible get() = entries.filter { filter == BufferFilter.ALL || it.filter == filter }
     val selectable get() = visible.filter { it.actionable }
     val chosen get() = selectable.filter { it.key in selected }
@@ -175,19 +178,21 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     fun reload() {
         if (busy) return
         loading?.cancel()
+        loading = viewModelScope.launch { refresh() }
+    }
+
+    private suspend fun refresh() {
         days = PrefManager.localBillCacheDays
-        loading = viewModelScope.launch {
-            val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
-            val result = runCatchingExceptCancel { withContext(Dispatchers.IO) { loadBuffer(cutoff) } }
-            ensureActive()
-            failed = result.isFailure
-            entries = result.getOrDefault(emptyList())
-            selected = selected.intersect(selectable.map { it.key }.toSet())
-            // 完整查询包含跨保留期的全部待复核项。折叠的本地草稿仍要按真实同步队列核对。
-            if (result.isSuccess) {
-                if (entries.none { it.filter == BufferFilter.PENDING_REVIEW }) BillNotification.cancelReview(autoApp)
-                BillNotification.cancelPendingSyncIfEmpty(autoApp)
-            }
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
+        val result = runCatchingExceptCancel { withContext(Dispatchers.IO) { loadBuffer(cutoff) } }
+        currentCoroutineContext().ensureActive()
+        failed = result.isFailure
+        entries = result.getOrDefault(emptyList())
+        selected = selected.intersect(selectable.map { it.key }.toSet())
+        // 完整查询包含跨保留期的全部待复核项。折叠的本地草稿仍要按真实同步队列核对。
+        if (result.isSuccess) {
+            if (entries.none { it.filter == BufferFilter.PENDING_REVIEW }) BillNotification.cancelReview(autoApp)
+            BillNotification.cancelPendingSyncIfEmpty(autoApp)
         }
     }
 
@@ -221,6 +226,28 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         selected = if (selected == keys) emptySet() else keys
     }
 
+    fun autoMergeDuplicates() {
+        if (busy || multi || duplicateCount == 0) return
+        if (PrefManager.bookApp != YiMuSentinelCoordinator.PACKAGE) {
+            ToastUtils.warn(R.string.buffer_merge_yimu_only)
+            return
+        }
+        processAndRefresh {
+            val result = runCatchingExceptCancel {
+                withContext(Dispatchers.IO) { YiMuMcpAPI.autoMergeDuplicates(PrefManager.yimuConfig()) }
+            }.getOrNull()
+            when {
+                result == null -> ToastUtils.warn(R.string.buffer_action_failed)
+                result.failed > 0 -> ToastUtils.warn(autoApp.getString(R.string.buffer_merge_failed,
+                    result.merged, result.remaining, result.failed))
+                result.merged == 0 -> ToastUtils.info(R.string.buffer_merge_empty)
+                result.remaining > 0 -> ToastUtils.info(autoApp.getString(R.string.buffer_merge_remaining,
+                    result.merged, result.remaining))
+                else -> ToastUtils.success(autoApp.getString(R.string.buffer_merge_complete, result.merged))
+            }
+        }
+    }
+
     /** 单笔和批量共用一条执行路径。只处理用户确认时可操作的记录，逐笔保留失败项。 */
     fun process(
         rows: List<BufferEntry>, reject: Boolean = false, resolution: DuplicateResolution? = null,
@@ -230,26 +257,33 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         val current = entries.toHashSet()
         val targets = rows.filter { it.actionable && it in current }.distinctBy { it.key }
         if (targets.isEmpty() || edits != null && (reject || targets.size != 1)) return
+        processAndRefresh {
+            var failedResult: LedgerSyncResult? = null
+            for (entry in targets) {
+                val result = runCatchingExceptCancel { apply(entry, reject, resolution, edits) }
+                    .getOrElse { LedgerSyncResult(false) }
+                if (!result.success) failedResult = result
+                else if (edits != null) rememberBillSettings(edits.bill, edits.rememberCategory, edits.rememberAsset)
+            }
+            failedResult?.let {
+                if (targets.size == 1 && it.reason.isNotBlank()) ToastUtils.warn(it.reason)
+                else ToastUtils.warn(R.string.buffer_action_failed)
+            }
+            selected = emptySet()
+            multi = false
+        }
+    }
+
+    /** 在全队列刷新完成前保持互斥，避免旧卡片或旧计数再次触发处理。 */
+    private fun processAndRefresh(action: suspend () -> Unit) {
         busy = true
         loading?.cancel()
         viewModelScope.launch {
             try {
-                var failedResult: LedgerSyncResult? = null
-                for (entry in targets) {
-                    val result = runCatchingExceptCancel { apply(entry, reject, resolution, edits) }
-                        .getOrElse { LedgerSyncResult(false) }
-                    if (!result.success) failedResult = result
-                    else if (edits != null) rememberBillSettings(edits.bill, edits.rememberCategory, edits.rememberAsset)
-                }
-                failedResult?.let {
-                    if (targets.size == 1 && it.reason.isNotBlank()) ToastUtils.warn(it.reason)
-                    else ToastUtils.warn(R.string.buffer_action_failed)
-                }
-                selected = emptySet()
-                multi = false
+                action()
+                refresh()
             } finally {
                 busy = false
-                reload()
             }
         }
     }

@@ -81,12 +81,16 @@ object DuplicateDetector {
         return distance in 0..windowMillis && a.direction == b.direction && samePayment(a, b)
     }
 
-    /** 转账识别可配对方向相反的入账和出账，仍需核对同一笔金额、账本和同侧账户。 */
-    internal fun samePayment(a: DedupCandidate, b: DedupCandidate): Boolean {
+    internal fun sameAmountAndCurrency(a: DedupCandidate, b: DedupCandidate): Boolean {
         if (!a.baseAmount.isFinite() || !b.baseAmount.isFinite()) return false
         if ((a.baseAmount.toBigDecimal() - b.baseAmount.toBigDecimal()).abs() > tolerance) return false
-        if (a.currencyCode.isNotBlank() && b.currencyCode.isNotBlank() &&
-            !a.currencyCode.trim().equals(b.currencyCode.trim(), ignoreCase = true)) return false
+        return a.currencyCode.isBlank() || b.currencyCode.isBlank() ||
+            a.currencyCode.trim().equals(b.currencyCode.trim(), ignoreCase = true)
+    }
+
+    /** 转账识别可配对方向相反的入账和出账，仍需核对同一笔金额、账本和同侧账户。 */
+    internal fun samePayment(a: DedupCandidate, b: DedupCandidate): Boolean {
+        if (!sameAmountAndCurrency(a, b)) return false
         val bookA = a.bookName.explicitBook()
         val bookB = b.bookName.explicitBook()
         if (bookA != null && bookB != null && bookA != bookB) return false

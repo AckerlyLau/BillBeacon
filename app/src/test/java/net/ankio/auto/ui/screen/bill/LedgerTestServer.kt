@@ -17,6 +17,7 @@ internal class LedgerTestServer(server: MockWebServer) : Dispatcher() {
     @Volatile var reply = """{"success":true,"write_log_id":"w2"}"""
     @Volatile var overview = """{"this_month":{"income":35,"expense":14}}"""
     @Volatile var statsArguments = JsonObject()
+    @Volatile var queryById: ((String) -> String)? = null
     @Volatile var queryPage: String? = null
     @Volatile var rows = "[]"
     @Volatile var updated: String = ""
@@ -40,7 +41,9 @@ internal class LedgerTestServer(server: MockWebServer) : Dispatcher() {
                 val tool = params["name"].asString
                 tools.add(tool)
                 val data = when (tool) {
-                    "query_bills" -> queryPage ?: """{"bills":$rows}"""
+                    "query_bills" -> queryById?.let { respond ->
+                        params.getAsJsonObject("arguments").getAsJsonArray("ids")?.singleOrNull()?.let { respond(it.asString) }
+                    } ?: queryPage ?: """{"bills":$rows}"""
                     "get_overview" -> {
                         statsArguments = params.getAsJsonObject("arguments")
                         overview

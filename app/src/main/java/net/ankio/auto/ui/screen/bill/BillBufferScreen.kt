@@ -188,12 +188,16 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
             if (vm.failed) ActionRow(Modifier.padding(horizontal = 16.dp)) {
                 CompactActionButton(R.string.yimu_ledger_retry, ActionTone.PRIMARY, "buffer:retry", onClick = vm::reload)
             }
+            val duplicateCount = vm.duplicateCount
             if (vm.multi) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val count = vm.selectable.size
                 CompactActionButton(if (vm.selected.size == count && count > 0) R.string.cancel_select_all else R.string.select_all,
                     ActionTone.SECONDARY, "buffer:all", count > 0 && !vm.busy, vm::toggleAll)
                 ThemeText(stringResource(R.string.buffer_selected, vm.selected.size), d.type.rowSub, d.colors.muted)
+            } else if (duplicateCount > 0) ActionRow(Modifier.padding(horizontal = 16.dp)) {
+                CompactActionButton(stringResource(R.string.buffer_auto_merge, duplicateCount),
+                    ActionTone.PRIMARY, "buffer:auto_merge", !vm.busy, vm::autoMergeDuplicates)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {

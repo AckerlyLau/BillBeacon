@@ -2,6 +2,7 @@ package net.ankio.auto.ui.page
 
 import android.app.LocaleManager
 import android.os.Bundle
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -35,6 +36,8 @@ import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.ui.screen.setting.SettingViewModel
 import net.ankio.auto.utils.PrefManager
+import net.ankio.theme.LocalUiMode
+import net.ankio.theme.UiMode
 import okhttp3.mockwebserver.MockResponse
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
@@ -135,11 +138,12 @@ class SettingsLifecycleTest : AppServerTestBase() {
         PrefManager.yimuMcpSilentWrite = false
         val page = YiMuMcpPage()
         compose.setContent { page.Render(nav) }
-        val order = listOf("loopback", "probe", "silent", "fallback", "localBillCacheDays", "sentinel")
+        val order = listOf("loopback", "probe", "silent", "fallback", "localBillCacheDays", "sentinel",
+            "mode", "mergeLevel", "reviews")
         val positions = order.map { item(it).fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
         val dependent = listOf("probe", "silent", "fallback", "localBillCacheDays", "sentinel", "pay",
-            "open", "worker", "mode", "pull", "refundAi", "strategy", "done", "partial",
+            "open", "worker", "mode", "mergeLevel", "pull", "refundAi", "strategy", "done", "partial",
             "refundCategory", "refundTag", "sync")
         for (key in dependent) item(key).assertIsNotEnabled()
         for (key in listOf("enabled", "paste", "endpoint", "token", "loopback", "reviews")) {
@@ -159,6 +163,32 @@ class SettingsLifecycleTest : AppServerTestBase() {
         item("probe").assertIsNotEnabled()
         item("reviews").performScrollTo().performClick()
         assertEquals(R.id.billBufferPage, destination)
+    }
+
+    @Config(qualifiers = "zh-rCN-w390dp-h850dp")
+    @Test fun mergeLevelPickerExplainsEachChoiceSeparatelyFromUnmatchedBills() {
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuMcpSilentWrite = false
+        val page = YiMuMcpPage()
+        compose.setContent { CompositionLocalProvider(LocalUiMode provides UiMode.Material) { page.Render(nav) } }
+        compose.onNodeWithText(app.getString(R.string.yimu_mode_note)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.yimu_merge_standard_note)).assertExists()
+        fun choose(label: Int, note: Int, level: String) {
+            item("mergeLevel").performScrollTo().performTouchInput { click() }
+            compose.onNodeWithText(app.getString(label)).performClick()
+            compose.onNodeWithText(app.getString(note)).assertExists()
+            assertEquals(level, PrefManager.yimuConfig().mergeLevel)
+            assertEquals("suggest", PrefManager.yimuReviewMode)
+        }
+        choose(R.string.yimu_merge_off, R.string.yimu_merge_off_note, "off")
+        choose(R.string.yimu_merge_conservative, R.string.yimu_merge_conservative_note, "conservative")
+        choose(R.string.yimu_merge_aggressive, R.string.yimu_merge_aggressive_note, "aggressive")
+        choose(R.string.yimu_merge_standard, R.string.yimu_merge_standard_note, "standard")
+        item("mode").performScrollTo().performTouchInput { click() }
+        compose.onNodeWithText(app.getString(R.string.yimu_auto)).performClick()
+        assertEquals("auto_apply", PrefManager.yimuConfig().reviewMode)
+        assertEquals("standard", PrefManager.yimuAutoMergeLevel)
+        assertFalse(PrefManager.yimuMcpSilentWrite)
     }
 
     @Test fun bufferIsAlwaysAvailableAndClearFollowsLedgerCapabilities() {

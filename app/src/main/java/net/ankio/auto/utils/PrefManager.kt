@@ -41,6 +41,7 @@ import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.BillCacheCleaner
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
+import org.ezbook.server.ledger.yimu.YiMuMergeLevel
 
 
 /**
@@ -661,6 +662,10 @@ object PrefManager {
         get() = getString(Setting.YIMU_REVIEW_MODE, "suggest")
         set(value) = putString(Setting.YIMU_REVIEW_MODE, value)
 
+    var yimuAutoMergeLevel: String
+        get() = YiMuMergeLevel.parse(getString(Setting.YIMU_AUTO_MERGE_LEVEL, YiMuMergeLevel.STANDARD.value)).value
+        set(value) = putString(Setting.YIMU_AUTO_MERGE_LEVEL, YiMuMergeLevel.parse(value).value)
+
     var yimuRefundAiEnabled: Boolean
         get() = getBoolean(Setting.YIMU_REFUND_AI_ENABLED, true)
         set(value) = putBoolean(Setting.YIMU_REFUND_AI_ENABLED, value)
@@ -684,6 +689,7 @@ object PrefManager {
         fallbackUri = yimuMcpFallbackUri, refundCategory = yimuMcpRefundCategory, refundTag = yimuMcpRefundTag,
         reviewMode = yimuReviewMode, refundAiEnabled = yimuRefundAiEnabled, refundStrategy = yimuRefundStrategy,
         refundDoneTag = yimuRefundDoneTag, partialRefundTag = yimuPartialRefundTag,
+        mergeLevel = yimuAutoMergeLevel,
     )
 
     @Synchronized

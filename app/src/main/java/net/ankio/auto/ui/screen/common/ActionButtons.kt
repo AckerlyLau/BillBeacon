@@ -49,6 +49,15 @@ internal fun CompactActionButton(
     tag: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
+) = CompactActionButton(stringResource(label), tone, tag, enabled, onClick)
+
+@Composable
+internal fun CompactActionButton(
+    label: String,
+    tone: ActionTone,
+    tag: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
 ) {
     val d = AnkioTheme.design
     val (background, text) = when (tone) {
@@ -65,7 +74,7 @@ internal fun CompactActionButton(
     ) {
         // 使用主题字号与配色，让无障碍服务读取实际的单行文字布局。
         BasicText(
-            text = AnnotatedString(stringResource(label)),
+            text = AnnotatedString(label),
             style = d.type.rowSub.copy(color = text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
             maxLines = 1,
             softWrap = false,

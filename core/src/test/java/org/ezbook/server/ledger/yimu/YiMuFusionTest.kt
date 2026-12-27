@@ -195,7 +195,8 @@ class YiMuFusionTest : CoreTestBase() {
 
     @Test fun conflictingCategoryIsNotOverwritten() = scenario {
         val bill = store(notice)
-        val row = YiMuReviewPipeline(YiMuMcpClient(auto()), "auto_apply").process(original.copy(category = "交通"))!!
+        val row = YiMuReviewPipeline(YiMuMcpClient(auto()), "auto_apply", mergeLevel = "off")
+            .process(original.copy(category = "交通"))!!
         assertEquals("duplicate_suspected", row.reviewState)
         assertEquals("交通", row.category)
         assertEquals(bill, BillAPI.get(bill.id))
@@ -219,7 +220,7 @@ class YiMuFusionTest : CoreTestBase() {
 
     @Test fun mergedChildResolvesAnAutomaticParentAlreadyInTheReviewQueue() = scenario {
         val parent = store(sms)
-        val pending = YiMuReviewPipeline(YiMuMcpClient(auto()), "suggest").process(original)!!
+        val pending = YiMuReviewPipeline(YiMuMcpClient(auto()), "suggest", mergeLevel = "off").process(original)!!
         assertEquals("duplicate_suspected", pending.reviewState)
         store(notice.copy(groupId = parent.id))
         YiMuMcpAPI.reviewMerged(auto(), parent.id)
@@ -234,7 +235,7 @@ class YiMuFusionTest : CoreTestBase() {
 
     @Test fun manualCorrectionOfTheParentPreventsLaterAutomaticWriteback() = scenario {
         val parent = store(sms.copy(auto = false, cateName = "出行"))
-        val pending = YiMuReviewPipeline(YiMuMcpClient(auto()), "suggest").process(original)!!
+        val pending = YiMuReviewPipeline(YiMuMcpClient(auto()), "suggest", mergeLevel = "off").process(original)!!
         store(notice.copy(groupId = parent.id))
         YiMuMcpAPI.reviewMerged(auto(), parent.id)
         assertEquals(pending, mirror())
@@ -287,11 +288,13 @@ class YiMuFusionTest : CoreTestBase() {
             strategy = ADJUST_ORIGIN, status = "applied", matchType = "partial", refundAmount = 3.5))
         val net = original.copy(money = 10.0)
         respond = { name, _ -> if (name == "query_bills") net.queryResponse() else null }
-        assertTrue(send(bill).success)
+        assertTrue(send(bill).duplicateSuspected)
+        assertEquals("duplicate_suspected", mirror().reviewState)
+        assertEquals(bill, BillAPI.get(bill.id))
         assertEquals(original.money, mirror().money, 0.0)
         assertEquals(3.5, mirror().refundedAmount, 0.0)
         assertEquals(listOf("query_bills"), calls.map { it.first })
-        assertEquals(listOf(bill.id), YiMuMcpAPI.linkedLocalBills(original.remoteId).map { it.id })
+        assertTrue(YiMuMcpAPI.linkedLocalBills(original.remoteId).isEmpty())
     }
 
     @Test fun maskedCardStillPreventsMatchingWhenTheHostOmitsAssets() = scenario {
@@ -299,14 +302,18 @@ class YiMuFusionTest : CoreTestBase() {
         val otherCard = original.copy(account = "其他银行(8877)")
         respond = { name, _ -> if (name == "query_bills") otherCard.queryResponse() else null }
         val sent = send(bill.copy(accountNameFrom = ""))
-        assertTrue(sent.success)
+        assertFalse(sent.success)
+        assertTrue(sent.duplicateSuspected)
         assertNotEquals(otherCard.remoteId, sent.remoteId)
-        assertEquals(listOf("query_bills", "add_bill"), calls.map { it.first })
+        assertTrue(YiMuMcpAPI.linkedLocalBills(otherCard.remoteId).isEmpty())
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertEquals(bill.id, mirror().duplicateLocalId())
+        assertEquals(listOf("query_bills"), calls.map { it.first })
     }
 
     @Test fun ambiguousAccountsAreNotSilentlyReplaced() = scenario {
         val bill = store(notice.copy(accountNameFrom = "家庭储蓄"))
-        val row = YiMuReviewPipeline(YiMuMcpClient(auto()), "auto_apply")
+        val row = YiMuReviewPipeline(YiMuMcpClient(auto()), "auto_apply", mergeLevel = "conservative")
             .process(original.copy(account = "个人现金"))!!
         assertEquals("duplicate_suspected", row.reviewState)
         assertEquals("个人现金", row.account)

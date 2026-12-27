@@ -4,6 +4,8 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.analysis.DuplicateDetector
+import org.ezbook.server.analysis.toDedupCandidate
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
@@ -41,7 +43,8 @@ class BillBufferTest : CoreTestBase() {
         YiMuAdapter { cfg }.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") }
 
     private suspend fun FakeYiMuMcpServer.detect(bill: BillInfoModel): ExternalBillModel {
-        val result = submit(bill)
+        // 以下用例验证人工决议，关闭自动补全，让待修订的分类留在缓冲区。
+        val result = submit(bill, config().copy(mergeLevel = "off"))
         assertFalse(result.success)
         assertTrue(result.duplicateSuspected && result.reason.contains("账单缓冲区"))
         assertEquals(bill, BillAPI.get(bill.id))
@@ -123,7 +126,7 @@ class BillBufferTest : CoreTestBase() {
     @Test fun cacheInterceptsEvenWhenMcpAuthenticationFails() = scenario {
         dao.insert(remote)
         val bill = save()
-        val cfg = config().copy(token = "incorrect")
+        val cfg = config().copy(token = "incorrect", mergeLevel = "off")
         val result = submit(bill, cfg)
         assertTrue(result.duplicateSuspected)
         assertTrue(calls.isEmpty())
@@ -135,11 +138,19 @@ class BillBufferTest : CoreTestBase() {
     }
 
     @Test fun conflictingCardIsSeparateButDisabledLocalGroupingStillChecksYiMu() = scenario {
-        assertTrue(submit(save(local.copy(accountNameFrom = "卡9876"))).success)
-        assertTrue(notices.isEmpty())
+        val other = save(local.copy(accountNameFrom = "卡9876"))
+        assertFalse(DuplicateDetector.isPotentialDuplicate(other.toDedupCandidate("CNY")!!,
+            remote.toDedupCandidate()!!, 300_000))
+        assertTrue(submit(other, config().copy(mergeLevel = "aggressive")).duplicateSuspected)
+        val conflict = notices.single()
+        assertEquals(other.id, conflict.duplicateLocalId())
+        assertTrue(links.activeForBill(other.id).isEmpty())
+        assertEquals(listOf("query_bills"), calls.map { it.first })
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), conflict.id, KEEP_BOTH).success)
         db.settingDao().set(Setting.AUTO_GROUP, "false")
+        respond = { tool, _ -> if (tool == "query_bills") remote.copy(remoteId = "second").queryResponse() else null }
         val pending = detect(save())
-        assertEquals(pending, notices.single())
+        assertEquals(listOf(conflict, pending), notices)
         assertEquals(listOf("query_bills", "add_bill", "query_bills"), calls.map { it.first })
     }
 
@@ -202,7 +213,7 @@ class BillBufferTest : CoreTestBase() {
     }
 
     @Test fun transferCannotBePatchedButCanBeKeptSeparatelyAfterConfirmation() = scenario {
-        val transfer = remote.copy(type = "transfer", toAccount = "余额")
+        val transfer = remote.copy(type = "transfer", account = "卡5678", toAccount = "余额")
         respond = { name, _ -> if (name == "query_bills") transfer.queryResponse() else null }
         val bill = save(local.copy(type = BillType.Transfer, accountNameTo = "余额", state = BillState.Wait2Edit))
         val row = detect(bill)
@@ -248,8 +259,9 @@ class BillBufferTest : CoreTestBase() {
 
     @Test fun explicitKeepBothFromSentinelRequiresMcpConfirmationEvenWithoutAutomaticSubmission() = scenario {
         val bill = save()
-        val cfg = config().copy(silentWrite = false)
-        val row = YiMuReviewPipeline(YiMuMcpClient(cfg)).process(remote)!!
+        val cfg = config().copy(silentWrite = false, mergeLevel = "off")
+        val row = YiMuReviewPipeline(YiMuMcpClient(cfg), mergeLevel = cfg.mergeLevel, allowWrite = false)
+            .process(remote)!!
         val result = YiMuMcpAPI.resolveDuplicate(cfg, row.id, KEEP_BOTH) { error("unexpected URI") }
         assertTrue(result.success)
         assertEquals(listOf("add_bill"), calls.map { it.first })

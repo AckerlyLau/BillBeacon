@@ -5,9 +5,6 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
-import org.ezbook.server.analysis.DuplicateDetector
-import org.ezbook.server.analysis.toDedupCandidate
-import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpJsonRpc
@@ -16,6 +13,8 @@ import org.ezbook.server.tools.runCatchingExceptCancel
 class YiMuReviewPipeline(
     private val client: YiMuMcpClient,
     private val mode: String = "suggest",
+    private val mergeLevel: String = "standard",
+    private val allowWrite: Boolean = true,
     private val analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
 ) {
     companion object {
@@ -58,7 +57,7 @@ class YiMuReviewPipeline(
             }
             val duplicate = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId })
             if (duplicate != null) {
-                val saved = reconcilePair(client, merged, duplicate, "sentinel", mode, analyze)
+                val saved = reconcilePair(client, merged, duplicate, "sentinel", mergeLevel, allowWrite, analyze).row
                 return if (old?.reviewState in setOf("applied", "ignored")) null else saved
             }
             if (links.isNotEmpty() || old?.origin == "external_auto" || old?.reviewState in setOf("pending", "ignored", "applied")) {
@@ -76,13 +75,16 @@ class YiMuReviewPipeline(
             if (latest != null && (latest.origin != "history" || latest.reviewState != "none" ||
                     latest.refundedAmount != row.refundedAmount)) return null
             val duplicate = findDuplicateLocal(row)
-            if (duplicate != null) return reconcilePair(client, row, duplicate, "sentinel", mode, analyze)
+            if (duplicate != null) return reconcilePair(client, row, duplicate, "sentinel", mergeLevel, allowWrite, analyze).row
             val patch = suggestion.changes(row)
             val saved = db.withTransaction {
                 if (patch.size() > 0) saveReview(row, "pending", patch)
                 else row.copy(id = dao.upsert(row))
             }
-            if (mode == "auto_apply" && saved.reviewState == "pending" && suggestion.confidence >= 0.85) {
+            if (allowWrite && mode == "auto_apply" && saved.reviewState == "pending" &&
+                suggestion.confidence >= 0.85 && saved.refundedAmount <= 0 &&
+                !db.refundMatchDao().hasActiveLink(0, saved.remoteId)
+            ) {
                 val current: ExternalBillModel?
                 try {
                     runCatchingExceptCancel { applySuggestion(saved.id, null) }
@@ -95,25 +97,8 @@ class YiMuReviewPipeline(
     }
 
     /** 新的子来源只能补全已有匹配。绝不重新提交先前失败的新增，也不改动用户已裁决的账单。 */
-    internal suspend fun afterMerge(id: Long): Unit = reviewGate.withLock {
-        if (mode != "auto_apply") return
-        val db = Db.get()
-        val local = db.billInfoDao().queryId(id)?.takeIf { it.auto && !it.isChild() } ?: return
-        val dao = db.externalBillDao()
-        val link = db.mcpWriteAuditDao().activeForBill(id).firstOrNull()
-        val old = if (link != null) dao.find("yimu_mcp", link.remoteBillId)
-            else dao.pending().firstOrNull { it.duplicateLocalId() == id }
-        if (old == null || old.origin == "self_written" || old.reviewState in setOf("ignored", "applied")) return
-        if (old.reviewState == "duplicate_suspected" && old.duplicateLocalId() != id) return
-        val start = System.currentTimeMillis()
-        val row = client.readOne(old.remoteId).mergeRemote(old, start) ?: return
-        val source = local.toDedupCandidate(SettingUtils.baseCurrency()) ?: return
-        val other = row.toDedupCandidate() ?: return
-        val window = DuplicateDetector.matchWindow(SettingUtils.autoGroupTimeThreshold() * 1000L, local)
-        if (DuplicateDetector.isPotentialDuplicate(source, other, window) && dao.byId(old.id) == old) {
-            reconcilePair(client, row, local, "merged", mode, analyze)
-        }
-    }
+    internal suspend fun afterMerge(id: Long) =
+        reviewMergedSources(id, mergeLevel, client.takeIf { allowWrite }, analyze)
 
     suspend fun applyReviewSuggestion(externalBillId: Long, categoryOverride: String? = null) =
         reviewGate.withLock { applySuggestion(externalBillId, categoryOverride) }

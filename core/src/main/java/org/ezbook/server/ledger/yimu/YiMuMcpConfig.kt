@@ -4,6 +4,14 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import org.ezbook.server.ledger.mcp.McpHttpClient
 
+enum class YiMuMergeLevel(val value: String) {
+    OFF("off"), CONSERVATIVE("conservative"), STANDARD("standard"), AGGRESSIVE("aggressive");
+
+    companion object {
+        fun parse(value: String): YiMuMergeLevel = entries.firstOrNull { it.value == value } ?: STANDARD
+    }
+}
+
 data class YiMuMcpConfig(
     val endpoint: String = McpHttpClient.DEFAULT_ENDPOINT,
     val token: String = "",
@@ -18,6 +26,7 @@ data class YiMuMcpConfig(
     val refundStrategy: String = "strategy_b",
     val refundDoneTag: String = "已退款",
     val partialRefundTag: String = "部分退款",
+    val mergeLevel: String = "standard",
 ) {
     override fun toString() = "YiMuMcpConfig(***)"
 

@@ -2,7 +2,6 @@ package net.ankio.auto.http.api
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
-import org.ezbook.server.ledger.yimu.reviewGate
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -12,6 +11,7 @@ import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.yimu.AutoMergeSummary
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.YiMuAdapter
 import org.ezbook.server.ledger.yimu.YiMuBillPuller
@@ -20,9 +20,13 @@ import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuMcpConfigParser
+import org.ezbook.server.ledger.yimu.YiMuMergeLevel
 import org.ezbook.server.ledger.yimu.YiMuRemoteBills
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.ledger.yimu.mergePendingDuplicates
+import org.ezbook.server.ledger.yimu.reviewGate
+import org.ezbook.server.ledger.yimu.reviewMergedSources
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.refund.RefundCandidateFinder
 import org.ezbook.server.refund.RefundExecutor
@@ -34,13 +38,21 @@ import org.ezbook.server.tools.runCatchingExceptCancel
 object YiMuMcpAPI {
     fun resetForTest() = YiMuConnection.resetForTest()
 
-    suspend fun pullAndReview(config: YiMuMcpConfig, days: Int? = null) = call(config) {
-        YiMuBillPuller(it, YiMuReviewPipeline(it, config.reviewMode)).pullAndReview(days)
+    suspend fun pullAndReview(config: YiMuMcpConfig, days: Int? = null) = call(config) { client ->
+        val pipeline = YiMuReviewPipeline(client, config.reviewMode, config.mergeLevel, config.silentWrite)
+        YiMuBillPuller(client, pipeline).pullAndReview(days)
     }
 
-    suspend fun reviewMerged(config: YiMuMcpConfig, localId: Long) = call(config) {
-        YiMuReviewPipeline(it, config.reviewMode).afterMerge(localId)
+    suspend fun reviewMerged(config: YiMuMcpConfig, localId: Long) {
+        if (config.mergeLevel == YiMuMergeLevel.OFF.value) return
+        if (!config.enabled || !config.silentWrite) {
+            reviewMergedSources(localId, config.mergeLevel, null)
+        } else {
+            call(config) { YiMuReviewPipeline(it, mergeLevel = config.mergeLevel).afterMerge(localId) }
+        }
     }
+
+    suspend fun autoMergeDuplicates(config: YiMuMcpConfig): AutoMergeSummary = mergePendingDuplicates(config)
 
     suspend fun mirroredBills(start: Long, end: Long) = Db.get().externalBillDao().ledgerRange(start, end)
 

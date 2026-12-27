@@ -138,6 +138,8 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                 return LedgerSyncResult(false, LedgerChannel.MCP, remoteMissing = true,
                     reason = "关联已解除，本批次不再写入。请核对后再次保存。")
             }
+            // 已关联的父单也可能有另一笔待核对记录，不能在人工裁决前把它当成普通重试。
+            if (!options.skipDuplicateCheck && pendingDuplicate(id)) return duplicateResult()
             val link = Db.get().mcpWriteAuditDao().activeForBill(id).firstOrNull()
             if (link != null) {
                 // 等待期间哨兵或另一提交已收口，不能再把旧识别字段覆盖到一木。
@@ -151,7 +153,6 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                 }
                 return updateExisting(settings, source, link.remoteBillId, options)
             }
-            if (!options.skipDuplicateCheck && pendingDuplicate(id)) return duplicateResult()
         }
         val bill = if (billInfoModel.type == BillType.IncomeRefund) {
             val tag = settings.refundTag.ifBlank { "退款" }

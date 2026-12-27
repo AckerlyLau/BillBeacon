@@ -61,6 +61,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -473,6 +475,109 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(listOf("update_bill"), server.tools)
     }
 
+    @Test fun autoMergeCountsOlderReviewsBeyondTheFirstPageAndChecksTheSelectedApp() {
+        drive {
+            repeat(101) { index ->
+                val time = now - TimeUnit.DAYS.toMillis(40) - TimeUnit.MINUTES.toMillis(index.toLong())
+                val local = db.billInfoDao().insert(BillInfoModel(type = BillType.Expend, time = time,
+                    state = BillState.Edited, money = 20.0, cateName = "Food"))
+                db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "R$index",
+                    origin = "external_auto", reviewState = "duplicate_suspected", suggestedPatchJson = """{"localBillId":$local}""",
+                    time = time, type = "expense", money = 20.0, category = "Other"))
+            }
+        }
+        open()
+        await { visible("buffer:auto_merge") }
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        node("buffer:auto_merge").assertTextEquals(app.getString(R.string.buffer_auto_merge, 101)).performClick()
+        assertEquals(app.getString(R.string.buffer_merge_yimu_only), ShadowToast.getTextOfLatestToast())
+        assertEquals(101, drive { db.externalBillDao().pending().size })
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun autoMergeUsesTheWholeQueueOnceAndKeepsOnlyFailedPairsForRetry() {
+        val local = bill(BillState.Edited, "duplicate")
+        val other = bill(BillState.Edited, "duplicate", time = now - 60_000)
+        val first = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        val second = review("duplicate_suspected", """{"localBillId":${other.id}}""", "R2")
+        val release = CountDownLatch(1)
+        server.queryById = { id ->
+            release.await(5, TimeUnit.SECONDS)
+            if (id == "R1") """{"bills":[{"bill_id":"R1","time":$now,"type":"expense","amount":20,
+                "category":"Other","remark":"Morning","tags":["Tag"]}]}""" else """{"bills":[]}"""
+        }
+        server.reply = """{"success":true,"bill_id":"R1"}"""
+        postSyncNotices()
+        BillNotification.showReview(app, duplicate = true)
+        open(pending = true)
+        val tag = "buffer:auto_merge"
+        await { visible(tag) }
+        node("buffer:multi").performClick()
+        node(tag).assertDoesNotExist()
+        node("buffer:multi").performClick()
+        node("buffer:filter:COMMITTED").performScrollTo().performClick()
+        node(tag).assert(buttonRole).assertTextEquals(app.getString(R.string.buffer_auto_merge, 2))
+        try {
+            node(tag).performClick()
+            await { "query_bills" in server.tools }
+            node(tag).assertIsNotEnabled().performTouchInput { click() }
+            node("buffer:multi").assertIsNotEnabled()
+        } finally {
+            release.countDown()
+        }
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.buffer_merge_failed, 1, 1, 1) &&
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        node("buffer:review:$first").assertExists()
+        node(tag).assertTextEquals(app.getString(R.string.buffer_auto_merge, 1)).assertIsEnabled()
+        assertEquals(2, server.tools.count { it == "query_bills" })
+        assertEquals(listOf("update_bill"), server.tools.filterNot { it == "query_bills" })
+        assertTrue("R1" in server.updated && "Food" in server.updated && "amount" !in server.updated)
+        assertEquals(setOf(7203, 7204, 7205), notices())
+        drive {
+            assertEquals(BillState.Synced, BillAPI.get(local.id)?.state)
+            assertEquals("R1", db.mcpWriteAuditDao().activeForBill(local.id).single().remoteBillId)
+            assertEquals("duplicate_suspected", db.externalBillDao().byId(second)?.reviewState)
+            assertEquals(other, BillAPI.get(other.id))
+        }
+        server.queryById = null
+        server.rows = """[{"bill_id":"R2","time":${other.time},"type":"expense","amount":20,
+            "category":"Food","remark":"Morning"}]"""
+        node(tag).performClick()
+        await { !visible(tag) && notices().isEmpty() }
+        assertEquals(app.getString(R.string.buffer_merge_complete, 1), ShadowToast.getTextOfLatestToast())
+        assertEquals("query_bills", server.tools.last())
+        assertEquals(4, server.tools.size)
+        assertEquals(BillState.Synced, drive { BillAPI.get(other.id)?.state })
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun changedLevelCanLinkWithoutSilentWritesAndLeavesCategoryReviewAlone() {
+        PrefManager.yimuReviewMode = "auto_apply"
+        PrefManager.yimuAutoMergeLevel = "off"
+        PrefManager.yimuMcpSilentWrite = false
+        val local = bill(BillState.Edited)
+        val duplicate = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        val category = review(remoteId = "R2")
+        postSyncNotices()
+        BillNotification.showReview(app, duplicate = true)
+        open(pending = true)
+        val tag = "buffer:auto_merge"
+        await { visible(tag) }
+        node(tag).assertTextEquals(app.getString(R.string.buffer_auto_merge, 1)).performClick()
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.buffer_merge_empty) &&
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertEquals(setOf(7203, 7204, 7205), notices())
+        PrefManager.yimuAutoMergeLevel = "standard"
+        node(tag).performClick()
+        await { !visible(tag) && notices() == setOf(7203) }
+        assertEquals("applied", drive { db.externalBillDao().byId(duplicate)?.reviewState })
+        assertEquals("pending", drive { db.externalBillDao().byId(category)?.reviewState })
+        assertEquals(BillState.Synced, drive { BillAPI.get(local.id)?.state })
+        assertTrue(server.tools.isEmpty())
+        assertEquals(0, license.requestCount)
+    }
+
     @Test fun deletingLastEditedParentFromBillPageClearsSyncNoticesOnly() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
         PrefManager.confirmDeleteBill = true
@@ -535,6 +640,7 @@ class BillBufferPageTest : AppServerTestBase() {
     }
 
     @Test fun duplicateBeforeInsertOpensPendingRouteAndBlocksRepeatSubmission() {
+        PrefManager.yimuAutoMergeLevel = "off"
         runBlocking { db.settingDao().set(Setting.AUTO_GROUP, "true") }
         val pending = bill(BillState.Wait2Edit)
         server.rows = """[{"bill_id":"R1","time":$now,"amount":20,"type":"expense","category":"Other"}]"""

@@ -50,6 +50,7 @@ object Setting {
     const val YIMU_SYNC_WORK_ENABLED = "setting_yimu_sync_work_enabled"
     const val YIMU_SYNC_WORK_HOURS = "setting_yimu_sync_work_hours"
     const val YIMU_REVIEW_MODE = "setting_yimu_review_mode"
+    const val YIMU_AUTO_MERGE_LEVEL = "setting_yimu_auto_merge_level"
     const val YIMU_REFUND_AI_ENABLED = "setting_yimu_refund_ai_enabled"
     const val YIMU_REFUND_STRATEGY = "setting_yimu_refund_strategy"
     const val YIMU_REFUND_DONE_TAG = "setting_yimu_refund_done_tag"

@@ -58,6 +58,7 @@ class ChoicePref(
     val set: (String) -> Unit,
     override val enabled: () -> Boolean = { true },
     @StringRes val summaryRes: Int? = null,
+    val dynamicSummary: ((Context) -> String)? = null,
 ) : Pref {
     constructor(
         key: String, icon: Int, title: Int, @ArrayRes entries: Int, @ArrayRes values: Int,

@@ -15,6 +15,7 @@ import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
@@ -79,12 +80,13 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     @Test fun collisionNeverDeletesAutomaticallyAndRefusalKeepsReview() = runBlocking<Unit> {
         db.billInfoDao().insert(local.copy(id = 43, time = time + 180_000, remark = "短信", rawAccountNameFrom = "卡1234"))
         FakeYiMuMcpServer().use { fake ->
-            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") { ReviewSuggestion() }
-            val row = pipe.process(remote)!!
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply", "aggressive") { ReviewSuggestion() }
+            val row = pipe.process(remote.copy(account = "另一张卡5678"))!!
             assertEquals("duplicate_suspected", row.reviewState)
             assertTrue(row.suggestedPatchJson.contains("43"))
             assertTrue(fake.calls.isEmpty())
-            assertEquals("none", pipe.process(remote.copy(remoteId = "wrong", account = "另一张卡5678"))?.reviewState)
+            assertEquals("none", pipe.process(remote.copy(remoteId = "wrong", type = "income"))?.reviewState)
+            assertEquals(row.id, YiMuMcpAPI.pendingReviews().single().id)
             fake.nextToolResponse = """{"success":false,"message":"拒绝修改"}"""
             val choice = org.ezbook.server.ledger.DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
             assertFalse(YiMuMcpAPI.resolveDuplicate(fake.config(), row.id, choice).success)
@@ -92,6 +94,22 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertTrue(YiMuMcpAPI.resolveDuplicate(fake.config(), row.id, choice).success)
             assertEquals("applied", db.externalBillDao().byId(row.id)?.reviewState)
             assertEquals("E", db.mcpWriteAuditDao().list().single().remoteBillId)
+        }
+    }
+
+    @Test fun sentinelPrefersCompatibleSourceAndDoesNotBorrowAnotherBooksBill() = runBlocking<Unit> {
+        val other = db.billInfoDao().insert(local.copy(bookName = "出差"))
+        val right = db.billInfoDao().insert(local.copy(bookName = "日常", cateName = "餐饮", time = time + 1_000))
+        FakeYiMuMcpServer().use { fake ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config())) { ReviewSuggestion() }
+            val same = remote.copy(bookName = "日常")
+            assertEquals("none", pipe.process(same)!!.reviewState)
+            assertEquals(right, db.mcpWriteAuditDao().activeForRemote(same.remoteId).single().localBillId)
+            assertTrue(db.mcpWriteAuditDao().activeForBill(other).isEmpty())
+            val conflict = pipe.process(remote.copy(remoteId = "second", bookName = "家庭"))!!
+            assertEquals("duplicate_suspected", conflict.reviewState)
+            assertEquals(other, conflict.duplicateLocalId())
+            assertTrue(fake.calls.isEmpty())
         }
     }
 
@@ -145,6 +163,20 @@ class YiMuReviewPipelineTest : CoreTestBase() {
                 assertEquals("pending", auto.process(remote.copy(remoteId = "failed"))?.reviewState)
                 assertEquals(listOf("popup" to 0, "low" to 0, "failed" to 2), notices)
             } finally { YiMuReviewPipeline.onPending = null }
+        }
+    }
+
+    @Test fun singleSidedAutoApplyNeverChangesARefundedOrLinkedOriginal() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val pipeline = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") {
+                ReviewSuggestion(category = "交通")
+            }
+            val refunded = remote.copy(refundedAmount = 2.0)
+            val linked = remote.copy(remoteId = "linked")
+            db.refundMatchDao().insert(RefundMatchModel(targetRemoteId = linked.remoteId, status = "confirmed"))
+            assertEquals("pending", pipeline.process(refunded)?.reviewState)
+            assertEquals("pending", pipeline.process(linked)?.reviewState)
+            assertTrue(fake.calls.isEmpty())
         }
     }
 

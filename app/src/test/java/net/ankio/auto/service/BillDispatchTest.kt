@@ -131,7 +131,8 @@ class BillDispatchTest : AppServerTestBase() {
         PrefManager.manualSync = false
         PrefManager.showDuplicatedPopup = false
         PrefManager.yimuMcpSilentWrite = true
-        PrefManager.yimuReviewMode = "auto_apply"
+        PrefManager.yimuReviewMode = "suggest"
+        assertEquals("standard", PrefManager.yimuAutoMergeLevel)
         val server = LedgerTestServer(license)
         val time = System.currentTimeMillis()
         fun rows(account: String) = """[{"bill_id":"R8","time":$time,"type":"expense","amount":8,"account":"$account"}]"""

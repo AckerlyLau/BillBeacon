@@ -61,6 +61,7 @@ class PrefManagerTest {
             "AgentTemperature" -> "1.1"
             "AgentToolMode" -> "react"
             "ToastStyle" -> "overlay"
+            "YimuAutoMergeLevel" -> "conservative"
             else -> "v_${p.name}"
         }
     }
@@ -84,6 +85,25 @@ class PrefManagerTest {
         assertEquals(prefs.all, PrefManager.settingsForBackup())
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }
         assertEquals("与其他设置项共用存储键的设置项", emptyList<String>(), reused)
+    }
+
+    @Test fun mergeLevelPersistsIndependentlyAndRestoresUnknownValuesAsStandard() {
+        assertEquals("standard", PrefManager.yimuConfig().mergeLevel)
+        PrefManager.yimuReviewMode = "auto_apply"
+        for (level in listOf("off", "conservative", "standard", "aggressive")) {
+            PrefManager.yimuAutoMergeLevel = level
+            assertEquals(level, PrefManager.settingsForBackup()[Setting.YIMU_AUTO_MERGE_LEVEL])
+            PrefManager.useForTest(prefs)
+            val config = PrefManager.yimuConfig()
+            assertEquals(level, config.mergeLevel)
+            assertEquals("auto_apply", config.reviewMode)
+        }
+        PrefManager.yimuReviewMode = "suggest"
+        assertEquals("aggressive", PrefManager.yimuAutoMergeLevel)
+        prefs.edit().putString(Setting.YIMU_AUTO_MERGE_LEVEL, "unknown").commit()
+        assertEquals("standard", PrefManager.yimuConfig().mergeLevel)
+        PrefManager.yimuAutoMergeLevel = ""
+        assertEquals("standard", prefs.getString(Setting.YIMU_AUTO_MERGE_LEVEL, null))
     }
 
     @Test fun legacyAndEditedEndpointsKeepDeviceSecrets() {

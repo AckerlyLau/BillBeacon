@@ -25,6 +25,7 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
+import org.ezbook.server.ledger.yimu.YiMuMergeLevel
 
 internal fun mcpError(error: Exception) = when ((error as? McpException)?.kind) {
     McpException.Kind.AUTH -> R.string.yimu_auth
@@ -192,7 +193,22 @@ class YiMuMcpPage : PrefsPage() {
                 ChoicePref("mode", icon, R.string.yimu_mode, { ctx -> listOf(
                     ctx.getString(R.string.yimu_suggest) to "suggest",
                     ctx.getString(R.string.yimu_auto) to "auto_apply",
-                ) }, { if (PrefManager.yimuReviewMode == "auto_apply") "auto_apply" else "suggest" }, { PrefManager.yimuReviewMode = it }, mcp),
+                ) }, { if (PrefManager.yimuReviewMode == "auto_apply") "auto_apply" else "suggest" },
+                    { PrefManager.yimuReviewMode = it }, mcp, summaryRes = R.string.yimu_mode_note),
+                ChoicePref("mergeLevel", icon, R.string.yimu_merge_level, { ctx -> listOf(
+                    ctx.getString(R.string.yimu_merge_off) to YiMuMergeLevel.OFF.value,
+                    ctx.getString(R.string.yimu_merge_conservative) to YiMuMergeLevel.CONSERVATIVE.value,
+                    ctx.getString(R.string.yimu_merge_standard) to YiMuMergeLevel.STANDARD.value,
+                    ctx.getString(R.string.yimu_merge_aggressive) to YiMuMergeLevel.AGGRESSIVE.value,
+                ) }, { PrefManager.yimuAutoMergeLevel }, { PrefManager.yimuAutoMergeLevel = it }, mcp,
+                    dynamicSummary = { ctx ->
+                        ctx.getString(when (YiMuMergeLevel.parse(PrefManager.yimuAutoMergeLevel)) {
+                            YiMuMergeLevel.OFF -> R.string.yimu_merge_off_note
+                            YiMuMergeLevel.CONSERVATIVE -> R.string.yimu_merge_conservative_note
+                            YiMuMergeLevel.STANDARD -> R.string.yimu_merge_standard_note
+                            YiMuMergeLevel.AGGRESSIVE -> R.string.yimu_merge_aggressive_note
+                        })
+                    }),
                 ClickPref("reviews", R.drawable.ic_receipt_long, R.string.yimu_reviews,
                     { it.getString(R.string.yimu_pending_count, pending) }, { appNav().navigate(R.id.billBufferPage, BillBufferPage.pendingArgs()) }, available),
                 ClickPref("pull", icon, R.string.yimu_pull, { it.getString(R.string.yimu_pull_note) }, ::pull, mcp),

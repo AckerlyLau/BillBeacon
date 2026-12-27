@@ -116,8 +116,7 @@ class BillWindowManager(
             }
         }
         updateCurrentBill(parent)
-        if (parent.auto && parent.state != BillState.Wait2Edit && PrefManager.usesYiMuLedger() &&
-            PrefManager.yimuReviewMode == "auto_apply") {
+        if (PrefManager.usesYiMuLedger() && PrefManager.yimuAutoMergeLevel != "off") {
             App.launchIO {
                 runCatchingExceptCancel { YiMuMcpAPI.reviewMerged(PrefManager.yimuConfig(), parent.id) }
                     .onFailure { Logger.w("Merged bill review failed: ${it.javaClass.simpleName}") }
