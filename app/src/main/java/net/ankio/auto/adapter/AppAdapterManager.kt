@@ -48,7 +48,9 @@ import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerChannel
@@ -158,6 +160,14 @@ object AppAdapterManager {
             if (running != null) {
                 attempt.cancel()
                 return running.await().also {
+                    // 首个提交者可能已补齐汇率，同版本的等待者也接收对应快照。
+                    if (source.currency.isNotBlank() && billInfoModel.currency == source.currency) {
+                        val saved = BillAPI.get(source.id)
+                        val comparable = saved?.copy(state = source.state, syncError = source.syncError)
+                        if (comparable != null && comparable.sameAfterRateRepair(source)) {
+                            billInfoModel.currency = comparable.currency
+                        }
+                    }
                     if (it.success) {
                         billInfoModel.state = BillState.Synced
                         billInfoModel.syncError = ""
@@ -175,7 +185,9 @@ object AppAdapterManager {
             return syncMutex.withLock {
                 if (source.id > 0) {
                     val current = BillAPI.get(source.id) ?: return@withLock staleBill()
-                    if (current.state == BillState.Synced && current == source.copy(state = BillState.Synced, syncError = "")) {
+                    if (current.state == BillState.Synced &&
+                        current.sameAfterRateRepair(source.copy(state = BillState.Synced, syncError = ""))) {
+                        billInfoModel.currency = current.currency
                         billInfoModel.state = BillState.Synced
                         billInfoModel.syncError = ""
                         return@withLock LedgerSyncResult(success = true)
@@ -190,7 +202,15 @@ object AppAdapterManager {
                 }
 
                 val result = try {
-                    sendBill(prepare(source), source)
+                    // 在裁剪发送副本前更新原始版本；isCurrent 和 confirmSync 核对同一份已落库快照。
+                    val previous = source.currency
+                    val ready = ensureCurrency(source)
+                    if (billInfoModel.currency == previous) billInfoModel.currency = source.currency
+                    when {
+                        !ready -> LedgerSyncResult.failed(autoApp.getString(R.string.fx_rate_missing))
+                        source.id > 0 && source.currency.isNotBlank() && BillAPI.get(source.id) != source -> staleBill()
+                        else -> sendBill(prepare(source), source)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -223,6 +243,25 @@ object AppAdapterManager {
 
         private fun staleBill() = LedgerSyncResult.failed(autoApp.getString(R.string.sync_changed))
 
+        /** 仅供已提交结果的幂等确认。不能放宽发送前的版本核验。 */
+        private fun BillInfoModel.sameAfterRateRepair(expected: BillInfoModel): Boolean {
+            if (this == expected) return true
+            val base = PrefManager.baseCurrency
+            return expected.baseAmountOrNull(base) == null && baseAmountOrNull(base) != null &&
+                currencyCode().equals(expected.currencyCode(), true) && copy(currency = expected.currency) == expected
+        }
+
+        private suspend fun ensureCurrency(source: BillInfoModel): Boolean {
+            if (source.id < 0 || source.currency.isBlank()) return true
+            // 已选原消费的退款必须沿用原有的本币金额与选择核验，不能改写原单。
+            if (ledger is YiMuAdapter && source.type == BillType.IncomeRefund && source.extendData.isNotBlank()) return true
+            if (!PrefManager.syncCurrencySettings()) return false
+            val base = PrefManager.baseCurrency
+            if (source.baseAmountOrNull(base) != null) return true
+            return PrefManager.featureMultiCurrency && CurrencyService.ensureRate(source, base) &&
+                base == PrefManager.baseCurrency
+        }
+
         private suspend fun sendBill(billInfoModel: BillInfoModel, source: BillInfoModel): LedgerSyncResult {
             val options = syncOptions(source)
             var rejected: LedgerSyncResult? = null
@@ -236,6 +275,18 @@ object AppAdapterManager {
             }
             val result = if (ledger is YiMuAdapter && billInfoModel.type == BillType.IncomeRefund) {
                 YiMuMcpAPI.executeRefund(billInfoModel, PrefManager.yimuConfig(), options, launch)
+            } else if (ledger is YiYuAdapter || ledger is QianJiAdapter && !options.featureMultiCurrency) {
+                // 无原币参数的 URI 使用本位币金额，不能直接传外币数字。
+                val base = if (ledger is QianJiAdapter) "CNY" else PrefManager.baseCurrency
+                val outgoing = if (billInfoModel.currency.isBlank() || billInfoModel.currencyCode().equals(base, true)) {
+                    billInfoModel
+                } else {
+                    val money = billInfoModel.baseAmountOrNull(base)
+                    val fee = billInfoModel.copy(money = billInfoModel.fee).baseAmountOrNull(base)
+                    if (money == null || fee == null) return LedgerSyncResult.failed(autoApp.getString(R.string.fx_rate_missing))
+                    billInfoModel.copy(money = money, fee = fee, currency = "")
+                }
+                ledger.syncBill(outgoing, options, launch)
             } else ledger.syncBill(billInfoModel, options, launch)
             return rejected ?: result
         }

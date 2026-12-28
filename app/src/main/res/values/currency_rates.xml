@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors. SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="fx_rate_missing">No valid exchange rate. Enable multiple currencies in Settings › Recording settings and retry, or tap Edit to check the bill.</string>
+    <string name="fx_update_now">Update exchange rates now</string>
+    <string name="fx_updating">Updating exchange rates…</string>
+    <string name="fx_not_updated">Exchange rates have not been updated yet</string>
+    <string name="fx_last_updated">Exchange rates last updated %1$s</string>
+    <string name="fx_updated">Exchange rates updated</string>
+    <string name="fx_update_failed">Update failed. Rates from the last 14 days can still be used.</string>
+</resources>

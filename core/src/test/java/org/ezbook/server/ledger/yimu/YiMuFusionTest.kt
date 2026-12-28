@@ -131,7 +131,7 @@ class YiMuFusionTest : CoreTestBase() {
 
     @Test fun sentinelFirstWechatThenLateSmsOnlySuppliesMissingAccount() = scenario {
         val pipeline = YiMuReviewPipeline(YiMuMcpClient(auto()), "auto_apply")
-        assertEquals("none", pipeline.process(original)?.reviewState)
+        assertEquals("reviewed", pipeline.process(original)?.reviewState)
         val first = store(notice)
         pipeline.process(original)
         assertEquals("早餐", mirror().subCategory)

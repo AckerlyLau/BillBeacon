@@ -63,7 +63,7 @@ fun formatRate(rate: Double): String = when {
 private val currencyMap by lazy { Currency.entries.associateBy { it.name } }
 
 /**
- * 币种选择状态。[load] 返回 code→汇率模型；[filterCodes] 非空时只显示这些（缺失汇率的补默认模型）。
+ * 币种选择状态。[load] 返回 code→汇率模型；[filterCodes] 非空时只显示这些（缺失汇率的原币不得按等值折算）。
  * [nameOf] 用于按本地化名称搜索。
  */
 class CurrencySelectorState(
@@ -87,7 +87,7 @@ class CurrencySelectorState(
         models = when {
             all.isNullOrEmpty() -> emptyList()
             filterCodes.isNullOrEmpty() -> all.values.toList()
-            else -> filterCodes.map { all[it] ?: CurrencyModel(code = it) }
+            else -> filterCodes.map { all[it] ?: CurrencyModel(it, base, if (it == base) 1.0 else 0.0) }
         }
         loading = false
     }

@@ -109,6 +109,9 @@ object BillAPI {
 
     suspend fun get(id: Long): BillInfoModel? = coreCall(null) { dao.queryId(id) }
 
+    suspend fun linkedCategory(localId: Long): String? =
+        coreCall(null) { Db.get().mcpWriteAuditDao().linkedCategory(localId) }
+
     suspend fun uncommitted(): List<BillInfoModel> = coreCall(emptyList()) { dao.loadUncommitted() }
 
     suspend fun bufferBills(sinceMillis: Long): List<BillInfoModel> =

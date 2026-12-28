@@ -52,6 +52,7 @@ internal suspend fun reconcilePair(
     client: YiMuMcpClient?, remote: ExternalBillModel, local: BillInfoModel, origin: String,
     mergeLevel: String, allowWrite: Boolean,
     analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
+    mode: String = "suggest",
 ): FusionResult {
     val db = Db.get()
     val bills = db.billInfoDao()
@@ -96,37 +97,44 @@ internal suspend fun reconcilePair(
         db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, emptyList()).any { it.remoteBillId != remote.remoteId }
 
     if (isProtected() || !policy.compatible(base, duplicateWindow())) return queue()
-    val plan = if (closed) FusionPlan() else policy.plan(db.assetsDao().load(), analyze) ?: return queue()
+    val plan = when {
+        !closed -> policy.plan(db.assetsDao().load(), analyze, mode) ?: return queue()
+        // 已修正分类的自动合并单仍可用迟到的短信补全账户，不能重做分类或翻案。
+        remote.reviewState == "applied" && remote.reviewData()["mergeAudit"]?.asJsonObject?.str("mergeMode") == "auto" ->
+            policy.plan(db.assetsDao().load(), {
+                ReviewSuggestion(remote.category, remote.subCategory, trace = remote.reviewTrace())
+            }, mode) ?: return queue()
+        else -> FusionPlan()
+    }
 
-    // 规则分析（激进档可能等待 AI）期间允许编辑、退款，发包前复核归属和完整来源。
+    // 规则和 AI 分析期间允许编辑、退款，发包前复核归属和完整来源。
     if (bills.queryId(local.id) != local || dao.find(remote.source, remote.remoteId) != expected ||
         sourcesFor(remote.remoteId, local) != sources) changedBill()
     if (isProtected()) return queue()
     val update = plan.update.takeIf { allowWrite }
-    val writing = client != null && update != null
-    if (writing) {
+    var written = false
+    if (client != null && update != null) {
         try {
             client.updateLinkedBill(remote.remoteId, 0, update, true, remote)
+            written = true
         } catch (e: CancellationException) {
             withContext(NonCancellable) { runCatching { queue() } }
             throw e
-        } catch (_: McpException) {
-            return queue(failed = true)
+        } catch (e: McpException) {
+            // 仅分类写回被拒时，来源仍可挂靠。原单缺失、目标不符及其他补全失败仍保留人工核对。
+            if (e.toolFailure != McpException.ToolFailure.OTHER ||
+                !(plan.classification.fromRule || plan.classification.fromAi) ||
+                update.copy(category = remote.category, subCategory = remote.subCategory) != remote.asInput()
+            ) return queue(failed = true)
         }
     }
     val result = withContext(NonCancellable) {
         db.withTransaction {
             if (bills.queryId(local.id) != local) changedBill()
             val latest = dao.find(remote.source, remote.remoteId)
-            if (!writing && expected != latest) changedBill()
-            val row = if (writing) requireNotNull(latest) else remote
-            // 保持人工终态。普通挂靠仍允许迟到的微信或短信来源补全空字段。
-            val saved = when (row.reviewState) {
-                "duplicate_suspected" -> row.copy(reviewState = "applied", suggestedPatchJson = "")
-                "pending" -> if (writing) row.copy(reviewState = "applied",
-                    suggestedPatchJson = YiMuReviewPipeline.sourceOnly(row.reviewSourceId())) else row
-                else -> row
-            }
+            if (!written && expected != latest) changedBill()
+            val row = if (written) requireNotNull(latest) else remote
+            val saved = row.recordFusion(remote, local, plan.classification)
             val id = dao.upsert(saved)
             linkBill(local.id, remote.remoteId, "link")
             bills.updateStatus(local.id, BillState.Synced)
@@ -135,5 +143,6 @@ internal suspend fun reconcilePair(
         }
     }
     BillExportSignal.notifyCommitted()
+    if (remote.reviewState != "pending") notifyReview(result)
     return FusionResult(result)
 }

@@ -15,6 +15,9 @@
 
 package net.ankio.auto.ui.screen.billeditor
 
+import java.time.Instant
+import java.time.ZoneId
+import org.ezbook.server.analysis.SimilarBillMatcher
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.constant.BillType
@@ -99,16 +102,31 @@ object BillEditorLogic {
     fun sanitizeForRule(input: String): String =
         org.ezbook.server.analysis.sanitizeCategoryMetaForRule(input)
 
-    /** 根据商户/商品自动生成分类规则；无可用关键词返回 null */
-    fun autoCategoryRule(b: BillInfoModel): CategoryRuleModel? {
-        val shopName = sanitizeForRule(b.shopName.trim())
-        val shopItem = sanitizeForRule(b.shopItem.trim())
-        // 跳过空白或过短的纯数字片段，保留 12306 等有完整业务含义的名称。
-        val terms = shopName + shopItem
-        if (terms.isEmpty() || terms.all(Char::isDigit) && terms.length < 4) return null
+    fun timeSlot(time: Long): Pair<String, String> {
+        val center = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalTime()
+            .withSecond(0).withNano(0)
+        return center.minusMinutes(90).toString() to center.plusMinutes(90).toString()
+    }
+
+    /** 商户跨通道稳定，有可用商户时不再附加仅单一渠道可见的商品条件。 */
+    fun autoCategoryRule(b: BillInfoModel, rememberTime: Boolean = false): CategoryRuleModel? {
+        fun keyword(raw: String): String {
+            val core = SimilarBillMatcher.merchant(raw)
+            val text = sanitizeForRule(core).ifBlank { core }
+            return text.takeUnless { it.all(Char::isDigit) && it.length < 4 }.orEmpty()
+        }
+        val shopName = keyword(b.shopName)
         val elements = mutableListOf<Map<String, Any>>()
-        if (shopName.isNotEmpty()) elements += CategoryRuleCompiler.text("shopName", false, shopName, "商家包含【$shopName】")
-        if (shopItem.isNotEmpty()) elements += CategoryRuleCompiler.text("shopItem", false, shopItem, "商品包含【$shopItem】")
+        if (shopName.isNotEmpty()) {
+            elements += CategoryRuleCompiler.text("shopName", false, shopName, "商家包含【$shopName】")
+        } else {
+            val shopItem = keyword(b.shopItem).ifEmpty { return null }
+            elements += CategoryRuleCompiler.text("shopItem", false, shopItem, "商品包含【$shopItem】")
+        }
+        if (rememberTime) {
+            val (from, through) = timeSlot(b.time)
+            elements += CategoryRuleCompiler.time(from, through, "$from–$through")
+        }
         val income = b.type == BillType.Income || b.type == BillType.IncomeRefund
         elements += CategoryRuleCompiler.billType(income, if (income) "收入" else "支出")
         val spec = CategoryRuleSpec(elements, b.bookName, b.cateName)

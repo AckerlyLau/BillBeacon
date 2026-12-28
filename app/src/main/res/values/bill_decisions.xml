@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="cat_ai_consolidate">AI cleanup</string>
+    <string name="agent_consolidate_prompt">Help me consolidate my category rules.\n1. Check the books and categories with list_catalog. Page through all enabled and disabled rules with search_category_rules (enabledOnly=false).\n2. Identify rules fully shadowed by higher priorities, duplicates, conflicts and rules targeting deleted categories such as old Alipay or WeChat categories. Explain each finding.\n3. Preserve useful conditions and suggest merges, deduplication, priority changes or disabling rules. Use propose_rule_changes to show a confirmation card with a dry run on recent bills. Wait for me to select and confirm changes, and keep the change history so I can undo them.</string>
+    <string name="buffer_reviewed">YiMu MCP · Reviewed</string>
+    <string name="buffer_auto_merged">Auto-merged</string>
+    <string name="buffer_resolved">Conflict resolved</string>
+    <string name="buffer_winner">Kept · Recorded</string>
+    <string name="buffer_absorbed">Merged</string>
+    <string name="buffer_replaced">Replaced</string>
+    <string name="buffer_kept_both">Both kept</string>
+    <string name="buffer_detail">Details</string>
+    <string name="buffer_detail_remote">YiMu details</string>
+    <string name="buffer_detail_local">Local details</string>
+    <string name="buffer_yimu">YiMu MCP</string>
+    <string name="buffer_recognition">Local capture</string>
+    <string name="buffer_location">Location</string>
+    <string name="decision_source">Source · %1$s</string>
+    <string name="decision_raw">Original message</string>
+    <string name="decision_recognition_model">Recognition model · %1$s</string>
+    <string name="decision_rule">Matched category rule</string>
+    <string name="decision_mapping">Matched category mapping</string>
+    <string name="decision_ai">AI categorization and review</string>
+    <string name="decision_manual">Category chosen manually</string>
+    <string name="decision_fallback">Category fallback</string>
+    <string name="decision_empty_catalog">AI was skipped because this ledger has no matching categories. Sync categories first.</string>
+    <string name="decision_invalid_category">The AI suggestion was skipped because the category was missing from this ledger.</string>
+    <string name="decision_unknown">No category decision was saved for this bill.</string>
+    <string name="decision_model">Category model · %1$s</string>
+    <string name="decision_original">Original category · %1$s</string>
+    <string name="decision_reference">Original YiMu category · %1$s (reference only)</string>
+    <string name="decision_result">Category result · %1$s</string>
+    <string name="decision_similar">Similar bills used by AI for this decision</string>
+    <string name="decision_similarity">%1$d%% match</string>
+    <string name="decision_no_similar">No similar bills were used for this decision.</string>
+    <string name="merged_suggestion">Suggested · %1$s</string>
+</resources>

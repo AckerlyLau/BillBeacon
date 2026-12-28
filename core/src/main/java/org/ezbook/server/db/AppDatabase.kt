@@ -81,7 +81,7 @@ import org.ezbook.server.db.model.TagModel
         LedgerSyncStateModel::class,
         RuleChangeAuditModel::class,
     ],
-    version = 25,
+    version = 26,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -578,5 +578,11 @@ val MIGRATION_24_25 = object : Migration(24, 25) {
         database.execSQL("ALTER TABLE external_bill ADD COLUMN isNotBudget INTEGER NOT NULL DEFAULT 0")
         database.execSQL("ALTER TABLE external_bill ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         database.execSQL("ALTER TABLE external_bill ADD COLUMN currency TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+val MIGRATION_25_26 = object : Migration(25, 26) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE BillInfoModel ADD COLUMN categoryTrace TEXT NOT NULL DEFAULT ''")
     }
 }

@@ -193,7 +193,7 @@ class BillNotificationTest : AppServerTestBase() {
 
     @Test fun autoAppliedCategoryLeavesNoReviewNotification() = checkCategoryReview("auto_apply", "applied")
 
-    @Test fun suggestedCategoryStillNeedsReview() = checkCategoryReview("suggest", "pending")
+    @Test fun deterministicMappingAppliesEvenInSuggestionMode() = checkCategoryReview("suggest", "applied")
 
     @Test fun failedAutoApplyStillNeedsReview() = checkCategoryReview("auto_apply", "pending", refused = true)
 
@@ -203,6 +203,7 @@ class BillNotificationTest : AppServerTestBase() {
         server.rows = """[{"bill_id":"R18","type":"expense","amount":21,"time":$time,"category":"餐饮"}]"""
         server.refuseWrite = refused
         server.reply = """{"success":true,"bill_id":"R18"}"""
+        PrefManager.yimuMcpSilentWrite = true
         PrefManager.yimuReviewMode = mode
         app.registerBillNotifications()
         val result = drive {
@@ -210,7 +211,7 @@ class BillNotificationTest : AppServerTestBase() {
             YiMuMcpAPI.pullAndReview(PrefManager.yimuConfig(), days = 7)
         }
         val row = result.newBills.single()
-        assertEquals(if (mode == "suggest") listOf("query_bills") else listOf("query_bills", "update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertEquals(expectedState, row.reviewState)
         val pending = if (expectedState == "pending") 1 else 0
         assertEquals(if (pending == 1) "餐饮" else "早餐", row.category)
@@ -218,6 +219,26 @@ class BillNotificationTest : AppServerTestBase() {
         assertEquals(pending, drive { YiMuMcpAPI.pendingReviews().size })
         assertEquals(pending, drive { loadBuffer(0L).count { it.filter == BufferFilter.PENDING_REVIEW } })
         assertEquals(if (pending == 1) setOf(7203) else emptySet<Int>(), ids())
+    }
+
+    @Test fun automaticLinkNotifiesWithFinalRemoteCategoryInsteadOfDraft() {
+        val server = LedgerTestServer(license)
+        val now = System.currentTimeMillis()
+        val row = bill.copy(time = now, cateName = "旧分类", shopName = "示例餐厅", accountNameFrom = "",
+            accountNameTo = "", tags = "", remark = "示例餐厅")
+        server.rows = """[{"bill_id":"F1","type":"expense","amount":25,"time":$now,"category":"餐饮-午餐","remark":"示例餐厅"}]"""
+        PrefManager.yimuMcpSilentWrite = true
+        PrefManager.yimuReviewMode = "suggest"
+        PrefManager.delayedSyncThreshold = 0
+        PrefManager.manualSync = false
+        PrefManager.showSuccessPopup = false
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        BillTool.saveAutomatically(row) { done.complete(Unit) }
+        drive { done.await() }
+        assertEquals(BillState.Synced, row.state)
+        assertEquals(listOf("query_bills"), server.tools)
+        assertTrue(text(7201).orEmpty().startsWith("餐饮 - 午餐"))
+        assertEquals("旧分类", row.cateName)
     }
 
     @Test fun onlyAnEmptyEditedParentQueueClearsSyncNotices() = drive {

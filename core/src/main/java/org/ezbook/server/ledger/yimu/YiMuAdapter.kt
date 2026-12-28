@@ -24,6 +24,7 @@ import org.ezbook.server.constant.BillState
 import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookBillModel
@@ -129,8 +130,13 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     ): LedgerSyncResult {
         if (billInfoModel.id < 0) return LedgerSyncResult.failed("请从一木账单页直接编辑原单")
         val base = if (billInfoModel.currency.isBlank()) null else SettingUtils.baseCurrency()
-        val amount = projectAmount(billInfoModel.money, billInfoModel.currency, base) ?: return LedgerSyncResult.failed("缺少有效汇率，请先核对外币账单")
-        val fee = projectAmount(billInfoModel.fee, billInfoModel.currency, base) ?: return LedgerSyncResult.failed("缺少有效汇率")
+        if (base != null && !CurrencyService.ensureRate(billInfoModel, base)) {
+            return LedgerSyncResult.failed(CurrencyService.MISSING_RATE)
+        }
+        val amount = projectAmount(billInfoModel.money, billInfoModel.currency, base)
+            ?: return LedgerSyncResult.failed(CurrencyService.MISSING_RATE)
+        val fee = projectAmount(billInfoModel.fee, billInfoModel.currency, base)
+            ?: return LedgerSyncResult.failed(CurrencyService.MISSING_RATE)
         val source = billInfoModel.copy(money = amount, fee = fee, currency = "")
         val id = billInfoModel.id
         if (id > 0) {

@@ -162,6 +162,10 @@ data class BillInfoModel(
     /** 上次提交失败的可展示原因，成功后清空。 */
     @ColumnInfo(defaultValue = "''")
     var syncError: String = "",
+
+    /** 本次识别、分类的决策溯源 JSON。历史账单为空。 */
+    @ColumnInfo(defaultValue = "''")
+    var categoryTrace: String = "",
 ) {
     companion object {
         /** 标志位：无 */

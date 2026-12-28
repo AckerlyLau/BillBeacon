@@ -1,6 +1,7 @@
 package org.ezbook.server.agent
 
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.log.LONG_NUMBER
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext

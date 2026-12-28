@@ -96,6 +96,7 @@ class AgentToolRegistry(
             "search_category_rules" -> {
                 val enabledOnly = args.flag("enabledOnly") ?: false
                 val category = args.string("category").orEmpty()
+                val catalog = db.catalog()
                 db.categoryRuleDao().loadAll().mapNotNull { rule ->
                     val spec = CategoryRuleSpec.parse(rule.element)
                     if (enabledOnly && !rule.enabled || !spec.category.contains(category, true)) return@mapNotNull null
@@ -109,7 +110,9 @@ class AgentToolRegistry(
                     }
                     if (!match(spec.book, spec.category, spec.remark, conditions.toString())) return@mapNotNull null
                     mapOf("id" to rule.id, "enabled" to rule.enabled, "sort" to rule.sort, "creator" to rule.creator,
-                        "conditions" to conditions, "book" to spec.book, "category" to spec.category, "remark" to spec.remark)
+                        "conditions" to conditions, "book" to spec.book, "category" to spec.category, "remark" to spec.remark,
+                        "effectiveBook" to catalog.effectiveBook(spec.book),
+                        "conditionsComplete" to (conditions.size == spec.conditions.size && conditions.isNotEmpty()))
                 }
             }
             "search_category_maps" -> db.categoryMapDao().loadWithoutLimit().filter { match(it.name, it.mapName) }

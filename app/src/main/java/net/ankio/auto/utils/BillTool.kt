@@ -34,6 +34,7 @@ import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncResult
 import java.util.Locale
@@ -129,12 +130,10 @@ object BillTool {
      * @return 转换文本或 null
      */
     fun getConversionText(bill: BillInfoModel): String? {
-        if (!PrefManager.featureMultiCurrency) return null
-        val model = bill.currencyModel()
+        if (!PrefManager.featureMultiCurrency || bill.currency.isBlank()) return null
         val baseCurrency = PrefManager.baseCurrency
-        if (model.code == baseCurrency || model.code.isEmpty()) return null
-        if (model.rate <= 0) return null
-        val converted = bill.money * model.rate
+        if (bill.currencyCode().equals(baseCurrency, true)) return null
+        val converted = bill.baseAmountOrNull(baseCurrency) ?: return null
         return "≈ ${formatAmount(converted)} $baseCurrency"
     }
 
@@ -281,6 +280,7 @@ object BillTool {
             val refundTarget = bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank()
             val newSelection = selectionFingerprint.isNotEmpty() || refundMatchId != 0L
             var outcome = SaveResult.Failed
+            var notificationCategory: String? = null
             var messageId = R.string.pending_sync_saved
             try {
                 // 编辑器打开期间，延迟队列可能已经成功提交该草稿。
@@ -345,6 +345,9 @@ object BillTool {
                         // 否则延迟同步，不立即同步
                     }
                 }
+                if (messageId == R.string.auto_success && PrefManager.usesYiMuLedger()) {
+                    notificationCategory = BillAPI.linkedCategory(if (bill.isChild()) bill.groupId else bill.id)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -360,7 +363,7 @@ object BillTool {
                                 original.syncError = bill.syncError
                                 when (messageId) {
                                     R.string.auto_success -> {
-                                        BillNotification.showResult(autoApp, bill)
+                                        BillNotification.showResult(autoApp, bill.copy(cateName = notificationCategory ?: bill.cateName))
                                         if (PrefManager.showSuccessPopup) {
                                             ToastUtils.success(autoApp.getString(messageId, bill.money.toString()))
                                         }

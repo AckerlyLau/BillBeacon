@@ -33,6 +33,9 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
         val appName = arguments?.getString("ruleAppName").orEmpty()
         // 共用会话，映射与识别规则入口各自编辑提示，保留底栏未发送的草稿。
         val editor = when {
+            arguments?.getBoolean("consolidate") == true -> remember(vm.active.id) {
+                mutableStateOf(getString(R.string.agent_consolidate_prompt))
+            }
             tab != null -> remember(tab, vm.active.id) {
                 mutableStateOf(getString(R.string.agent_mapping_prompt, getString(tab.title)))
             }
@@ -48,6 +51,8 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
     }
 
     companion object {
+        fun consolidateArgs() = Bundle().apply { putBoolean("consolidate", true) }
+
         fun args(tab: MappingTab) = Bundle().apply { putString("mapping", tab.name) }
 
         fun ruleArgs(creator: String, appName: String): Bundle = Bundle().apply {

@@ -16,6 +16,7 @@
 package net.ankio.auto.utils
 
 import net.ankio.auto.adapter.AppAdapterManager
+import net.ankio.auto.service.CurrencySyncWorker
 import net.ankio.auto.service.YiMuSentinelCoordinator
 
 import kotlinx.coroutines.sync.Mutex
@@ -42,6 +43,7 @@ import org.ezbook.server.db.BillCacheCleaner
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuMergeLevel
+import org.ezbook.server.settings.SettingUtils
 
 
 /**
@@ -405,7 +407,22 @@ object PrefManager {
     /** 多币种功能开关 - 是否支持多币种记账 */
     var featureMultiCurrency: Boolean
         get() = getBoolean(Setting.SETTING_CURRENCY_MANAGER, DefaultData.SETTING_CURRENCY_MANAGER)
-        set(value) = putBoolean(Setting.SETTING_CURRENCY_MANAGER, value)
+        set(value) {
+            putBoolean(Setting.SETTING_CURRENCY_MANAGER, value)
+            CurrencySyncWorker.configure()
+        }
+
+    /** 切换开关或本位币后立即重试时，不等异步偏好队列最终收敛。 */
+    internal suspend fun syncCurrencySettings() = syncMutex.withLock {
+        if (BackupGate.closed) return@withLock false
+        val enabled = featureMultiCurrency
+        val base = baseCurrency
+        if (SettingUtils.featureMultiCurrency() == enabled && SettingUtils.baseCurrency() == base) return@withLock true
+        SettingAPI.setBatch(mapOf(
+            Setting.SETTING_CURRENCY_MANAGER to enabled.toString(),
+            Setting.SETTING_BASE_CURRENCY to base,
+        ))
+    }
 
     /** 本位币 - 用户的基准记账币种，默认 CNY */
     var baseCurrency: String

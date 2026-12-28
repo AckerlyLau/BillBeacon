@@ -15,6 +15,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution.*
 import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
@@ -35,6 +36,15 @@ class BillBufferTest : CoreTestBase() {
             YiMuReviewPipeline.onPending = { notices.add(it) }
             fake.respond = { tool, _ -> if (tool == "query_bills") remote.queryResponse() else null }
             try { fake.test() } finally { YiMuReviewPipeline.onPending = null }
+        }
+    }
+
+    private fun ExternalBillModel.audit(): MergeAudit {
+        val data = reviewData()
+        assertEquals(setOf("appDataId", "categoryTrace", "mergeAudit"), data.keySet())
+        assertEquals("manual", reviewTrace()?.method)
+        return McpJsonRpc.gson.fromJson(data["mergeAudit"], MergeAudit::class.java).also {
+            assertEquals("manual", it.mergeMode)
         }
     }
 
@@ -75,7 +85,15 @@ class BillBufferTest : CoreTestBase() {
         assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE).success)
         assertEquals(bill.copy(state = BillState.Synced, syncError = ""), BillAPI.get(bill.id))
         assertEquals("ignored", dao.byId(row.id)!!.reviewState)
-        assertEquals("", dao.byId(row.id)!!.suggestedPatchJson)
+        val audit = dao.byId(row.id)!!.audit()
+        assertEquals("merged", audit.kind)
+        assertEquals("remote", audit.winnerSide)
+        assertEquals(data.id, audit.winnerSnapshot.appDataId)
+        assertEquals(bill.id, audit.localBillId)
+        assertEquals(source, audit.loserSnapshot.appDataId)
+        assertEquals(bill.ruleName, audit.loserSnapshot.ruleName)
+        assertEquals(bill.shopItem, audit.loserSnapshot.shopItem)
+        assertEquals("", audit.loserSnapshot.syncError)
         assertEquals(remote.remoteId, links.activeForBill(bill.id).single().remoteBillId)
         assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH).success)
         assertEquals(1, calls.size)
@@ -103,6 +121,26 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(1, notices.size)
     }
 
+    @Test fun resolvingWithLocalEditsRepairsTheStoredFxSnapshotBeforeCheckingTheVersion() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        val old = org.ezbook.server.db.model.CurrencyModel("USD", "CNY", 0.0)
+        db.billInfoDao().update(bill.copy(money = 3.0, currency = old.toJson()))
+        val edits = bill.copy(cateName = "交通")
+        suspend fun apply() = YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL, editedBill = edits)
+        assertFalse(apply().success)
+        assertEquals(listOf("query_bills"), calls.map { it.first })
+        db.settingDao().set(Setting.SETTING_CURRENCY_MANAGER, "true")
+        db.settingDao().set("currency_rates_CNY",
+            """{"baseCurrency":"CNY","day":"${java.time.LocalDate.now()}","updatedAt":${System.currentTimeMillis()},"rates":{"USD":7.2}}""")
+        assertTrue(apply().success)
+        val saved = BillAPI.get(bill.id)!!
+        assertEquals(7.2, saved.currencyModel().rate, 0.0)
+        assertEquals(BillState.Synced, saved.state)
+        assertEquals("交通", saved.cateName)
+        assertEquals(21.6, last("update_bill").number("amount"), 0.0)
+    }
+
     @Test fun updateDecisionResumesAfterTagFailureAndLinksOnlyOnSuccess() = scenario {
         val bill = save()
         val row = detect(bill)
@@ -119,6 +157,11 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(listOf("新"), stored.tagNames())
         assertEquals("餐饮", stored.category)
         assertEquals("午餐", stored.subCategory)
+        val audit = stored.audit()
+        assertEquals("local", audit.winnerSide)
+        assertEquals(stored.path(), audit.winnerSnapshot.cateName)
+        assertEquals(remote.category, audit.loserSnapshot.cateName)
+        assertEquals(remote.tagNames(), audit.loserSnapshot.getTagList())
         assertEquals("manual", links.activeForBill(bill.id).single().remoteBillId)
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
     }
@@ -159,7 +202,7 @@ class BillBufferTest : CoreTestBase() {
         linkBill(synced.id, "own")
         db.settingDao().set(Setting.AUTO_GROUP_TIME_THRESHOLD, "220")
         val pipe = YiMuReviewPipeline(YiMuMcpClient(config())) { ReviewSuggestion() }
-        assertEquals("none", pipe.process(remote.copy(remoteId = "far"))!!.reviewState)
+        assertEquals("reviewed", pipe.process(remote.copy(remoteId = "far"))!!.reviewState)
         db.settingDao().set(Setting.AUTO_GROUP_TIME_THRESHOLD, "250")
         val puller = YiMuBillPuller(YiMuMcpClient(config()), pipe) { time }
         val review = puller.pullAndReview(1).newBills.single()
@@ -183,6 +226,9 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(listOf("query_bills", "query_bills", "delete_bill"), calls.map { it.first })
         assertEquals("manual", last("delete_bill").str("id"))
         assertNull(dao.byId(review.id))
+        val audit = dao.find(remote.source, "own")!!.audit()
+        assertEquals(synced.id, audit.localBillId)
+        assertEquals("local", audit.winnerSide)
         assertEquals("own", links.activeForBill(synced.id).single().remoteBillId)
         assertEquals(synced, BillAPI.get(synced.id))
     }
@@ -295,6 +341,12 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(remote.time, saved.time)
         assertEquals(remote.money, saved.money, 0.0)
         assertEquals("expense", saved.type)
+        val audit = saved.audit()
+        assertEquals("remote", audit.winnerSide)
+        assertEquals(edits.cateName, audit.winnerSnapshot.cateName)
+        assertEquals(edits.accountNameFrom, audit.winnerSnapshot.accountNameFrom)
+        assertEquals(remote.money, audit.winnerSnapshot.money, 0.0)
+        assertEquals(bill.cateName, audit.loserSnapshot.cateName)
         val parents = YiMuMcpAPI.linkedLocalBills(row.remoteId)
         assertEquals(listOf(bill.id), parents.map { it.id })
         for (id in listOf(bill.id, child.id)) {
@@ -330,6 +382,11 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(edits.accountNameFrom, added.account)
         assertEquals(edits.remark, added.remark)
         assertEquals(remote.category, dao.byId(row.id)!!.category)
+        val audit = dao.byId(row.id)!!.audit()
+        assertEquals("kept_both", audit.kind)
+        assertEquals(remote.category, audit.winnerSnapshot.cateName)
+        assertEquals(edits.cateName, audit.loserSnapshot.cateName)
+        assertEquals(bill.money, audit.loserSnapshot.money, 0.0)
         assertEquals(bill.copy(cateName = edits.cateName, bookName = edits.bookName,
             accountNameFrom = edits.accountNameFrom, remark = edits.remark, state = BillState.Synced,
             syncError = ""), BillAPI.get(bill.id))
@@ -347,6 +404,12 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(edits.bookName, saved.bookName)
         assertEquals("用品", saved.subCategory)
         assertEquals(listOf("旧", "新"), saved.tagNames())
+        val audit = saved.audit()
+        assertEquals("local", audit.winnerSide)
+        assertEquals(saved.tagNames(), audit.winnerSnapshot.getTagList())
+        assertEquals(edits.cateName, audit.winnerSnapshot.cateName)
+        assertEquals(remote.category, audit.loserSnapshot.cateName)
+        assertEquals(remote.account, audit.loserSnapshot.accountNameFrom)
         assertEquals(edits.cateName, BillAPI.get(bill.id)?.cateName)
         assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), calls.map { it.first })
     }
@@ -360,6 +423,8 @@ class BillBufferTest : CoreTestBase() {
         assertEquals("交通", last("update_bill").str("category"))
         assertEquals("", last("update_bill")["sub_category"].asString)
         assertEquals("", dao.byId(one.id)?.subCategory)
+        assertEquals("manual", dao.byId(one.id)?.reviewTrace()?.method)
+        assertEquals("交通", dao.byId(one.id)?.reviewTrace()?.result)
         val two = review.process(remote.copy(remoteId = "second"))!!
         YiMuMcpAPI.applyReview(config(), two.id, "出行 - 地铁")
         assertEquals("出行", dao.byId(two.id)?.category)

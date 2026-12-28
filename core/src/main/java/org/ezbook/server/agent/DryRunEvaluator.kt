@@ -107,13 +107,7 @@ class DryRunEvaluator(
             }
             listOf(b.money, b.type.name, clean(b.shopName), clean(b.shopItem), fmt.format(b.time), b.ruleName)
         }
-        val common = shared.ifBlank {
-            """var common={isTimeInRange:function(a,b,t){
-                function minutes(x){var p=x.split(':');return +p[0]*60 + +p[1];}
-                var l=minutes(a),r=minutes(b),v=minutes(t);
-                return l<=r ? v>=l&&v<=r : v>=l||v<=r;
-            }};"""
-        }
+        val common = org.ezbook.server.engine.RuleGenerator.categoryCommon(shared)
         val result = mutableMapOf<RuleRow, Map<Int, Destination>>()
         for (chunk in rules.chunked(64)) {
             val scripts = json.toJson(chunk.map { it.js })

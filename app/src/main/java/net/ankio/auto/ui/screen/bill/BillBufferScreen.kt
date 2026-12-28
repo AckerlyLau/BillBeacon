@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +42,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -84,7 +93,7 @@ private fun EntryStatus(entry: BufferEntry, duplicate: Boolean = false) {
         entry.actionable -> colors.accent
         else -> colors.muted
     }
-    StatusTag(stringResource(label), tint, tint.copy(alpha = .12f))
+    StatusTag(stringResource(label), tint, tint.copy(alpha = .12f), Modifier.testTag("buffer:status:${entry.key}"))
 }
 
 @Composable
@@ -93,6 +102,7 @@ private fun EntryBody(
     prefs: BillRowPrefs,
     duplicate: Boolean = false,
     rowTag: String = BillRowTags.row(entry.displayBill.id),
+    onDetail: ((DecisionBill) -> Unit)? = null,
     selection: (@Composable () -> Unit)? = null,
 ) {
     val d = AnkioTheme.design
@@ -102,23 +112,91 @@ private fun EntryBody(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         selection?.invoke()
-        EntryStatus(entry, duplicate)
+        if (entry is BufferEntry.Merged) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val label = if (entry.audit.mergeMode == "auto") R.string.buffer_auto_merged else R.string.buffer_resolved
+                StatusTag(stringResource(label), d.colors.accent, d.colors.accentSoft, Modifier.testTag("buffer:merge:${entry.key}"))
+                if (entry.actionable) EntryStatus(entry)
+            }
+        } else {
+            EntryStatus(entry, duplicate)
+            if (onDetail != null) ActionRow(Modifier.weight(1f)) {
+                val key = "buffer:detail:${entry.key}"
+                val pair = entry as? BufferEntry.DuplicateReview
+                CompactActionButton(if (pair == null) R.string.buffer_detail else R.string.buffer_detail_remote,
+                    ActionTone.SECONDARY, key) { onDetail(entry.decisionBill()) }
+                pair?.local?.let { local ->
+                    CompactActionButton(R.string.buffer_detail_local, ActionTone.SECONDARY, "$key:local") {
+                        onDetail(DecisionBill(local))
+                    }
+                }
+            }
+        }
     }
     RowDivider(0.dp)
-    BillRow(entry.displayBill, prefs = prefs, container = false, detailed = true, rowTag = rowTag)
+    if (entry is BufferEntry.Merged) {
+        MergedSide(entry, prefs, winner = true, onDetail = onDetail)
+        RowDivider(0.dp)
+        MergedSide(entry, prefs, winner = false, onDetail = onDetail)
+    } else BillRow(entry.displayBill, prefs = prefs, container = false, detailed = true, rowTag = rowTag)
     if (!entry.actionable) return
     val error = entry is BufferEntry.Local && entry.bill.syncError.isNotBlank()
     val message = when {
         error -> entry.displayBill.syncError
         entry is BufferEntry.CategoryReview && entry.suggestedPatch.changes.isNotEmpty() ->
-            stringResource(R.string.yimu_patch, entry.suggestedPatch.changes.joinToString(" · "))
+            stringResource(if (entry is BufferEntry.Merged) R.string.merged_suggestion else R.string.yimu_patch,
+                entry.suggestedPatch.changes.joinToString(" · "))
         else -> return
     }
     RowDivider(0.dp)
-    ThemeText(message, d.type.rowSub, if (error) d.colors.warning else d.colors.accent,
+    ThemeText(message, d.type.rowSub.copy(lineBreak = LineBreak.Heading), if (error) d.colors.warning else d.colors.accent,
         Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 8.dp)
             .background(if (error) d.colors.warningSoft else d.colors.accentSoft, RoundedCornerShape(10.dp))
             .testTag("buffer:notice:${entry.key}").padding(horizontal = 12.dp, vertical = 8.dp))
+}
+
+@Composable
+private fun MergedSide(
+    entry: BufferEntry.Merged, prefs: BillRowPrefs, winner: Boolean, onDetail: ((DecisionBill) -> Unit)?,
+) {
+    val d = AnkioTheme.design
+    val audit = entry.audit
+    val keptBoth = audit.kind == "kept_both"
+    val muted = !winner && !keptBoth
+    val badge = when {
+        keptBoth -> R.string.buffer_kept_both
+        winner -> R.string.buffer_winner
+        audit.winnerSide == "remote" -> R.string.buffer_absorbed
+        else -> R.string.buffer_replaced
+    }
+    val side = entry.mergedSide(winner)
+    val key = entry.key + if (winner) ":winner" else ":loser"
+    Row(Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            StatusTag(stringResource(badge), if (muted) d.colors.muted else d.colors.accent,
+                if (muted) d.colors.bg else d.colors.accentSoft, Modifier.testTag("buffer:badge:$key"))
+            ThemeText(stringResource(if (side.remote != null) R.string.buffer_yimu else R.string.buffer_recognition),
+                d.type.caption, d.colors.muted, Modifier.align(Alignment.CenterVertically))
+        }
+        if (onDetail != null) CompactActionButton(R.string.buffer_detail, ActionTone.SECONDARY, "buffer:detail:$key") {
+            onDetail(side)
+        }
+    }
+    // 仅灰显被吸收的账单内容（包括彩绘图标），保留详情入口的可读性与触控反馈。
+    val tone = if (!muted) Modifier else Modifier.testTag("buffer:muted:$key").drawWithCache {
+        val paint = Paint().apply {
+            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+            alpha = .92f
+        }
+        onDrawWithContent {
+            drawContext.canvas.withSaveLayer(Rect(Offset.Zero, size), paint) { this@onDrawWithContent.drawContent() }
+        }
+    }
+    Box(tone) {
+        BillRow(side.bill, prefs = prefs, container = false, detailed = true, rowTag = "buffer:$key")
+    }
 }
 
 @Composable
@@ -166,6 +244,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
     }
     var category by remember { mutableStateOf<BufferEntry.CategoryReview?>(null) }
     var compare by remember { mutableStateOf<BufferEntry.DuplicateReview?>(null) }
+    var details by remember { mutableStateOf<DecisionBill?>(null) }
     val d = AnkioTheme.design
     val prefs = BillRowPrefs()
     ListPage(stringResource(R.string.buffer_title), onBack, actions = {
@@ -221,7 +300,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
                         else -> null
                     }
                     DesignCard(Modifier.testTag("buffer:${row.key}"), onClick = clickable) {
-                        EntryBody(row, prefs) {
+                        EntryBody(row, prefs, onDetail = if (vm.multi || vm.busy) null else { item -> details = item }) {
                             if (vm.multi && row.actionable) {
                                 ThemeCheckbox(row.key in vm.selected, { vm.toggle(row) },
                                     Modifier.testTag("buffer:select:${row.key}"), enabled = !vm.busy)
@@ -245,6 +324,7 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
             }
         }
     }
+    details?.let { BillDecisionDetailSheet(it) { details = null } }
     if (discard.isNotEmpty()) {
         val locals = discard.count { it is BufferEntry.Local }
         val reviews = discard.size - locals

@@ -120,6 +120,7 @@ class RuleManagePage : ComposePage() {
             onEditCategoryRule = { r ->
                 appNav().navigate(R.id.categoryRuleEditPage, r?.let { Bundle().apply { putString("data", Gson().toJson(it)); putLong("ruleId", it.id) } })
             },
+            onConsolidate = { appNav().navigate(R.id.aiAssistantChatPage, AiAssistantChatPage.consolidateArgs()) },
             onAgent = { section ->
                 val args = if (section == 1) {
                     AiAssistantChatPage.args(MappingTab.CategoryRule)

@@ -29,6 +29,7 @@ import okhttp3.mockwebserver.MockResponse
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.ledger.LedgerChannel
 import org.junit.After
 import org.junit.Assert.*
@@ -42,6 +43,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.TimeUnit
+import java.time.LocalDate
 
 internal val ledgerPackages = mapOf(
     "yimu" to "com.wangc.bill", "qianji" to "com.mutangtech.qianji",
@@ -185,6 +187,61 @@ class PendingSyncTest : AppServerTestBase() {
     private fun enqueueReceipt() {
         enqueueHandshake()
         license.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"write_log_id":"w1","bill_id":"b1"}}}"""))
+    }
+
+    @Test fun currencyRetryRepairsTheVersionCheckedByBothMcpAndLocalConfirmation() = drive {
+        enableMcp()
+        val bill = save().copy(money = 10.0, currency = CurrencyModel("USD", "CNY", 0.0).toJson(),
+            accountNameFrom = "现金", fee = -0.5, categoryTrace = """{"method":"manual"}""")
+        BillAPI.put(bill)
+        val original = bill.copy()
+        val adapter = AppAdapterManager.adapter()
+        val rejected = adapter.syncBill(bill, BillTool::prepareBillForSync)
+        assertFalse(rejected.success)
+        assertEquals(app.getString(R.string.fx_rate_missing), rejected.reason)
+        assertEquals(0, license.requestCount)
+        assertEquals(original.copy(syncError = rejected.reason), BillAPI.get(bill.id))
+        val now = System.currentTimeMillis()
+        db.settingDao().set("currency_rates_CNY",
+            """{"baseCurrency":"CNY","day":"${LocalDate.now()}","updatedAt":$now,"rates":{"USD":7.25}}""")
+        enqueueReceipt()
+        PrefManager.featureMultiCurrency = true
+        val retry = BillAPI.sync().single()
+        assertTrue(adapter.syncBill(retry, BillTool::prepareBillForSync).success)
+        val expected = original.copy(state = BillState.Synced, currency = CurrencyModel("USD", "CNY", 7.25, now).toJson())
+        assertEquals(expected, retry)
+        assertEquals(expected, BillAPI.get(bill.id))
+        assertEquals(3, license.requestCount)
+        val body = List(3) { license.takeRequest().body.readUtf8() }.last()
+        val params = com.google.gson.JsonParser.parseString(body).asJsonObject.getAsJsonObject("params")
+        assertEquals("add_bill", params["name"].asString)
+        assertEquals(72.5, params.getAsJsonObject("arguments")["amount"].asDouble, 0.0)
+        assertEquals(1, db.mcpWriteAuditDao().byLocalBill(bill.id).size)
+        // 并发批次原先拿到缺率旧快照。补率后只确认已提交结果，其他字段有改动仍拒绝。
+        assertTrue(adapter.syncBill(bill, BillTool::prepareBillForSync).success)
+        assertEquals(expected, bill)
+        assertFalse(adapter.syncBill(original.copy(money = 22.0), BillTool::prepareBillForSync).success)
+        assertEquals(3, license.requestCount)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun uriWithoutForeignCurrencySupportUsesARealSnapshotOrStaysQueued() = drive {
+        PrefManager.allowBackgroundUriLaunch = true
+        for (scheme in listOf("yyjz", "qianji")) {
+            PrefManager.bookApp = ledgerPackages.getValue(scheme)
+            val adapter = AppAdapterManager.adapter()
+            val bill = save().copy(money = 5.0, currency = "USD")
+            BillAPI.put(bill)
+            assertFalse(adapter.syncBill(bill).success)
+            assertNull(shadowOf(app).nextStartedActivity)
+            bill.currency = CurrencyModel("USD", "CNY", 7.1).toJson()
+            BillAPI.put(bill)
+            assertTrue(adapter.syncBill(bill).success)
+            val uri = requireNotNull(shadowOf(app).nextStartedActivity.data)
+            assertEquals(scheme, uri.scheme)
+            assertEquals(35.5, requireNotNull(uri.getQueryParameter("money")).toDouble(), 0.0)
+            assertEquals(5.0, BillAPI.get(bill.id)!!.money, 0.0)
+        }
     }
 
     @Test fun staleBatchEntryCannotRepeatAnAlreadyAcknowledgedWrite() = drive {

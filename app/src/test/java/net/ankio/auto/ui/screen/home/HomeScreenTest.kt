@@ -262,6 +262,9 @@ class HomeScreenTest : AppServerTestBase() {
 
     @Test fun categoryRulesUseTheSameQuestionFromBothThePageAndTheMappingTab() {
         openTabs()
+        select(HomeTabs.AI)
+        val draft = "保留本周预算草稿"
+        compose.field("agent:input").performTextInput(draft)
         val tab = MappingTab.CategoryRule
         val question = app.getString(R.string.agent_mapping_prompt, app.getString(tab.title))
         fun checkEntry(tag: String) {
@@ -270,7 +273,13 @@ class HomeScreenTest : AppServerTestBase() {
             compose.field("agent:input").assertTextContains(question)
             compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
             compose.onNodeWithTag(tag).assertIsDisplayed()
+            compose.onNodeWithTag(RuleTags.CONSOLIDATE).assertIsDisplayed().performClick()
+            compose.field("agent:input").assertTextContains(app.getString(R.string.agent_consolidate_prompt))
+                .performTextReplacement("仅合并重复条件")
             compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+            compose.onNodeWithTag(RuleTags.CONSOLIDATE).assertIsDisplayed()
+            compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+            compose.field("agent:input").assertTextContains(draft)
         }
         compose.runOnIdle { navigator.navigate(R.id.rulePage, Bundle().apply { putInt(RuleManagePage.ARG_TAB, 1) }) }
         compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(tab.title))

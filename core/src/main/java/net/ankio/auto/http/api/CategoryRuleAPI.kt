@@ -29,7 +29,7 @@ object CategoryRuleAPI {
     suspend fun list(page: Int = 1, limit: Int = 10): List<CategoryRuleModel> =
         coreCall(emptyList()) { Db.get().categoryRuleDao().load(limit, (page - 1) * limit) }
 
-    suspend fun put(model: CategoryRuleModel, keepOrder: Boolean = false): Long = coreCall(0L) {
+    suspend fun put(model: CategoryRuleModel, keepOrder: Boolean = false, prepend: Boolean = false): Long = coreCall(0L) {
         val db = Db.get()
         db.withTransaction {
             val dao = db.categoryRuleDao()
@@ -49,8 +49,13 @@ object CategoryRuleAPI {
                         rule.sort = it.sort
                     }
             }
+            // 去重、取最小顺序和写回在同一事务中。只移动这条记忆，不重排其他规则。
+            if (prepend) {
+                rule.sort = Math.subtractExact(dao.minSort() ?: 0, 1)
+                if (rule.id == 0L) return@withTransaction dao.insertExact(rule)
+            }
             if (rule.id == 0L) dao.insert(rule) else {
-                if (keepOrder) rule.sort = dao.currentSort(rule.id) ?: return@withTransaction 0L
+                if (keepOrder && !prepend) rule.sort = dao.currentSort(rule.id) ?: return@withTransaction 0L
                 check(dao.update(rule) == 1)
                 rule.id
             }
@@ -68,7 +73,7 @@ object CategoryRuleAPI {
     }
 }
 
-private data class ShopKeys(val item: String, val name: String, val directions: List<String>)
+private data class ShopKeys(val item: String, val name: String, val directions: List<String>, val slot: Pair<String, String>?)
 
 private fun extractShopKeys(elementJson: String): ShopKeys? = runCatching {
     val type = object : TypeToken<List<Map<String, Any>>>() {}.type
@@ -89,5 +94,9 @@ private fun extractShopKeys(elementJson: String): ShopKeys? = runCatching {
             else -> return null
         }
     }
-    ShopKeys(item, name, directions)
+    // 同商户的早餐、午餐及全时段默认规则各自保留。
+    val slot = rows.firstOrNull { it["type"] == "timeRange" }?.let {
+        it["minTime"].toString() to it["maxTime"].toString()
+    }
+    ShopKeys(item, name, directions, slot)
 }.getOrNull()

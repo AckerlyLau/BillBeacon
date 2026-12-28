@@ -52,7 +52,7 @@ class RuleChangeValidator(
                     val spec = rule(input, old, catalog)
                     val (js, element) = compile(spec)
                     if (old == null && table.any { it.js == js }) invalid("duplicate")
-                    build(old, RuleRow(type.table, id ?: -index.toLong(), sort = sort(input) ?: old?.sort ?: 0,
+                    build(old, RuleRow(type.table, id ?: -index.toLong(), sort = sort(input, categoryRule = true) ?: old?.sort ?: 0,
                         enabled = input.flag("enabled") ?: old?.enabled ?: true, creator = old?.creator ?: "user",
                         js = js, element = element))
                 }
@@ -61,7 +61,7 @@ class RuleChangeValidator(
                     input.fields("type", "id", if (toggle) "enabled" else "sort")
                     val row = existing()
                     val changed = if (toggle) row.copy(enabled = input.flag("enabled") ?: invalid("enabled"))
-                        else row.copy(sort = sort(input) ?: invalid("sort"))
+                        else row.copy(sort = sort(input, categoryRule = true) ?: invalid("sort"))
                     if (!changed.enabled) {
                         build(row, changed)
                     } else {
@@ -115,8 +115,10 @@ class RuleChangeValidator(
         return changes
     }
 
-    private fun sort(input: JsonObject): Int? = input.integer("sort")?.let {
-        if (it !in 0..Int.MAX_VALUE.toLong()) invalid("sort")
+    private fun sort(input: JsonObject, categoryRule: Boolean = false): Int? = input.integer("sort")?.let {
+        // 记住分类会在当前最小 sort 之前插入，整理时允许保留这些负顺序。
+        val first = if (categoryRule) Int.MIN_VALUE + 1L else 0L
+        if (it !in first..Int.MAX_VALUE.toLong()) invalid("sort")
         it.toInt()
     }
 

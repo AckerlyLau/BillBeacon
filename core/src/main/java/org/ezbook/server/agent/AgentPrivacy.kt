@@ -4,11 +4,10 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import org.ezbook.server.log.LONG_NUMBER
 import org.ezbook.server.log.credentialField
 import org.ezbook.server.log.redactSensitiveFields
 
-// 六位年月或整数金额之间的空格不是卡号分隔符。
-internal const val LONG_NUMBER = """\d{12,}+|(?<!\d)\d{4}(?:[ -]\d{4}){2,4}(?!\d)"""
 private val numbers = Regex(LONG_NUMBER)
 private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
 private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|propose_rule_changes|propose_ledger_writes""")

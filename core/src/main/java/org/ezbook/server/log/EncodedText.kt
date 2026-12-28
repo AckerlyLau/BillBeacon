@@ -3,6 +3,9 @@ package org.ezbook.server.log
 import java.net.URLDecoder
 import java.net.URLEncoder
 
+// 六位年月或整数金额之间的空格不是卡号分隔符。
+internal const val LONG_NUMBER = """\d{12,}+|(?<!\d)\d{4}(?:[ -]\d{4}){2,4}(?!\d)"""
+
 private val jsonEscape = Regex("""\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))""")
 private val percentEscape = Regex("""(?:%[0-9a-fA-F]{2})++""")
 

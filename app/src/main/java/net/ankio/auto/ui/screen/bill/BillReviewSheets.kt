@@ -50,6 +50,7 @@ import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SheetTitle
 import net.ankio.auto.ui.screen.common.StatusTag
+import net.ankio.auto.ui.screen.common.displayCurrencyCode
 import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
@@ -108,6 +109,11 @@ fun CompareSheet(
     var adjusting by remember(row) { mutableStateOf(false) }
     val captured = remember(row) { local?.let(::ReviewDraft) }
     val remote = remember(row) { ReviewDraft(row.displayBill) }
+    var details by remember(row) { mutableStateOf<DecisionBill?>(null) }
+    details?.let {
+        BillDecisionDetailSheet(it) { details = null }
+        return
+    }
     val draft = if (choice == DuplicateResolution.KEEP_REMOTE || captured == null) remote else captured
     val edited = adjusting && draft.bill != draft.original
     val (submit, effect) = when (choice) {
@@ -130,9 +136,9 @@ fun CompareSheet(
         }) {
             SheetTitle(stringResource(R.string.buffer_compare))
             val localBest = row.recommendation == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
-            ReviewSide(row.displayBill, prefs, !localBest, row.external)
+            ReviewSide(row.displayBill, prefs, !localBest, row.external) { details = row.decisionBill() }
             if (local != null) {
-                ReviewSide(local, prefs, localBest)
+                ReviewSide(local, prefs, localBest) { details = DecisionBill(local) }
                 if (local.state == BillState.Synced) {
                     ThemeText(stringResource(R.string.buffer_duplicate_synced), d.type.rowSub, d.colors.warning)
                 }
@@ -174,6 +180,7 @@ fun CompareSheet(
 @Composable
 private fun ReviewSide(
     bill: BillInfoModel, prefs: BillRowPrefs, recommended: Boolean, remote: ExternalBillModel? = null,
+    onDetail: () -> Unit,
 ) {
     val d = AnkioTheme.design
     val side = if (remote != null) "remote" else "local"
@@ -183,6 +190,7 @@ private fun ReviewSide(
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ThemeText(stringResource(if (remote != null) R.string.buffer_remote else R.string.buffer_local), d.type.rowTitle, d.colors.text)
             if (recommended) StatusTag(stringResource(R.string.buffer_best), d.colors.accent, d.colors.accentSoft)
+            CompactActionButton(R.string.buffer_detail, ActionTone.SECONDARY, "buffer:compare:detail:$side", onClick = onDetail)
         }
         RowDivider(0.dp)
         BillRow(bill, prefs = prefs, container = false, detailed = true)
@@ -200,22 +208,25 @@ private fun ReviewSide(
 }
 
 @Composable
-private fun RemoteDetails(row: ExternalBillModel, bill: BillInfoModel) {
+internal fun RemoteDetails(row: ExternalBillModel, bill: BillInfoModel) {
     val d = AnkioTheme.design
     @Composable fun line(label: Int, value: String) {
         ThemeText(stringResource(label) + "  " + value.ifBlank { "—" }, d.type.rowSub, d.colors.text)
     }
     RowDivider(0.dp)
     line(R.string.review_remote_id, row.remoteId)
-    line(R.string.book_info_label, row.bookName)
+    line(R.string.type_money, listOf(BillTool.formatAmount(bill.money), bill.displayCurrencyCode()).joinToString(" ").trim())
+    line(R.string.book_info_label, bill.bookName)
     line(R.string.be_label_category, bill.cateName)
-    line(R.string.be_label_account, listOf(row.account, row.toAccount).filter(String::isNotBlank).joinToString(" → "))
+    line(R.string.be_label_account, listOf(bill.accountNameFrom, bill.accountNameTo).filter(String::isNotBlank).joinToString(" → "))
     line(R.string.be_label_tags, bill.getTagList().joinToString(" · "))
-    line(R.string.float_remark, row.remark)
-    line(R.string.be_label_time, DateUtils.stampToDate(row.time))
-    line(R.string.bill_flag_not_count, stringResource(if (row.isExcluded) R.string.review_yes else R.string.review_no))
+    line(R.string.float_remark, bill.remark)
+    line(R.string.be_label_time, DateUtils.stampToDate(bill.time))
+    if (row.location.isNotBlank()) line(R.string.buffer_location, row.location)
+    line(R.string.bill_flag_not_count, stringResource(if (bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) R.string.review_yes else R.string.review_no))
+    line(R.string.bill_flag_not_budget, stringResource(if (bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET)) R.string.review_yes else R.string.review_no))
     if (row.refundedAmount > 0) line(R.string.refund, BillTool.formatAmount(row.refundedAmount))
-    if (row.fee != 0.0) line(R.string.review_fee, BillTool.formatAmount(row.fee))
+    if (bill.fee != 0.0) line(R.string.review_fee, BillTool.formatAmount(kotlin.math.abs(bill.fee)))
 }
 
 @Composable

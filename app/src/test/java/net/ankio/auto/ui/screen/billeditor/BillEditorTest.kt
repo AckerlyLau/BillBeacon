@@ -88,11 +88,26 @@ class BillEditorLogicTest {
         assertTrue(BillEditorLogic.autoCategoryRule(bill().apply { shopName = "12306" })!!.js.contains("12306"))
     }
 
+    @Test fun rememberedMerchantCanHaveANightWindowWithoutDependingOnOneProduct() {
+        val row = bill().apply {
+            shopName = "微信支付-示例食堂"
+            shopItem = "今日套餐"
+            time = java.time.LocalDate.now().atTime(0, 30).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        assertEquals("23:00" to "02:00", BillEditorLogic.timeSlot(row.time))
+        val timed = BillEditorLogic.autoCategoryRule(row, rememberTime = true)!!
+        assertTrue(timed.js.contains("示例食堂"))
+        assertFalse(timed.js.contains("微信支付"))
+        assertFalse(timed.js.contains("今日套餐"))
+        assertTrue(timed.js.contains("23:00") && timed.js.contains("02:00"))
+        assertFalse(BillEditorLogic.autoCategoryRule(row)!!.js.contains("23:00"))
+    }
+
     @Test fun autoRule() {
         assertEquals("星巴克 咖啡", BillEditorLogic.sanitizeForRule("星巴克-咖啡 ¥35.00"))
         assertNull(BillEditorLogic.autoCategoryRule(bill().apply { shopName = "123" }))
         val r = BillEditorLogic.autoCategoryRule(bill().apply { shopName = "KFC\"x"; shopItem = "鸡翅"; bookName = "默认账本" })!!
-        assertEquals("if(shopName.indexOf(\"KFC\\\"x\")!==-1 && shopItem.indexOf(\"鸡翅\")!==-1 && type === 'Expend'){ return { book:'默认账本',category:'餐饮'} }", r.js)
+        assertEquals("if(shopName.indexOf(\"KFC\\\"x\")!==-1 && type === 'Expend'){ return { book:'默认账本',category:'餐饮'} }", r.js)
         assertEquals("system", r.creator)
         assertEquals("支付宝收款", BillEditorLogic.ruleSearchKey("通知·支付宝收款 "))
     }
@@ -317,6 +332,20 @@ class BillEditorScreenTest {
         state.prepareSave()
         assertEquals(BillType.IncomeRefund, state.bill.type)
         assertEquals("original", state.bill.extendData)
+    }
+
+    @Test fun optionalTimeMemoryIsVisibleOnlyWhileRememberingCategory() {
+        val s = BillEditorState(bill(), BillEditorFeatures(), false, false)
+        compose.setContent { TestTheme { BillEditor(s, FakeHost()) } }
+        val timed = compose.onNodeWithTag(BillEditorTags.REMEMBER_TIME)
+        val category = compose.onNodeWithTag(BillEditorTags.REMEMBER_CATEGORY)
+        timed.assertDoesNotExist()
+        category.performSemanticsAction(SemanticsActions.OnClick)
+        timed.assertExists().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertTrue(s.rememberTime && s.shouldRememberCategory()) }
+        category.performSemanticsAction(SemanticsActions.OnClick)
+        timed.assertDoesNotExist()
+        compose.runOnIdle { assertFalse(s.rememberTime || s.shouldRememberCategory()) }
     }
 
     @Test fun editFlow() {

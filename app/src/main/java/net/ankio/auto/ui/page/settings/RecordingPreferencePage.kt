@@ -15,20 +15,41 @@
 
 package net.ankio.auto.ui.page.settings
 
+import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.http.api.RuleManageAPI
+import net.ankio.auto.service.CurrencySyncWorker
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.PrefsPage
 import net.ankio.auto.ui.dialog.AppDialog
 import net.ankio.auto.ui.dialog.BookSelectorDialog
 import net.ankio.auto.ui.dialog.CurrencySelectorDialog
 import net.ankio.auto.ui.screen.prefs.RecordingPrefs
+import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.CoroutineUtils.launchOnMain
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.currency.CurrencyService
 
 /** 记账设置；选择器暂沿用旧 View 弹窗 */
 class RecordingPreferencePage : PrefsPage() {
     override val titleRes = R.string.setting_title_recording
+    private var lastUpdate: Pair<String, Long?>? = null
+
+    override fun onResume() {
+        super.onResume()
+        loadUpdateTime()
+    }
+
+    private fun loadUpdateTime() {
+        lifecycleScope.launch {
+            val base = PrefManager.baseCurrency
+            val time = CurrencyService.lastUpdatedAt(base)
+            if (base == PrefManager.baseCurrency) {
+                lastUpdate = base to time
+                controller.invalidate()
+            }
+        }
+    }
 
     private val effects = object : RecordingPrefs.Effects {
         override fun openYiMuMcp() { appNav().navigate(R.id.yimuMcpPage) }
@@ -49,6 +70,7 @@ class RecordingPreferencePage : PrefsPage() {
                 .setCallback { models ->
                     val code = models.firstOrNull()?.code ?: return@setCallback
                     PrefManager.baseCurrency = code
+                    loadUpdateTime()
                     controller.invalidate()
                 }
                 .show()
@@ -65,6 +87,25 @@ class RecordingPreferencePage : PrefsPage() {
                 }
                 .show()
         }
+        override var updatingRates = false
+        override fun lastRateUpdate(base: String) = lastUpdate?.takeIf { it.first == base }?.second
+        override fun updateRates() {
+            if (updatingRates || !PrefManager.featureMultiCurrency) return
+            lifecycleScope.launch {
+                updatingRates = true
+                controller.invalidate()
+                try {
+                    val success = CurrencySyncWorker.refresh(force = true)
+                    loadUpdateTime()
+                    if (success) ToastUtils.success(R.string.fx_updated)
+                    else ToastUtils.error(R.string.fx_update_failed)
+                } finally {
+                    updatingRates = false
+                    controller.invalidate()
+                }
+            }
+        }
+
         override fun openRemarkFormat() { appNav().navigate(R.id.remarkFormatPage) }
         override fun onAutoRecordBillChanged(enabled: Boolean) {
             launchOnMain { RuleManageAPI.updateAllAutoRecord(enabled) }

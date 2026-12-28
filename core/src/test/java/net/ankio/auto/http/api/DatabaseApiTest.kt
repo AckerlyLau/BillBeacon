@@ -36,11 +36,12 @@ class DatabaseApiTest {
     @Test fun exportImportClearRoundTrip() = runBlocking<Unit> {
         SettingAPI.set("k", "exported")
         val source = Db.get().dataDao().insert(AppDataModel().apply { image = "image" })
-        val id = BillAPI.put(BillInfoModel(money = 2.5, appDataId = source, syncError = "网络不可达"))
+        val trace = """{"method":"manual","result":"文具"}"""
+        val id = BillAPI.put(BillInfoModel(money = 2.5, appDataId = source, syncError = "网络不可达", categoryTrace = trace))
         Db.get().logDao().insert(LogModel(message = "noise"))
         assertTrue(DatabaseAPI.export(exported))
         SQLiteDatabase.openDatabase(exported.path, null, SQLiteDatabase.OPEN_READWRITE).use { copy ->
-            assertEquals(25, copy.version)
+            assertEquals(26, copy.version)
             copy.rawQuery("SELECT value FROM SettingModel WHERE `key`='k'", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("exported", it.getString(0))
@@ -61,6 +62,7 @@ class DatabaseApiTest {
         AppDataAPI.clear()
         assertTrue(DatabaseAPI.import(exported))
         val restored = BillAPI.get(id)!!
+        assertEquals(trace, restored.categoryTrace)
         assertEquals("网络不可达", restored.syncError)
         assertEquals(source, restored.appDataId)
         assertEquals("image", AppDataAPI.get(restored.appDataId)?.image)

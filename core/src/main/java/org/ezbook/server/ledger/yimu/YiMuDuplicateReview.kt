@@ -2,6 +2,7 @@ package org.ezbook.server.ledger.yimu
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.DedupCandidate
 import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.analysis.toDedupCandidate
@@ -15,6 +16,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 import kotlin.math.abs
@@ -134,7 +136,7 @@ internal suspend fun checkBeforeInsert(
     }
     if (source == null || source.groupId != -1L || source != db.billInfoDao().queryId(bill.id)) changedBill()
     val saved = reconcilePair(client, row, source, "pre_insert", config.mergeLevel,
-        allowWrite = config.silentWrite && live != null).row
+        allowWrite = config.silentWrite && live != null, mode = config.reviewMode).row
     return if (saved.reviewState == "duplicate_suspected") duplicateResult()
         else LedgerSyncResult(true, LedgerChannel.MCP, saved.remoteId)
 }
@@ -146,6 +148,7 @@ internal suspend fun saveDuplicate(
     val recommended = DuplicateDetector.recommendSide(requireNotNull(remote.toDedupCandidate()), local)
     val patch = args(
         "localBillId" to bill.id, "origin" to origin, "recommended" to recommended,
+        "originalLocal" to bill.localSnapshot(),
         "time" to minute(bill.time), "amount" to local.baseAmount, "type" to bill.type.name,
         "category" to bill.cateName, "book" to bill.bookName, "tags" to bill.getTagList(),
         "account" to bill.accountNameFrom.ifBlank { bill.accountNameTo }, "toAccount" to bill.accountNameTo,
@@ -155,28 +158,37 @@ internal suspend fun saveDuplicate(
 }
 
 /** 只能由调用者的 Room 事务调用。远端来源与本地识别来源分别保留，防止覆盖。 */
-internal suspend fun saveReview(row: ExternalBillModel, state: String, patch: JsonObject): ExternalBillModel {
+internal suspend fun reviewSource(row: ExternalBillModel, state: String): Long {
     val db = Db.get()
-    // 哨兵的分类建议随后被写前查重提升为重复复核时，沿用首次采集的一木原文。
-    val prior = if (row.reviewState == "pending") row.reviewSourceId()
-        ?.let { db.dataDao().byId(it) }?.takeIf { it.app == "com.wangc.bill" } else null
+    // 复核升级到疑重、自动合并或用户确认时，沿用首次采集的一木原文。
+    val prior = row.reviewSourceId()?.let { db.dataDao().byId(it) }?.takeIf { it.app == "com.wangc.bill" }
     val source = prior ?: AppDataModel().apply {
         app = "com.wangc.bill"
         type = DataType.DATA
         time = row.time
         data = args("remoteId" to row.remoteId, "type" to row.type, "money" to row.money,
             "book" to row.bookName, "category" to row.category, "subCategory" to row.subCategory,
-            "account" to row.account, "remark" to row.remark, "tags" to row.tags()).toString()
+            "account" to row.account, "toAccount" to row.toAccount, "remark" to row.remark, "tags" to row.tags(),
+            "location" to row.location, "time" to row.time, "currency" to row.currency).toString()
         match = true
     }
     source.rule = if (state == "duplicate_suspected") "一木·疑似重复" else "一木·分类复核"
-    val sourceId = if (prior != null) {
-        db.dataDao().update(source)
-        prior.id
-    } else db.dataDao().insert(source)
+    if (prior == null) return db.dataDao().insert(source)
+    db.dataDao().update(source)
+    return prior.id
+}
+
+internal suspend fun saveReview(row: ExternalBillModel, state: String, patch: JsonObject): ExternalBillModel {
+    val sourceId = reviewSource(row, state)
     patch.addProperty("appDataId", sourceId)
+    if (state == "duplicate_suspected") {
+        // 人工更新原单和更新标签可能分两次成功，后续重试也必须能解释被覆盖前的原单。
+        val trace = row.reviewTrace() ?: CategoryTrace(originalCategory = row.path(), result = row.path())
+        patch.add("categoryTrace", McpJsonRpc.gson.toJsonTree(trace))
+        patch.add("originalRemote", McpJsonRpc.gson.toJsonTree(row.remoteSnapshot(trace, sourceId)))
+    }
     val review = row.copy(origin = "external_auto", reviewState = state, suggestedPatchJson = patch.toString())
-    return review.copy(id = db.externalBillDao().upsert(review))
+    return review.copy(id = Db.get().externalBillDao().upsert(review))
 }
 
 internal suspend fun notifyReview(row: ExternalBillModel) {

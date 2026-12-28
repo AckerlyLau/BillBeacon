@@ -30,8 +30,8 @@ internal suspend fun mergePendingDuplicates(config: YiMuMcpConfig): AutoMergeSum
         try {
             val id = old.duplicateLocalId() ?: continue
             val local = db.billInfoDao().queryId(id) ?: continue
-            val result = recheckPair(old, local, "buffer", config.mergeLevel, client) ?: continue
-            if (result.failed) failed++ else if (result.row.reviewState == "applied") merged++
+            val result = recheckPair(old, local, "buffer", config.mergeLevel, client, mode = config.reviewMode) ?: continue
+            if (result.failed) failed++ else if (result.row.reviewState != "duplicate_suspected") merged++
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -45,6 +45,7 @@ internal suspend fun mergePendingDuplicates(config: YiMuMcpConfig): AutoMergeSum
 internal suspend fun reviewMergedSources(
     id: Long, mergeLevel: String, client: YiMuMcpClient?,
     analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
+    mode: String = "suggest",
 ): Unit = reviewGate.withLock {
     if (YiMuMergeLevel.parse(mergeLevel) == YiMuMergeLevel.OFF) return
     val db = Db.get()
@@ -55,13 +56,14 @@ internal suspend fun reviewMergedSources(
         else dao.pending().firstOrNull { it.duplicateLocalId() == id }
     if (old == null || old.origin == "self_written" || old.reviewState in setOf("ignored", "applied")) return
     if (old.reviewState == "duplicate_suspected" && old.duplicateLocalId() != id) return
-    recheckPair(old, local, "merged", mergeLevel, client, analyze)
+    recheckPair(old, local, "merged", mergeLevel, client, analyze, mode)
 }
 
 /** 调用者持有 reviewGate。只复核原来的一对，不能按新金额另找一单或补发新增。 */
 private suspend fun recheckPair(
     old: ExternalBillModel, local: BillInfoModel, origin: String, mergeLevel: String, client: YiMuMcpClient?,
     analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
+    mode: String = "suggest",
 ): FusionResult? = YiMuSyncBatch.run(fresh = true) {
     if (local.isChild() || old.remoteId.isBlank()) return@run null
     val start = System.currentTimeMillis()
@@ -70,5 +72,5 @@ private suspend fun recheckPair(
     if (YiMuSyncBatch.stale(old.remoteId) || YiMuSyncBatch.detached(local.id) ||
         db.externalBillDao().byId(old.id) != old || db.billInfoDao().queryId(local.id) != local) return@run null
     // 融合策略先按最新原额、币种、时间窗及方向校验。冲突也要保留最新镜像，避免离线重跑又认领旧额。
-    reconcilePair(client, remote, local, origin, mergeLevel, client != null, analyze)
+    reconcilePair(client, remote, local, origin, mergeLevel, client != null, analyze, mode)
 }

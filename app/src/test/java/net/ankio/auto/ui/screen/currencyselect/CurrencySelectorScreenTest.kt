@@ -44,6 +44,8 @@ class CurrencySelectorScreenTest {
     @Test fun filterFillsMissingAndSearchByName() {
         val s = st(false, setOf("USD", "EUR"), setOf("EUR"))
         assertEquals(listOf("EUR", "USD"), s.visible.map { it.code })
+        assertEquals(0.0, s.result().single().rate, 0.0)
+        assertTrue(!s.showRate(s.result().single()))
         s.query = "dollar"; assertEquals(listOf("USD"), s.visible.map { it.code })
         assertTrue(!s.showRate(rates.getValue("CNY")) && s.showRate(rates.getValue("USD")))
         assertEquals("7.10", formatRate(7.1)); assertEquals("0.0500", formatRate(0.05)); assertEquals("150", formatRate(150.0))

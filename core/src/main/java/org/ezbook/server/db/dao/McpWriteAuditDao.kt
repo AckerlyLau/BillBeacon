@@ -58,6 +58,15 @@ interface McpWriteAuditDao {
     @Query("DELETE FROM mcp_write_audit WHERE localBillId=:localBillId AND :localBillId>0")
     suspend fun deleteForBill(localBillId: Long): Int
 
+    // 只显示已落地的分类。待确认建议和退款目标都不能充当本笔账单的分类。
+    @Query("""
+        SELECT CASE WHEN e.subCategory='' THEN e.category ELSE e.category || ' - ' || e.subCategory END
+        FROM mcp_write_audit a JOIN external_bill e ON e.remoteId=a.remoteBillId AND e.source='yimu_mcp'
+        WHERE a.localBillId=:localId AND $ACTIVE_LINK
+        ORDER BY a.id DESC LIMIT 1
+    """)
+    suspend fun linkedCategory(localId: Long): String?
+
     @Query("DELETE FROM mcp_write_audit WHERE remoteBillId=:remoteId AND TRIM(:remoteId)!=''")
     suspend fun deleteForRemote(remoteId: String): Int
 }

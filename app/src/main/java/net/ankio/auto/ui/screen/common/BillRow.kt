@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -222,7 +223,8 @@ private fun BillRowContent(
                 )
             }
             val accounts = listOfNotNull(d.fromAccount, d.toAccount).filter(String::isNotBlank).joinToString(" → ")
-            val sub = listOf(accounts, d.time, bill.remark).filter(String::isNotBlank).joinToString(" · ")
+            val sub = listOfNotNull(accounts, d.time, bill.remark.takeUnless { detailed })
+                .filter(String::isNotBlank).joinToString(" · ")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (bill.auto) ThemeIcon(Icons.Filled.Bolt, null, tint = ds.colors.accent, modifier = Modifier.size(12.dp))
                 ThemeText(sub, ds.type.rowSub, ds.colors.muted, maxLines = if (detailed) Int.MAX_VALUE else 1,
@@ -233,8 +235,9 @@ private fun BillRowContent(
                 )
             }
             if (detailed) {
-                val merchant = listOf(bill.shopName, bill.shopItem).filter { it.isNotBlank() && it != bill.remark }.distinct()
-                if (merchant.isNotEmpty()) ThemeText(merchant.joinToString(" · "), ds.type.rowSub, ds.colors.text)
+                val details = listOf(bill.shopName, bill.shopItem, bill.remark).filter(String::isNotBlank).distinct()
+                if (details.isNotEmpty()) ThemeText(details.joinToString(" · "),
+                    ds.type.rowSub.copy(lineBreak = LineBreak.Heading), ds.colors.text)
             }
             val info = if (detailed) listOf(bill.channel, bill.ruleName).filter(String::isNotBlank).distinct() else emptyList()
             if (d.book != null || d.fee != 0.0 || d.flagNotCount || d.flagNotBudget || d.tags.isNotEmpty() || d.conversion != null || info.isNotEmpty()) {

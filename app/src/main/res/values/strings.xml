@@ -1509,7 +1509,7 @@
     <string name="agent_asset_map">Account mapping</string>
     <string name="agent_remove_category">Delete category mapping</string>
     <string name="agent_remove_asset">Delete account mapping</string>
-    <string name="agent_impact">30 days · %1$d matches · %2$d changed · %3$d category changes</string>
+    <string name="agent_impact">30 days · %1$d hits · %2$d changes · %3$d recategorized</string>
     <string name="agent_no_history">No changes applied yet</string>
     <string name="agent_rollback">Undo batch</string>
     <string name="agent_undo_note">Restore the previous rules and mappings. Changes to bills in YiMu will remain.</string>
@@ -1559,4 +1559,6 @@
     <string name="log_level_fatal">Fatal</string>
     <string name="yimu_refund_reselect">The YiMu connection or expense changed. Choose the original expense again or unlink it.</string>
     <string name="yimu_refund_pending_check">Refund pending. Check the original expense and reselect it if it changed.</string>
+    <string name="remember_time">Also remember this time window</string>
+    <string name="remember_time_window">%1$s–%2$s (±1.5 hours)</string>
 </resources>

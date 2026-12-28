@@ -176,7 +176,9 @@ class BillServicePipelineTest : CoreTestBase() {
         assertFalse(parent.generateByAi())
         FakeYiMuMcpServer().use { mcp ->
             val review = YiMuReviewPipeline(YiMuMcpClient(mcp.config())).process(row)
-            assertEquals("duplicate_suspected", review?.reviewState)
+            assertEquals("pending", review?.reviewState)
+            assertTrue(review!!.suggestedPatchJson.contains("mergeAudit"))
+            assertEquals(BillState.Synced, db.billInfoDao().queryId(parent.id)?.state)
             assertTrue(mcp.calls.isEmpty())
         }
     }
@@ -204,13 +206,12 @@ class BillServicePipelineTest : CoreTestBase() {
             YiMuMcpAPI.reviewMerged(config, parentId)
             assertEquals(listOf("query_bills"), mcp.calls.map { it.first })
             val pending = YiMuMcpAPI.pendingReviews().single()
-            assertEquals("duplicate_suspected", pending.reviewState)
+            assertEquals("pending", pending.reviewState)
             assertEquals("其他", pending.category)
-            assertEquals(AutoMergeSummary(0, 1), YiMuMcpAPI.autoMergeDuplicates(config))
-            assertEquals(listOf("query_bills", "query_bills"), mcp.calls.map { it.first })
-
-            val aggressive = config.copy(mergeLevel = "aggressive")
-            assertEquals(AutoMergeSummary(1, 0), YiMuMcpAPI.autoMergeDuplicates(aggressive))
+            // 迟到的分类建议不再要求重新处理重复单，也不能通过提高合并强度绕过确认。
+            assertEquals(AutoMergeSummary(0, 0), YiMuMcpAPI.autoMergeDuplicates(config.copy(mergeLevel = "aggressive")))
+            assertEquals(listOf("query_bills"), mcp.calls.map { it.first })
+            YiMuMcpAPI.applyReview(config, pending.id)
             val update = mcp.calls.single { it.first == "update_bill" }.second
             assertEquals(setOf("id", "category"), update.keySet())
             assertEquals("餐饮", update["category"].asString)

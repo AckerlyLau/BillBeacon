@@ -84,6 +84,7 @@ object BillEditorTags {
     const val ACCOUNT1 = "be:account1"; const val ACCOUNT2 = "be:account2"; const val SWAP = "be:swap"
     const val PERSON = "be:person"; const val BILLS = "be:bills"
     const val REMEMBER_CATEGORY = "be:rememberCategory"; const val REMEMBER_ASSET = "be:rememberAsset"
+    const val REMEMBER_TIME = "be:rememberTime"
     const val CANCEL = "be:cancel"; const val SAVE = "be:save"
     fun main(t: BillType) = "be:main:${t.name}"
     fun sub(t: BillType) = "be:sub:${t.name}"
@@ -137,7 +138,7 @@ fun BillEditor(
     val t = AnkioTheme.textStyles
     val main = s.mainType
     val d = AnkioTheme.design
-    FormSheetLayout(spacing = 10.dp, actions = {
+    FormSheetLayout(spacing = 8.dp, actions = {
         ThemeSecondaryButton(host::cancel, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag(BillEditorTags.CANCEL))
         ThemePrimaryButton(host::confirm, stringResource(R.string.btn_save), Modifier.weight(1f).testTag(BillEditorTags.SAVE))
     }) {
@@ -222,16 +223,31 @@ fun BillEditor(
         ThemeTextField(b.remark, { r -> s.edit { remark = r } }, Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(BillEditorTags.REMARK),
             label = stringResource(R.string.float_remark), singleLine = false, maxLines = 8)
         if (f.remoteEdit) BillSources(sources, "be:sources")
-        if (!f.remoteEdit || canRememberRemote(b, sources)) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ThemeCheckbox(s.rememberCategory, { s.rememberCategory = it }, Modifier.testTag(BillEditorTags.REMEMBER_CATEGORY))
-                Spacer(Modifier.width(6.dp))
-                ThemeText(stringResource(R.string.setting_auto_create_category), t.body2, c.onSurface)
+        if (!f.remoteEdit || canRememberRemote(b, sources)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ThemeCheckbox(s.rememberCategory, {
+                        s.rememberCategory = it
+                        if (!it) s.rememberTime = false
+                    }, Modifier.testTag(BillEditorTags.REMEMBER_CATEGORY))
+                    Spacer(Modifier.width(6.dp))
+                    ThemeText(stringResource(R.string.setting_auto_create_category), t.body2, c.onSurface)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ThemeCheckbox(s.rememberAsset, { s.rememberAsset = it }, Modifier.testTag(BillEditorTags.REMEMBER_ASSET))
+                    Spacer(Modifier.width(6.dp))
+                    ThemeText(stringResource(R.string.setting_auto_asset_mapping), t.body2, c.onSurface)
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ThemeCheckbox(s.rememberAsset, { s.rememberAsset = it }, Modifier.testTag(BillEditorTags.REMEMBER_ASSET))
-                Spacer(Modifier.width(6.dp))
-                ThemeText(stringResource(R.string.setting_auto_asset_mapping), t.body2, c.onSurface)
+            if (s.rememberCategory) {
+                val (start, end) = BillEditorLogic.timeSlot(b.time)
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ThemeCheckbox(s.rememberTime, { s.rememberTime = it }, Modifier.testTag(BillEditorTags.REMEMBER_TIME))
+                    Column(Modifier.weight(1f).clickable { s.rememberTime = !s.rememberTime }.padding(start = 6.dp)) {
+                        ThemeText(stringResource(R.string.remember_time), d.type.rowSub, d.colors.text)
+                        ThemeText(stringResource(R.string.remember_time_window, start, end), d.type.caption, d.colors.muted)
+                    }
+                }
             }
         }
     }

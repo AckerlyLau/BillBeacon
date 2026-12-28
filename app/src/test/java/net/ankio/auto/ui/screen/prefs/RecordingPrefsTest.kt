@@ -29,6 +29,7 @@ class RecordingPrefsTest {
         override fun pickDefaultBook() { log += "book" }
         override fun pickBaseCurrency() { log += "base" }
         override fun pickCurrencies() { log += "currencies" }
+        override fun updateRates() { log += "rates" }
         override fun openRemarkFormat() { log += "remark" }
         override fun onAutoRecordBillChanged(enabled: Boolean) { log += "auto:$enabled" }
     }
@@ -71,6 +72,19 @@ class RecordingPrefsTest {
         c.toggle(c.find("featureAssetManage") as SwitchPref, false)
         assertFalse(store.bool("autoAssetMapping"))
         assertFalse(base.enabled())
+    }
+
+    @Test fun exchangeRateUpdateFollowsCurrencySwitch() {
+        val rates = c.find("updateRates")
+        store.setBool("featureAssetManage", true)
+        c.click(rates)
+        assertTrue(log.isEmpty())
+        val multi = c.find("featureMultiCurrency") as SwitchPref
+        c.toggle(multi, true)
+        c.click(rates)
+        c.toggle(multi, false)
+        c.click(rates)
+        assertEquals(listOf("rates"), log)
     }
 
     @Test fun opensYiMuMcpSettings() {

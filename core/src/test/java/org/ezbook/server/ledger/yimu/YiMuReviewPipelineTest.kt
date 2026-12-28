@@ -53,7 +53,9 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertEquals("午餐", patch.str("sub_category"))
             for (bill in rows) {
                 val saved = pipe.process(bill)!!
-                assertEquals("none", saved.reviewState)
+                assertEquals("reviewed", saved.reviewState)
+                assertEquals("rule", saved.reviewTrace()?.method)
+                assertEquals("食品餐饮 - 午餐", saved.reviewTrace()?.result)
                 assertEquals("食品餐饮", saved.category)
                 assertEquals("午餐", saved.subCategory)
                 client.updateLinkedBill(bill.remoteId, 0, input, assetEnabled = true)
@@ -85,7 +87,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertEquals("duplicate_suspected", row.reviewState)
             assertTrue(row.suggestedPatchJson.contains("43"))
             assertTrue(fake.calls.isEmpty())
-            assertEquals("none", pipe.process(remote.copy(remoteId = "wrong", type = "income"))?.reviewState)
+            assertEquals("reviewed", pipe.process(remote.copy(remoteId = "wrong", type = "income"))?.reviewState)
             assertEquals(row.id, YiMuMcpAPI.pendingReviews().single().id)
             fake.nextToolResponse = """{"success":false,"message":"拒绝修改"}"""
             val choice = org.ezbook.server.ledger.DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
@@ -103,7 +105,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
         FakeYiMuMcpServer().use { fake ->
             val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config())) { ReviewSuggestion() }
             val same = remote.copy(bookName = "日常")
-            assertEquals("none", pipe.process(same)!!.reviewState)
+            assertEquals("reviewed", pipe.process(same)!!.reviewState)
             assertEquals(right, db.mcpWriteAuditDao().activeForRemote(same.remoteId).single().localBillId)
             assertTrue(db.mcpWriteAuditDao().activeForBill(other).isEmpty())
             val conflict = pipe.process(remote.copy(remoteId = "second", bookName = "家庭"))!!
@@ -124,18 +126,23 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             val patch = com.google.gson.JsonParser.parseString(row.suggestedPatchJson).asJsonObject
             val source = patch.remove("appDataId").asLong
             assertTrue(source > 0L)
+            val trace = patch.remove("categoryTrace").asJsonObject
+            assertEquals("交通", trace.str("result"))
             assertEquals("""{"category":"交通","tags":["新"]}""", patch.toString())
             YiMuMcpAPI.applyReview(fake.config(), row.id)
             assertEquals(setOf("category", "id"), fake.last("update_bill").keySet())
             assertEquals("""["新"]""", fake.last("set_bill_tags")["add"].toString())
             assertEquals("""["旧","新"]""", db.externalBillDao().byId(row.id)?.tagsJson)
             assertTrue(db.mcpWriteAuditDao().list().isEmpty())
-            assertEquals(args("appDataId" to source).toString(), db.externalBillDao().byId(row.id)!!.suggestedPatchJson)
+            val saved = db.externalBillDao().byId(row.id)!!.reviewData()
+            assertEquals(args("appDataId" to source, "categoryTrace" to trace), saved)
             val second = pipe.process(remote.copy(remoteId = "E2"))!!
             YiMuMcpAPI.ignoreReview(second.id)
             assertNull(pipe.process(remote.copy(remoteId = "E2")))
             val ignored = db.externalBillDao().byId(second.id)!!
             assertEquals("ignored", ignored.reviewState)
+            assertEquals(second.reviewTrace(), ignored.reviewTrace())
+            assertEquals(setOf("appDataId", "categoryTrace"), ignored.reviewData().keySet())
             assertTrue(com.google.gson.JsonParser.parseString(ignored.suggestedPatchJson).asJsonObject["appDataId"].asLong > 0)
         }
     }
@@ -147,7 +154,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             YiMuReviewPipeline.onPending = { notices += it.remoteId to fake.calls.size }
             try {
                 val popup = YiMuReviewPipeline(client, "popup") { ReviewSuggestion(category = it.category, tags = listOf("旧")) }
-                assertEquals("none", popup.process(remote)?.reviewState)
+                assertEquals("reviewed", popup.process(remote)?.reviewState)
                 assertTrue(notices.isEmpty())
                 val notify = YiMuReviewPipeline(client, "popup") { ReviewSuggestion(book = "家庭") }
                 assertEquals("pending", notify.process(remote.copy(remoteId = "popup"))?.reviewState)
@@ -194,7 +201,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
                 assertEquals("pending", result.reviewState)
                 assertEquals("早餐", result.category)
                 val patch = JsonParser.parseString(result.suggestedPatchJson).asJsonObject
-                assertEquals(setOf("tags", "appDataId"), patch.keySet())
+                assertEquals(setOf("tags", "appDataId", "categoryTrace"), patch.keySet())
                 assertEquals(result, notices.single())
             } finally { YiMuReviewPipeline.onPending = null }
         }
@@ -230,22 +237,40 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertTrue(runCatching { puller.pullAndReview() }.isFailure)
             assertEquals(0L, db.ledgerSyncStateDao().get()?.lastBillSyncTime ?: 0L)
             fake.nextToolResponse = data("2026-06-01 15:20")
-            assertEquals("old", puller.pullAndReview().newBills.single().remoteId)
+            assertTrue(puller.pullAndReview().newBills.isEmpty())
+            val history = db.externalBillDao().find("yimu_mcp", "old")!!
+            assertEquals("history", history.origin)
+            assertEquals("none", history.reviewState)
+            assertEquals(time, db.ledgerSyncStateDao().get()?.lastBillSyncTime)
             assertEquals(listOf("2026-05-26", "2026-05-26"), fake.calls.map { it.second.str("start_date") })
+            fake.nextToolResponse = data("2026-06-01 15:20")
+            assertEquals(history.id, puller.pullAndReview(7).newBills.single().id)
         }
     }
 
     @Test fun realCategoryMappingAndPullCursorAreIdempotentUnderConcurrency() = runBlocking<Unit> {
         db.categoryMapDao().insert(CategoryMapModel().apply { name = "餐饮"; mapName = "早餐" })
         FakeYiMuMcpServer().use { fake ->
-            fake.respond = { _, _ -> """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","category":"餐饮"}]}""" }
+            fake.respond = { name, _ -> if (name == "query_bills")
+                """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","category":"餐饮"}]}"""
+                else null }
             val puller = YiMuBillPuller(YiMuMcpClient(fake.config()), now = { time })
-            val results = List(2) { async { puller.pullAndReview() } }.awaitAll()
+            val results = listOf(async { puller.pullAndReview(7) }, async { puller.pullAndReview() }).awaitAll()
             assertEquals(1, results.sumOf { it.newBills.size })
             assertEquals(1, db.externalBillDao().count())
-            assertTrue(YiMuMcpAPI.pendingReviews().single().suggestedPatchJson.contains("早餐"))
+            assertTrue(YiMuMcpAPI.pendingReviews().isEmpty())
+            val corrected = results.flatMap { it.newBills }.single()
+            assertEquals("applied", corrected.reviewState)
+            assertEquals("早餐", corrected.category)
+            assertEquals("早餐", fake.last("update_bill").str("category"))
+            assertEquals(listOf("query_bills", "update_bill", "query_bills"), fake.calls.map { it.first })
+            val trace = corrected.reviewTrace()!!
+            assertEquals("mapping", trace.method)
+            assertEquals("餐饮", trace.mappedFrom)
+            assertEquals("早餐", trace.mappedTo)
             assertEquals(time, db.ledgerSyncStateDao().get()?.lastBillSyncTime)
-            assertEquals(listOf("2026-05-26", "2026-06-01"), fake.calls.map { it.second.str("start_date") })
+            assertEquals(listOf("2026-05-26", "2026-06-01"),
+                fake.calls.filter { it.first == "query_bills" }.map { it.second.str("start_date") })
         }
     }
 }

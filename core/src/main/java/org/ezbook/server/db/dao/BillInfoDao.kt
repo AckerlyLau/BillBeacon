@@ -63,6 +63,10 @@ interface BillInfoDao {
     @Update
     suspend fun update(billInfo: BillInfoModel): Int
 
+    /** 补拉汇率只更新原币快照，不回写等待网络期间可能已被修改的其他字段。 */
+    @Query("UPDATE BillInfoModel SET currency = :currency WHERE id = :id AND currency = :previous")
+    suspend fun updateCurrency(id: Long, previous: String, currency: String): Int
+
     /**
      * 本地记账也会标为 Synced。只有父单已关联远端，才可把整组当作识别缓存清理。
      * 任一成员未过期、未提交、失败、待复核或涉退款时整组保留。

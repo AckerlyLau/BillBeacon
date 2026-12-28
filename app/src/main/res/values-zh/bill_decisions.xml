@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="cat_ai_consolidate">AI 整理合并</string>
+    <string name="agent_consolidate_prompt">请帮我整理合并分类规则。\n1. 先用 list_catalog 核对现有账本和分类，再用 search_category_rules（enabledOnly=false）分页查全启用和禁用的规则。\n2. 找出被高优先级规则完全遮蔽的死规则、重复或互相冲突的规则，以及指向已删除分类（如旧的「支付宝」「微信」）的失效规则，逐条说明原因。\n3. 保留有效条件，提出合并、去重、调整优先级或禁用的方案。用 propose_rule_changes 生成确认卡，用历史账单试跑并预览影响。等我逐项勾选确认后再执行，并保留变更记录，方便一键回滚。</string>
+    <string name="buffer_reviewed">一木 MCP · 已复核</string>
+    <string name="buffer_auto_merged">已自动合并</string>
+    <string name="buffer_resolved">已解决冲突</string>
+    <string name="buffer_winner">胜出 · 已入账</string>
+    <string name="buffer_absorbed">已合并</string>
+    <string name="buffer_replaced">已淘汰</string>
+    <string name="buffer_kept_both">均已保留</string>
+    <string name="buffer_detail">详情</string>
+    <string name="buffer_detail_remote">一木详情</string>
+    <string name="buffer_detail_local">识别详情</string>
+    <string name="buffer_yimu">一木 MCP</string>
+    <string name="buffer_recognition">本地识别</string>
+    <string name="buffer_location">地点</string>
+    <string name="decision_source">来源 · %1$s</string>
+    <string name="decision_raw">采集时的原文</string>
+    <string name="decision_recognition_model">识别模型 · %1$s</string>
+    <string name="decision_rule">命中分类规则</string>
+    <string name="decision_mapping">命中分类映射</string>
+    <string name="decision_ai">AI 分类与复核</string>
+    <string name="decision_manual">用户手动指定了分类</string>
+    <string name="decision_fallback">分类回退</string>
+    <string name="decision_empty_catalog">暂无可选分类，未调用 AI。请先同步分类。</string>
+    <string name="decision_invalid_category">AI 返回的分类不在当前账本中，未采用。</string>
+    <string name="decision_unknown">此账单未保存分类依据</string>
+    <string name="decision_model">分类模型 · %1$s</string>
+    <string name="decision_original">原分类 · %1$s</string>
+    <string name="decision_reference">一木原分类 · %1$s（仅供参考）</string>
+    <string name="decision_result">分类结果 · %1$s</string>
+    <string name="decision_similar">本次 AI 参考的相似账单</string>
+    <string name="decision_similarity">相似度 %1$d%%</string>
+    <string name="decision_no_similar">本次没有引用相似账单。</string>
+    <string name="merged_suggestion">建议 · %1$s</string>
+</resources>

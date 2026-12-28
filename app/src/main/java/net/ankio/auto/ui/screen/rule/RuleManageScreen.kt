@@ -96,6 +96,7 @@ object RuleTags {
     fun count(pkg: String) = "rule:count:$pkg"
     const val SEARCH = "rule:search"
     const val ASSISTANT = "rule:assistant"
+    const val CONSOLIDATE = "rule:cat:consolidate"
     const val ADD = "rule:add"
     const val BATCH = "rule:batch"
     const val SELECT_ALL = "rule:selectAll"
@@ -123,6 +124,7 @@ fun RuleManageScreen(
     /** 映射页固定传 1，单独展示原有分类规则。 */
     fixedTab: Int? = null,
     onAgent: ((Int) -> Unit)? = null,
+    onConsolidate: (() -> Unit)? = null,
 ) {
     val c = AnkioTheme.colorScheme
     val categoryOnly = fixedTab == 1
@@ -141,7 +143,7 @@ fun RuleManageScreen(
             else ThemeIcon(R.drawable.menu_icon_search, stringResource(R.string.search_rules), tint = c.onSurface)
         }
     }) {
-        if (categoryOnly) CategoryRulesTab(category, onEditCategoryRule)
+        if (categoryOnly) CategoryRulesTab(category, onEditCategoryRule, onConsolidate)
         else DataRulesTab(data, onEditRule)
     }
 }
@@ -324,8 +326,13 @@ fun CategoryRuleSummary(spec: CategoryRuleSpec, modifier: Modifier = Modifier, o
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryRulesTab(vm: CategoryRulesViewModel, onEdit: (CategoryRuleModel?) -> Unit) {
+private fun CategoryRulesTab(
+    vm: CategoryRulesViewModel,
+    onEdit: (CategoryRuleModel?) -> Unit,
+    onConsolidate: (() -> Unit)?,
+) {
     val c = AnkioTheme.colorScheme
     val t = AnkioTheme.textStyles
     Box(Modifier.fillMaxSize()) {
@@ -337,8 +344,15 @@ private fun CategoryRulesTab(vm: CategoryRulesViewModel, onEdit: (CategoryRuleMo
                 Spacer(Modifier.weight(1f))
                 ThemePrimaryButton(vm::requestBatchDelete, stringResource(R.string.delete_data_count, vm.selected.size),
                     Modifier.testTag(RuleTags.BATCH_DELETE), enabled = vm.selected.isNotEmpty())
-            } else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-                TagChip(stringResource(R.string.batch_delete), Modifier.testTag(RuleTags.BATCH), onClick = vm::enterSelection)
+            } else FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (onConsolidate != null) {
+                    CompactActionButton(R.string.cat_ai_consolidate, ActionTone.PRIMARY, RuleTags.CONSOLIDATE, onClick = onConsolidate)
+                }
+                TagChip(stringResource(R.string.batch_delete), Modifier.align(Alignment.CenterVertically).testTag(RuleTags.BATCH), onClick = vm::enterSelection)
             }
             PagedLazyColumn(vm.list, bottomPadding = 96.dp, empty = {
                 EmptyHint(title = stringResource(R.string.empty_rule_title), hint = stringResource(R.string.empty_rule_hint),

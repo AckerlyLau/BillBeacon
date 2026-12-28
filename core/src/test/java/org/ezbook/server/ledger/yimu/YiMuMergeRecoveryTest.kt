@@ -65,7 +65,11 @@ class YiMuMergeRecoveryTest : CoreTestBase() {
             assertEquals(setOf("原单", "手动", "本地", "早餐"), done.tagNames().toSet())
             assertEquals(remote.remark, done.remark)
             assertEquals("applied", done.reviewState)
-            assertEquals("", done.suggestedPatchJson)
+            assertEquals(setOf("appDataId", "categoryTrace", "mergeAudit"), done.reviewData().keySet())
+            assertEquals(pending.reviewSourceId(), done.reviewSourceId())
+            assertEquals("rule", done.reviewTrace()?.method)
+            val winner = done.reviewData()["mergeAudit"].asJsonObject["winnerSnapshot"].asJsonObject
+            assertEquals(done.path(), winner.str("cateName"))
             assertEquals("link", db.mcpWriteAuditDao().activeForBill(parent.id).single().action)
             for (id in listOf(parent.id, child)) assertEquals(BillState.Synced, bills.queryId(id)!!.state)
         }

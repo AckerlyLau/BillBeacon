@@ -29,11 +29,11 @@ internal fun BillInfoModel.withRecognition(original: BillInfoModel, parents: Lis
 }
 
 /** 只在账单操作成功后调用，记忆失败不重发已完成的远端写入。 */
-internal suspend fun rememberBillSettings(bill: BillInfoModel, createRule: Boolean, rememberAsset: Boolean) {
+internal suspend fun rememberBillSettings(bill: BillInfoModel, createRule: Boolean, rememberAsset: Boolean, rememberTime: Boolean = false) {
     if (createRule && bill.hasValidCategory()) {
         runCatchingExceptCancel {
-            val rule = BillEditorLogic.autoCategoryRule(bill) ?: return@runCatchingExceptCancel
-            check(CategoryRuleAPI.put(rule, keepOrder = true) > 0)
+            val rule = BillEditorLogic.autoCategoryRule(bill, rememberTime) ?: return@runCatchingExceptCancel
+            check(CategoryRuleAPI.put(rule, prepend = true) > 0)
             ToastUtils.info(autoApp.getString(R.string.remember_category_success, bill.cateName))
         }.onFailure { ToastUtils.error(R.string.update_error) }
     }

@@ -22,6 +22,8 @@ import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.utils.PackageManagerCompat
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.Currency
+import java.text.DateFormat
+import java.util.Date
 
 /** 记账设置 */
 object RecordingPrefs {
@@ -43,6 +45,9 @@ object RecordingPrefs {
         fun pickDefaultBook()
         fun pickBaseCurrency()
         fun pickCurrencies()
+        val updatingRates: Boolean get() = false
+        fun lastRateUpdate(base: String): Long? = null
+        fun updateRates() {}
         fun openRemarkFormat()
         /** 全局自动记账开关切换时批量同步所有规则的 autoRecord 标记 */
         fun onAutoRecordBillChanged(enabled: Boolean) {}
@@ -163,6 +168,15 @@ object RecordingPrefs {
                     val n = store.str("selectedCurrencies").split(",").count { it.isNotBlank() }
                     ctx.resources.getQuantityString(R.plurals.setting_selected_currencies_summary, n, n)
                 }, fx::pickCurrencies, currencyOn),
+                ClickPref("updateRates", R.drawable.ic_sync, R.string.fx_update_now, { ctx ->
+                    val updated = fx.lastRateUpdate(store.str("baseCurrency"))
+                    when {
+                        fx.updatingRates -> ctx.getString(R.string.fx_updating)
+                        updated == null -> ctx.getString(R.string.fx_not_updated)
+                        else -> ctx.getString(R.string.fx_last_updated,
+                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(updated)))
+                    }
+                }, fx::updateRates, { currencyOn() && !fx.updatingRates }),
                 sw("featureReimbursement", R.drawable.setting_icon_reimbursement, R.string.setting_reimbursement, R.string.setting_reimbursement_summary, assetOn),
                 sw("featureDebt", R.drawable.setting_icon_debt, R.string.setting_debt, R.string.setting_debt_summary, assetOn),
                 SwitchPref("autoAssetMapping", R.drawable.setting_icon_ai_map, R.string.setting_auto_asset_mapping, null,

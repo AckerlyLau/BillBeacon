@@ -1,10 +1,10 @@
 package org.ezbook.server.ledger.yimu
 
 import androidx.room.withTransaction
-import com.google.gson.JsonParser
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpJsonRpc
@@ -20,8 +20,7 @@ class YiMuReviewPipeline(
     companion object {
         @Volatile var onPending: ((ExternalBillModel) -> Unit)? = null
 
-        // 分类建议结案后仍允许缓冲区回看原始来源，不再保留可执行字段。
-        internal fun sourceOnly(id: Long?) = if (id == null) "" else args("appDataId" to id).toString()
+        private const val BASELINE = """{"initialHistory":true}"""
 
         suspend fun ignoreReview(externalBillId: Long) = reviewGate.withLock {
             val db = Db.get()
@@ -29,15 +28,34 @@ class YiMuReviewPipeline(
                 val dao = db.externalBillDao()
                 val row = requireNotNull(dao.byId(externalBillId))
                 require(row.source == "yimu_mcp" && row.reviewState in listOf("pending", "duplicate_suspected"))
-                val source = if (row.reviewState == "pending") row.reviewSourceId() else null
-                dao.update(row.copy(reviewState = "ignored", suggestedPatchJson = sourceOnly(source)))
+                dao.update(row.copy(reviewState = "ignored", suggestedPatchJson = row.reviewData().evidence().toString()))
                 YiMuSyncBatch.mirrorChanged(row.remoteId)
             }
         }
     }
 
+    /** 初次接入只同步镜像。普通账单页也会写 history，不能把单纯浏览当成哨兵已见。 */
+    internal suspend fun cacheHistory(remote: ExternalBillModel, started: Long, overlapping: Boolean): Unit = reviewGate.withLock {
+        val db = Db.get()
+        db.withTransaction<Unit> {
+            if (YiMuSyncBatch.stale(remote.remoteId)) return@withTransaction
+            val dao = db.externalBillDao()
+            val old = dao.find(remote.source, remote.remoteId)
+            val row = remote.mergeRemote(old, started) ?: return@withTransaction
+            dao.upsert(when {
+                row.origin != "history" || row.reviewState != "none" -> row
+                db.mcpWriteAuditDao().activeForRemote(row.remoteId).any { it.action != "link" } ||
+                    YiMuSelfWrites.consume(row) -> row.copy(origin = "self_written")
+                overlapping -> row.copy(suggestedPatchJson = BASELINE)
+                else -> row
+            })
+        }
+    }
+
     /** 同一个远端 ID 的复核只创建一次；已处理的单仍可静默认领迟到的本地来源。 */
-    suspend fun process(remote: ExternalBillModel, queryStarted: Long = Long.MAX_VALUE): ExternalBillModel? {
+    suspend fun process(
+        remote: ExternalBillModel, queryStarted: Long = Long.MAX_VALUE, incremental: Boolean = false,
+    ): ExternalBillModel? {
         require(remote.source == "yimu_mcp" && remote.remoteId.isNotBlank())
         val db = Db.get()
         val dao = db.externalBillDao()
@@ -45,7 +63,10 @@ class YiMuReviewPipeline(
             if (YiMuSyncBatch.stale(remote.remoteId)) return null
             val old = dao.find(remote.source, remote.remoteId)
             val merged = remote.mergeRemote(old, queryStarted) ?: return null
-            if (old?.reviewState == "duplicate_suspected") {
+            // 自动增量的五分钟回看只补漏单，不重新分析已见 ID 或认领同金额的新来源。
+            if (old?.reviewState == "duplicate_suspected" ||
+                incremental && old != null && (old.reviewState != "none" || old.suggestedPatchJson == BASELINE)
+            ) {
                 dao.upsert(merged)
                 return null
             }
@@ -57,10 +78,10 @@ class YiMuReviewPipeline(
             }
             val duplicate = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId })
             if (duplicate != null) {
-                val saved = reconcilePair(client, merged, duplicate, "sentinel", mergeLevel, allowWrite, analyze).row
+                val saved = reconcilePair(client, merged, duplicate, "sentinel", mergeLevel, allowWrite, analyze, mode).row
                 return if (old?.reviewState in setOf("applied", "ignored")) null else saved
             }
-            if (links.isNotEmpty() || old?.origin == "external_auto" || old?.reviewState in setOf("pending", "ignored", "applied")) {
+            if (links.isNotEmpty() || old?.origin == "external_auto" || old?.reviewState in setOf("pending", "ignored", "applied", "reviewed")) {
                 dao.upsert(merged)
                 return null
             }
@@ -75,14 +96,16 @@ class YiMuReviewPipeline(
             if (latest != null && (latest.origin != "history" || latest.reviewState != "none" ||
                     latest.refundedAmount != row.refundedAmount)) return null
             val duplicate = findDuplicateLocal(row)
-            if (duplicate != null) return reconcilePair(client, row, duplicate, "sentinel", mergeLevel, allowWrite, analyze).row
+            if (duplicate != null) return reconcilePair(client, row, duplicate, "sentinel", mergeLevel, allowWrite, analyze, mode).row
             val patch = suggestion.changes(row)
-            val saved = db.withTransaction {
-                if (patch.size() > 0) saveReview(row, "pending", patch)
-                else row.copy(id = dao.upsert(row))
-            }
-            if (allowWrite && mode == "auto_apply" && saved.reviewState == "pending" &&
-                suggestion.confidence >= 0.85 && saved.refundedAmount <= 0 &&
+            val state = if (patch.size() == 0) "reviewed" else "pending"
+            val categoryChange = patch.has("category") || patch.has("sub_category")
+            patch.add("categoryTrace", McpJsonRpc.gson.toJsonTree(suggestion.decision(row)))
+            val saved = db.withTransaction { saveReview(row, state, patch) }
+            val auto = if (categoryChange && (suggestion.fromRule || suggestion.fromAi))
+                suggestion.autoCategory(YiMuMergeLevel.parse(mergeLevel), mode)
+            else mode == "auto_apply" && suggestion.confidence >= 0.85
+            if (allowWrite && auto && saved.reviewState == "pending" && saved.refundedAmount <= 0 &&
                 !db.refundMatchDao().hasActiveLink(0, saved.remoteId)
             ) {
                 val current: ExternalBillModel?
@@ -98,7 +121,7 @@ class YiMuReviewPipeline(
 
     /** 新的子来源只能补全已有匹配。绝不重新提交先前失败的新增，也不改动用户已裁决的账单。 */
     internal suspend fun afterMerge(id: Long) =
-        reviewMergedSources(id, mergeLevel, client.takeIf { allowWrite }, analyze)
+        reviewMergedSources(id, mergeLevel, client.takeIf { allowWrite }, analyze, mode)
 
     suspend fun applyReviewSuggestion(externalBillId: Long, categoryOverride: String? = null) =
         reviewGate.withLock { applySuggestion(externalBillId, categoryOverride) }
@@ -107,20 +130,30 @@ class YiMuReviewPipeline(
         val dao = Db.get().externalBillDao()
         var row = requireNotNull(dao.byId(externalBillId))
         require(row.reviewState == "pending" && row.origin == "external_auto" && row.source == "yimu_mcp")
-        val changes = JsonParser.parseString(row.suggestedPatchJson).asJsonObject
-        val sourceId = changes.remove("appDataId")?.asLong
-        val tags = changes.remove("tags")?.asJsonArray?.map { it.asString }.orEmpty()
+        val data = row.reviewData()
+        val metadata = data.evidence()
+        // 只允许补丁字段构成写操作。溯源与双单快照既不触发空更新，也不发给一木。
+        val changes = args("type" to data["type"], "category" to data["category"],
+            "sub_category" to data["sub_category"], "book" to data["book"], "account" to data["account"])
+        val tags = data["tags"]?.asJsonArray?.map { it.asString }.orEmpty()
         if (categoryOverride != null) {
             val parent = categoryOverride.substringBefore(" - ").trim()
             val child = categoryOverride.substringAfter(" - ", "").trim()
             require(parent.isNotBlank())
+            val proposed = (changes["category"]?.asString ?: row.category) to
+                (changes["sub_category"]?.asString ?: row.subCategory)
+            if ((parent to child) != proposed) {
+                val prior = row.reviewTrace() ?: CategoryTrace(originalCategory = row.path())
+                val actual = listOf(parent, child).filter(String::isNotBlank).joinToString(" - ")
+                metadata.add("categoryTrace", McpJsonRpc.gson.toJsonTree(prior.copy(method = "manual", result = actual)))
+            }
             changes.remove("category")
             changes.remove("sub_category")
             if (parent != row.category || changes.has("type")) changes.addProperty("category", parent)
             if (child != row.subCategory) changes.addProperty("sub_category", child)
         }
         if (changes.size() == 0 && tags.isEmpty()) {
-            dao.update(row.copy(reviewState = "applied", suggestedPatchJson = sourceOnly(sourceId)))
+            dao.update(row.withReviewData(metadata, "applied"))
             YiMuSyncBatch.mirrorChanged(row.remoteId)
             return
         }
@@ -132,15 +165,16 @@ class YiMuReviewPipeline(
                 type = patch.type ?: row.type, category = patch.category ?: row.category,
                 subCategory = patch.subCategory ?: row.subCategory, bookName = patch.book ?: row.bookName,
                 account = patch.account ?: row.account,
-                suggestedPatchJson = if (tags.isEmpty()) sourceOnly(sourceId) else args("tags" to tags, "appDataId" to sourceId).toString(),
-                reviewState = if (tags.isEmpty()) "applied" else "pending",
-            ).withFingerprint()
+            ).withFingerprint().withReviewData(
+                if (tags.isEmpty()) metadata else metadata.deepCopy().apply { add("tags", data["tags"]) },
+                if (tags.isEmpty()) "applied" else "pending",
+            )
             client.updateBill(row.remoteId, patch, 0, after)
             row = after
         }
         if (tags.isNotEmpty()) {
-            val after = row.copy(tagsJson = McpJsonRpc.gson.toJson((row.tagNames() + tags).distinct()),
-                reviewState = "applied", suggestedPatchJson = sourceOnly(sourceId))
+            val after = row.copy(tagsJson = McpJsonRpc.gson.toJson((row.tagNames() + tags).distinct()))
+                .withFingerprint().withReviewData(metadata, "applied")
             client.setBillTags(listOf(row.remoteId), tags, emptyList(), true, 0, after)
         }
     }

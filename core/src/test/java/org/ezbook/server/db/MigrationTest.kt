@@ -54,23 +54,28 @@ class MigrationTest {
 
     @After fun close() { runCatching { Db.get().close() } }
 
-    @Test fun migratesActual21WithoutChangingOldTables() = migrateTo25(21)
-    @Test fun migratesActual22WithoutChangingOldTables() = migrateTo25(22)
-    @Test fun migratesActual23WithoutChangingOldTables() = migrateTo25(23)
+    @Test fun migratesActual21WithoutChangingOldTables() = migrateTo26(21)
+    @Test fun migratesActual22WithoutChangingOldTables() = migrateTo26(22)
+    @Test fun migratesActual23WithoutChangingOldTables() = migrateTo26(23)
 
-    @Test fun migratesActual24AndImportsExternalBillWithoutLosingReview() = migrateTo25(24)
+    @Test fun migratesActual24AndImportsExternalBillWithoutLosingReview() = migrateTo26(24)
 
-    private fun migrateTo25(version: Int) {
+    @Test fun migratesActual25WithAnEmptyTraceAndIntactMirrors() = migrateTo26(25)
+
+    private fun migrateTo26(version: Int) {
         val file = app.getDatabasePath("autoAccount.db").apply { parentFile!!.mkdirs(); delete() }
         val old = schema(version)
-        val current = schema(25)
+        val current = schema(26)
         val tables = current.getAsJsonArray("entities").associateBy { it.asJsonObject["tableName"].asString }
         for (entry in old.getAsJsonArray("entities")) {
             val name = entry.asJsonObject["tableName"].asString
             val latest = tables.getValue(name).asJsonObject
             val added = when {
-                name == "BillInfoModel" && version < 24 -> listOf("appDataId", "syncError")
-                name == "external_bill" -> listOf("isNotBudget", "location", "currency")
+                name == "BillInfoModel" -> buildList {
+                    if (version < 24) addAll(listOf("appDataId", "syncError"))
+                    add("categoryTrace")
+                }
+                name == "external_bill" && version < 25 -> listOf("isNotBudget", "location", "currency")
                 else -> emptyList()
             }
             if (added.isEmpty()) {
@@ -103,7 +108,7 @@ class MigrationTest {
             if (version >= 23) {
                 db.execSQL("INSERT INTO rule_change_audit VALUES (1,'历史','[]','[]','[]',11,0)")
             }
-            if (version == 24) {
+            if (version >= 24) {
                 db.execSQL("UPDATE BillInfoModel SET appDataId=11, syncError='离线' WHERE id=41")
                 db.execSQL("""
                     INSERT INTO external_bill (
@@ -117,6 +122,9 @@ class MigrationTest {
                     )
                 """)
             }
+            if (version == 25) {
+                db.execSQL("UPDATE external_bill SET isNotBudget=1, location='示例地点', currency='JPY' WHERE id=71")
+            }
             db.version = version
         }
         val archived = file.copyTo(File(app.cacheDir, "legacy-$version.db"))
@@ -125,23 +133,25 @@ class MigrationTest {
         runBlocking {
             val db = Db.get()
             assertEquals("账本", db.settingDao().query("legacy")!!.value)
-            assertEquals(25, db.openHelper.readableDatabase.version)
+            assertEquals(26, db.openHelper.readableDatabase.version)
             val bill = db.billInfoDao().queryId(41)!!
             assertEquals(BillInfoModel(
                 id = 41L, type = BillType.Expend, currency = "CNY", money = 19.8, fee = -0.1,
                 time = 100L, shopName = "商户", shopItem = "商品", cateName = "餐饮", extendData = "补充",
                 bookName = "日常", accountNameFrom = "现金", app = "demo", channel = "短信", state = BillState.Edited,
                 remark = "备注", ruleName = "规则", tags = "标签", flag = 1, rawAccountNameFrom = "原账户",
-                appDataId = if (version == 24) 11L else 0L, syncError = if (version == 24) "离线" else "",
+                appDataId = if (version >= 24) 11L else 0L, syncError = if (version >= 24) "离线" else "",
             ), bill)
+            assertEquals("", bill.categoryTrace)
             val expected = if (version >= 23) listOf("历史") else emptyList()
             assertEquals(expected, db.ruleChangeAuditDao().list().map { it.summary })
-            val mirrors = if (version == 24) listOf(ExternalBillModel(
+            val mirrors = if (version >= 24) listOf(ExternalBillModel(
                 id = 71, source = "yimu_mcp", remoteId = "R", bookName = "日常账本", type = "expense",
                 money = 19.8, refundedAmount = 1.5, category = "食品餐饮", subCategory = "午餐", account = "现金",
                 fee = -0.1, remark = "示例商户", tagsJson = """["示例"]""", time = 100, isExcluded = true,
                 origin = "external_auto", reviewState = "pending", suggestedPatchJson = """{"category":"餐饮"}""",
-                fingerprint = "sample", syncedAt = 101, isNotBudget = false, location = "", currency = "",
+                fingerprint = "sample", syncedAt = 101, isNotBudget = version == 25,
+                location = if (version == 25) "示例地点" else "", currency = if (version == 25) "JPY" else "",
             )) else emptyList()
             assertEquals(mirrors, db.externalBillDao().list())
             assertEquals(null, db.ledgerSyncStateDao().get())
@@ -158,7 +168,7 @@ class MigrationTest {
             db.externalBillDao().delete("yimu_mcp", "R")
             Db.import(app, archived)
             val restored = Db.get()
-            assertEquals(25, restored.openHelper.readableDatabase.version)
+            assertEquals(26, restored.openHelper.readableDatabase.version)
             assertEquals(bill, restored.billInfoDao().queryId(41))
             assertEquals(links, restored.mcpWriteAuditDao().list())
             assertEquals(mirrors, restored.externalBillDao().list())
@@ -187,12 +197,12 @@ class MigrationTest {
             val bill = Db.get().billInfoDao().queryId(id)!!
             assertEquals(0, bill.flag)
             assertEquals("", bill.rawAccountNameFrom)
-            assertEquals(25, Db.get().openHelper.readableDatabase.version)
+            assertEquals(26, Db.get().openHelper.readableDatabase.version)
             Db.import(app, archived)
             assertEquals("kept", Db.get().settingDao().query("legacy")?.value)
             assertEquals(null, Db.get().billInfoDao().queryId(id))
         }
-        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(25, c.getInt(0)) }
+        Db.get().openHelper.readableDatabase.query("PRAGMA user_version").use { c -> c.moveToFirst(); assertEquals(26, c.getInt(0)) }
         Db.get().openHelper.readableDatabase.query("SELECT image FROM AppDataModel").close()
     }
 }

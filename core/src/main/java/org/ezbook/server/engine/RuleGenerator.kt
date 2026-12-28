@@ -19,6 +19,7 @@ import com.google.gson.Gson
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.settings.SettingUtils
 
 /**
@@ -139,15 +140,31 @@ object RuleGenerator {
         return js.toString()
     }
 
-    suspend fun category(): String = buildCategoryJs(
-        SettingUtils.jsCommon(), SettingUtils.jsCategory(), Db.get().categoryRuleDao().loadEnabled().map { it.js }
+    /** 未下载云规则包时，也能准确匹配自建时段规则（包括跨午夜的范围）。 */
+    internal fun categoryCommon(shared: String) = shared + "\n" + """
+        if (typeof common === 'undefined') globalThis.common = {};
+        if (typeof common.isTimeInRange !== 'function') common.isTimeInRange = function(a,b,t) {
+            function minutes(x){var p=x.split(':');return +p[0]*60 + +p[1];}
+            var l=minutes(a),r=minutes(b),v=minutes(t);
+            return l<=r ? v>=l&&v<=r : v>=l||v<=r;
+        };
+    """.trimIndent()
+
+    suspend fun category(): String = category(Db.get().categoryRuleDao().loadEnabled())
+
+    internal suspend fun category(rules: List<CategoryRuleModel>, includeCloud: Boolean = true): String = buildCategoryJs(
+        SettingUtils.jsCommon(), if (includeCloud) SettingUtils.jsCategory() else "", rules.map { it.js }
     )
 
     internal fun buildCategoryJs(commonJs: String, category: String, custom: List<String>): String {
-        val categoryCustom = custom.joinToString("\n") { "try {\n$it\n} catch (e) {}" }
+        // 记录真正 return 的规则位置，不能用相同的目标分类反推条件。
+        val categoryCustom = custom.mapIndexed { index, js ->
+            "try { __matchedCategoryRule=$index;\n$js\n} catch (e) {}"
+        }.joinToString("\n")
         return """
             var window = JSON.parse(data);
-            $commonJs
+            ${categoryCommon(commonJs)}
+            var __matchedCategoryRule = -1;
             function getCategory(money,type,shopName,shopItem,time,ruleName){ $categoryCustom return null;};
             // 自定义分类规则优先使用清洗后的商户元数据，避免动态数字影响匹配稳定性
             var categoryInfo = getCategory(
@@ -158,11 +175,15 @@ object RuleGenerator {
                 window.time,
                 window.ruleName
             );
-            if (categoryInfo == null) {
+            if (categoryInfo == null && ${category.isNotBlank()}) {
+                __matchedCategoryRule = -1;
                 $category
                 categoryInfo = category.get(window.money, window.type, window.shopName, window.shopItem, window.time, window.ruleName);
             }
-            if (categoryInfo !== undefined) {
+            if (categoryInfo != null) {
+                if (window.traceCategory && categoryInfo && __matchedCategoryRule >= 0) {
+                    categoryInfo.__ruleIndex = __matchedCategoryRule;
+                }
                 print(JSON.stringify(categoryInfo));
             }
         """.trimIndent()

@@ -544,7 +544,9 @@ class BillService(
      *
      * @param bill 需要分类的账单信息
      */
-    internal suspend fun categoryRule(bill: BillInfoModel): Pair<JsonObject, JsonObject?> {
+    internal suspend fun categoryRule(
+        bill: BillInfoModel, includeCloud: Boolean = true,
+    ): Pair<JsonObject, JsonObject?> {
         // 自定义分类规则匹配前统一清洗商户元数据：
         // 与自动记住分类时的清洗策略保持一致，避免“保存时清洗、匹配时未清洗”导致规则失效。
         val sanitizedShopName = sanitizeCategoryMetaForRule(bill.shopName)
@@ -555,22 +557,29 @@ class BillService(
             addProperty("money", bill.money)
             addProperty("shopName", bill.shopName)
             addProperty("shopItem", bill.shopItem)
+            addProperty("traceCategory", true)
             addProperty("shopNameSanitized", sanitizedShopName)
             addProperty("shopItemSanitized", sanitizedShopItem)
             // 注入格式化后的实际账单时间（24小时制：HH:mm），供分类规则使用
-            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(bill.time))
+            val timeStr = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(bill.time))
             addProperty("time", timeStr)
             addProperty("ruleName", bill.ruleName)
             addProperty("channel", bill.channel)
         }
 
-        val js = ruleGenerator.category()
+        val rules = db.categoryRuleDao().loadEnabled()
+        val js = ruleGenerator.category(rules, includeCloud)
         val categoryJson = runCatchingExceptCancel {
             Gson().fromJson(
                 executeJs(js, win.toString()),
                 JsonObject::class.java
             )
         }.getOrNull()
+        val matched = categoryJson?.remove("__ruleIndex")?.asInt?.let(rules::getOrNull)
+        val result = categoryJson.safeGetStringNonBlank("category", "")
+        bill.recordDecision(if (result.isNotBlank() && result !in listOf("其他", "其它", "未分类")) {
+            CategoryTrace("rule", rule = matched?.conditionSummary().orEmpty(), result = result)
+        } else CategoryTrace(result = bill.cateName))
         ServerLog.d("Category rule evaluated")
         return win to categoryJson
     }
@@ -581,7 +590,7 @@ class BillService(
             bill.bookName = resolveBookByNameOrDefault(bill.bookName).name
             return
         }
-        val (win, categoryJson) = categoryRule(bill)
+        val (_, categoryJson) = categoryRule(bill)
         // 设置账本名称与分类（优先规则结果，否则默认值）
         // 将账本指针（如"默认账本"）解析为数据库中真实存在的账本名称
         val rawBookName = categoryJson.safeGetStringNonBlank("book", SettingUtils.bookName())
@@ -601,12 +610,8 @@ class BillService(
             SettingUtils.featureAiAvailable() &&
             SettingUtils.aiCategoryRecognition()
         ) {
-            bill.cateName = categoryTool.execute(
-                win.toString(),
-                bill.app,
-                dataType,
-                categories
-            ).takeUnless { it.isNullOrEmpty() } ?: bill.cateName
+            bill.cateName = classifyWithHistory(categoryTool, bill, dataType, categories)
+                .takeUnless { it.isNullOrEmpty() } ?: bill.cateName
             ServerLog.d("AI category evaluated")
 
             resolvedCategory = resolveMappedCategory(bill, categories)
@@ -617,6 +622,7 @@ class BillService(
                 ?: bill.cateName
             ServerLog.d("Category fallback evaluated")
         }
+        bill.recordDecision(bill.decisionTrace().copy(result = bill.cateName))
     }
 
     /**

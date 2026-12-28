@@ -49,6 +49,9 @@ interface CategoryRuleDao {
     @Query("SELECT sort FROM CategoryRuleModel WHERE id=:id")
     suspend fun currentSort(id: Long): Int?
 
+    @Query("SELECT MIN(sort) FROM CategoryRuleModel")
+    suspend fun minSort(): Int?
+
     @Query("SELECT MAX(sort) FROM CategoryRuleModel")
     suspend fun maxSort(): Int?
 

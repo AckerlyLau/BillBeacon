@@ -125,6 +125,7 @@ class BackupRoundTripTest : AppServerTestBase() {
     @Test fun restoresV203WithRealV22SchemaAndOriginalBill() = restoreLegacy(22)
     @Test fun restoresV203WithRealV23SchemaAndOriginalBill() = restoreLegacy(23)
     @Test fun restoresV203WithRealV24SchemaAndExternalBill() = restoreLegacy(24)
+    @Test fun restoresV203WithRealV25SchemaAndExternalBill() = restoreLegacy(25)
 
     @Test fun ruleAuditBufferAndExternalFieldsSurviveV25Backup() = runBlocking<Unit> {
         val audit = org.ezbook.server.db.model.RuleChangeAuditModel(
@@ -132,7 +133,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         )
         val id = db.ruleChangeAuditDao().insert(audit)
         val source = db.dataDao().insert(AppDataModel().apply { data = "Synthetic source" })
-        val bill = BillInfoModel(money = 32.1, appDataId = source, syncError = "Offline")
+        val bill = BillInfoModel(money = 32.1, appDataId = source, syncError = "Offline",
+            categoryTrace = """{"method":"rule","result":"餐饮"}""")
         val billId = BillAPI.put(bill)
         val mirror = ExternalBillModel(source = "yimu_mcp", remoteId = "77", type = "expense",
             money = 32.1, isNotBudget = true, location = "示例地点", currency = "USD")
@@ -148,6 +150,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(source, BillAPI.get(billId)!!.appDataId)
         assertEquals("Synthetic source", Db.get().dataDao().byId(source)?.data)
         assertEquals("Offline", BillAPI.get(billId)!!.syncError)
+        assertEquals(bill.categoryTrace, BillAPI.get(billId)!!.categoryTrace)
         assertEquals(mirror.copy(id = remoteId), Db.get().externalBillDao().find(mirror.source, mirror.remoteId))
     }
 
@@ -155,21 +158,28 @@ class BackupRoundTripTest : AppServerTestBase() {
         val manager = BackupFileManager(app)
         val id = BillAPI.put(BillInfoModel(money = 108.75, remark = "旧版账单"))
         val oldMirror = ExternalBillModel(source = "yimu_mcp", remoteId = "501", type = "expense",
-            money = 11.5, bookName = "日常账本", category = "食品餐饮", subCategory = "午餐", isExcluded = true)
-        val mirrorId = if (version == 24) db.externalBillDao().insert(oldMirror) else null
+            money = 11.5, bookName = "日常账本", category = "食品餐饮", subCategory = "午餐", isExcluded = true,
+            isNotBudget = version == 25, currency = if (version == 25) "CAD" else "")
+        val mirrorId = if (version >= 24) db.externalBillDao().insert(oldMirror) else null
         val out = File(app.cacheDir, "export.pk")
         drive { manager.packData(out.absolutePath) }
         val temp = File(app.cacheDir, "legacy").apply { mkdirs() }
         ZipUtils.unzip(out.absolutePath, temp.absolutePath)
+        val index = temp.resolve("auto.index")
+        val manifest = JsonParser.parseString(index.readText()).asJsonObject
+        assertEquals(203, manifest["version"].asInt)
+        manifest.addProperty("packageName", "net.ankio.auto")
+        index.writeText(manifest.toString())
         val schema = com.google.gson.JsonParser.parseString(
             File("../core/schemas/org.ezbook.server.db.AppDatabase/$version.json").readText()
         ).asJsonObject.getAsJsonObject("database")
         SQLiteDatabase.openDatabase(temp.resolve("auto.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { file ->
+            file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN categoryTrace")
             if (version < 24) {
                 file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN appDataId")
                 file.execSQL("ALTER TABLE BillInfoModel DROP COLUMN syncError")
             }
-            if (version >= 22) {
+            if (version in 22..24) {
                 file.execSQL("ALTER TABLE external_bill DROP COLUMN isNotBudget")
                 file.execSQL("ALTER TABLE external_bill DROP COLUMN location")
                 file.execSQL("ALTER TABLE external_bill DROP COLUMN currency")
@@ -191,7 +201,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals("旧版账单", BillAPI.get(id)!!.remark)
         assertEquals(0L, BillAPI.get(id)!!.appDataId)
         assertEquals("", BillAPI.get(id)!!.syncError)
-        assertEquals(25, Db.get().openHelper.readableDatabase.version)
+        assertEquals("", BillAPI.get(id)!!.categoryTrace)
+        assertEquals(26, Db.get().openHelper.readableDatabase.version)
         assertEquals(listOfNotNull(mirrorId?.let { oldMirror.copy(id = it) }), Db.get().externalBillDao().list())
     }
 

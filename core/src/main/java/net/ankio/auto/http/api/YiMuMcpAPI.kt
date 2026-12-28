@@ -46,9 +46,9 @@ object YiMuMcpAPI {
     suspend fun reviewMerged(config: YiMuMcpConfig, localId: Long) {
         if (config.mergeLevel == YiMuMergeLevel.OFF.value) return
         if (!config.enabled || !config.silentWrite) {
-            reviewMergedSources(localId, config.mergeLevel, null)
+            reviewMergedSources(localId, config.mergeLevel, null, mode = config.reviewMode)
         } else {
-            call(config) { YiMuReviewPipeline(it, mergeLevel = config.mergeLevel).afterMerge(localId) }
+            call(config) { YiMuReviewPipeline(it, config.reviewMode, config.mergeLevel).afterMerge(localId) }
         }
     }
 

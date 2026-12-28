@@ -15,195 +15,214 @@
 
 package org.ezbook.server.currency
 
-import org.ezbook.server.tools.*
-
 import com.google.gson.Gson
-import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CurrencyModel
-import org.ezbook.server.log.ServerLog
-import java.util.concurrent.TimeUnit
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.projectAmount
+import org.ezbook.server.tools.runCatchingExceptCancel
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.TimeUnit
 
-/**
- * 汇率服务
- *
- * 职责：
- * - 从 CDN 获取汇率数据（IO 线程安全）
- * - 缓存当天的 CurrencyModel 表，避免重复请求和重复换算
- * - 提供单个/全量 CurrencyModel 查询
- *
- * 所有公开方法均为 suspend，内部自行切 IO 线程，调用方无需关心线程。
- *
- * 汇率 API：https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/{base}.json
- * 返回格式：{ "date": "2024-01-15", "{base}": { "usd": 0.139, ... } }
- * 含义：1 单位 base = x 单位 target
- */
 object CurrencyService {
+    const val MISSING_RATE = "缺少有效汇率：请在「设置 › 记账设置」开启多币种后重试，或点击编辑手动核对"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
+    // 宿主偏好先于后台设置落库，关闭开关后即使 Room 还未同步也不再发起请求。
+    @Volatile private var deviceEnabled: () -> Boolean = { true }
+    fun setEnabledProvider(provider: () -> Boolean) { deviceEnabled = provider }
+    private suspend fun enabled() = deviceEnabled() && SettingUtils.featureMultiCurrency()
 
-    private val gson = Gson()
+    private val provider = CurrencyRateProvider()
+    private val tables = CurrencyTables(
+        today = { LocalDate.now().toString() },
+        read = { Db.get().settingDao().query("currency_rates_$it")?.value },
+        write = { base, json -> Db.get().settingDao().set("currency_rates_$base", json) },
+    ) { base -> provider.load(base, ::enabled) }
 
-    /**
-     * 汇率接口地址，按顺序尝试，第一个解析成功的结果即返回。
-     */
-    private val RATE_API_URLS = listOf(
-        "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/{base}.json",
-        "https://latest.currency-api.pages.dev/v1/currencies/{base}.json",
-        "https://allratestoday.com/api/compat/currency-api/latest/v1/currencies/{base}.json"
-    )
-
-    private val tables = CurrencyTables(::todayString) { base ->
-        withContext(Dispatchers.IO) { buildModelsFromApi(base) }
+    suspend fun getModels(baseCurrency: String): Map<String, CurrencyModel> {
+        if (!enabled()) return emptyMap()
+        val models = tables.getModels(baseCurrency)
+        return if (enabled()) models else emptyMap()
     }
 
-    suspend fun getModels(baseCurrency: String) = tables.getModels(baseCurrency)
-
-    suspend fun getModel(currencyCode: String, baseCurrency: String) =
-        tables.getModel(currencyCode, baseCurrency)
-
-    /**
-     * 向后兼容：构造 CurrencyModel（供 BillService 调用）
-     */
-    suspend fun buildCurrencyModel(
-        currencyCode: String,
-        baseCurrency: String
-    ): CurrencyModel = getModel(currencyCode, baseCurrency)
-
-    /**
-     * 从 API 获取原始汇率并转换为 CurrencyModel 表
-     * 调用方应确保在 IO 线程执行
-     */
-    private fun buildModelsFromApi(baseCurrency: String): Map<String, CurrencyModel> {
-        val rawRates = fetchRatesFromApi(baseCurrency)
-        if (rawRates.isEmpty()) {
-            ServerLog.e("CurrencyService buildModels: raw rates empty for $baseCurrency")
-            return emptyMap()
+    suspend fun getModel(currencyCode: String, baseCurrency: String): CurrencyModel {
+        val code = currencyCode.trim().uppercase()
+        val base = baseCurrency.trim().uppercase()
+        if (code == base) return CurrencyModel(code, base, 1.0, System.currentTimeMillis())
+        if (enabled()) {
+            val model = tables.getModel(code, base)
+            if (enabled()) return model
         }
-
-        val now = System.currentTimeMillis()
-        val result = mutableMapOf<String, CurrencyModel>()
-
-        rawRates.forEach { (code, apiRate) ->
-            // API: 1 baseCurrency = apiRate targetCurrency
-            // 转换: 1 targetCurrency = 1/apiRate baseCurrency
-            if (apiRate.isFinite() && apiRate > 0 && (1.0 / apiRate).isFinite()) {
-                val upperCode = code.uppercase()
-                result[upperCode] = CurrencyModel(
-                    code = upperCode,
-                    baseCurrency = baseCurrency,
-                    rate = 1.0 / apiRate,
-                    timestamp = now
-                )
-            }
-        }
-
-        // 本位币自身
-        result[baseCurrency] = CurrencyModel(
-            code = baseCurrency,
-            baseCurrency = baseCurrency,
-            rate = 1.0,
-            timestamp = now
-        )
-
-        ServerLog.d("CurrencyService built ${result.size} models from API | base=$baseCurrency")
-        return result
+        return CurrencyModel(code, base, 0.0)
     }
 
-    /**
-     * 从 CDN API 获取原始汇率数据，依次尝试 [RATE_API_URLS]
-     */
-    private fun fetchRatesFromApi(baseCurrency: String): Map<String, Double> {
-        val base = baseCurrency.lowercase()
-        for (template in RATE_API_URLS) {
-            val rates = fetchRatesFromUrl(template.replace("{base}", base), base)
-            if (rates.isNotEmpty()) return rates
-        }
-        ServerLog.e("CurrencyService all rate APIs failed | base=$base")
-        return emptyMap()
+    suspend fun buildCurrencyModel(currencyCode: String, baseCurrency: String) =
+        getModel(currencyCode, baseCurrency)
+
+    suspend fun lastUpdatedAt(baseCurrency: String): Long? = tables.lastUpdatedAt(baseCurrency)
+
+    /** 自动更新按 24 小时计；手动更新即使今天已有缓存也访问上游。 */
+    suspend fun refresh(baseCurrency: String, force: Boolean = false): Boolean =
+        enabled() && tables.refresh(baseCurrency, force)
+
+    /** 仅补齐无效的原币快照。远端已折算的金额不走此接口，编辑中的草稿不提前落库。 */
+    suspend fun ensureRate(bill: BillInfoModel, baseCurrency: String, persist: Boolean = true): Boolean {
+        val original = bill.currency
+        val base = baseCurrency.trim().uppercase()
+        if (projectAmount(bill.money, original, base) != null) return true
+        val raw = original.trim()
+        val code = if (raw.startsWith('{')) {
+            runCatching { JsonParser.parseString(raw).asJsonObject["code"].asString }.getOrNull()
+                ?: return false
+        } else raw
+        if (!validCode.matches(code.trim().uppercase())) return false
+        val model = getModel(code, base)
+        if (!model.valid() || !enabled() || !SettingUtils.baseCurrency().trim().equals(base, true)) return false
+        val snapshot = model.toJson()
+        if (bill.currency != original || projectAmount(bill.money, snapshot, base) == null) return false
+        if (persist && bill.id > 0 &&
+            Db.get().billInfoDao().updateCurrency(bill.id, original, snapshot) != 1
+        ) return false
+        bill.currency = snapshot
+        return true
     }
-
-    private fun fetchRatesFromUrl(url: String, base: String): Map<String, Double> {
-        ServerLog.d("CurrencyService fetching")
-
-        return runCatching {
-            val request = Request.Builder().url(url).get().build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    ServerLog.e("CurrencyService API failed: HTTP ${response.code}")
-                    return@runCatching emptyMap()
-                }
-
-                val body = response.body?.string() ?: return@runCatching emptyMap()
-                val json = gson.fromJson(body, JsonObject::class.java)
-
-                // 解析: { "date": "...", "{base}": { "usd": 0.139, ... } }
-                val ratesObj = json.getAsJsonObject(base)
-                    ?: return@runCatching emptyMap()
-
-                val result = mutableMapOf<String, Double>()
-                ratesObj.entrySet().forEach { (key, value) ->
-                    runCatching {
-                        result[key] = value.asDouble
-                    }
-                }
-
-                ServerLog.d("CurrencyService API success: ${result.size} rates parsed")
-                result
-            }
-        }.onFailure {
-            ServerLog.e("CurrencyService fetch error")
-        }.getOrDefault(emptyMap())
-    }
-
-    /** 今天的日期字符串，用于缓存失效判断 */
-    private fun todayString(): String =
-        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-            .format(java.util.Date())
 }
 
-/** 同一本位币每天仅加载一次。跨币种换算在释放加载锁后进行。 */
+private val validCode = Regex("[A-Z0-9]{2,12}")
+private fun CurrencyModel.valid() = rate.isFinite() && rate > 0
+
+/** 上游均返回 1 本位币兑换的原币数量；统一转为每单位原币折合的本位币金额。 */
+internal class CurrencyRateProvider(
+    private val urls: List<String> = listOf(
+        "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/{base}.json",
+        "https://latest.currency-api.pages.dev/v1/currencies/{base}.json",
+        "https://allratestoday.com/api/compat/currency-api/latest/v1/currencies/{base}.json",
+        "https://open.er-api.com/v6/latest/{BASE}",
+    ),
+) {
+    private val client = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+
+    suspend fun load(base: String, enabled: suspend () -> Boolean): Map<String, CurrencyModel> =
+        withContext(Dispatchers.IO) {
+            for (template in urls) {
+                currentCoroutineContext().ensureActive()
+                if (!enabled()) break
+                val url = template.replace("{base}", base.lowercase()).replace("{BASE}", base)
+                val models = runCatchingExceptCancel { fetch(url, base) }.getOrNull()
+                if (!models.isNullOrEmpty() && enabled()) return@withContext models
+            }
+            emptyMap()
+        }
+
+    private fun fetch(url: String, base: String): Map<String, CurrencyModel> {
+        val request = Request.Builder().url(url).build()
+        val root = client.newCall(request).execute().use {
+            if (!it.isSuccessful) return emptyMap()
+            JsonParser.parseString(it.body?.string() ?: return emptyMap()).asJsonObject
+        }
+        if (root.has("base_code") && !root["base_code"].asString.equals(base, true)) return emptyMap()
+        val rates = (root[base.lowercase()] ?: root["rates"] ?: return emptyMap()).asJsonObject
+        val now = System.currentTimeMillis()
+        val models = mutableMapOf<String, CurrencyModel>()
+        for ((key, value) in rates.entrySet()) {
+            val code = key.uppercase()
+            if (code == base || !validCode.matches(code) || !value.isJsonPrimitive) continue
+            val apiRate = value.asString.toDoubleOrNull() ?: continue
+            val model = CurrencyModel(code, base, 1.0 / apiRate, now)
+            if (model.valid()) models[code] = model
+        }
+        if (models.isNotEmpty()) models[base] = CurrencyModel(base, base, 1.0, now)
+        return models
+    }
+}
+
+/** 同一本位币串行更新。跨币种换算在释放加载锁后进行，不在数据库事务内联网。 */
 internal class CurrencyTables(
     private val today: () -> String,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val read: (suspend (String) -> String?)? = null,
+    private val write: (suspend (String, String) -> Unit)? = null,
     private val load: suspend (String) -> Map<String, CurrencyModel>,
 ) {
-    private data class Table(val day: String, val models: Map<String, CurrencyModel>)
+    private data class Table(
+        val baseCurrency: String, val day: String, val updatedAt: Long, val rates: Map<String, Double>,
+    ) {
+        fun models() = rates.mapValues { (code, rate) -> CurrencyModel(code, baseCurrency, rate, updatedAt) }
+    }
+
+    private val gson = Gson()
     private val cache = ConcurrentHashMap<String, Table>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    private val dayMillis = TimeUnit.DAYS.toMillis(1)
+
+    private suspend fun stored(base: String): Table? {
+        if (read == null) return cache[base]
+        // 换库或恢复备份后以当前库为准；损坏、币种不符的快照不参与折算。
+        return runCatchingExceptCancel {
+            val table = gson.fromJson(read.invoke(base), Table::class.java)
+            table?.takeIf {
+                it.baseCurrency == base && it.updatedAt in 1..now() && it.day.isNotBlank() &&
+                    it.rates.isNotEmpty() && it.rates.values.all { rate -> rate.isFinite() && rate > 0 }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun lastUpdatedAt(base: String) = stored(base.trim().uppercase())?.updatedAt
+
+    private suspend fun update(base: String): Table? {
+        val rates = runCatchingExceptCancel { load(base) }.getOrNull()
+            ?.filterValues { it.valid() && it.baseCurrency == base }?.mapValues { it.value.rate }
+        if (rates.isNullOrEmpty()) return null
+        val table = Table(base, today(), now(), rates)
+        if (write == null) cache[base] = table
+        else runCatchingExceptCancel { write.invoke(base, gson.toJson(table)) }.getOrElse { return null }
+        return table
+    }
+
+    suspend fun refresh(baseCurrency: String, force: Boolean): Boolean {
+        val base = baseCurrency.trim().uppercase()
+        if (!validCode.matches(base)) return false
+        return locks.computeIfAbsent(base) { Mutex() }.withLock {
+            val last = lastUpdatedAt(base)
+            if (!force && last != null && now() - last in 0 until dayMillis) return@withLock true
+            update(base) != null
+        }
+    }
 
     suspend fun getModels(baseCurrency: String): Map<String, CurrencyModel> {
         val base = baseCurrency.trim().uppercase()
-        if (!base.matches(Regex("[A-Z0-9]{2,12}"))) return emptyMap()
-        fun current() = cache[base]?.takeIf { it.day == today() }?.models
-        return current() ?: locks.computeIfAbsent(base) { Mutex() }.withLock {
-            current() ?: run {
-                val day = today()
-                load(base).toMap().also { if (it.isNotEmpty()) cache[base] = Table(day, it) }
-            }
+        if (!validCode.matches(base)) return emptyMap()
+        return locks.computeIfAbsent(base) { Mutex() }.withLock {
+            val prior = stored(base)
+            val table = prior?.takeIf { it.day == today() && now() - it.updatedAt in 0 until dayMillis }
+                ?: update(base)
+                ?: prior?.takeIf { now() - it.updatedAt in 0..14 * dayMillis }
+            table?.models().orEmpty()
         }
     }
 
     suspend fun getModel(currencyCode: String, baseCurrency: String): CurrencyModel {
         val code = currencyCode.trim().uppercase()
         val base = baseCurrency.trim().uppercase()
-        fun model(rate: Double) = CurrencyModel(code, base, rate, System.currentTimeMillis())
+        fun model(rate: Double) = CurrencyModel(code, base, rate, now())
         if (code == base) return model(1.0)
-        fun CurrencyModel.valid() = rate > 0 && rate.isFinite()
-        getModels(base)[code]?.takeIf { it.valid() }?.let { return it }
+        getModels(base)[code]?.let { return it }
         if (base == "CNY") return model(0.0)
         val cny = getModels("CNY")
-        val numerator = cny[code]?.takeIf { it.valid() } ?: return model(0.0)
-        val denominator = cny[base]?.takeIf { it.valid() } ?: return model(0.0)
+        val numerator = cny[code] ?: return model(0.0)
+        val denominator = cny[base] ?: return model(0.0)
         val rate = numerator.rate / denominator.rate
-        return model(if (rate.isFinite()) rate else 0.0)
+        return CurrencyModel(code, base, if (rate.isFinite()) rate else 0.0, numerator.timestamp)
     }
 }

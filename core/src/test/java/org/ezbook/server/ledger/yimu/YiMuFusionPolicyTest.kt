@@ -32,8 +32,8 @@ class YiMuFusionPolicyTest : CoreTestBase() {
     private suspend fun save(bill: BillInfoModel) = bill.copy(id = bills.insert(bill))
     private suspend fun pair(
         client: YiMuMcpClient?, row: ExternalBillModel, bill: BillInfoModel, level: String = "standard",
-        allowWrite: Boolean = true, analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
-    ) = reviewGate.withLock { reconcilePair(client, row, bill, "sentinel", level, allowWrite, analyze) }
+        allowWrite: Boolean = true, mode: String = "suggest", analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
+    ) = reviewGate.withLock { reconcilePair(client, row, bill, "sentinel", level, allowWrite, analyze, mode) }
 
     private suspend fun checkManual(result: FusionResult, bill: BillInfoModel) {
         assertFalse(result.failed)
@@ -92,7 +92,8 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertTrue(server.calls.isEmpty())
             val done = pair(client, pending.row, richer, "conservative").row
             assertEquals("applied", done.reviewState)
-            assertEquals("", done.suggestedPatchJson)
+            assertEquals(setOf("appDataId", "categoryTrace", "mergeAudit"), done.reviewData().keySet())
+            assertEquals("auto", done.reviewData()["mergeAudit"].asJsonObject.str("mergeMode"))
             assertEquals("早餐", done.subCategory)
             assertEquals("示例食堂", done.remark)
             assertEquals(setOf("id", "remark", "sub_category"), server.last("update_bill").keySet())
@@ -101,6 +102,8 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             val saved = pair(client, explicit, save(local), "conservative") {
                 ReviewSuggestion("购物", remark = "新备注", fromRule = true)
             }.row
+            assertEquals("pending", saved.reviewState)
+            assertEquals("购物", saved.reviewData().str("category"))
             assertEquals(explicit.path(), saved.path())
             assertEquals(explicit.remark, saved.remark)
             assertEquals(1, server.calls.size)
@@ -116,19 +119,29 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             for (level in listOf("standard", "aggressive")) {
                 val bill = save(ai)
                 val row = explicit.copy(remoteId = level)
-                assertEquals("出行", pair(client, row, bill, level).row.category)
+                val linked = pair(client, row, bill, level).row
+                assertEquals("出行", linked.category)
+                assertEquals("pending", linked.reviewState)
+                assertEquals("餐饮", linked.reviewData().str("category"))
                 assertEquals(BillState.Synced, bills.queryId(bill.id)?.state)
             }
             val pending = save(ai)
             val review = pair(client, remote, pending)
-            checkManual(review, pending)
+            assertEquals("pending", review.row.reviewState)
+            assertEquals(remote.remoteId, links.activeForBill(pending.id).single().remoteBillId)
             assertTrue(server.calls.isEmpty())
-            assertEquals("餐饮 - 早餐", pair(client, review.row, pending, "aggressive").row.path())
+            // 切换合并档位不会授权 AI 改分类，必须启用自动修改。
+            val linked = bills.queryId(pending.id)!!
+            val applied = pair(client, review.row, linked, "aggressive", mode = "auto_apply").row
+            assertEquals("餐饮 - 早餐", applied.path())
+            assertEquals("applied", applied.reviewState)
             val suggested = ReviewSuggestion("出行", confidence = 0.7, fromAi = true)
-            val inferred = pair(client, remote.copy(remoteId = "R21"), save(local), "aggressive") { suggested }
+            val inferred = pair(client, remote.copy(remoteId = "R21"), save(local), "standard", mode = "auto_apply") { suggested }
             assertEquals("出行", inferred.row.category)
             val known = pair(client, explicit.copy(remoteId = "R22"), save(ai)) { suggested.copy(category = "购物") }
             assertEquals("出行", known.row.category)
+            assertEquals("pending", known.row.reviewState)
+            assertEquals("购物", known.row.reviewData().str("category"))
             assertEquals(listOf("update_bill", "update_bill"), server.calls.map { it.first })
         }
     }
@@ -146,7 +159,10 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertEquals("交通", pair(client, row, bill, "aggressive").row.category)
             assertEquals(BillState.Synced, bills.queryId(bill.id)?.state)
             val next = save(ai)
-            checkManual(pair(client, remote.copy(remoteId = "fallback"), next), next)
+            val review = pair(client, remote.copy(remoteId = "fallback"), next).row
+            assertEquals("pending", review.reviewState)
+            assertEquals("早餐", review.reviewData().str("sub_category"))
+            assertEquals("fallback", links.activeForBill(next.id).single().remoteBillId)
             assertTrue(server.calls.isEmpty())
         }
     }
@@ -160,8 +176,8 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         FakeYiMuMcpServer().use { server ->
             val client = YiMuMcpClient(server.config())
             val pending = pair(client, remote, parent).row
-            assertEquals("duplicate_suspected", pending.reviewState)
-            assertEquals(parent.id, pending.duplicateLocalId())
+            assertEquals("pending", pending.reviewState)
+            assertEquals(parent.id, pending.reviewData()["mergeAudit"].asJsonObject["localBillId"].asLong)
             assertEquals("其他", pending.category)
             assertEquals(pending, db.externalBillDao().pending().single())
             assertEquals(child, bills.queryId(child.id))
@@ -357,7 +373,10 @@ class YiMuFusionPolicyTest : CoreTestBase() {
                 val row = remote.copy(remoteId = "L$index")
                 val result = pair(connected, row, bill, allowWrite = false)
                 assertFalse(result.failed)
-                assertEquals(row, result.row.copy(id = 0))
+                assertEquals("reviewed", result.row.reviewState)
+                assertEquals("external_auto", result.row.origin)
+                assertEquals(row, result.row.copy(id = 0, origin = row.origin, reviewState = row.reviewState, suggestedPatchJson = ""))
+                assertTrue(result.row.reviewData().has("mergeAudit"))
                 assertEquals(row.remoteId, links.activeForBill(bill.id).single().remoteBillId)
                 for (id in listOf(bill.id, child.id)) assertEquals(BillState.Synced, bills.queryId(id)?.state)
             }

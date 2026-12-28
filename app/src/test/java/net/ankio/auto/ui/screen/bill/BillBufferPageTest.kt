@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.height
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.google.gson.Gson
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
@@ -40,8 +41,11 @@ import net.ankio.auto.ui.screen.sheet.SheetTags
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.analysis.CategoryTrace
+import org.ezbook.server.analysis.SimilarBill
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
@@ -50,6 +54,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
+import org.ezbook.server.ledger.yimu.MergeAudit
 import org.ezbook.server.ledger.yimu.toDisplayBill
 import org.junit.Assert.*
 import org.junit.Before
@@ -123,6 +128,146 @@ class BillBufferPageTest : AppServerTestBase() {
     private fun click(tag: String) {
         await { visible(tag) }
         node(tag).performScrollTo().performClick()
+    }
+
+    private fun closeDetails() {
+        node("buffer:detail:close").assertIsDisplayed().performClick()
+        await { !visible("buffer:detail") }
+    }
+
+    @Test fun failedAiReviewShowsTheSafeReasonWithoutInventingHistory() {
+        val trace = CategoryTrace(originalCategory = "Food", result = "Food", reason = "http_401")
+        val id = review("reviewed", Gson().toJson(mapOf("categoryTrace" to trace)))
+        open()
+        click("buffer:detail:review:$id")
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_fallback))
+        compose.onNodeWithText(app.getString(R.string.ai_failure_auth), substring = true).assertExists()
+        compose.onNodeWithText(app.getString(R.string.decision_similar)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.decision_no_similar)).assertDoesNotExist()
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun reviewedMcpIsCommittedAndShowsOriginalFieldsAndMappingWithoutNetworkAccess() {
+        val trace = CategoryTrace(method = "mapping", mappedFrom = "Breakfast", mappedTo = "Food", result = "Food")
+        val id = review("reviewed", Gson().toJson(mapOf("categoryTrace" to trace)))
+        val saved = drive { db.externalBillDao().byId(id)!! }
+        val key = "review:$id"
+        open()
+        await { visible("buffer:detail:$key") }
+        compose.onNodeWithText(app.getString(R.string.buffer_reviewed)).assertExists()
+        click("buffer:filter:PENDING_REVIEW")
+        node("buffer:$key").assertDoesNotExist()
+        click("buffer:filter:COMMITTED")
+        node("buffer:apply:$key").assertDoesNotExist()
+        node("buffer:ignore:$key").assertDoesNotExist()
+        click("buffer:detail:$key")
+        node("buffer:detail:source").assertTextContains(app.getString(R.string.buffer_yimu), substring = true)
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_mapping))
+        compose.onNodeWithText("Breakfast → Food").assertExists()
+        click("buffer:detail:original")
+        compose.onNodeWithText(app.getString(R.string.review_remote_id) + "  R1").assertExists()
+        compose.onNodeWithText(app.getString(R.string.float_remark) + "  Morning").assertExists()
+        closeDetails()
+        node("buffer:multi").performClick()
+        node("buffer:detail:$key").assertDoesNotExist()
+        node("buffer:select:$key").assertDoesNotExist()
+        node("buffer:all").assertIsNotEnabled()
+        assertEquals(saved, drive { db.externalBillDao().byId(id) })
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun legacyLocalBillStillOpensItsOriginalMessageWithoutInventingAReason() {
+        val source = drive { db.dataDao().insert(AppDataModel().apply {
+            type = DataType.NOTICE
+            this.app = "com.tencent.mm"
+            data = "Sample payment"
+            rule = "Sample recognition"
+            time = now
+        }) }
+        val row = bill(BillState.Wait2Edit, source = source)
+        open()
+        click("buffer:detail:local:${row.id}")
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_unknown))
+        await { compose.onAllNodesWithText(app.getString(R.string.review_match, "Sample recognition")).fetchSemanticsNodes().isNotEmpty() }
+        node("buffer:detail:source").assertTextContains(app.getString(R.string.rule_app_wechat), substring = true)
+            .assertTextContains(app.getString(R.string.data_type_notice), substring = true)
+        click("buffer:detail:original")
+        detail("buffer:detail:raw").assertTextEquals("Sample payment")
+        closeDetails()
+        assertEquals(row, drive { BillAPI.get(row.id) })
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun mergedPairKeepsBothSourcesAndPendingDecisionInOneNarrowCard() {
+        val gson = Gson()
+        val sources = drive {
+            listOf("Remote sample", "Local sample").map { raw ->
+                db.dataDao().insert(AppDataModel().apply { data = raw; time = now })
+            }
+        }
+        val local = bill(BillState.Synced, source = sources.last())
+        val localTrace = CategoryTrace(method = "rule", rule = "商户包含早餐店", result = "早餐", recognitionModel = "Sample OCR")
+        val localSnapshot = local.copy(cateName = "早餐", categoryTrace = gson.toJson(localTrace))
+        val remoteTrace = CategoryTrace(method = "ai", aiModel = "Sample AI", originalCategory = "Other", result = "Food",
+            similar = List(10) { SimilarBill("2026-01-12 08:00", 8.0, "主账", "早餐店 #$it", "示例渠道", "早餐", .87) })
+        val winner = BillInfoModel(type = BillType.Expend, time = now, money = 20.0, state = BillState.Synced,
+            cateName = "Other", remark = "Morning", appDataId = sources.first(), categoryTrace = gson.toJson(remoteTrace))
+        val audit = MergeAudit("merged", "auto", "remote", local.id, winner, localSnapshot)
+        val id = review(patch = gson.toJson(mapOf("appDataId" to sources.first(), "mergeAudit" to audit,
+            "categoryTrace" to remoteTrace, "category" to "Food")))
+        val key = "review:$id"
+        val pair = drive { loadBuffer(0).single() as BufferEntry.Merged }
+        assertEquals(BufferFilter.PENDING_REVIEW, pair.filter)
+        assertEquals(audit, pair.audit)
+        open()
+        await { visible("buffer:apply:$key") }
+        node("buffer:local:${local.id}").assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.buffer_auto_merged)).assertExists()
+        detail("buffer:badge:$key:winner").assertTextEquals(app.getString(R.string.buffer_winner))
+        detail("buffer:badge:$key:loser").assertTextEquals(app.getString(R.string.buffer_absorbed))
+        detail("buffer:muted:$key:loser").assertExists()
+        detail("buffer:notice:$key").assertTextContains("Other → Food", substring = true)
+        click("buffer:detail:$key:winner")
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_ai))
+        compose.onNodeWithText(app.getString(R.string.decision_model, "Sample AI")).assertExists()
+        compose.onNodeWithText(app.getString(R.string.decision_reference, "Other")).assertExists()
+        compose.onAllNodesWithText(app.getString(R.string.decision_similarity, 87), substring = true).assertCountEquals(10)
+        node("buffer:similar:9").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("早餐店 #9", substring = true).assertIsDisplayed()
+        click("buffer:detail:original")
+        await { compose.onAllNodesWithTag("buffer:detail:raw", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        detail("buffer:detail:raw").assertTextEquals("Remote sample")
+        closeDetails()
+        click("buffer:detail:$key:loser")
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_rule))
+        compose.onNodeWithText(localTrace.rule).assertExists()
+        compose.onNodeWithText(app.getString(R.string.decision_result, "早餐")).assertExists()
+        compose.onNodeWithText(app.getString(R.string.decision_recognition_model, "Sample OCR")).assertExists()
+        node("buffer:similar:0").assertDoesNotExist()
+        click("buffer:detail:original")
+        await { compose.onAllNodesWithTag("buffer:detail:raw", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        detail("buffer:detail:raw").assertTextEquals("Local sample")
+        closeDetails()
+
+        node("buffer:multi").performClick()
+        node("buffer:all").performClick()
+        node("buffer:select:$key").assertIsOn()
+        node("buffer:recommend").assertTextEquals(app.getString(R.string.buffer_process_selected, 1))
+        node("buffer:detail:$key:winner").assertDoesNotExist()
+        node("buffer:multi").performClick()
+        node("buffer:ignore:$key").assertIsEnabled()
+        assertTrue(server.tools.isEmpty())
+        click("buffer:apply:$key")
+        await { drive { db.externalBillDao().byId(id)?.reviewState == "applied" } && !visible("buffer:apply:$key") }
+        val applied = drive { loadBuffer(0).single() as BufferEntry.Merged }
+        assertEquals(BufferFilter.COMMITTED, applied.filter)
+        assertEquals("Food", applied.audit.winnerSnapshot.cateName)
+        assertEquals(localSnapshot, applied.audit.loserSnapshot)
+        assertEquals(listOf("update_bill"), server.tools)
+        assertFalse("categoryTrace" in server.updated || "mergeAudit" in server.updated || "Local sample" in server.updated)
+        assertEquals(local, drive { BillAPI.get(local.id) })
     }
 
     @Test fun fallbackSourceAndTagsKeepCurrencyJsonOffTheCardAndOutOfTheDialog() {
@@ -488,6 +633,13 @@ class BillBufferPageTest : AppServerTestBase() {
         val remoteId = external.toDisplayBill().id
         open()
         await { visible("buffer:review:$id") }
+        click("buffer:detail:review:$id")
+        node("buffer:detail:source").assertTextContains(app.getString(R.string.buffer_yimu), substring = true)
+        closeDetails()
+        click("buffer:detail:review:$id:local")
+        node("buffer:detail:source").assertTextContains(app.getString(R.string.buffer_recognition), substring = true)
+        closeDetails()
+        node("buffer:confirm").assertDoesNotExist()
         detail(BillRowTags.row(remoteId)).assertHasNoClickAction().performTouchInput { click(center) }
         await { visible("buffer:compare:remote") }
         node("buffer:effect").assertIsDisplayed()
@@ -910,6 +1062,15 @@ class BillBufferPageTest : AppServerTestBase() {
         click("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL")
         click("buffer:adjust")
         correct("category", "仅本地草稿")
+        click("buffer:compare:detail:remote")
+        node("buffer:detail:source").assertTextContains(app.getString(R.string.buffer_yimu), substring = true)
+        closeDetails()
+        click("buffer:compare:detail:local")
+        node("buffer:detail:source").assertTextContains(app.getString(R.string.buffer_recognition), substring = true)
+        closeDetails()
+        node("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL").assertIsSelected()
+        compose.field("buffer:edit:category").assertTextContains("仅本地草稿")
+        assertTrue(server.tools.isEmpty())
         click("buffer:resolve:KEEP_REMOTE")
         compose.field("buffer:edit:category").assertTextContains("Other")
         node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_keep))
@@ -970,6 +1131,30 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals("", drive { BillAPI.get(local.id)!!.syncError })
         assertEquals(if (choice == DuplicateResolution.KEEP_BOTH) "R2" else "R1",
             drive { db.mcpWriteAuditDao().activeForBill(local.id).single().remoteBillId })
+        val key = "review:$id"
+        await { visible("buffer:detail:$key:winner") }
+        val pair = drive { loadBuffer(0).single() as BufferEntry.Merged }
+        assertEquals(BufferFilter.COMMITTED, pair.filter)
+        assertEquals("manual", pair.audit.mergeMode)
+        assertEquals(if (choice == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL) "local" else "remote", pair.audit.winnerSide)
+        node("buffer:local:${local.id}").assertDoesNotExist()
+        node("buffer:detail:$key:loser").assertExists()
+        detail("buffer:muted:$key:winner").assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.buffer_resolved)).assertExists()
+        if (choice == DuplicateResolution.KEEP_BOTH) {
+            compose.onAllNodesWithText(app.getString(R.string.buffer_kept_both), useUnmergedTree = true).assertCountEquals(2)
+            detail("buffer:muted:$key:loser").assertDoesNotExist()
+        } else {
+            detail("buffer:muted:$key:loser").assertExists()
+            if (choice == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL) {
+                detail("buffer:badge:$key:loser").assertTextEquals(app.getString(R.string.buffer_replaced))
+                click("buffer:detail:$key:loser")
+                click("buffer:detail:original")
+                compose.onNodeWithText(app.getString(R.string.be_label_category) + "  Other").assertExists()
+                closeDetails()
+            }
+        }
+        assertEquals(expected, server.tools)
     }
 
     @Test fun expiredLocalHistoryStillParticipatesInPendingReviewAndRetentionIsConfigurable() {

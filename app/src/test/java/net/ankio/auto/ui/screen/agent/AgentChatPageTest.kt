@@ -54,6 +54,9 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.CategoryRuleModel
+import org.ezbook.server.rule.CategoryRuleCompiler
+import org.ezbook.server.rule.CategoryRuleSpec
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -88,9 +91,9 @@ class AgentChatPageTest : AppServerTestBase() {
         runBlocking { db.assetsDao().insert(AssetsModel().apply { name = "现金" }) }
     }
 
-    private fun open(tab: MappingTab? = null): AiAssistantChatPage {
+    private fun open(tab: MappingTab? = null, args: Bundle? = tab?.let { AiAssistantChatPage.args(it) }): AiAssistantChatPage {
         val page = AiAssistantChatPage()
-        if (tab != null) page.arguments = AiAssistantChatPage.args(tab)
+        page.arguments = args
         compose.setContent { page.Render(nav) }
         waitUntil { compose.onAllNodesWithText("custom-m", substring = true).fetchSemanticsNodes().isNotEmpty() }
         return page
@@ -448,6 +451,54 @@ class AgentChatPageTest : AppServerTestBase() {
         checkPrompt(LOCAL_RULES, R.string.recognition_rules_local, "", app.getString(R.string.agent_rule_all_apps))
         assertEquals(original, drive { AgentSessions.access { list() } })
         assertEquals(0, license.requestCount)
+    }
+
+    @Test fun consolidationReadsBothRuleStatesAndOnlyAppliesCheckedCleanupAfterDryRun() {
+        val condition = CategoryRuleCompiler.text("shopName", false, "示例早餐店", "商户包含示例早餐店")
+        val ids = drive {
+            listOf("支付宝", "微信").mapIndexed { index, oldCategory ->
+                val (script, fields) = CategoryRuleSpec(listOf(condition), category = oldCategory).build()
+                db.categoryRuleDao().insert(CategoryRuleModel().apply {
+                    enabled = index == 1
+                    js = script
+                    element = fields
+                })
+            }
+        }
+        fun rules() = drive { db.categoryRuleDao().loadAll().map { it.toJson() } }
+        val original = rules()
+        open(args = AiAssistantChatPage.consolidateArgs())
+        val prompt = app.getString(R.string.agent_consolidate_prompt)
+        for (name in listOf("list_catalog", "search_category_rules", "propose_rule_changes")) assertTrue(name in prompt)
+        compose.field("agent:input").assertTextContains(prompt)
+        assertEquals(0, license.requestCount)
+        tool("list_catalog")
+        tool("search_category_rules", """{"enabledOnly":false}""")
+        tool("propose_rule_changes", """{"summary":"清理失效分类","operations":[
+            {"type":"DELETE_CATEGORY_RULE","id":${ids.first()}},
+            {"type":"DELETE_CATEGORY_RULE","id":${ids.last()}}]}""")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { enabled("agent:apply") }
+        assertEquals(3, license.requestCount)
+        repeat(2) { requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)) }
+        val proposal = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+        val result = JsonParser.parseString(proposal).asJsonObject["messages"].asJsonArray.last().asJsonObject["content"].asString
+        val found = JsonParser.parseString(result).asJsonObject["items"].asJsonArray
+        assertEquals(mapOf(ids.first() to false, ids.last() to true), found.associate {
+            it.asJsonObject["id"].asLong to it.asJsonObject["enabled"].asBoolean
+        })
+        compose.onAllNodesWithText(app.getString(R.string.agent_impact, 0, 0, 0)).assertCountEquals(2)
+        assertEquals(original, rules())
+        assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
+        click("agent:select:2")
+        compose.onNodeWithTag("agent:apply").assertTextContains(app.getString(R.string.agent_apply, 1))
+        click("agent:apply")
+        waitUntil { enabled("agent:undo") }
+        assertEquals(ids.last(), drive { db.categoryRuleDao().loadAll().single().id })
+        click("agent:undo")
+        waitUntil { exists("agent:undone") }
+        assertEquals(original, rules())
+        assertTrue(drive { db.ruleChangeAuditDao().list().single().undone })
     }
 
     @Test fun proposalIsReadOnlyUntilConfirmedSelectionAndCardRollback() {

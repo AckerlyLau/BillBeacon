@@ -1481,7 +1481,7 @@
     <string name="agent_asset_map">资产映射</string>
     <string name="agent_remove_category">删除分类映射</string>
     <string name="agent_remove_asset">删除资产映射</string>
-    <string name="agent_impact">30 天内命中 %1$d 笔，变化 %2$d 笔，分类变化 %3$d 笔</string>
+    <string name="agent_impact">近 30 天 · 命中 %1$d 笔 · 变更 %2$d · 改分类 %3$d</string>
     <string name="agent_no_history">还没有已应用的变更</string>
     <string name="agent_rollback">撤销本批变更</string>
     <string name="agent_undo_note">将恢复本批规则和映射的原始状态，已修改的一木账单保持不变。</string>
@@ -1531,4 +1531,6 @@
     <string name="log_level_fatal">致命</string>
     <string name="yimu_refund_reselect">一木连接或原消费已变更，请重新选择原消费或解除关联。</string>
     <string name="yimu_refund_pending_check">退款待同步，请核对原消费。如有变更，请重新选择。</string>
+    <string name="remember_time">同时记住当前时段</string>
+    <string name="remember_time_window">%1$s–%2$s（±1.5 小时）</string>
 </resources>

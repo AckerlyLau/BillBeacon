@@ -17,6 +17,7 @@ package net.ankio.auto
 
 import net.ankio.auto.http.ClientConfig
 import net.ankio.auto.http.ClientLogger
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import com.tencent.mmkv.MMKV
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import net.ankio.auto.http.LicenseNetwork
 import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.service.YiMuSyncScheduler
+import net.ankio.auto.service.CurrencySyncWorker
 import net.ankio.auto.service.BillNotification
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import net.ankio.auto.service.OverlayService
@@ -39,6 +41,7 @@ import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.ThemeSettings
 import net.ankio.auto.utils.SystemUtils
 import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.intent.BillInfoIntent
@@ -93,11 +96,18 @@ open class App : Application() {
         MMKV.initialize(this)
         ClientLogger.delegate = Logger
         ClientConfig.versionCode = BuildConfig.VERSION_CODE
-        registerActivityLifecycleCallbacks(AppForegroundTracker)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks by AppForegroundTracker {
+            override fun onActivityStarted(activity: Activity) {
+                val foreground = AppForegroundTracker.isForeground()
+                AppForegroundTracker.onActivityStarted(activity)
+                if (!foreground) CurrencySyncWorker.onForeground()
+            }
+        })
         registerBillDispatcher()
         val restoreNotice = RestoreHandoff(this).onStartup()
         CoreRuntime.setApiKeyProvider { PrefManager.apiKey }
         CoreRuntime.setBoundApiKeyProvider(PrefManager::boundApiKey)
+        CurrencyService.setEnabledProvider { PrefManager.featureMultiCurrency }
         CoreRuntime.init(this)
         launchIO { net.ankio.auto.http.api.SettingAPI.clearLocalSecrets() }
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
@@ -111,6 +121,8 @@ open class App : Application() {
         BillExportScheduler.configure(this)
         registerBillNotifications()
         YiMuSyncScheduler.configure(this)
+        CurrencySyncWorker.configure()
+        CurrencySyncWorker.onForeground()
     }
 
     internal fun registerBillNotifications() {

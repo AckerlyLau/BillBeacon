@@ -6,6 +6,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -48,11 +49,14 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
             throw McpException(McpException.Kind.TOOL, "转账或还款不支持原位修改，请在一木中处理")
         }
         // 一木仅回传币种代码。原币种和净额都没改时只提交其他差量，无须也不能假设汇率。
-        val amount = projectAmount(bill.money, bill.currency, SettingUtils.baseCurrency())
+        val base = SettingUtils.baseCurrency()
+        val amount = projectAmount(bill.money, bill.currency, base)
             ?: original?.takeIf { it.currency.isNotEmpty() && it.currency == bill.currency }
                 ?.let { (it.money - it.appliedReduction()).roundAmount() }
                 ?.takeIf { it == bill.money }
-            ?: throw McpException(McpException.Kind.TOOL, "缺少有效汇率，请先核对外币账单")
+            ?: bill.takeIf { CurrencyService.ensureRate(it, base, persist = false) }
+                ?.let { projectAmount(it.money, it.currency, base) }
+            ?: throw McpException(McpException.Kind.TOOL, CurrencyService.MISSING_RATE)
         require(amount > 0 && amount.isFinite())
         return bill.asInput(splitIncome = true).copy(amount = amount)
     }
@@ -97,9 +101,13 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
             it.source == "yimu_mcp" && it.reviewState == "duplicate_suspected" && it.remoteId.isNotBlank()
         } ?: return@attempt failed("该复核项已处理或不存在")
         val local = row.duplicateLocalId()?.let { db.billInfoDao().queryId(it) }
-        val selected = local?.withEdits(editedBill)
         val remote = row.remoteId
         val commit = local != null && local.state != BillState.Synced
+        // 先修复待提交父单，再创建编辑副本。写回的汇率属于本次版本，不能误判为并发修改。
+        if (commit && resolution != DuplicateResolution.KEEP_REMOTE &&
+            !CurrencyService.ensureRate(local, SettingUtils.baseCurrency())
+        ) return@attempt failed(CurrencyService.MISSING_RATE)
+        val selected = local?.withEdits(editedBill)
         suspend fun current() = options.isCurrent?.invoke() != false &&
             mirrors.byId(id)?.suggestedPatchJson == row.suggestedPatchJson &&
             (local == null || db.billInfoDao().queryId(local.id) == local)
@@ -141,12 +149,16 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
                 if (existing != null && existing != remote) {
                     // 哨兵撞上两笔已分别存在的一木账单。先确定要保留的原单仍在，再仅移除冗余单。
                     if (commit || links.wasAdded(remote)) return@attempt failed("关联已变化，请先核对一木账单")
-                    val retained = client.readOne(existing)
-                    if (selected != local) {
-                        val original = retained.mergeRemote(mirrors.find("yimu_mcp", existing)) ?: changedBill()
-                        correct(original)
-                    }
+                    val retained = client.readOne(existing).mergeRemote(mirrors.find("yimu_mcp", existing)) ?: changedBill()
+                    if (selected != local) correct(retained)
                     client.deleteBill(remote)
+                    withContext(NonCancellable) {
+                        db.withTransaction {
+                            val winner = if (selected == local) retained else mirrors.find("yimu_mcp", existing) ?: retained
+                            mirrors.upsert(winner.archiveResolution(row, local, selected, resolution))
+                            YiMuSyncBatch.mirrorChanged(existing)
+                        }
+                    }
                     return@attempt success(existing)
                 }
                 val desired = if (editedBill == null) input else input.copy(tags = (row.tagNames() + input.tags).distinct())
@@ -170,7 +182,7 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
                     if (final != local) db.billInfoDao().update(final)
                     db.billInfoDao().updateStatus(local.id, BillState.Synced)
                 }
-                mirrors.update(latest.copy(reviewState = if (applied) "applied" else "ignored", suggestedPatchJson = ""))
+                mirrors.update(latest.archiveResolution(row, local, selected, resolution))
                 YiMuSyncBatch.mirrorChanged(remote)
                 true
             }

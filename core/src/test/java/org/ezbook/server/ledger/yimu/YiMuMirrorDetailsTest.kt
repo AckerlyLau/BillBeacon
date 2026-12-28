@@ -7,12 +7,15 @@ package org.ezbook.server.ledger.yimu
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class YiMuMirrorDetailsTest : CoreTestBase() {
     private val time = parseTime("2026-06-02 08:00")!!
@@ -85,6 +88,31 @@ class YiMuMirrorDetailsTest : CoreTestBase() {
             val changed = edit.copy(money = 15.0)
             assertFalse(YiMuMcpAPI.updateRemoteBill(fake.config(), "401", changed, listOf("示例")).success)
             assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), fake.calls.map { it.first })
+        }
+    }
+
+    @Test fun retryAfterEnablingCurrencyRepairsOnlyTheRateAndSendsTheConvertedAmountOnce() = runBlocking<Unit> {
+        val now = System.currentTimeMillis()
+        db.settingDao().set("currency_rates_CNY",
+            """{"baseCurrency":"CNY","day":"${LocalDate.now()}","updatedAt":$now,"rates":{"USD":7.2}}""")
+        val bill = BillInfoModel(type = BillType.Expend, money = 3.0, time = time, cateName = "餐饮",
+            currency = CurrencyModel("USD", "CNY", 0.0).toJson(), categoryTrace = """{"method":"rule"}""")
+        bill.id = db.billInfoDao().insert(bill)
+        val initial = bill.copy()
+        FakeYiMuMcpServer().use { fake ->
+            val adapter = YiMuAdapter { fake.config() }
+            val options = LedgerSyncOptions(skipDuplicateCheck = true)
+            suspend fun sync() = adapter.syncBill(bill, options) { error("unexpected URI") }
+            assertEquals(CurrencyService.MISSING_RATE, sync().reason)
+            assertEquals(initial, db.billInfoDao().queryId(bill.id))
+            assertTrue(fake.methods.isEmpty())
+            db.settingDao().set(Setting.SETTING_CURRENCY_MANAGER, "true")
+            assertTrue(sync().success)
+            assertEquals(7.2, bill.currencyModel().rate, 0.0)
+            assertEquals(initial.copy(currency = CurrencyModel("USD", "CNY", 7.2, now).toJson()),
+                db.billInfoDao().queryId(bill.id))
+            assertEquals(listOf("add_bill"), fake.calls.map { it.first })
+            assertEquals(21.6, fake.last("add_bill").number("amount"), 0.0)
         }
     }
 

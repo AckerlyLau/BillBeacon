@@ -115,7 +115,7 @@ internal fun systemPrompt(native: Boolean): String = """
     查账与对账严格只读。若用户希望调整规则，先查 list_catalog 和 search_category_rules，再调用 propose_rule_changes。未经用户在卡片逐项确认绝不声称已执行。
     不输出密钥、JS、脚本或原始账单。每步优先调用一个工具。检索截断时用关键词或 offset。校验失败用合法候选修正。
     提案 propose_rule_changes(summary, operations) 每次 1..20 项，目标不重复，每项 type 为 ${ChangeType.entries.joinToString()}。
-    编辑、删除、禁用、排序用查询到的数值 id，新建省略 id。开关填 enabled，排序填非负 sort（越小越优先）。
+    编辑、删除、禁用、排序用查询到的数值 id，新建省略 id。开关填 enabled，排序填整数 sort（越小越优先，分类规则可为负数）。
     rule_requires_update 表示旧规则的脚本或收支方向需要修正，请使用 UPDATE_CATEGORY_RULE 单独生成更新预览。
     规则填写 book、category（一级 - 二级 或单级）、billType(Income/Expend)、可选 remark 与 conditions 数组。
     条件用 type=shopName/shopItem 加 content 和可选 regex，或 type=moneyRange 加 minAmount,maxAmount（0 表无界），

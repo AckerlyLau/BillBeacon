@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +40,7 @@ import net.ankio.auto.ui.screen.billeditor.rememberBillSettings
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.analysis.toDedupCandidate
 import org.ezbook.server.constant.BillState
@@ -46,6 +48,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.yimu.MergeAudit
 import org.ezbook.server.ledger.yimu.toDisplayBill
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.util.concurrent.TimeUnit
@@ -58,7 +61,7 @@ enum class BufferFilter(val label: Int) {
 enum class BufferStatus(val label: Int) {
     UNCOMMITTED(R.string.buffer_waiting), FAILED(R.string.buffer_retry_pending), COMMITTED(R.string.buffer_committed),
     CATEGORY(R.string.buffer_category), DUPLICATE(R.string.buffer_duplicate),
-    APPLIED(R.string.buffer_applied), IGNORED(R.string.buffer_ignored),
+    APPLIED(R.string.buffer_applied), IGNORED(R.string.buffer_ignored), REVIEWED(R.string.buffer_reviewed),
 }
 
 data class ReviewPatch(
@@ -67,6 +70,8 @@ data class ReviewPatch(
     val recommended: String = "",
     val changes: List<String> = emptyList(),
     val suggestedBill: BillInfoModel? = null,
+    val categoryTrace: CategoryTrace? = null,
+    val mergeAudit: MergeAudit? = null,
 )
 
 /** 单条复核的修正与记忆选择。这里只存独立草稿，不改变列表投影或数据库记录。 */
@@ -76,10 +81,15 @@ class ReviewEdits(
     val rememberAsset: Boolean = false,
 )
 
-/** 只展示业务字段，保留旧版没有来源编号的复核。 */
+private val reviewGson = Gson()
+
+/** 溯源字段独立解析，旧记录或缺失快照不影响原有复核操作。 */
 internal fun ExternalBillModel.reviewPatch(): ReviewPatch? = runCatching {
     val patch = JsonParser.parseString(suggestedPatchJson).asJsonObject
     fun id(name: String) = patch[name]?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull() ?: 0L
+    val audit = patch["mergeAudit"]?.takeIf { it.isJsonObject }?.asJsonObject?.takeIf {
+        it["winnerSnapshot"]?.isJsonObject == true && it["loserSnapshot"]?.isJsonObject == true
+    }?.let { runCatching { reviewGson.fromJson(it, MergeAudit::class.java) }.getOrNull() }
     ReviewPatch(
         id("localBillId"), id("appDataId"), patch["recommended"]?.asString.orEmpty(),
         buildList {
@@ -102,6 +112,8 @@ internal fun ExternalBillModel.reviewPatch(): ReviewPatch? = runCatching {
             type = patch["type"]?.asString ?: type,
             account = patch["account"]?.asString ?: account,
         ).toDisplayBill() else null,
+        categoryTrace = runCatching { reviewGson.fromJson(patch["categoryTrace"], CategoryTrace::class.java) }.getOrNull(),
+        mergeAudit = audit,
     )
 }.getOrNull()
 
@@ -122,15 +134,21 @@ sealed class BufferEntry(
         BillState.Edited -> BufferStatus.FAILED
     })
 
-    class CategoryReview(val external: ExternalBillModel, val suggestedPatch: ReviewPatch) :
+    open class CategoryReview(val external: ExternalBillModel, val suggestedPatch: ReviewPatch) :
         BufferEntry("review:${external.id}", external.toDisplayBill(), suggestedPatch.appDataId, when (external.reviewState) {
             "ignored" -> BufferStatus.IGNORED
             "applied" -> BufferStatus.APPLIED
+            "reviewed" -> BufferStatus.REVIEWED
             else -> BufferStatus.CATEGORY
         })
 
+    /** 合并解决的是重复问题，仍可能有一条独立的分类建议需要处理。 */
+    class Merged(external: ExternalBillModel, patch: ReviewPatch, val audit: MergeAudit) :
+        CategoryReview(external, patch)
+
     class DuplicateReview(
         val external: ExternalBillModel, val local: BillInfoModel?, val recommendedSide: String, sourceId: Long,
+        val categoryTrace: CategoryTrace? = null,
     ) : BufferEntry("review:${external.id}", external.toDisplayBill(), sourceId, BufferStatus.DUPLICATE) {
         val recommendation get() = if (local != null && recommendedSide == "local")
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL else DuplicateResolution.KEEP_REMOTE
@@ -154,7 +172,10 @@ internal suspend fun loadBuffer(since: Long): List<BufferEntry> {
                 remoteInfo != null && localInfo != null -> DuplicateDetector.recommendSide(remoteInfo, localInfo)
                 else -> patch.recommended
             }
-            entries += BufferEntry.DuplicateReview(row, local, side, patch.appDataId)
+            entries += BufferEntry.DuplicateReview(row, local, side, patch.appDataId, patch.categoryTrace)
+        } else if (patch.mergeAudit != null) {
+            folded += patch.mergeAudit.localBillId
+            entries += BufferEntry.Merged(row, patch, patch.mergeAudit)
         } else entries += BufferEntry.CategoryReview(row, patch)
     }
     locals.values.filterNot { it.id in folded }.mapTo(entries) { BufferEntry.Local(it) }

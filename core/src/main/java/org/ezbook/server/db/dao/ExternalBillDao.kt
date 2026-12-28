@@ -72,7 +72,7 @@ interface ExternalBillDao {
 
     @Query("""
         SELECT * FROM external_bill WHERE source='yimu_mcp'
-          AND ($OPEN_REVIEW OR (reviewState IN ('applied','ignored') AND time>=:sinceMillis))
+          AND ($OPEN_REVIEW OR (reviewState IN ('applied','ignored','reviewed') AND time>=:sinceMillis))
         ORDER BY time DESC, id DESC
     """)
     suspend fun bufferReviews(sinceMillis: Long): List<ExternalBillModel>

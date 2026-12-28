@@ -42,7 +42,12 @@ class CategoryProcessor(
         categories: List<CategoryModel>
     ): String? {
         // 1) 先做字符串映射替换（长度降序），不改变格式
-        billInfoModel.cateName = mapCategory(billInfoModel.cateName)
+        val original = billInfoModel.cateName
+        billInfoModel.cateName = mapCategory(original)
+        if (billInfoModel.cateName != original) {
+            billInfoModel.recordDecision(billInfoModel.decisionTrace().copy(method = "mapping",
+                mappedFrom = original, mappedTo = billInfoModel.cateName, result = billInfoModel.cateName))
+        }
 
         // 2) 仅当当前账本中存在唯一匹配路径时，才展开裸子分类名。
         val resolvedCategory = CategoryTool.resolveCategoryPath(billInfoModel.cateName, categories)

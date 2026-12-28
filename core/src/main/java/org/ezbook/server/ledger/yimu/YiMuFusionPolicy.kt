@@ -13,7 +13,10 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 
 /** 只挂靠来源时不需要 BillInput（转账和还款也没有对应的更新协议）。 */
-internal data class FusionPlan(val update: BillInput? = null)
+internal data class FusionPlan(
+    val update: BillInput? = null,
+    val classification: ReviewSuggestion = ReviewSuggestion(),
+)
 
 private fun String.meaningful() = trim().takeUnless { it in BillMerger.paymentChannels }.orEmpty()
 private val cardDigits = Regex("""\d{3,}""")
@@ -103,12 +106,12 @@ internal class YiMuFusionPolicy(
 
     private fun categorySource(): BillInfoModel? {
         // 父单可能沿用 AI 子单的分类，规则名却已替换为合并展示名。此时父单不能重复充当非 AI 证据。
-        val aiCategories = sources.filter { it.isChild() && it.generateByAi() }
+        val aiCategories = sources.filter { it.isChild() && it.hasAiCategory() }
             .map { it.groupId to it.categoryPair() }.toSet()
         val classified = sources.filterNot {
             it.cateName.isFallbackCategory() || (!it.isChild() && (it.id to it.categoryPair()) in aiCategories)
         }
-        val preferred = classified.filterNot { it.generateByAi() }.ifEmpty { classified }
+        val preferred = classified.filterNot { it.hasAiCategory() }.ifEmpty { classified }
         val first = preferred.firstOrNull() ?: return null
         if (row.type == "income") return first
         val parent = if (row.category.isFallbackCategory()) first.categoryPair().first else row.category
@@ -118,41 +121,45 @@ internal class YiMuFusionPolicy(
         } ?: first
     }
 
-    /** 返回 null 表示保留人工对比。只有确定性规则可在标准/激进档覆盖已有明确分类。 */
+    /** 分类不一致不等于交易不一致。关闭自动融合时仍保留原来的人工对比。 */
     private fun category(suggestion: ReviewSuggestion, local: BillInfoModel): Pair<String, String>? {
         val original = row.category to row.subCategory
         val proposed = when {
             !suggestion.category.isFallbackCategory() -> suggestion.category to suggestion.subCategory
-            local.cateName.isFallbackCategory() -> return original
+            // 实际复核已按目录排除无效分类，不能再从本地带回被拒绝的类别。
+            suggestion.trace != null || local.cateName.isFallbackCategory() -> return original
             row.type == "income" -> local.cateName to ""
             else -> local.categoryPair()
         }
         if (level == YiMuMergeLevel.OFF) return original.takeIf { it == proposed }
-        if (suggestion.fromRule && level != YiMuMergeLevel.CONSERVATIVE) return proposed
-        if (suggestion.fromAi) {
-            if (!row.category.isFallbackCategory()) return original
-            return proposed.takeIf { level == YiMuMergeLevel.AGGRESSIVE }
-        }
+        if (suggestion.fromRule || suggestion.fromAi) return proposed
         return if (row.category.isFallbackCategory() || row.category == proposed.first && row.subCategory.isBlank())
             proposed else original
     }
 
     suspend fun plan(
         known: List<AssetsModel>, analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)?,
+        mode: String = "suggest",
     ): FusionPlan? {
         if (transfer) return FusionPlan().takeIf {
             sources.all { accountAllowed(it.accountNameFrom, row.account) && accountAllowed(it.accountNameTo, row.toAccount) }
         }
         val source = categorySource()
         val bill = context(known, source?.cateName.orEmpty())
+        bill.categoryTrace = source?.categoryTrace.orEmpty()
         // 拼接后的规则名可能以别的来源结尾。以实际提供分类的来源为准。
         val suggestion = analyze?.invoke(row) ?: reviewRules(
-            row, bill, allowAi = level == YiMuMergeLevel.AGGRESSIVE && row.category.isFallbackCategory(),
-            localAi = source?.generateByAi() == true,
+            row, bill, localAi = source?.hasAiCategory() == true,
         )
         if (suggestion.type.isNotBlank() && suggestion.type != row.type) return null
         if (suggestion.confidence < 0.85 && !suggestion.fromAi) return null
         val (parent, child) = category(suggestion, bill) ?: return null
+        // 只有分类服从「仅建议」。互补的账户、标签和备注仍按合并档位独立处理。
+        val autoCategory = suggestion.autoCategory(level, mode) || !suggestion.fromRule && !suggestion.fromAi
+        val classification = ReviewSuggestion(
+            category = parent, subCategory = child, fromRule = suggestion.fromRule, fromAi = suggestion.fromAi,
+            trace = suggestion.trace,
+        )
         val ruleBook = suggestion.book.explicitBook(defaultBook)
         val book = preferredBook.ifBlank { ruleBook }.ifBlank { row.bookName }
         if (ruleBook.isNotEmpty() && ruleBook != book &&
@@ -171,15 +178,17 @@ internal class YiMuFusionPolicy(
         }
         val old = row.asInput()
         val improved = old.copy(
-            category = parent, subCategory = child, account = preferred, book = book,
+            category = if (autoCategory) parent else row.category,
+            subCategory = if (autoCategory) child else row.subCategory,
+            account = preferred, book = book,
             remark = if (row.remark.meaningful().isEmpty() && note.isNotBlank()) note else row.remark,
             tags = (old.tags + bill.getTagList() + suggestion.tags).cleanTags(),
         )
         if (level == YiMuMergeLevel.OFF) {
             // 仅标签不同不需要用户选边，关闭自动合并时也不向一木写标签。
             if (improved.copy(tags = old.tags) != old || note.isNotEmpty() && note != row.remark) return null
-            return FusionPlan()
+            return FusionPlan(classification = classification)
         }
-        return FusionPlan(improved.takeIf { it != old })
+        return FusionPlan(improved.takeIf { it != old }, classification)
     }
 }

@@ -39,6 +39,7 @@ import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.billeditor.BillEditor
 import net.ankio.auto.ui.screen.billeditor.BillEditorFeatures
+import org.ezbook.server.currency.CurrencyService
 import net.ankio.auto.ui.screen.billeditor.BillEditorHost
 import net.ankio.auto.ui.screen.billeditor.BillEditorLogic
 import net.ankio.auto.ui.screen.billeditor.BillEditorState
@@ -98,7 +99,15 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val s = remember(initial.id) {
             BillEditorState(initial, features(), PrefManager.rememberCategory, PrefManager.autoAssetMapping).also { state = it }
         }
-        val bill = s.bill
+        val bill = s.bill.also { s.version }
+        LaunchedEffect(s, bill.currency) {
+            val base = PrefManager.baseCurrency
+            s.fillMissingRate(base) { draft ->
+                PrefManager.featureMultiCurrency && PrefManager.syncCurrencySettings() &&
+                    CurrencyService.ensureRate(draft, base, persist = false) &&
+                    PrefManager.featureMultiCurrency && PrefManager.baseCurrency == base
+            }
+        }
         val sources by produceState(emptyList<BillInfoModel>(), remote) {
             val link = remote ?: return@produceState
             val linked = linkedParents(link.remoteId)
@@ -131,7 +140,8 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
             value = if (wanted == null) emptyList() else runCatching { AssetsAPI.list().filter { it.type == wanted }.map { it.name } }.getOrDefault(emptyList())
         }
         val currencyName = runCatching { Currency.valueOf(s.bill.currencyCode()).name(ctx) }.getOrDefault(s.bill.currencyCode())
-        BillEditor(s, this, suggestions, currencyName, BillTool.getConversionText(s.bill.also { s.version }), sources) {
+        val conversion = if (remote == null) BillTool.getConversionText(bill) else null
+        BillEditor(s, this, suggestions, currencyName, conversion, sources) {
             val icon by produceState<String?>(null, s.bill.bookName) { value = runCatching { BookNameAPI.getBook(s.bill.bookName).icon }.getOrNull() }
             UrlIcon(icon, R.drawable.default_book, Modifier.size(28.dp))
         }
@@ -231,12 +241,13 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val category = s.rememberCategory
         val asset = s.rememberAsset
         val createRule = s.shouldRememberCategory()
+        val rememberTime = s.rememberTime
         updating = true
         BillTool.saveBill(snapshot, refundMatchId = s.refundMatchId,
             selectionFingerprint = s.selectionFingerprint, reuseSelectedRefund = s.chosenByUser,
             onResult = { result ->
                 if (result == BillTool.SaveResult.Saved) {
-                    rememberSettings(snapshot, category, asset, createRule)
+                    rememberSettings(snapshot, category, asset, createRule, rememberTime)
                     dismiss()
                     onConfirmClick?.invoke(snapshot)
                 } else if (result == BillTool.SaveResult.Changed) {
@@ -249,11 +260,11 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     }
 
     private fun rememberSettings(
-        bill: BillInfoModel, rememberCategory: Boolean, rememberAsset: Boolean, createRule: Boolean,
+        bill: BillInfoModel, rememberCategory: Boolean, rememberAsset: Boolean, createRule: Boolean, rememberTime: Boolean,
     ) {
         PrefManager.rememberCategory = rememberCategory
         PrefManager.autoAssetMapping = rememberAsset
-        if (createRule || rememberAsset) App.launchIO { rememberBillSettings(bill, createRule, rememberAsset) }
+        if (createRule || rememberAsset) App.launchIO { rememberBillSettings(bill, createRule, rememberAsset, rememberTime) }
     }
 
     private fun validAmount(bill: BillInfoModel): Boolean {
@@ -277,6 +288,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val context = snapshot.withRecognition(originalBill, parents)
         val offerMemory = canRememberRemote(snapshot, parents)
         val category = editor.rememberCategory
+        val rememberTime = editor.rememberTime
         val asset = editor.rememberAsset
         val config = PrefManager.yimuConfig()
         updating = true
@@ -289,7 +301,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                 when {
                     result.getOrNull()?.success == true -> {
                         ToastUtils.info(R.string.yimu_edit_saved)
-                        if (offerMemory) rememberSettings(context, category, asset, category)
+                        if (offerMemory) rememberSettings(context, category, asset, category, rememberTime)
                     }
                     result.getOrNull()?.remoteMissing == true ||
                         (failure as? McpException)?.toolFailure == McpException.ToolFailure.NOT_FOUND ->

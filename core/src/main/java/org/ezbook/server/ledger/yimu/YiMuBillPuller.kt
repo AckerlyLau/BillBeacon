@@ -11,6 +11,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
+private const val OVERLAP_MS = 5 * 60_000L
+
 internal fun localDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /** 仅策略 A 的已执行部分退款改变一木原单金额。策略 B 另记收入。 */
@@ -67,7 +69,8 @@ class YiMuBillPuller(
         val state = Db.get().ledgerSyncStateDao()
         val end = now()
         val last = state.get()?.lastBillSyncTime ?: 0
-        val start = if (days == null && last in 1..end) last - 300_000
+        val firstPull = days == null && last == 0L
+        val start = if (days == null && !firstPull) minOf(last, end) - OVERLAP_MS
             else end - TimeUnit.DAYS.toMillis((days ?: 7).toLong())
         val queryStarted = System.currentTimeMillis()
         val window = client.queryWindow(BillQuery(
@@ -77,7 +80,11 @@ class YiMuBillPuller(
         // 先校验全部页面，缺少时间的行无法判断归属，不能当作窗口外的旧单跳过。
         if (rows.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() }) invalidResponse()
         val incoming = rows.filter { it.time in start..end }.distinctBy { it.remoteId }.sortedBy { it.time }
-        val fresh = incoming.mapNotNull { pipeline.process(it, queryStarted) }
+        val fresh = if (firstPull) {
+            // 不把接入前的存量当成新单。回看窗口内也要区分已见的旧 ID 与稍后才到的交易。
+            for (row in incoming) pipeline.cacheHistory(row, queryStarted, row.time >= end - OVERLAP_MS)
+            emptyList()
+        } else incoming.mapNotNull { pipeline.process(it, queryStarted, incremental = days == null) }
         if (window.complete) state.billsSynced(end)
         val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
         return PullResult(fresh, incoming.size).also {
