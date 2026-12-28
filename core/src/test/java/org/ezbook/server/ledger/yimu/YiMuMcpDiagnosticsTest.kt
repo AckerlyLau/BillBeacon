@@ -238,7 +238,12 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
         fun failure(message: String) = runCatching {
             McpJsonRpc.toolFailure(args("success" to false, "message" to message), writing = true)
         }.exceptionOrNull() as McpException
-        for (reason in listOf("找不到账户: 工商银行(4344)", "分类不存在: 其他-理财支出", "Invalid account_name: A/B")) {
+        for (reason in listOf(
+            "找不到账户: 工商银行(4344)",
+            "账户「工商银行(4344)」不存在，可先调用 list_accounts 查看账户",
+            "分类不存在: 其他-理财支出",
+            "Invalid account_name: A/B",
+        )) {
             val error = failure(reason)
             assertEquals(McpException.ToolFailure.OTHER, error.toolFailure)
             assertEquals(reason, error.message)

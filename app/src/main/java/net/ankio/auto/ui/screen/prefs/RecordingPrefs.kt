@@ -101,7 +101,7 @@ object RecordingPrefs {
                 { t -> t.trim().toIntOrNull()?.takeIf { it >= min }?.let { store.setInt(key, it); true } ?: false },
                 numeric = true, enabled = enabled)
         val assetOn = { on("featureAssetManage") }
-        val currencyOn = { assetOn() && on("featureMultiCurrency") }
+        val currencyOn = { on("featureMultiCurrency") }
 
         return PrefsController(listOf(
             PrefSection(R.string.setting_category_book_app, listOf(
@@ -159,7 +159,7 @@ object RecordingPrefs {
                         store.setBool("autoTransferRecognition", false)
                     }
                 },
-                sw("featureMultiCurrency", R.drawable.float_money, R.string.setting_currency_manager, R.string.setting_currency_manager_summary, assetOn),
+                sw("featureMultiCurrency", R.drawable.float_money, R.string.setting_currency_manager, R.string.setting_currency_manager_summary),
                 ClickPref("baseCurrency", R.drawable.float_money, R.string.setting_base_currency, { ctx ->
                     val c = runCatching { Currency.valueOf(store.str("baseCurrency")) }.getOrDefault(Currency.CNY)
                     ctx.getString(R.string.setting_base_currency_summary, c.name(ctx))

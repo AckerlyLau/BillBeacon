@@ -84,7 +84,8 @@ data class BillInput(
     internal fun params() = args(
         "type" to type, "amount" to amount, "time" to minute(time), "category" to category,
         "sub_category" to subCategory.takeIf { type == "expense" && it.isNotBlank() },
-        "account" to account, "book" to book, "remark" to remark, "tags" to tags, "create_tags" to true,
+        "account" to account.ifBlank { null }, "book" to book.ifBlank { null }, "remark" to remark,
+        "tags" to tags, "create_tags" to true,
     )
 }
 

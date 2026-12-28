@@ -61,22 +61,33 @@ class RecordingPrefsTest {
     }
 
     @Test fun assetDependencies() {
-        val currency = c.find("featureMultiCurrency")
+        val currency = c.find("featureMultiCurrency") as SwitchPref
         val base = c.find("baseCurrency")
-        assertFalse(currency.enabled())
-        c.toggle(c.find("featureAssetManage") as SwitchPref, true)
-        assertTrue(currency.enabled()); assertFalse(base.enabled())
-        c.toggle(currency as SwitchPref, true)
+        val selected = c.find("selectedCurrencies")
+        val reimburse = c.find("featureReimbursement")
+        // 多币种与资产管理解绑：关闭资产管理纯记账时仍可配置多币种与本位币
+        assertTrue(currency.enabled())
+        assertFalse(base.enabled())
+        assertFalse(selected.enabled())
+        assertFalse(reimburse.enabled())
+        c.toggle(currency, true)
         assertTrue(base.enabled())
+        assertTrue(selected.enabled())
+        c.toggle(c.find("featureAssetManage") as SwitchPref, true)
+        assertTrue(reimburse.enabled())
         c.toggle(c.find("autoAssetMapping") as SwitchPref, true)
         c.toggle(c.find("featureAssetManage") as SwitchPref, false)
         assertFalse(store.bool("autoAssetMapping"))
-        assertFalse(base.enabled())
+        assertFalse(reimburse.enabled())
+        assertTrue(currency.enabled())
+        assertTrue(base.enabled())
+        assertTrue(selected.enabled())
     }
 
     @Test fun exchangeRateUpdateFollowsCurrencySwitch() {
         val rates = c.find("updateRates")
-        store.setBool("featureAssetManage", true)
+        // 即使未开启资产管理，手动更新汇率也只跟随多币种开关
+        assertFalse(store.bool("featureAssetManage"))
         c.click(rates)
         assertTrue(log.isEmpty())
         val multi = c.find("featureMultiCurrency") as SwitchPref

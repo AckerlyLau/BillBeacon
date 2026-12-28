@@ -171,6 +171,26 @@ class YiMuMcpTest : CoreTestBase() {
         for (id in 5L..9L) assertEquals(1, db.mcpWriteAuditDao().byLocalBill(id).size)
     }
 
+    @Test fun blankAccountAndBookAreOmittedFromAddBillAndAddBills() = scenario {
+        val adapter = YiMuAdapter { config() }
+        val plain = local.copy(id = 41, type = BillType.Expend, accountNameFrom = "", accountNameTo = "", bookName = "")
+        assertTrue(adapter.syncBill(plain, options) { error("URI") }.success)
+        val single = last("add_bill")
+        assertFalse(single.has("account"))
+        assertFalse(single.has("book"))
+
+        val client = YiMuMcpClient(config())
+        client.addBills(listOf(
+            BillInput("expense", 12.0, local.time, "餐饮", account = "  ", book = ""),
+            BillInput("expense", 15.0, local.time, "餐饮", account = "现金", book = "日常"),
+        ))
+        val batch = last("add_bills").items("bills")
+        assertFalse(batch[0].asJsonObject.has("account"))
+        assertFalse(batch[0].asJsonObject.has("book"))
+        assertEquals("现金", batch[1].str("account"))
+        assertEquals("日常", batch[1].str("book"))
+    }
+
     @Test fun noServiceAtEndpointFallsBackOrLeavesPending() = runBlocking {
         val closed = java.net.ServerSocket(0).use { it.localPort }
         var cfg = YiMuMcpConfig("http://127.0.0.1:$closed/mcp", "privateToken", enabled = true)
