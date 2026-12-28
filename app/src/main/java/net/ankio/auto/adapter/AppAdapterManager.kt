@@ -75,10 +75,20 @@ object AppAdapterManager {
     )
     private val adapters = ledgers.map(::Bridge)
 
+    private fun currentLedger(): ExternalLedger {
+        val selected = PrefManager.bookApp
+        return ledgers.firstOrNull { it.pkg == selected } ?: ledgers.first()
+    }
+
+    /** 本地存整笔账单，钱迹 URI 支持 flag。其余账本的写接口不支持这两位。 */
+    fun supportsBillFlags(): Boolean = when (currentLedger()) {
+        is AutoAdapter, is QianJiAdapter -> true
+        else -> false
+    }
+
     /** 与普通记账复用同一批协议实现。提案和每次实际确认分别读取当前选择。 */
     fun agentLedger(): McpLedgerAdapter {
-        val selected = PrefManager.bookApp
-        return when (val ledger = ledgers.firstOrNull { it.pkg == selected } ?: ledgers.first()) {
+        return when (val ledger = currentLedger()) {
             is YiMuAdapter -> YiMuMcpLedgerAdapter(PrefManager.yimuConfig())
             is AutoAdapter -> LocalLedgerMcpAdapter()
             else -> UriLedgerMcpAdapter(ledger, syncOptions(), launcher(ledger) {
@@ -298,8 +308,9 @@ object AppAdapterManager {
         featureFee = PrefManager.featureFee,
         featureMultiCurrency = PrefManager.featureMultiCurrency,
         featureTag = PrefManager.featureTag,
-        billFlagNotCount = PrefManager.billFlagNotCount,
-        billFlagNotBudget = PrefManager.billFlagNotBudget,
+        // 支持标记的协议也要收到显式的 0，才能清除之前选中的标记。旧显示偏好不影响写入。
+        billFlagNotCount = true,
+        billFlagNotBudget = true,
         showSuccessPopup = PrefManager.showSuccessPopup,
         bookCount = ::bookSize,
         isCreditAccount = ::isCreditAccount,

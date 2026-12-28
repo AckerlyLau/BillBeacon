@@ -23,11 +23,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import net.ankio.auto.R
+import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.http.api.CategoryAPI
+import net.ankio.auto.http.api.selectorRows
 import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.categoryselect.CategorySelector
 import net.ankio.auto.ui.screen.categoryselect.CategorySelectorState
-import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.ui.screen.categoryselect.changedType
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.CategoryModel
 
@@ -35,6 +37,8 @@ import org.ezbook.server.db.model.CategoryModel
 class CategorySelectorDialog internal constructor(context: Context) : ComposeSheetDialog(context) {
     private var title: String? = null
     fun setTitle(title: String) = apply { this.title = title }
+    private var currentCategory: String? = null
+    fun setCurrentCategory(value: String?) = apply { currentCategory = value }
     private var book: String = ""
     private var type: BillType = BillType.Expend
     private var callback: ((CategoryModel?, CategoryModel?) -> Unit)? = null
@@ -45,6 +49,9 @@ class CategorySelectorDialog internal constructor(context: Context) : ComposeShe
     fun setBookName(name: String) = apply { bookName = name }
     fun setType(type: BillType) = apply { this.type = type }
     fun setCallback(callback: (CategoryModel?, CategoryModel?) -> Unit) = apply { this.callback = callback }
+    private var canSwitchType = false
+    /** 映射、规则允许跨方向选分类，无需把方向写回账单。 */
+    fun allowTypeSwitch() = apply { canSwitchType = true }
     private var typeCallback: ((BillType) -> Unit)? = null
     /** 用户切换到另一收支类型并确认时回调新类型 */
     fun setOnTypeChanged(cb: (BillType) -> Unit) = apply { typeCallback = cb }
@@ -52,18 +59,24 @@ class CategorySelectorDialog internal constructor(context: Context) : ComposeShe
     @Composable
     override fun Content() {
         var cur by remember { mutableStateOf(type) }
-        var bookId by remember { mutableStateOf(book) }
-        var resolved by remember { mutableStateOf(bookName == null) }
-        val state = remember(bookId, resolved, cur) { CategorySelectorState { CategoryAPI.list(bookId, cur, it) } }
-        LaunchedEffect(Unit) {
-            val n = bookName
-            if (n != null) { bookId = net.ankio.auto.http.api.BookNameAPI.getBook(n).remoteId; resolved = true }
+        val state = remember(cur) {
+            val direction = cur
+            CategorySelectorState(currentCategory.takeIf { typeCallback == null || direction == type }) {
+                val id = bookName?.let { BookNameAPI.getBook(it).remoteId } ?: book
+                CategoryAPI.selectorRows(id, direction)
+            }
         }
-        LaunchedEffect(state) { if (resolved) state.refresh() }
-        CategorySelector(state, title = title ?: stringResource(R.string.title_category), type = cur, onTypeChange = { cur = it }) { p, c ->
-            if (p == null) { ToastUtils.error(R.string.useless_category); return@CategorySelector }
-            net.ankio.auto.ui.screen.categoryselect.changedType(type, cur)?.let { typeCallback?.invoke(it) }
-            callback?.invoke(p, c); dismiss()
+        LaunchedEffect(state) { state.refresh() }
+        var confirmed by remember { mutableStateOf(false) }
+        CategorySelector(
+            state, title = title ?: stringResource(R.string.title_category), type = cur,
+            onTypeChange = if (canSwitchType || typeCallback != null) ({ cur = it }) else null,
+        ) { p, c ->
+            if (confirmed || p == null) return@CategorySelector
+            confirmed = true
+            changedType(type, cur)?.let { typeCallback?.invoke(it) }
+            callback?.invoke(p, c)
+            dismiss()
         }
     }
 }

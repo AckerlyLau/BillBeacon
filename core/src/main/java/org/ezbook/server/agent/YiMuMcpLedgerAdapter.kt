@@ -45,6 +45,12 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
 
     override fun validate(op: LedgerOperation) {
         if (!config.enabled) invalid("yimu_mcp_unavailable")
+        // 一木只读标记不能作为执行承诺。拒绝此类提案，也避免本地镜像出现虚假的变更。
+        if (op is LedgerOperation.Add && op.bills.any { it.excluded }) invalid("is_excluded")
+        if (op is LedgerOperation.Update) {
+            if (op.patch.excluded != null) invalid("is_excluded")
+            if (op.patch.reimburse != null) invalid("is_reimburse")
+        }
     }
 
     // 提案与执行都取实时目标。展示确认不使用可能过时的本地镜像，不触发哨兵、复核或入库。

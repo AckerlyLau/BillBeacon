@@ -19,8 +19,6 @@ import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.service.CurrencySyncWorker
 import net.ankio.auto.service.YiMuSentinelCoordinator
 
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.File
 import android.content.ComponentName
 import android.content.Context.MODE_PRIVATE
@@ -43,6 +41,7 @@ import org.ezbook.server.db.BillCacheCleaner
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuMergeLevel
+import org.ezbook.server.settings.CaptureConfigMirror
 import org.ezbook.server.settings.SettingUtils
 
 
@@ -98,19 +97,18 @@ object PrefManager {
         sync(key)
     }
 
-    private val syncMutex = Mutex()
     @Volatile private var epoch = 0L
 
     internal suspend fun drainForTest() {
         epoch++
-        syncMutex.withLock { }
+        CaptureConfigMirror.serialized { }
     }
 
     private fun sync(key: String) {
         val entry = SyncablePref.entries.firstOrNull { it.key == key } ?: return
         val owner = epoch
         App.launchIO {
-            syncMutex.withLock {
+            CaptureConfigMirror.serialized {
                 if (owner == epoch && !BackupGate.closed) SettingAPI.set(key, entry.getValue(this@PrefManager))
             }
         }
@@ -136,6 +134,21 @@ object PrefManager {
         LogPrivacy.clearForTest()
         checkedLegacyRoom = false
         prefOverride = preferences
+        if (preferences != null) bindCaptureConfig() else CaptureConfigMirror.install(null)
+    }
+
+    /** 事务已经落库，只更新本机值，避免经 setter 再次排队覆盖后续回滚。 */
+    internal fun bindCaptureConfig() {
+        CaptureConfigMirror.install { values ->
+            pref.edit { values.forEach { (key, value) -> this.putString(key, value) } }
+        }
+    }
+
+    internal suspend fun syncCaptureSettings() = CaptureConfigMirror.serialized {
+        if (!BackupGate.closed) SettingAPI.setBatch(
+            SyncablePref.entries.filter { it.key in CaptureConfigMirror.keys }
+                .associate { it.key to it.getValue(this@PrefManager) }
+        )
     }
 
     // MMKV 不保存类型标签，getAll() 不受支持。按实际读写契约枚举，包含升级前已写入的键。
@@ -227,7 +240,7 @@ object PrefManager {
      * 调用方需自行节流（如使用 [Throttle]）。
      */
     suspend fun syncAllToBackend() = withContext(Dispatchers.IO) {
-        syncMutex.withLock {
+        CaptureConfigMirror.serialized {
             SettingAPI.clearLocalSecrets()
             val settings = synchronized(this@PrefManager) {
                 SyncablePref.entries.associate { it.key to it.getValue(this@PrefManager) }
@@ -252,6 +265,9 @@ object PrefManager {
             { autoTransferTimeThreshold.toString() }),
         AI_BILL_RECOGNITION(Setting.AI_BILL_RECOGNITION, { aiBillRecognition.toString() }),
         AI_VISION_RECOGNITION(Setting.AI_VISION_RECOGNITION, { aiVisionRecognition.toString() }),
+        DATA_FILTER(Setting.DATA_FILTER, { getString(Setting.DATA_FILTER, DefaultData.DATA_FILTER) }),
+        DATA_FILTER_BLACKLIST(Setting.DATA_FILTER_BLACKLIST, { getString(Setting.DATA_FILTER_BLACKLIST, DefaultData.DATA_FILTER_BLACKLIST) }),
+        LISTENER_APP_LIST(Setting.LISTENER_APP_LIST, { getString(Setting.LISTENER_APP_LIST, DefaultData.APP_FILTER) }),
         NOTE_FORMAT(Setting.NOTE_FORMAT, { noteFormat }),
         AI_CATEGORY_RECOGNITION(
             Setting.AI_CATEGORY_RECOGNITION,
@@ -413,11 +429,11 @@ object PrefManager {
         }
 
     /** 切换开关或本位币后立即重试时，不等异步偏好队列最终收敛。 */
-    internal suspend fun syncCurrencySettings() = syncMutex.withLock {
-        if (BackupGate.closed) return@withLock false
+    internal suspend fun syncCurrencySettings() = CaptureConfigMirror.serialized {
+        if (BackupGate.closed) return@serialized false
         val enabled = featureMultiCurrency
         val base = baseCurrency
-        if (SettingUtils.featureMultiCurrency() == enabled && SettingUtils.baseCurrency() == base) return@withLock true
+        if (SettingUtils.featureMultiCurrency() == enabled && SettingUtils.baseCurrency() == base) return@serialized true
         SettingAPI.setBatch(mapOf(
             Setting.SETTING_CURRENCY_MANAGER to enabled.toString(),
             Setting.SETTING_BASE_CURRENCY to base,

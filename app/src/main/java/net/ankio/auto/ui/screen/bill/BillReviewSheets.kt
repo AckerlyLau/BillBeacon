@@ -52,7 +52,6 @@ import net.ankio.auto.ui.screen.common.SheetTitle
 import net.ankio.auto.ui.screen.common.StatusTag
 import net.ankio.auto.ui.screen.common.displayCurrencyCode
 import net.ankio.auto.ui.screen.sheet.FormSheetLayout
-import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
 import net.ankio.theme.AnkioTheme
@@ -268,12 +267,10 @@ private fun ReviewFields(draft: ReviewDraft, parents: List<BillInfoModel>, categ
         }
     }
     field("category", R.string.be_label_category, bill.cateName, { draft.bill = draft.bill.copy(cateName = it) }) {
-        var changedType = false
         BaseSheetDialog.create<CategorySelectorDialog>(context).setBookName(bill.bookName).setType(BillTool.getType(bill.type))
-            .setOnTypeChanged { changedType = true }
+            .setCurrentCategory(bill.cateName)
             .setCallback { parent, child ->
-                if (changedType) ToastUtils.warn(R.string.review_direction)
-                else draft.bill = draft.bill.copy(cateName = BillTool.getCateName(parent?.name.orEmpty(), child?.name))
+                draft.bill = draft.bill.copy(cateName = BillTool.getCateName(parent?.name.orEmpty(), child?.name))
             }.show()
     }
     if (!categoryOnly) {

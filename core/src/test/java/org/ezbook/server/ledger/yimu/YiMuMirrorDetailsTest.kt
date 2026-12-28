@@ -50,25 +50,51 @@ class YiMuMirrorDetailsTest : CoreTestBase() {
     @Test fun addBatchUpdateAndTagKeepLocalDetailsOutOfWireArguments() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             val client = YiMuMcpClient(fake.config())
-            val id = client.addBill(input).remoteId
-            assertEquals(input, mirror(id).asInput())
-            val other = input.copy(excluded = true, notBudget = false, location = "", currency = "")
-            val ids = client.addBills(listOf(other, input)).remoteIds
-            assertEquals(listOf(other, input), ids.map { mirror(it).asInput() })
+            val local = input.copy(excluded = true)
+            val sent = input.copy(notBudget = false, location = "", currency = "")
+            val id = client.addBill(local).remoteId
+            assertEquals(sent, mirror(id).asInput())
+            val ids = client.addBills(listOf(local.copy(amount = 7.0), input)).remoteIds
+            assertEquals(listOf(sent.copy(amount = 7.0), sent), ids.map { mirror(it).asInput() })
 
-            // 编辑器没有地点，也可能来自旧缓存。修改分类和标签不能冲掉镜像上的新字段。
-            val edit = other.copy(excluded = false, category = "交通", tags = listOf("示例"))
+            // 实际拉到的只读状态不能随编辑器默认值清空。分类和标签先后单独确认。
+            val known = mirror(id).copy(isExcluded = true, isNotBudget = true, isReimburse = true,
+                location = input.location, currency = input.currency, refundedAmount = 1.25)
+            db.externalBillDao().upsert(known)
+            val edit = sent.copy(category = "交通", tags = listOf("示例"))
             client.updateLinkedBill(id, 0, edit, assetEnabled = true)
-            assertEquals(input.copy(category = "交通", tags = edit.tags), mirror(id).asInput())
+            assertEquals(local.copy(category = "交通", tags = edit.tags), mirror(id).asInput())
             client.updateLinkedBill(id, 0, edit.copy(tags = emptyList()), assetEnabled = true)
-            assertEquals(input.copy(category = "交通"), mirror(id).asInput())
+            assertEquals(local.copy(category = "交通"), mirror(id).asInput())
+            assertTrue(mirror(id).isReimburse)
+            assertEquals(1.25, mirror(id).refundedAmount, 0.0)
             assertEquals(setOf("id", "category"), fake.last("update_bill").keySet())
             assertEquals(2, fake.calls.count { it.first == "set_bill_tags" })
-            val forbidden = setOf("not_into_budget", "is_not_budget", "isNotBudget", "notIntoBudget", "location", "currency")
+            val forbidden = setOf("is_excluded", "is_reimburse", "not_into_total", "not_into_budget", "is_not_budget", "isNotBudget", "notIntoBudget", "location", "currency")
             for ((tool, params) in fake.calls) {
                 val requests = if (tool == "add_bills") params.items("bills") else listOf(params)
                 for (request in requests) assertTrue(request.asJsonObject.keySet().none { it in forbidden })
             }
+        }
+    }
+
+    @Test fun onlyReportedStatusIsStoredOnAddAndGenericPreviewCannotOverrideIt() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val client = YiMuMcpClient(fake.config())
+            fake.nextToolResponse = """
+                {"bill_id":401,"after":{"not_into_total":true,"not_into_budget":true,
+                    "is_reimburse":true,"location":"东区","refunded_amount":2.25}}
+            """
+            val id = client.addBill(input.copy(notBudget = false)).remoteId
+            val row = mirror(id)
+            assertTrue(row.isExcluded && row.isNotBudget && row.isReimburse)
+            assertEquals("东区", row.location)
+            assertEquals(2.25, row.refundedAmount, 0.0)
+            val patch = BillPatch(remark = "已更正", excluded = false, reimburse = false)
+            val edited = row.copy(remark = "已更正").withFingerprint()
+            client.updateBill(id, patch, 0, edited.copy(isExcluded = false, isReimburse = false))
+            assertEquals(setOf("id", "remark"), fake.last("update_bill").keySet())
+            assertEquals(edited, mirror(id))
         }
     }
 
@@ -116,7 +142,7 @@ class YiMuMirrorDetailsTest : CoreTestBase() {
         }
     }
 
-    @Test fun adapterKeepsBudgetFlagAndRequiresRealRateForForeignAmount() = runBlocking<Unit> {
+    @Test fun adapterKeepsBudgetFlagLocalAndRequiresRealRateForForeignAmount() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             val adapter = YiMuAdapter { fake.config() }
             val bill = BillInfoModel(type = BillType.Expend, money = 3.0, time = time, currency = "USD",
@@ -130,7 +156,8 @@ class YiMuMirrorDetailsTest : CoreTestBase() {
             val result = adapter.syncBill(rated, options) { error("unexpected URI") }
             assertTrue(result.success)
             val row = mirror(result.remoteId)
-            assertTrue(row.isNotBudget)
+            assertFalse(row.isNotBudget)
+            assertTrue(rated.hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
             assertFalse(row.isExcluded)
             assertEquals(21.0, row.money, 0.0)
             assertTrue(row.currency.isEmpty())
@@ -139,7 +166,8 @@ class YiMuMirrorDetailsTest : CoreTestBase() {
             val transfer = bill.copy(type = BillType.Transfer, currency = "", accountNameFrom = "账户甲", accountNameTo = "账户乙")
             val sent = adapter.syncBill(transfer, options) { error("unexpected URI") }
             assertTrue(sent.success)
-            assertTrue(mirror(sent.remoteId).isNotBudget)
+            assertFalse(mirror(sent.remoteId).isNotBudget)
+            assertTrue(transfer.hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
             assertFalse(fake.last("add_transfer").has("not_into_budget"))
         }
     }

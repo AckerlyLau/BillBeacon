@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
@@ -58,6 +60,7 @@ object CategoryTags {
     const val ADD = "category:add"
     const val SWITCH_BOOK = "category:switchBook"
     const val RESTORE = "category:restore"
+    const val AI = "category:ai"
     fun type(t: BillType) = "category:type:${t.name}"
     fun parent(id: Long) = "category:parent:$id"
     fun edit(id: Long) = "category:edit:$id"
@@ -76,6 +79,7 @@ fun CategoryScreen(
     vm: CategoryViewModel,
     onBack: () -> Unit,
     onSwitchBook: () -> Unit,
+    onMigrate: (() -> Unit)? = null,
     onEdit: (CategoryEditTarget) -> Unit,
 ) {
     val c = AnkioTheme.colorScheme
@@ -89,9 +93,13 @@ fun CategoryScreen(
                 ThemeIcon(R.drawable.ic_restore, stringResource(R.string.restore_default_categories), tint = c.onSurface)
             }
         }) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(BillType.Expend to R.string.expend_category, BillType.Income to R.string.income_category).forEach { (t, res) ->
                     TagChip(stringResource(res), Modifier.testTag(CategoryTags.type(t)), selected = vm.type == t, onClick = { vm.selectType(t) })
+                }
+                if (onMigrate != null) {
+                    CompactActionButton(R.string.skill_ai_migrate, ActionTone.SECONDARY, CategoryTags.AI, onClick = onMigrate)
                 }
             }
             if (vm.loaded && vm.parents.isEmpty()) EmptyHint()

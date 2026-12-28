@@ -20,19 +20,14 @@ import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.db.model.CategoryRuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.settings.SettingUtils
 
 /**
  * 从 Room 读取启用的规则并组装兼容云规则的脚本
  */
 object RuleGenerator {
-    private val identifier = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")
-    private val keywords = ("await break case catch class const continue debugger default delete do else enum " +
-        "export extends false finally for function if import in instanceof let new null return static super " +
-        "switch this throw true try typeof var void while with yield implements interface package private " +
-        "protected public").split(' ').toSet()
-
-    fun validIdentifier(name: String) = identifier.matches(name) && name !in keywords
+    fun validIdentifier(name: String) = LocalRuleCompiler.validIdentifier(name)
 
     // 生成 hook的 js代码
     // creator: "system" 生成系统规则，"user" 生成用户规则；为兼容旧接口，默认使用启用规则（保持原行为）
@@ -61,9 +56,25 @@ object RuleGenerator {
         creator: String? = null,
         scope: RuleScope
     ): String {
-        val rules = loadRules(app, type, creator, scope)
+        val (ignore, record) = loadRules(app, type, creator, scope).partition(LocalRuleCompiler::isIgnore)
+        val rules = if (scope == RuleScope.Enabled) ignore + record else record
         if (rules.isEmpty()) return ""
         return buildRuleJs(SettingUtils.jsCommon(), rules)
+    }
+
+    /** 忽略规则先单独跑完原文和表单格式，避免原文上的普通规则抢先记账。 */
+    internal suspend fun recognitionScripts(
+        app: String, type: DataType, creator: String, scope: RuleScope,
+    ): List<String> {
+        val rules = loadRules(app, type, creator, scope)
+        if (rules.isEmpty()) return emptyList()
+        val common = SettingUtils.jsCommon()
+        if (creator != "user") return listOf(buildRuleJs(common, rules))
+        val (ignore, record) = rules.partition(LocalRuleCompiler::isIgnore)
+        return buildList {
+            if (scope == RuleScope.Enabled && ignore.isNotEmpty()) add(buildRuleJs("", ignore))
+            if (record.isNotEmpty()) add(buildRuleJs(common, record))
+        }
     }
 
     /**
@@ -124,7 +135,7 @@ object RuleGenerator {
                  continue; // 出错就跳过
                }
 
-               if (result && result.money && parseFloat(result.money) > 0) {
+               if (result && (result.ignore === true || (result.money && parseFloat(result.money) > 0))) {
                  result.ruleName = rule.name;
                  print(JSON.stringify(result));
                  break;

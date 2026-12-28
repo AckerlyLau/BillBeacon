@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.billeditor.billTypeLabel
 import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.auto.ui.screen.common.BackTopBarTags
@@ -70,6 +72,8 @@ import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.PlannedChange
+import org.ezbook.server.agent.RecognitionPreview
+import org.ezbook.server.constant.BillType
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,13 +93,26 @@ internal fun AgentChatScreen(
     }
     // Tab 和外部子页面共用聊天 VM，但抽屉只属于打开它的页面。
     var drawerOpen by remember(vm) { mutableStateOf(false) }
+    var skillsOpen by remember(vm.active.id) { mutableStateOf(false) }
+    val context = LocalContext.current
     val focus = LocalFocusManager.current
+    fun openSkills() {
+        focus.clearFocus()
+        skillsOpen = true
+    }
+    if (skillsOpen) {
+        SkillLibrary(back = { skillsOpen = false }) { skill ->
+            editor.value = skill.prompt(context)
+            skillsOpen = false
+        }
+        return
+    }
     Box(Modifier.fillMaxSize()) {
-        Conversation(vm, back, editor, settings, drawerOpen) {
+        Conversation(vm, back, editor, settings, drawerOpen, ::openSkills) {
             focus.clearFocus()
             drawerOpen = true
         }
-        AgentDrawer(vm, drawerOpen, settings) {
+        AgentDrawer(vm, drawerOpen, settings, ::openSkills) {
             focus.clearFocus()
             drawerOpen = false
         }
@@ -109,6 +126,7 @@ private fun Conversation(
     editor: MutableState<String>,
     settings: () -> Unit,
     drawerOpen: Boolean,
+    openSkills: () -> Unit,
     openDrawer: () -> Unit,
 ) {
     val color = AnkioTheme.colorScheme
@@ -174,19 +192,18 @@ private fun Conversation(
                 }
             }
             if (vm.turns.isEmpty()) item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     if (vm.analysis.isEmpty()) ThemeText(stringResource(R.string.agent_welcome), text.title3, color.onSurface)
-                    ThemeText(stringResource(R.string.agent_privacy), text.body2, color.onSurfaceVariant)
-                    val examples = if (vm.analysis.isNotEmpty()) listOf(
-                        R.string.agent_period_details, R.string.agent_period_suggestions,
-                    ) else listOf(
-                        R.string.agent_example_rule, R.string.agent_example_asset,
-                        R.string.agent_example_compare, R.string.agent_example_reconcile,
-                    )
-                    examples.forEach { example ->
-                        val prompt = stringResource(example)
-                        ThemeText(prompt, text.body1, color.primary, Modifier.clip(corner).background(color.surfaceContainer)
-                            .clickable { editor.value = prompt }.padding(14.dp))
+                    ThemeText(stringResource(R.string.agent_privacy), text.footnote1, color.onSurfaceVariant)
+                    if (vm.analysis.isEmpty()) {
+                        val context = LocalContext.current
+                        SkillShortcuts(ready, { editor.value = it.prompt(context) }, openSkills)
+                    } else {
+                        for (example in listOf(R.string.agent_period_details, R.string.agent_period_suggestions)) {
+                            val prompt = stringResource(example)
+                            ThemeText(prompt, text.body1, color.primary, Modifier.clip(corner).background(color.surfaceContainer)
+                                .clickable { editor.value = prompt }.padding(14.dp))
+                        }
                     }
                 }
             }
@@ -214,6 +231,10 @@ private fun Conversation(
                 "search_category_rules" -> R.string.agent_rules
                 "search_asset_maps", "search_category_maps" -> R.string.agent_maps
                 "search_recent_bills" -> R.string.agent_samples
+                "search_raw_data" -> R.string.agent_search_raw
+                "search_recognition_rules" -> R.string.agent_search_recognition
+                "get_capture_config" -> R.string.agent_capture_config
+                "search_buffer_pending" -> R.string.agent_search_buffer
                 "query_yimu_stats" -> R.string.agent_stats
                 "query_yimu_bills" -> R.string.agent_bills
                 "reconcile_ledger" -> R.string.agent_reconcile
@@ -377,7 +398,7 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
 }
 
 @Composable
-private fun ChangeRow(change: PlannedChange, chosen: Boolean, enabled: Boolean, select: (Boolean) -> Unit) {
+internal fun ChangeRow(change: PlannedChange, chosen: Boolean, enabled: Boolean, select: (Boolean) -> Unit) {
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
     val tint = when {
@@ -395,22 +416,73 @@ private fun ChangeRow(change: PlannedChange, chosen: Boolean, enabled: Boolean, 
         ChangeType.UPSERT_ASSET_MAP -> R.string.agent_asset_map
         ChangeType.DELETE_CATEGORY_MAP -> R.string.agent_remove_category
         ChangeType.DELETE_ASSET_MAP -> R.string.agent_remove_asset
+        ChangeType.CREATE_LOCAL_RULE -> R.string.agent_local_create
+        ChangeType.UPDATE_LOCAL_RULE -> R.string.agent_local_update
+        ChangeType.DELETE_LOCAL_RULE -> R.string.agent_local_delete
+        ChangeType.TOGGLE_RECOGNITION_RULE -> R.string.agent_recognition_toggle
+        ChangeType.UPDATE_CAPTURE_CONFIG -> R.string.agent_config_update
     }
-    Column(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(12.dp)).padding(10.dp),
+    Column(Modifier.fillMaxWidth().testTag("agent:change:${change.id}")
+        .background(colors.surface, RoundedCornerShape(12.dp)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ThemeCheckbox(chosen, select, Modifier.testTag("agent:select:${change.id}"), enabled = enabled)
             ThemeText(stringResource(title), text.subtitle, tint.text)
         }
         change.before?.let { ThemeText("−  $it", text.body2, colors.onSurfaceVariant) }
         change.after?.let { ThemeText("+  $it", text.body1, colors.onSurface) }
         val impact = change.impact
+        impact.recognition?.let { RecognitionResult(change.id, it) }
+        when (change.type) {
+            ChangeType.CREATE_LOCAL_RULE, ChangeType.UPDATE_LOCAL_RULE, ChangeType.DELETE_LOCAL_RULE,
+            ChangeType.TOGGLE_RECOGNITION_RULE, ChangeType.UPDATE_CAPTURE_CONFIG -> return@Column
+            else -> Unit
+        }
         ThemeText(stringResource(R.string.agent_impact, impact.hits, impact.changed, impact.categoryChanges),
             text.footnote1, colors.primary)
         impact.samples.forEach { sample ->
             val date = DateFormat.getDateInstance(DateFormat.SHORT).format(Date(sample.time))
             ThemeText("$date  ${sample.label}  ${sample.before} → ${sample.after}", text.footnote2, colors.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun RecognitionResult(id: Int, result: RecognitionPreview) {
+    val colors = AnkioTheme.colorScheme
+    val text = AnkioTheme.textStyles
+    val target = when (result.targetMatched) {
+        null -> R.string.agent_preview_no_target
+        false -> R.string.agent_preview_missed
+        true -> if (result.ignored) R.string.agent_preview_blocked else R.string.agent_preview_matched
+    }
+    Column(Modifier.fillMaxWidth().testTag("agent:recognition:$id").background(colors.surfaceContainer, corner)
+        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ThemeText(stringResource(R.string.agent_preview_title), text.subtitle, colors.onSurface)
+        ThemeText(stringResource(target), text.body2, if (result.targetMatched == false) colors.error else colors.primary,
+            Modifier.testTag("agent:target:$id"))
+        for ((key, value) in result.extracted) {
+            if (value.isBlank()) continue
+            val label = when (key) {
+                "money", "amount" -> stringResource(R.string.agent_field_amount)
+                "billType", "type" -> stringResource(R.string.rule_type)
+                "shopName" -> stringResource(R.string.shop_name)
+                "shopItem" -> stringResource(R.string.agent_field_item)
+                "accountNameFrom", "account" -> stringResource(R.string.agent_field_from)
+                "accountNameTo" -> stringResource(R.string.agent_field_to)
+                "fee" -> stringResource(R.string.agent_field_fee)
+                "currency" -> stringResource(R.string.agent_field_currency)
+                "time" -> stringResource(R.string.agent_field_time)
+                else -> key
+            }
+            val type = if (key == "type" || key == "billType") BillType.entries.find { it.name == value } else null
+            val display = if (type == null) value else stringResource(billTypeLabel(type))
+            ThemeText("$label  $display", text.body2, colors.onSurface)
+        }
+        ThemeText(stringResource(R.string.agent_preview_counts, result.tested, result.hits, result.possibleFalsePositives),
+            text.footnote1, if (result.possibleFalsePositives > 0) colors.error else colors.onSurfaceVariant,
+            Modifier.testTag("agent:preview-counts:$id"))
+        result.examples.forEach { ThemeText("• $it", text.footnote1, colors.onSurfaceVariant) }
     }
 }
 

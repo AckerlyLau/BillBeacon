@@ -34,6 +34,7 @@ import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.ui.page.BillPage
 import net.ankio.auto.ui.page.DataPage
 import net.ankio.auto.ui.screen.billeditor.BillEditorTags
+import net.ankio.auto.ui.screen.categoryselect.CategorySelectorTags
 import net.ankio.auto.ui.screen.common.BillRowTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.data.DataTags
@@ -51,6 +52,8 @@ import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookNameModel
+import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
@@ -1001,6 +1004,40 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(drive { BillAPI.getBillByGroup(local.id).filter { it.id != local.id }.size == 2 })
         val rule = drive { CategoryRuleAPI.list().single().element }
         for (value in listOf("豆浆摊", "家庭", "餐饮 - 早点")) assertTrue(value in rule)
+    }
+
+    @Test fun reviewSelectorHighlightsTheSuggestionAndOnlyEditsTheDraftUntilApply() {
+        val id = review(patch = """{"category":"餐饮","sub_category":"早餐"}""")
+        val children = drive {
+            db.bookNameDao().insertOrReplace(BookNameModel().apply { name = "家庭"; remoteId = "D" })
+            val dao = db.categoryDao()
+            dao.insert(CategoryModel().apply {
+                remoteBookId = "D"; remoteId = "food"; remoteParentId = "-1"
+                name = "餐饮"; type = BillType.Expend
+            })
+            listOf("早餐", "午餐").map { label ->
+                dao.insert(CategoryModel().apply {
+                    remoteBookId = "D"; remoteId = label; remoteParentId = "food"
+                    name = label; type = BillType.Expend
+                })
+            }
+        }
+        open(pending = true)
+        click("buffer:correct:review:$id")
+        click("buffer:pick:category")
+        val first = CategorySelectorTags.child(children.first())
+        await { visible(first) }
+        node(first).assertIsSelected()
+        node(CategorySelectorTags.type("Income")).assertDoesNotExist()
+        node(CategorySelectorTags.child(children.last())).performClick()
+        await { !visible(CategorySelectorTags.SEARCH) }
+        compose.field("buffer:edit:category").assertTextContains("餐饮 - 午餐")
+        assertTrue(server.tools.isEmpty())
+        assertEquals("pending", drive { db.externalBillDao().byId(id)!!.reviewState })
+        node("buffer:category:apply").performClick()
+        await { drive { db.externalBillDao().byId(id)?.reviewState == "applied" } }
+        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals("午餐", drive { db.externalBillDao().byId(id)!!.subCategory })
     }
 
     @Test fun correctedCategorySurvivesOnlySuccessfulWriteAndCreatesTheChosenRule() {

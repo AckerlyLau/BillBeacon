@@ -41,7 +41,9 @@ class LedgerSafetyTest : CoreTestBase() {
             server.nextToolResponse = """{"write_log_id":"12345","bill_id":"2026"}"""
             val source = sample.copy(remark = "order-202612345", flag = BillInfoModel.FLAG_NOT_COUNT)
             assertTrue(send(server, source).success)
-            assertTrue(server.last("add_bill").flag("is_excluded"))
+            assertFalse(server.last("add_bill").has("is_excluded"))
+            assertFalse(mirrors.find("yimu_mcp", "2026")!!.isExcluded)
+            assertTrue(source.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
             assertTrue(send(server, source.copy(remark = "2026")).success)
             assertEquals("2026", server.last("update_bill").str("id"))
         }

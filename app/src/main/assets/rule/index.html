@@ -27,6 +27,7 @@
     <form id="ruleForm">
         <!-- 规则类型标识（隐藏字段） -->
         <input type="hidden" name="rule_type" id="rule_type" value="">
+        <input type="hidden" name="action" value="record">
         <input type="hidden" name="creator" id="creator" value="user">
         <input type="hidden" name="systemRuleName" id="systemRuleName" value="">
 
@@ -186,11 +187,14 @@
             $.each(formData, function (key, value) {
                 $form.find(`[name="${key}"]`).val(value || '');
             });
-            t.strEditor.setValue(formData.testData);
+            t.strEditor.setValue(formData.testData || '');
             t.regexEditor.setValue(formData.regex || '');
 
             // 更新账户显示和正则匹配
             updateAccountDisplay();
+            if (formData.action === 'ignore') {
+                $ruleType.closest('.form-group').nextAll('.form-group').addBack().hide();
+            }
         }
     };
 

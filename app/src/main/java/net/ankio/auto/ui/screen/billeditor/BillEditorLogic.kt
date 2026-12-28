@@ -23,6 +23,7 @@ import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryRuleModel
+import org.ezbook.server.ledger.yimu.RemoteBillRef
 
 /** 编辑器用到的功能开关（宿主从 PrefManager 读取，测试直接构造） */
 data class BillEditorFeatures(
@@ -37,6 +38,7 @@ data class BillEditorFeatures(
     val showRuleName: Boolean = true,
     val yiMu: Boolean = false,
     val remoteEdit: Boolean = false,
+    val remoteInfo: RemoteBillRef? = null,
 )
 
 /** 账户区域布局 */

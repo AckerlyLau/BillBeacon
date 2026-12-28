@@ -35,6 +35,7 @@ import net.ankio.auto.http.api.AppDataAPI
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.dialog.DataEditorDialog
 import net.ankio.auto.ui.dialog.EditorDialogBuilder
 import net.ankio.auto.ui.screen.data.AppLabel
@@ -74,7 +75,8 @@ class DataPage(private val pastebinUrl: String = Pastebin.URL) : ComposePage(), 
     @Composable
     override fun Content() {
         val vm = viewModel<DataViewModel>(factory = viewModelFactory { initializer { DataViewModel(Repo) } })
-        DataScreen(vm, this, ::label, onBack = ::navigateUp, onBuffer = { appNav().navigate(R.id.billBufferPage) })
+        DataScreen(vm, this, ::label, onBack = ::navigateUp, onBuffer = { appNav().navigate(R.id.billBufferPage) },
+            onAgent = { id -> openSkill(AgentSkill.WRITE_LOCAL_RULE, id) })
     }
 
     private val dialogs = DataDialogs(this)

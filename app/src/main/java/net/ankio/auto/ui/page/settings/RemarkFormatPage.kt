@@ -16,9 +16,13 @@
 package net.ankio.auto.ui.page.settings
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.page.openSkill
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.screen.remark.RemarkFormatScreen
 import net.ankio.auto.ui.screen.remark.RemarkFormatViewModel
 import net.ankio.auto.ui.utils.ToastUtils
@@ -27,9 +31,12 @@ import net.ankio.auto.ui.utils.ToastUtils
 class RemarkFormatPage : ComposePage() {
     @Composable
     override fun Content() {
+        val vm = viewModel<RemarkFormatViewModel>()
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
         RemarkFormatScreen(
-            viewModel = viewModel<RemarkFormatViewModel>(),
+            viewModel = vm,
             onBack = ::navigateUp,
+            onTune = { openSkill(AgentSkill.TUNE_REMARK_TEMPLATE) },
             onSaved = {
                 ToastUtils.info(getString(R.string.js_saved))
                 navigateUp()

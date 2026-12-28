@@ -25,6 +25,7 @@ import net.ankio.auto.R
 import net.ankio.auto.http.api.AppDataAPI
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.dialog.BillEditorDialog
 import net.ankio.auto.ui.screen.bill.BillBufferScreen
 import net.ankio.auto.ui.screen.bill.BillBufferViewModel
@@ -62,7 +63,7 @@ class BillBufferPage : ComposePage(), BufferActions {
             }
         })
         model = vm
-        BillBufferScreen(vm, this, ::navigateUp)
+        BillBufferScreen(vm, this, ::navigateUp, onTriage = { openSkill(AgentSkill.TRIAGE_BUFFER_PENDING) })
     }
 
     override fun data() = appNav().navigate(R.id.dataPage)

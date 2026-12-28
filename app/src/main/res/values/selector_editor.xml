@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="selector_search_category">Search categories and subcategories</string>
+    <string name="selector_clear_search">Clear search</string>
+    <string name="selector_use_parent">Use “%1$s”</string>
+    <string name="selector_no_matches">No matching categories</string>
+    <string name="editor_bill_flags">Bill settings</string>
+    <string name="editor_yimu_info">YiMu status</string>
+    <string name="editor_yimu_hint">These details are read-only. Edit them in YiMu.</string>
+    <string name="editor_reimburse">Reimbursement</string>
+    <string name="editor_refunded">Amount refunded</string>
+    <string name="editor_location">Location</string>
+    <string name="editor_no_location">Not set</string>
+</resources>

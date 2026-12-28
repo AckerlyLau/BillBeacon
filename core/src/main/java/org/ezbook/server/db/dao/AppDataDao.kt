@@ -21,8 +21,27 @@ import androidx.room.Query
 import androidx.room.Update
 import org.ezbook.server.db.model.AppDataModel
 
+/** 只读报文，不载入 OCR 截图。 */
+data class CaptureSample(
+    val id: Long, val app: String, val type: String, val data: String,
+    val time: Long, val match: Boolean, val rule: String,
+)
+
 @Dao
 interface AppDataDao {
+
+    @Query("""
+        SELECT id,app,type,data,time,`match`,rule FROM AppDataModel
+        WHERE (:id IS NULL OR id=:id) AND (:app IS NULL OR app=:app)
+           AND (:type IS NULL OR type=:type) AND (:matched IS NULL OR `match`=:matched)
+           AND (:keyword='' OR instr(lower(data), lower(:keyword))>0)
+        ORDER BY id DESC LIMIT :limit OFFSET :offset
+    """)
+    suspend fun captureSamples(
+        app: String?, type: String?, limit: Int, offset: Int = 0,
+        id: Long? = null, matched: Boolean? = null, keyword: String = "",
+    ): List<CaptureSample>
+
 
     /**
      * 根据条件查询应用数据

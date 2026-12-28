@@ -209,7 +209,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     private suspend fun silentWrite(client: YiMuMcpClient, bill: BillInfoModel): WriteResult = with(bill) {
         if (type == BillType.Transfer || type == BillType.ExpendRepayment) {
             client.addTransfer(accountNameFrom, accountNameTo, money, if (fee < 0) -fee else 0.0, time, remark, id, bookName,
-                repayment = type == BillType.ExpendRepayment, notBudget = hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
+                repayment = type == BillType.ExpendRepayment)
         } else {
             client.addBill(bill.asInput(), id)
         }

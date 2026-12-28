@@ -73,8 +73,8 @@ data class BillInput(
     val book: String = "",
     val remark: String = "",
     val tags: List<String> = emptyList(),
+    // 本地账本和读取模型共享这些字段，一木写接口不支持它们。
     val excluded: Boolean = false,
-    // 仅供本地镜像使用。一木写接口仍只传已确认支持的参数。
     val notBudget: Boolean = false,
     val location: String = "",
     val currency: String = "",
@@ -85,7 +85,6 @@ data class BillInput(
         "type" to type, "amount" to amount, "time" to minute(time), "category" to category,
         "sub_category" to subCategory.takeIf { type == "expense" && it.isNotBlank() },
         "account" to account, "book" to book, "remark" to remark, "tags" to tags, "create_tags" to true,
-        "is_excluded" to excluded,
     )
 }
 

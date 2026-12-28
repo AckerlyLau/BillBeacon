@@ -72,8 +72,8 @@ class ExternalLedgerTest {
         assertEquals(remote.asInput().copy(location = ""), input)
         assertEquals(input, row.localRow().asInput())
         val params = input.params()
-        assertTrue(params["is_excluded"].asBoolean)
-        assertTrue(listOf("not_into_budget", "is_not_budget", "currency", "location").none(params::has))
+        assertTrue(listOf("is_excluded", "is_reimburse", "not_into_total", "not_into_budget",
+            "is_not_budget", "currency", "location").none(params::has))
 
         val qj = sync(QianJiAdapter(), row, LedgerSyncOptions(
             featureMultiBook = true, bookCount = { 2 }, featureAssetManage = true,

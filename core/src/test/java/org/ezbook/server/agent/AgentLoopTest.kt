@@ -131,7 +131,7 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals("调整分类", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
         assertEquals(6, events.filterIsInstance<AgentEvent.ToolRunning>().size)
         val first = next()
-        assertEquals(10, first.getAsJsonArray("tools").size())
+        assertEquals(14, first.getAsJsonArray("tools").size())
         assertEquals("enabled", first["thinking"].asJsonObject["type"].asString)
         val sent = next().getAsJsonArray("messages").toList()
         assertEquals(4, sent.count { it.asJsonObject["role"].asString == "tool" })
@@ -250,6 +250,42 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(7, writes["properties"].asJsonObject["action"].asJsonObject["enum"].asJsonArray.size())
         assertFalse("delete_bill" in tools.getValue(PROPOSE).toString())
         assertTrue("本轮工具返回值" in systemPrompt(true))
+    }
+
+    @Test fun rawMessageToRecognitionPreviewUsesTheSameSchemaAndPrivacyInNativeAndReact() = runBlocking<Unit> {
+        val appId = "com.example.receipt"
+        val id = db.dataDao().insert(org.ezbook.server.db.model.AppDataModel().apply {
+            app = appId
+            data = obj("message" to "已支付8.50元", "card" to "1234567890123456", "private" to key).toString()
+        })
+        val steps = listOf(
+            RAW_DATA to obj("id" to id),
+            RECOGNITION_RULES to obj("app" to appId, "type" to "DATA"),
+            CAPTURE_CONFIG to obj(),
+            BUFFER_PENDING to obj(),
+            PROPOSE to obj("summary" to "验证报文", "operations" to listOf(obj(
+                "type" to "CREATE_LOCAL_RULE", "appDataId" to id,
+                "rule" to obj("name" to "模拟消费", "app" to appId, "type" to "DATA", "action" to "record",
+                    "regex" to """已支付([0-9.]+)元""", "money" to "$1"),
+            ))),
+        )
+        for (mode in listOf("native", "react")) {
+            for ((tool, args) in steps) {
+                if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(tool, args.toString())))))
+                else enqueue(reply(obj("action" to "tool", "name" to tool, "args" to args).toString()))
+            }
+            val events = AgentLoop(client(mode), registry).run("根据已选报文创建本地规则").toList()
+            assertEquals(steps.map { it.first }, events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+            val requests = List(steps.size) { next().toString() }
+            for ((name, _) in steps) assertTrue(name in requests.first())
+            assertTrue("CREATE_LOCAL_RULE" in requests.first() && "UPDATE_CAPTURE_CONFIG" in requests.first())
+            assertTrue("已支付8.50元" in requests.last())
+            assertFalse(requests.any { "mock-credential" in it || "1234567890123456" in it })
+            val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
+            assertEquals("8.5", plan.changes.single().impact.recognition!!.extracted["money"])
+            assertTrue(db.ruleDao().queryApps().isEmpty())
+            assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+        }
     }
 
     @Test fun monthlyReviewThroughNativeAndReactIsReadOnlyUntilExplicitApply() = runBlocking {

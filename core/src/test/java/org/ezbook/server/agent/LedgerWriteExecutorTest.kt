@@ -29,7 +29,7 @@ class LedgerWriteExecutorTest : CoreTestBase() {
     private val registry by lazy { AgentToolRegistry(db) { adapter } }
     private val executor by lazy { LedgerWriteExecutor(db) { adapter } }
     private val expense = obj("type" to "expense", "amount" to 12, "category" to "餐饮 - 午餐",
-        "time" to "2026-01-01 12:00", "tags" to listOf("日常"), "is_excluded" to true)
+        "time" to "2026-01-01 12:00", "tags" to listOf("日常"))
     private val add = expense.deepCopy().apply { addProperty("action", "add_bill") }
     private val batch = obj("action" to "add_bills", "bills" to listOf(expense, expense))
     private val transfer = obj("action" to "add_transfer", "amount" to 15, "from_account" to "钱包",
@@ -83,6 +83,11 @@ class LedgerWriteExecutorTest : CoreTestBase() {
             assertEquals("802", server.last("undo_write")["id"].asString)
             assertEquals("午餐", server.last("update_bill")["tags"].asJsonArray.single().asString)
             assertTrue(server.last("update_bill")["create_tags"].asBoolean)
+            val forbidden = listOf("is_excluded", "is_reimburse", "not_into_total", "not_into_budget", "location")
+            for (action in listOf("add_bill", "add_bills", "update_bill")) {
+                val actual = server.last(action).toString()
+                assertFalse(forbidden.any { it in actual })
+            }
             val dao = db.externalBillDao()
             assertEquals(20.0, dao.find(YIMU, "21")!!.money, 0.0)
             assertEquals("""["新"]""", dao.find(YIMU, "22")!!.tagsJson)
@@ -212,6 +217,10 @@ class LedgerWriteExecutorTest : CoreTestBase() {
             for (bad in listOf(
                 obj("action" to "do_anything"), obj("action" to "set_bill_tags", "ids" to listOf(99)),
                 obj("action" to "update_bill", "id" to "1", "amount" to -1),
+                add.deepCopy().apply { addProperty("is_excluded", true) },
+                batch.deepCopy().apply { getAsJsonArray("bills")[1].asJsonObject.addProperty("is_excluded", true) },
+                obj("action" to "update_bill", "id" to "1", "is_excluded" to false),
+                obj("action" to "update_bill", "id" to "1", "is_reimburse" to true),
                 add.deepCopy().apply { addProperty("remark", FakeYiMuMcpServer.SECRET) },
                 add.deepCopy().apply { addProperty("account", "Bearer test-credential-abc") },
             )) {
@@ -234,7 +243,10 @@ class LedgerWriteExecutorTest : CoreTestBase() {
         val ids = List(3) { dao.insert(old) }
         val childId = dao.insert(old.copy(groupId = ids[2], appDataId = 17L))
         val original = rows().toSet()
-        val plan = plan(add, batch, transfer, update(ids[0]), tag(ids[1]), delete(ids[2]))
+        val localExpense = expense.deepCopy().apply { addProperty("is_excluded", true) }
+        val localAdd = localExpense.deepCopy().apply { addProperty("action", "add_bill") }
+        val localBatch = obj("action" to "add_bills", "bills" to listOf(localExpense, localExpense))
+        val plan = plan(localAdd, localBatch, transfer, update(ids[0]), tag(ids[1]), delete(ids[2]))
         assertEquals(original.size, rows().size)
         assertTrue(executor.execute(plan, setOf(0, 1, 2, 3, 4, 5)).values.all { it.canUndo })
         assertEquals(6, rows().size)

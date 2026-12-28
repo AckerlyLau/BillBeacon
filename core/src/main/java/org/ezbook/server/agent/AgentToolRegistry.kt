@@ -25,11 +25,15 @@ internal val toolLabels = linkedMapOf(
     "search_category_maps" to "查询分类映射",
     "search_asset_maps" to "查询资产映射",
     "search_recent_bills" to "查询近期账单样本",
+    RAW_DATA to "查询采集报文",
+    RECOGNITION_RULES to "查询识别规则",
+    CAPTURE_CONFIG to "查询采集和备注设置",
+    BUFFER_PENDING to "查询缓冲区待办",
     STATS to "正在查询账本财务统计…",
     BILLS to "正在检索账单明细…",
     RECONCILE to "正在对账并巡检账单…",
     PROPOSE_WRITES to "生成账本写入预览，等待用户确认",
-    PROPOSE to "试跑近 30 天账单",
+    PROPOSE to "验证规则变更并试跑",
 )
 
 class AgentToolRegistry(
@@ -47,7 +51,9 @@ class AgentToolRegistry(
         val privacy = adapter.privacy(key)
         if (privacy.sensitive(args)) return AgentToolResult("""{"error":"invalid_arguments"}""")
         return try {
-            if (name == STATS || name == BILLS || name == RECONCILE) {
+            if (name == RAW_DATA || name == RECOGNITION_RULES || name == CAPTURE_CONFIG || name == BUFFER_PENDING) {
+                AgentToolResult(CaptureReads(db, privacy).read(name, args))
+            } else if (name == STATS || name == BILLS || name == RECONCILE) {
                 AgentToolResult(AgentLedger(db, validator.evaluator, adapter, privacy).read(name, args))
             } else if (name == PROPOSE_WRITES) {
                 val plan = AgentLedger(db, validator.evaluator, adapter, privacy).propose(args)
@@ -56,7 +62,7 @@ class AgentToolRegistry(
                 args.fields("summary", "operations")
                 val operations = args["operations"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid("operations")
                 val plan = validator.propose(args.string("summary") ?: invalid("summary"),
-                    operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") })
+                    operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") }, privacy)
                 AgentToolResult("""{"preview":true,"applied":false}""", plan)
             } else AgentToolResult(read(name, args, privacy))
         } catch (e: McpException) {

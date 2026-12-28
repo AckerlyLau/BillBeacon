@@ -21,28 +21,48 @@ internal val json = Gson()
 enum class ChangeType {
     CREATE_CATEGORY_RULE, UPDATE_CATEGORY_RULE, TOGGLE_CATEGORY_RULE,
     DELETE_CATEGORY_RULE, REORDER_CATEGORY_RULE,
-    UPSERT_CATEGORY_MAP, DELETE_CATEGORY_MAP, UPSERT_ASSET_MAP, DELETE_ASSET_MAP;
+    UPSERT_CATEGORY_MAP, DELETE_CATEGORY_MAP, UPSERT_ASSET_MAP, DELETE_ASSET_MAP,
+    CREATE_LOCAL_RULE, UPDATE_LOCAL_RULE, DELETE_LOCAL_RULE,
+    TOGGLE_RECOGNITION_RULE, UPDATE_CAPTURE_CONFIG;
 
     val isDelete get() = name.startsWith("DELETE_")
     internal val table get() = when {
+        this == UPDATE_CAPTURE_CONFIG -> RuleTable.CAPTURE_CONFIG
+        this == TOGGLE_RECOGNITION_RULE || name.endsWith("LOCAL_RULE") -> RuleTable.DATA_RULE
         name.endsWith("CATEGORY_RULE") -> RuleTable.RULE
         name.endsWith("ASSET_MAP") -> RuleTable.ASSET
         else -> RuleTable.CATEGORY
     }
 }
 
-internal enum class RuleTable { RULE, CATEGORY, ASSET }
+internal enum class RuleTable {
+    RULE, CATEGORY, ASSET, DATA_RULE, CAPTURE_CONFIG;
 
-// 统一快照保留三种表的全部可写字段，试跑和提交都使用同一排序、同一组变更。
+    val appliesToBills get() = this == RULE || this == CATEGORY || this == ASSET
+    val isMapping get() = this == CATEGORY || this == ASSET
+}
+
+// 统一快照保留受影响记录的全部可写字段，试跑和提交都使用同一排序、同一组变更。
 internal data class RuleRow(
     val table: RuleTable, val id: Long,
     val name: String = "", val mapName: String = "", val regex: Boolean = false,
     val sort: Int = 0, val enabled: Boolean = true, val creator: String = "user",
     val js: String = "", val element: String = "",
+    val recognition: RecognitionState? = null,
+    val missing: Boolean = false, // 配置原本不存在时，撤销应删除键并向 MMKV 发布默认值。
 ) {
     val key get() = table to id
 
-    fun description(): String = when (table) {
+    fun description(other: RuleRow? = null): String = when (table) {
+        RuleTable.DATA_RULE -> recognitionDescription()
+        RuleTable.CAPTURE_CONFIG -> if (name == CaptureKey.NOTE.field || other == null) {
+            "$name → $mapName"
+        } else {
+            // 监听名单可能很长。仅列出本侧独有的项，确认卡片的 −/+ 行即本次增删。
+            val entries = mapName.csvEntries()
+            val diff = entries - other.mapName.csvEntries().toSet()
+            "$name (${entries.size})" + if (diff.isEmpty()) "" else " · ${diff.joinToString(", ")}"
+        }
         RuleTable.RULE -> with(CategoryRuleSpec.parse(element)) {
             val criteria = conditions.mapIndexed { i, c ->
                 (if (i == 0) "" else if (isAnd(i)) " ∧ " else " ∨ ") + c["text"].orEmptyText()
@@ -58,13 +78,23 @@ internal data class RuleRow(
         it.regex = regex; it.sort = sort
     }
 
-    suspend fun remove(db: AppDatabase) = when (table) {
-        RuleTable.RULE -> db.categoryRuleDao().delete(id)
-        RuleTable.CATEGORY -> db.categoryMapDao().delete(id)
-        RuleTable.ASSET -> db.assetsMapDao().delete(id)
+    suspend fun remove(db: AppDatabase) {
+        when (table) {
+            RuleTable.DATA_RULE -> db.ruleDao().delete(id.toInt())
+            RuleTable.CAPTURE_CONFIG -> Unit // 同键增量更新，恢复时由 missing 区分缺省与显式空值。
+            RuleTable.RULE -> db.categoryRuleDao().delete(id)
+            RuleTable.CATEGORY -> db.categoryMapDao().delete(id)
+            RuleTable.ASSET -> db.assetsMapDao().delete(id)
+        }
     }
 
     suspend fun insert(db: AppDatabase): Long = when (table) {
+        RuleTable.DATA_RULE -> db.ruleDao().insert(recognitionModel())
+        RuleTable.CAPTURE_CONFIG -> {
+            val key = CaptureKey.parse(name).setting
+            if (missing) db.settingDao().deleteKeys(listOf(key)) else db.settingDao().set(key, mapName)
+            id
+        }
         RuleTable.RULE -> db.categoryRuleDao().insertExact(CategoryRuleModel().also {
             it.id = id.coerceAtLeast(0); it.enabled = enabled; it.sort = sort
             it.creator = creator; it.js = js; it.element = element
@@ -97,7 +127,38 @@ internal data class RuleState(val rows: List<RuleRow>, val catalog: Catalog, val
         catalog.sameDirectory(current.catalog)
 }
 
-internal suspend fun AppDatabase.ruleState() = RuleState(ruleRows(), catalog(), SettingUtils.jsCommon())
+/** 只为分类/映射评估加载账单依赖。识别规则按 ID、采集项按白名单键做快照。 */
+internal class RuleScope(private val keys: Set<Pair<RuleTable, Long>>) {
+    private val usesBills = keys.any { it.first.appliesToBills }
+
+    suspend fun rows(db: AppDatabase): List<RuleRow> = buildList {
+        if (usesBills) addAll(db.ruleRows())
+        val ids = keys.filter { it.first == RuleTable.DATA_RULE && it.second > 0 }.map { it.second.toInt() }
+        if (ids.isNotEmpty()) db.ruleDao().byIds(ids).forEach { add(it.recognitionRow()) }
+        for (key in CaptureKey.entries) if ((RuleTable.CAPTURE_CONFIG to key.id) in keys) add(key.row(db))
+    }
+
+    suspend fun state(db: AppDatabase) = if (usesBills) {
+        RuleState(rows(db), db.catalog(), SettingUtils.jsCommon())
+    } else {
+        RuleState(rows(db), Catalog(emptyMap(), emptyMap(), emptyList(), emptyList(), "", emptyMap()), "")
+    }
+
+    companion object {
+        fun forOperations(operations: List<JsonObject>) = RuleScope(operations.map { input ->
+            val table = input.changeType().table
+            val id = when (table) {
+                RuleTable.CAPTURE_CONFIG -> CaptureKey.parse(input.string("key")).id
+                RuleTable.DATA_RULE -> input.integer("id")?.also { if (it !in 1..Int.MAX_VALUE.toLong()) invalid("id") } ?: 0L
+                else -> 0L
+            }
+            table to id
+        }.toSet())
+    }
+}
+
+internal fun JsonObject.changeType() =
+    ChangeType.entries.firstOrNull { it.name == string("type") } ?: invalid("type")
 
 internal data class Catalog(
     val books: Map<String, String>,
@@ -159,7 +220,14 @@ internal data class Mutation(
 }
 
 data class ChangeSample(val time: Long, val label: String, val before: String, val after: String)
-data class ChangeImpact(val hits: Int, val changed: Int, val samples: List<ChangeSample>, val categoryChanges: Int)
+data class RecognitionPreview(
+    val targetMatched: Boolean?, val ignored: Boolean, val extracted: Map<String, String>,
+    val tested: Int, val hits: Int, val possibleFalsePositives: Int, val examples: List<String>,
+)
+data class ChangeImpact(
+    val hits: Int, val changed: Int, val samples: List<ChangeSample>, val categoryChanges: Int,
+    val recognition: RecognitionPreview? = null,
+)
 data class PlannedChange(
     val id: Int, val type: ChangeType, val before: String?, val after: String?,
     val destructive: Boolean, val impact: ChangeImpact,

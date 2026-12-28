@@ -28,6 +28,23 @@ data class SystemRuleSlot(
 
 @Dao
 interface RuleDao {
+    @Query("SELECT * FROM RuleModel WHERE id IN (:ids) ORDER BY id")
+    suspend fun byIds(ids: List<Int>): List<RuleModel>
+
+    // 助手检索只投影表单和元数据，既不加载脚本，也不向助手提供云规则的内部结构。
+    @Query("""
+        SELECT id, app, type, name, creator, enabled, autoRecord, updateAt,
+               '' AS js, '' AS systemRuleName, CASE WHEN creator='user' THEN struct ELSE '' END AS struct
+        FROM RuleModel WHERE (:creator IS NULL OR creator=:creator) AND (:app IS NULL OR app=:app)
+          AND (:type IS NULL OR type=:type) AND (:enabledOnly=0 OR enabled=1)
+          AND (instr(lower(name),lower(:keyword))>0 OR instr(lower(app),lower(:keyword))>0)
+        ORDER BY enabled DESC,id DESC LIMIT :limit OFFSET :offset
+    """)
+    suspend fun searchForms(
+        creator: String?, app: String?, type: String?, enabledOnly: Boolean,
+        keyword: String, limit: Int, offset: Int,
+    ): List<RuleModel>
+
     @Query("SELECT id,systemRuleName,name,app,type,enabled FROM RuleModel WHERE creator='system' ORDER BY id DESC")
     suspend fun systemSlots(): List<SystemRuleSlot>
 
@@ -79,6 +96,10 @@ interface RuleDao {
 
     @Update
     suspend fun update(rule: RuleModel): Int
+
+    // 助手切换识别开关时不重写云脚本、历史表单和版本信息。
+    @Query("UPDATE RuleModel SET enabled=:enabled, autoRecord=:autoRecord WHERE id=:id")
+    suspend fun updateFlags(id: Int, enabled: Boolean, autoRecord: Boolean): Int
 
     // 批量更新所有规则的自动记账标记（全局开关切换时使用）
     @Query("UPDATE RuleModel SET autoRecord = :autoRecord")

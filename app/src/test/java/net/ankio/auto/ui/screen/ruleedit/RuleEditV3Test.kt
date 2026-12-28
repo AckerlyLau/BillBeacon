@@ -85,6 +85,20 @@ class RuleEditV3ViewModelTest {
             assertEquals(literal, bill[name].asString)
     }
 
+    @Test fun ignoreRemainsIgnoreWhenTheEditorReturnsLegacyFields() = runTest {
+        val repo = FakeRepo()
+        val draft = RuleModel().apply {
+            creator = "user"
+            struct = """{"action":"ignore","systemRuleName":"rule_1"}"""
+        }
+        val vm = RuleEditV3ViewModel(draft, repo) {}
+        vm.save("""{"systemRuleName":"rule_1","name":"消息过滤","regex":"通知摘要"}""")
+        advanceUntilIdle()
+        val saved = repo.saved.single()
+        assertTrue(org.ezbook.server.rule.LocalRuleCompiler.isIgnore(saved))
+        assertTrue("ignore: true" in saved.js && !saved.autoRecord)
+    }
+
     @Test fun failedEditKeepsDraftAndDoesNotNavigateUntilSaved() = runTest {
         val repo = FakeRepo().apply { failSave = true }
         val events = mutableListOf<RuleEditEvent>()

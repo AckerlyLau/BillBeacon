@@ -52,7 +52,7 @@ fun RuleEditV3Screen(
     val c = AnkioTheme.colorScheme
     val enabled = vm.busy == null
     Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(R.string.title_rule_edit), onBack) {
+        BackTopBar(stringResource(if (vm.ignore) R.string.skill_ignore_badge else R.string.title_rule_edit), onBack) {
             ThemeIconButton(onClick = { onAction(RuleEditAction.RUN) }, modifier = Modifier.testTag(RuleEditTags.RUN), enabled = enabled) {
                 ThemeIcon(R.drawable.play_arrow, stringResource(R.string.action_run), tint = c.onSurface)
             }

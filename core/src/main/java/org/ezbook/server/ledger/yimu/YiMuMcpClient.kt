@@ -85,9 +85,8 @@ class YiMuMcpClient private constructor(
             remark = input.remark.takeIf { it != old.remark },
             book = input.book.takeIf { it != old.bookName },
             account = input.account.takeIf { (assetEnabled || it.isNotBlank()) && it != old.account },
-            excluded = input.excluded.takeIf { it != old.isExcluded },
         )
-        // 只应用实际写出的差量。预算标记、地点和币种沿用原单，不能被编辑器缺省值覆盖。
+        // 只应用实际写出的差量。收支、预算、报销标记及地点和币种沿用原单，不能被编辑器缺省值覆盖。
         // 未改动的原消费字段（含秒级时间、已退额）参与后续退款核对。
         val mirror = old.copy(
             type = patch.type ?: old.type, category = patch.category ?: old.category,
@@ -95,7 +94,7 @@ class YiMuMcpClient private constructor(
             money = patch.amount?.let { (it + reduction).roundAmount() } ?: old.money,
             time = patch.time?.let { parseTime(minute(it)) } ?: old.time,
             remark = patch.remark ?: old.remark, bookName = patch.book ?: old.bookName,
-            account = patch.account ?: old.account, isExcluded = patch.excluded ?: old.isExcluded,
+            account = patch.account ?: old.account,
             origin = if (localId > 0) "self_written" else old.origin, syncedAt = System.currentTimeMillis(),
         ).withFingerprint()
         val update = if (patch != BillPatch()) updateBill(remoteId, patch, localId, mirror) else null

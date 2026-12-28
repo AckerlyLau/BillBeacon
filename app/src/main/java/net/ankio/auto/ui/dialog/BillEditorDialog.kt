@@ -81,16 +81,17 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     fun setOnCancel(callback: (BillInfoModel) -> Unit) = apply { onCancelClick = callback }
     fun setOnConfirm(callback: (BillInfoModel) -> Unit) = apply { onConfirmClick = callback }
 
-    private fun features() = BillEditorFeatures(
-        yiMu = remote == null && PrefManager.refundConfig() != null,
-        assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt, reimbursement = PrefManager.featureReimbursement,
-        fee = PrefManager.featureFee, multiCurrency = PrefManager.featureMultiCurrency, tag = PrefManager.featureTag,
-        flagNotCount = PrefManager.billFlagNotCount, flagNotBudget = PrefManager.billFlagNotBudget, showRuleName = PrefManager.showRuleName,
-    ).let { features ->
-        if (remote != null) features.copy(
-            remoteEdit = true, fee = false, multiCurrency = false, flagNotCount = false, flagNotBudget = false,
-            showRuleName = false,
-        ) else features
+    private fun features(): BillEditorFeatures {
+        val writableFlags = remote == null && AppAdapterManager.supportsBillFlags()
+        return BillEditorFeatures(
+            yiMu = remote == null && PrefManager.refundConfig() != null,
+            remoteEdit = remote != null, remoteInfo = remote,
+            assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt,
+            reimbursement = PrefManager.featureReimbursement, tag = PrefManager.featureTag,
+            fee = remote == null && PrefManager.featureFee,
+            multiCurrency = remote == null && PrefManager.featureMultiCurrency,
+            flagNotCount = writableFlags, flagNotBudget = writableFlags, showRuleName = PrefManager.showRuleName,
+        )
     }
 
     @Composable
@@ -156,6 +157,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     override fun pickCategory() {
         val bill = billInfoModel ?: return
         BaseSheetDialog.create<CategorySelectorDialog>(ctx).setBookName(bill.bookName).setType(BillTool.getType(bill.type))
+            .setCurrentCategory(bill.cateName)
             .setOnTypeChanged { t -> state?.setMainType(t) }
             .setCallback { parent, child -> edit { cateName = BillTool.getCateName(parent?.name ?: "", child?.name) } }.show()
     }

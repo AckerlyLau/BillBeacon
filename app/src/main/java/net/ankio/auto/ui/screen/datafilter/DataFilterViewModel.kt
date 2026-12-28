@@ -47,10 +47,22 @@ class DataFilterViewModel(
     private val store: DataFilterStore = DataFilterStore.Pref,
 ) : ViewModel() {
 
-    var whitelist by mutableStateOf(store.whitelist)
+    private var savedWhite = store.whitelist
+    private var savedBlack = store.blacklist
+    var whitelist by mutableStateOf(savedWhite)
         private set
-    var blacklist by mutableStateOf(store.blacklist)
+    var blacklist by mutableStateOf(savedBlack)
         private set
+
+    /** 从助手返回时只更新持久值发生变化的字段，其余草稿保持原样。 */
+    fun refresh() {
+        val white = store.whitelist
+        val black = store.blacklist
+        if (white != savedWhite) whitelist = white
+        if (black != savedBlack) blacklist = black
+        savedWhite = white
+        savedBlack = black
+    }
 
     fun onWhitelistChange(value: String) { whitelist = value }
     fun onBlacklistChange(value: String) { blacklist = value }

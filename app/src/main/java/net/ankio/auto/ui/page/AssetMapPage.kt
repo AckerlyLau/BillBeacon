@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import net.ankio.auto.App
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.dialog.AssetsMapDialog
 import net.ankio.auto.ui.screen.assetmap.AssetMapRepository
 import net.ankio.auto.ui.screen.assetmap.AssetMapScreen
@@ -48,11 +49,11 @@ class AssetMapPage : ComposePage() {
                 if (vm.dirty) App.launch { vm.applyChanges() }
             }
         }
-        AssetMapScreen(vm, onBack = ::navigateUp, onEdit = { item ->
+        AssetMapScreen(vm, onBack = ::navigateUp, onFixAssets = { openSkill(AgentSkill.FIX_UNMAPPED_ASSETS) }) { item ->
             val dialog = BaseSheetDialog.create<AssetsMapDialog>(requireContext())
             item?.let { dialog.setAssetsMapModel(it) }
             dialog.setOnClose(vm::save).show()
-        })
+        }
     }
 
     override fun onStop() {

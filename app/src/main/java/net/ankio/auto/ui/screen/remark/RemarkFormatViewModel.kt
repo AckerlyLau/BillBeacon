@@ -29,8 +29,17 @@ class RemarkFormatViewModel(
     private val persist: (String) -> Unit = { PrefManager.noteFormat = it },
 ) : ViewModel() {
 
-    var template by mutableStateOf(load())
+    private var savedTemplate = load()
+    var template by mutableStateOf(savedTemplate)
         private set
+
+    fun refresh() {
+        val saved = load()
+        if (saved != savedTemplate) {
+            template = saved
+            savedTemplate = saved
+        }
+    }
 
     fun onTemplateChange(value: String) { template = value }
 

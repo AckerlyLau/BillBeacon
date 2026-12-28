@@ -1,9 +1,12 @@
 package org.ezbook.server.agent
 
-import kotlinx.coroutines.CancellationException
-
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.RuleChangeAuditModel
@@ -11,6 +14,7 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
+import org.ezbook.server.settings.CaptureConfigMirror
 
 /** 只由确认按钮调用。工具注册表没有对该执行器的引用。 */
 class RuleChangeExecutor(
@@ -21,51 +25,91 @@ class RuleChangeExecutor(
         db.ruleChangeAuditDao().list(limit = limit, offset = offset)
 
     fun details(row: RuleChangeAuditModel): List<String> = buildList {
+        val privacy = AgentPrivacy("", "")
         val before = snapshot(row.beforeJson).associateBy { it.key }
         val after = snapshot(row.afterJson).associateBy { it.key }
         for (key in before.keys + after.keys) {
-            before[key]?.let { add("−  ${it.description()}") }
-            after[key]?.let { add("+  ${it.description()}") }
+            before[key]?.let { add("−  ${privacy.captureText(it.description(after[key]))}") }
+            after[key]?.let { add("+  ${privacy.captureText(it.description(before[key]))}") }
         }
     }
 
     suspend fun apply(plan: RuleChangePlan, selectedIds: Set<Int>): AppliedChanges {
         val approved = plan.mutations.filter { it.index in selectedIds }
         if (approved.isEmpty() || approved.size != selectedIds.size) invalid("selection")
-        val state = db.withTransaction { db.ruleState() }
+        val scope = RuleScope(approved.map { it.key }.toSet())
+        val state = db.withTransaction { scope.state(db) }
         val changes = validator.revalidate(state.rows, state.catalog, approved)
         // 取消勾选可能改变覆盖关系，不能沿用整份草案的一木候选。
         val preview = validator.evaluator.compare(db, state, changes)
-        return db.withTransaction {
-            if (!state.matches(db.ruleState())) invalid("stale")
+        return commit {
+            if (!state.matches(scope.state(db))) invalid("stale")
             val before = changes.mapNotNull { it.before }
-            before.forEach { it.remove(db) }
-            val after = changes.mapNotNull { it.after }.map { row -> row.copy(id = row.insert(db)) }
+            val after = replace(before, changes.mapNotNull { it.after })
             val audit = RuleChangeAuditModel(
                 summary = plan.summary,
                 operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
                 beforeJson = json.toJson(before), afterJson = json.toJson(after),
             )
-            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections)
+            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections) to after
         }
     }
 
-    suspend fun rollback(auditId: Long) = db.withTransaction {
+    suspend fun rollback(auditId: Long) = commit {
         val dao = db.ruleChangeAuditDao()
         val audit = dao.get(auditId) ?: invalid("audit")
-        if (audit.undone) return@withTransaction
+        if (audit.undone) return@commit Unit to emptyList()
         val before = snapshot(audit.beforeJson)
         val after = snapshot(audit.afterJson)
-        val rows = db.ruleRows()
         // 回滚不会覆盖之后的人工作业，也不允许 REPLACE 悄悄挤掉同名资产。
         val affected = (before + after).map { it.key }.toSet()
+        val rows = RuleScope(affected).rows(db)
         if (rows.filter { it.key in affected }.toSet() != after.toSet()) invalid("stale")
-        if (before.any { original -> original.table != RuleTable.RULE && rows.any {
+        if (before.any { original -> original.table.isMapping && rows.any {
                 it.key !in affected && it.table == original.table && original.name == it.name
             } }) invalid("duplicate")
-        after.forEach { it.remove(db) }
-        before.forEach { it.insert(db) }
+        replace(after, before)
         check(dao.markUndone(auditId) == 1)
+        Unit to before
+    }
+
+    private suspend fun replace(before: List<RuleRow>, after: List<RuleRow>): List<RuleRow> {
+        val originals = before.associateBy { it.key }
+        val targets = after.map { it.key }.toSet()
+        before.filterNot { it.table == RuleTable.DATA_RULE && it.key in targets }.forEach { it.remove(db) }
+        return after.map { row ->
+            val state = row.recognition
+            val old = originals[row.key]
+            if (state == null) {
+                row.copy(id = row.insert(db))
+            } else if (old?.recognition != null && old.copy(enabled = row.enabled,
+                    recognition = old.recognition.copy(autoRecord = state.autoRecord)) == row) {
+                check(db.ruleDao().updateFlags(row.id.toInt(), row.enabled, state.autoRecord) == 1)
+                row
+            } else {
+                // 事务内复核同一应用、来源与名称是否已被另一条本地规则占用。
+                if (row.creator != "user") invalid("creator")
+                val same = db.ruleDao().query(state.type, state.app, row.name, "user")
+                if (same != null && same.id.toLong() != row.id) invalid("duplicate")
+                if (old == null) row.copy(id = row.insert(db)) else {
+                    check(db.ruleDao().update(row.recognitionModel()) == 1)
+                    row
+                }
+            }
+        }
+    }
+
+    /** Room 成功后再同步实际变更的采集键。只串行提交与发布，不在持锁时试跑或联网。 */
+    private suspend fun <T> commit(write: suspend () -> Pair<T, List<RuleRow>>): T = CaptureConfigMirror.serialized {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            val (result, changed) = db.withTransaction { write() }
+            val values = changed.filter { it.table == RuleTable.CAPTURE_CONFIG }.associate {
+                CaptureKey.parse(it.name).setting to it.mapName
+            }
+            if (values.isNotEmpty()) CaptureConfigMirror.publish(values)
+            result
+        }
     }
 
     private fun snapshot(value: String) = json.fromJson(value, Array<RuleRow>::class.java).toList()

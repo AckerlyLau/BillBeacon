@@ -73,7 +73,10 @@ class RefundExecutorTest : CoreTestBase() {
             assertEquals("USD", updated.currency)
             val link = db.mcpWriteAuditDao().byLocalBill(payment.id).single()
             val income = bills.find(origin.source, link.remoteBillId)!!
-            assertTrue(income.isNotBudget)
+            // 退款收入是新写入的一木单，不能把本地偏好当作一木已确认的状态。
+            assertTrue(payment.hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
+            assertFalse(fake.last("add_bill").has("not_into_budget"))
+            assertFalse(income.isNotBudget)
             assertFalse(income.isExcluded)
         }
     }

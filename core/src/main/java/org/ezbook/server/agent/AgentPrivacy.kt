@@ -15,10 +15,10 @@ private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instru
 internal fun sampleText(value: String): String =
     if (redactSensitiveFields(value, diagnostics = false) != value) "***" else sampleWithoutCredentials(value)
 
-private fun sampleWithoutCredentials(value: String): String {
+private fun sampleWithoutCredentials(value: String, limit: Int = 80): String {
     if (timestamp.matches(value)) return value
     if (instruction.containsMatchIn(value)) return "***"
-    return numbers.replace(value, "***").take(80).dropLastWhile { it.isHighSurrogate() }
+    return numbers.replace(value, "***").take(limit).dropLastWhile { it.isHighSurrogate() }
 }
 
 /** 仅在本次调用内使用凭据做比对。先检查完整字段（包括嵌套 JSON 和百分号转义），再截短。 */
@@ -27,6 +27,10 @@ class AgentPrivacy internal constructor(private val key: String, private val tok
     private val registered = (fragments + listOf(key, token)).filterNot(String::isBlank).distinct()
 
     fun conversation(value: String) = redactSensitiveFields(value, diagnostics = false, registered = registered)
+
+    /** 采集样本和正则比常规账单字段长，先脱敏完整字段，再按展示用途截取。 */
+    internal fun captureText(value: String, limit: Int = 4096): String =
+        sampleWithoutCredentials(conversation(value), limit)
 
     fun redact(value: String): String {
         // 极短的本地占位密钥只做整值匹配，以免把 keyword、expense 等协议字段误判为凭据。
@@ -60,13 +64,13 @@ class AgentPrivacy internal constructor(private val key: String, private val tok
     }
 
     // 结果只使用工具定义的固定字段名，禁止将远端对象或动态键直接传给模型。
-    fun samples(node: JsonElement): JsonElement = when {
-        node.isJsonArray -> JsonArray().apply { node.asJsonArray.forEach { add(samples(it)) } }
+    fun samples(node: JsonElement, limit: Int = 80): JsonElement = when {
+        node.isJsonArray -> JsonArray().apply { node.asJsonArray.forEach { add(samples(it, limit)) } }
         node.isJsonObject -> JsonObject().apply {
-            node.asJsonObject.entrySet().forEach { (k, v) -> add(k, samples(v)) }
+            node.asJsonObject.entrySet().forEach { (k, v) -> add(k, samples(v, limit)) }
         }
         node.isJsonPrimitive && node.asJsonPrimitive.isString ->
-            JsonPrimitive(if (node.asString.length > 16_384) "***" else sampleWithoutCredentials(redact(node.asString)))
+            JsonPrimitive(if (node.asString.length > 16_384) "***" else sampleWithoutCredentials(redact(node.asString), limit))
         else -> node
     }
 }
@@ -77,6 +81,7 @@ internal const val MAX_TOOL_BYTES = 16 * 1024
 internal fun AgentPrivacy.result(
     header: JsonObject,
     groups: Map<String, List<JsonObject>> = emptyMap(),
+    sampleLimit: Int = 80,
     resumeAt: ((emitted: Int) -> Int?)? = null,
 ): String {
     val out = samples(header).asJsonObject
@@ -85,7 +90,7 @@ internal fun AgentPrivacy.result(
     var cut = false
     var emitted = 0
     fun append(field: String, row: JsonObject) {
-        val item = samples(row)
+        val item = samples(row, sampleLimit)
         val bytes = item.toString().toByteArray().size + 1
         if (bytes > remaining) {
             cut = true

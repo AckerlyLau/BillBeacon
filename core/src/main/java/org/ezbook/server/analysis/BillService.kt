@@ -183,18 +183,18 @@ class BillService(
             // 4) 分析：保持“先规则，后AI”的顺序
             val start = System.currentTimeMillis()
             val ruleMatchResult = analyzeWithRule(analysisParams.app, analysisParams.data, dataType)
-            if (ruleMatchResult.matchedDisabled) {
-                // 命中禁用规则：直接丢弃，避免触发 AI 与后续账单流程
+            if (ruleMatchResult.discardReason != null) {
+                // 前置忽略与禁用规则都留存命中依据，且不再请求 AI 或创建账单。
                 appDataModel?.let { model ->
                     model.match = true
                     model.rule = ruleMatchResult.ruleName
                     model.version = SettingUtils.ruleVersion()
                     db.dataDao().update(model)
-                    ServerLog.d("Disabled rule matched, discarded: id=${model.id}")
+                    ServerLog.d("Rule matched, discarded: id=${model.id}")
                 }
                 return@withContext ResultModel<BillResultModel>(
                     404,
-                    "命中禁用规则，已忽略。",
+                    ruleMatchResult.discardReason,
                     null
                 )
             }
@@ -321,85 +321,43 @@ class BillService(
 
     // region --- 私有辅助方法 ---
 
-    /**
-     * 使用指定来源（系统/用户）的规则进行一次解析尝试
-     * @param app 应用名称
-     * @param data 原始数据
-     * @param dataType 数据类型
-     * @param creator 规则来源（system/user）
-     * @return 解析成功返回账单，失败返回 null
-     */
-    private suspend fun analyzeWithCreator(
-        app: String,
-        data: String,
-        dataType: DataType,
-        creator: String,
-        scope: RuleGenerator.RuleScope
-    ): BillInfoModel? {
-        val src = if ("system" == creator) "system" else "user"
-        val js = ruleGenerator.data(app, dataType, creator, scope)
-        if (js.isBlank()) {
-            ServerLog.d("$src rule empty, skip")
-            return null
-        }
-        var result = executeJs(js, data)
-        var billInfo = parseBillInfo(result, app, dataType, creator);
-        if (billInfo == null && creator == "user") {
-            result = executeJs(js, DataConvert.convert(data))
-            billInfo = parseBillInfo(result, app, dataType, creator);
-        }
-
-        return billInfo?.also {
-            ServerLog.d("$src rule matched: type=${it.type}")
-        }
-    }
-
-    /**
-     * 使用规则引擎分析账单数据
-     *
-     * 通过规则生成器获取对应应用和数据类型的JavaScript规则代码，
-     * 然后执行该代码来分析账单数据。
-     *
-     * @param app 应用名称
-     * @param data 要分析的原始数据
-     * @param dataType 数据类型（如短信、通知等）
-     * @return 分析得到的账单信息，如果分析失败则返回null
-     */
-    private suspend fun analyzeWithRule(
-        app: String,
-        data: String,
-        dataType: DataType
-    ): RuleMatchResult {
-        ServerLog.d("Rule analysis: chars=${data.length}")
-        //为了避免部分用户的错误规则影响自动记账整体规则的可用性，拆分成2部分处理
-        // 优先使用用户规则，随后使用系统规则兜底
-        for (creator in arrayOf("user", "system")) {
-            analyzeWithCreator(app, data, dataType, creator, RuleGenerator.RuleScope.Enabled)
-                ?.let { return RuleMatchResult(it, matchedDisabled = false) }
-        }
-        // 若开启“禁用规则参与匹配”，尝试禁用规则命中以规避 AI
-        if (SettingUtils.ruleMatchIncludeDisabled()) {
-            for (creator in arrayOf("user", "system")) {
-                analyzeWithCreator(app, data, dataType, creator, RuleGenerator.RuleScope.Disabled)
-                    ?.let { return RuleMatchResult(it, matchedDisabled = true) }
+    /** 按顺序尝试本地忽略、本地记账、云端记账。停用的忽略规则不再拦截。 */
+    private suspend fun analyzeWithRule(app: String, data: String, dataType: DataType): RuleMatchResult {
+        val converted by lazy { DataConvert.convert(data) }
+        val scopes = if (SettingUtils.ruleMatchIncludeDisabled()) RuleGenerator.RuleScope.entries
+            else listOf(RuleGenerator.RuleScope.Enabled)
+        for (scope in scopes) {
+            for (creator in listOf("user", "system")) {
+                for (js in ruleGenerator.recognitionScripts(app, dataType, creator, scope)) {
+                    if (js.isBlank()) continue
+                    val json = runRule(js, data)
+                        ?: (if (creator == "user" && converted != data) runRule(js, converted) else null)
+                        ?: continue
+                    val ignore = json.safeGetBoolean("ignore")
+                    if (ignore && (creator != "user" || scope != RuleGenerator.RuleScope.Enabled)) continue
+                    if (ignore || scope == RuleGenerator.RuleScope.Disabled) {
+                        return RuleMatchResult(
+                            ruleName = formatRuleName(json.safeGetString("ruleName"), dataType),
+                            discardReason = if (ignore) "命中忽略规则，已忽略。" else "命中禁用规则，已忽略。",
+                        )
+                    }
+                    return RuleMatchResult(billInfo = parseBillInfo(json, app, dataType, creator))
+                }
             }
         }
-        ServerLog.d("No rule match from system or user")
-        return RuleMatchResult(null, matchedDisabled = false)
+        return RuleMatchResult()
     }
 
-    /**
-     * 规则匹配结果封装。
-     * @param billInfo 匹配到的账单信息
-     * @param matchedDisabled 是否命中禁用规则
-     */
-    private data class RuleMatchResult(
-        val billInfo: BillInfoModel?,
-        val matchedDisabled: Boolean
-    ) {
-        // 便捷输出规则名称，避免外层重复取空
-        val ruleName: String = billInfo?.ruleName ?: ""
+    private suspend fun runRule(js: String, input: String): JsonObject? {
+        val output = executeJs(js, input)
+        return runCatchingExceptCancel { Gson().fromJson(output, JsonObject::class.java) }.getOrNull()
     }
+
+    private data class RuleMatchResult(
+        val billInfo: BillInfoModel? = null,
+        val ruleName: String = "",
+        val discardReason: String? = null,
+    )
 
     /**
      * 使用AI分析账单数据
@@ -452,24 +410,17 @@ class BillService(
 
     /**
      * 解析账单信息
-     * @param result 解析结果
+     * @param json 解析结果
      * @param app 应用
      * @param dataType 数据类型
      * @return 账单信息
      */
     private suspend fun parseBillInfo(
-        result: String,
+        json: JsonObject,
         app: String,
         dataType: DataType,
         creator: String,
-    ): BillInfoModel? {
-        ServerLog.d("Parse result: chars=${result.length}")
-        val json =
-            runCatchingExceptCancel { Gson().fromJson(result, JsonObject::class.java) }.getOrNull()
-                ?: run {
-                    ServerLog.d("JSON parse failed, return null")
-                    return null
-                }
+    ): BillInfoModel {
         // 使用安全的 JSON 访问扩展函数
         return BillInfoModel().apply {
             type = runCatchingExceptCancel {
@@ -626,24 +577,6 @@ class BillService(
     }
 
     /**
-     * 格式化规则名称 - 添加数据类型前缀
-     * @param rawRuleName 原始规则名称
-     * @param dataType 数据类型
-     * @return 格式化后的规则名称
-     */
-    private fun formatRuleName(rawRuleName: String, dataType: DataType): String {
-        if (rawRuleName.isEmpty()) return rawRuleName
-
-        val prefix = when (dataType) {
-            DataType.NOTICE -> "通知"
-            DataType.DATA -> "数据"
-            DataType.OCR -> "OCR"
-        }
-
-        return "$prefix·$rawRuleName"
-    }
-
-    /**
      * 格式化父账单规则名称
      * @return 父账单专用的规则名称
      */
@@ -709,6 +642,19 @@ class BillService(
 /** 仅当最终账单不是已分类过的原账单（即合并到了父账单）时才需要再次分类 */
 internal fun needsRecategorize(finalBill: BillInfoModel, categorized: BillInfoModel): Boolean =
     finalBill !== categorized
+
+/** 采集记录写入和规则试跑归属判定共用同一种来源名称。 */
+internal fun formatRuleName(rawRuleName: String, dataType: DataType): String {
+    if (rawRuleName.isEmpty()) return rawRuleName
+
+    val prefix = when (dataType) {
+        DataType.NOTICE -> "通知"
+        DataType.DATA -> "数据"
+        DataType.OCR -> "OCR"
+    }
+
+    return "$prefix·$rawRuleName"
+}
 
 /** AI 识别账单的规则名：优先显示模型名（本地/兼容服务下提供商名不具辨识度），格式保持 "{名称} 生成" */
 internal fun aiRuleName(provider: String, model: String): String = "${model.ifBlank { provider }} 生成"

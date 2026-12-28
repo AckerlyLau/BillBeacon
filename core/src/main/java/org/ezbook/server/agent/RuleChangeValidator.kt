@@ -13,15 +13,20 @@ class RuleChangeValidator(
     private val db: AppDatabase = Db.get(),
     internal val evaluator: DryRunEvaluator = DryRunEvaluator(),
 ) {
-    suspend fun propose(summary: String, operations: List<JsonObject>): RuleChangePlan {
+    suspend fun propose(
+        summary: String, operations: List<JsonObject>, privacy: AgentPrivacy = AgentPrivacy("", ""),
+    ): RuleChangePlan {
         if (summary.isBlank() || summary.length > 300) invalid("summary")
         if (operations.size !in 1..20) invalid("operations")
-        val snapshot = db.withTransaction { db.ruleState() }
+        val scope = RuleScope.forOperations(operations)
+        val snapshot = db.withTransaction { scope.state(db) }
         val (rows, catalog) = snapshot
         val changes = validate(rows, catalog, operations.mapIndexed { i, o -> i + 1 to o })
-        val result = evaluator.compare(db, snapshot, changes)
-        return RuleChangePlan(summary, changes.mapIndexed { i, change ->
-            PlannedChange(change.index, change.type, change.before?.description(), change.after?.description(),
+        val result = evaluator.compare(db, snapshot, changes, privacy)
+        fun describe(row: RuleRow?, other: RuleRow?) = row?.description(other)?.let { privacy.captureText(it) }
+        return RuleChangePlan(privacy.captureText(summary), changes.mapIndexed { i, change ->
+            PlannedChange(change.index, change.type,
+                describe(change.before, change.after), describe(change.after, change.before),
                 change.type.isDelete || change.after?.enabled == false, result.impacts[i])
         }, result.corrections, changes)
     }
@@ -30,22 +35,34 @@ class RuleChangeValidator(
     internal suspend fun revalidate(
         rows: List<RuleRow>, catalog: Catalog, approved: List<Mutation>,
     ): List<Mutation> {
-        val current = validate(rows, catalog, approved.map { it.index to JsonParser.parseString(it.input).asJsonObject })
+        val current = validate(rows, catalog, approved.map { it.index to JsonParser.parseString(it.input).asJsonObject },
+            approved.associateBy { it.index })
         if (current != approved) invalid("stale")
         return current
     }
 
     private suspend fun validate(
         rows: List<RuleRow>, catalog: Catalog, operations: List<Pair<Int, JsonObject>>,
+        approved: Map<Int, Mutation> = emptyMap(),
     ): List<Mutation> {
         val changes = operations.map { (index, input) ->
-            val type = ChangeType.entries.firstOrNull { it.name == input.string("type") } ?: invalid("type")
+            val type = input.changeType()
             val id = input.integer("id")
             val table = rows.filter { it.table == type.table }
             val old = if (id != null) table.singleOrNull { it.id == id } ?: invalid("id") else null
             fun build(before: RuleRow?, after: RuleRow?) = Mutation(index, type, input.toString(), before, after)
             fun existing() = old ?: invalid("id")
             when (type) {
+                ChangeType.CREATE_LOCAL_RULE, ChangeType.UPDATE_LOCAL_RULE,
+                ChangeType.DELETE_LOCAL_RULE, ChangeType.TOGGLE_RECOGNITION_RULE -> {
+                    val next = recognitionChange(index, type, input, old, approved[index]?.after)
+                    build(old, next)
+                }
+                ChangeType.UPDATE_CAPTURE_CONFIG -> {
+                    val key = CaptureKey.parse(input.string("key"))
+                    val previous = table.single { it.id == key.id }
+                    build(previous, captureChange(input, previous))
+                }
                 ChangeType.CREATE_CATEGORY_RULE, ChangeType.UPDATE_CATEGORY_RULE -> {
                     input.fields("type", "id", "sort", "enabled", "book", "category", "billType", "conditions", "remark")
                     if ((type == ChangeType.CREATE_CATEGORY_RULE) != (id == null)) invalid("id")
@@ -108,8 +125,15 @@ class RuleChangeValidator(
         // 每条变更都必须可单独勾选、单独复验，重叠目标请模型合并后再提议。
         val added = changes.mapNotNull { it.after }.filter { it.table == RuleTable.RULE && it.id < 0 }
         if (added.distinctBy { it.js }.size != added.size) invalid("duplicate")
+        val forms = changes.filter { it.type == ChangeType.CREATE_LOCAL_RULE || it.type == ChangeType.UPDATE_LOCAL_RULE }
+            .map { requireNotNull(it.after).recognitionModel() }
+        if (forms.distinctBy { Triple(it.app, it.type, it.name) }.size != forms.size) invalid("duplicate")
+        for (form in forms) {
+            val same = db.ruleDao().query(form.type, form.app, form.name, "user")
+            if (same != null && same.id != form.id) invalid("duplicate")
+        }
         if (changes.distinctBy { it.key }.size != changes.size ||
-            changes.mapNotNull { it.after }.filter { it.table != RuleTable.RULE }
+            changes.mapNotNull { it.after }.filter { it.table.isMapping }
                 .groupBy { it.table to it.name }.any { it.value.size > 1 }) invalid("duplicate")
         evaluator.check(changes.mapNotNull { it.after }.filter { it.table == RuleTable.RULE })
         return changes

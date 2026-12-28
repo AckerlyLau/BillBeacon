@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
@@ -77,7 +78,7 @@ import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 @Composable
-internal fun AgentDrawer(vm: AgentChatViewModel, visible: Boolean, settings: () -> Unit, close: () -> Unit) {
+internal fun AgentDrawer(vm: AgentChatViewModel, visible: Boolean, settings: () -> Unit, skills: () -> Unit, close: () -> Unit) {
     BackHandler(enabled = visible, onBack = close)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = minOf(304.dp, maxWidth * .82f)
@@ -100,7 +101,7 @@ internal fun AgentDrawer(vm: AgentChatViewModel, visible: Boolean, settings: () 
                 .pointerInput(Unit) { detectTapGestures {} }
                 .statusBarsPadding().navigationBarsPadding().imePadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)) {
-                SessionList(vm, visible, settings, close)
+                SessionList(vm, visible, settings, skills, close)
             }
         }
     }
@@ -111,6 +112,7 @@ private fun ColumnScope.SessionList(
     vm: AgentChatViewModel,
     visible: Boolean,
     settings: () -> Unit,
+    skills: () -> Unit,
     close: () -> Unit,
 ) {
     val colors = AnkioTheme.colorScheme
@@ -181,6 +183,12 @@ private fun ColumnScope.SessionList(
         item { ThemeText(stringResource(R.string.agent_session_note), text.footnote1, colors.onSurfaceVariant) }
     }
     RowDivider(0.dp)
+    // 技能只填草稿，不切换会话，回复期间也可以准备下一条提问。
+    DrawerAction("agent:skills", Icons.Outlined.AutoAwesome, stringResource(R.string.agent_skills),
+        visible && !vm.loadingSession) {
+        close()
+        skills()
+    }
     DrawerAction("agent:history", Icons.Outlined.History, stringResource(R.string.agent_drawer_history), ready) {
         perform { vm.history() }
     }

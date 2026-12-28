@@ -93,6 +93,14 @@ class AppWhiteListViewModel(private val repo: WhiteListRepository) : ViewModel()
         apps = sortWhiteList(filtered, selected)
     }
 
+    fun refresh() {
+        val current = repo.whiteList.toSet()
+        if (current != selected) {
+            selected = current
+            apply()
+        }
+    }
+
     fun onQuery(q: String) { query = q; apply() }
 
     fun toggle(app: WhiteListApp) {

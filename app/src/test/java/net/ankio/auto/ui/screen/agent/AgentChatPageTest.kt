@@ -49,6 +49,10 @@ import net.ankio.theme.UiMode
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.agent.ChangeImpact
+import org.ezbook.server.agent.ChangeType
+import org.ezbook.server.agent.PlannedChange
+import org.ezbook.server.agent.RecognitionPreview
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
@@ -159,18 +163,17 @@ class AgentChatPageTest : AppServerTestBase() {
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[$call]}}]}"""))
     }
 
-    private fun example(resource: Int) {
-        val prompt = app.getString(resource)
-        compose.onNodeWithText(prompt).performScrollTo().performClick()
-        compose.field("agent:input").assertTextContains(prompt)
+    private fun example(skill: AgentSkill) {
+        click("agent:quick:${skill.id}")
+        compose.field("agent:input").assertTextContains(skill.prompt(app))
     }
 
     @Test fun bothFinanceExamplesPopulateTheDraftAndUseTheSameChat() {
         open()
-        for ((name, resource) in listOf("query_yimu_stats" to R.string.agent_example_compare,
-            "reconcile_ledger" to R.string.agent_example_reconcile)) {
+        for ((name, skill) in listOf("query_yimu_stats" to AgentSkill.COMPARE_MONTHLY_SPENDING,
+            "reconcile_ledger" to AgentSkill.RECONCILE_AND_AUDIT)) {
             val before = license.requestCount
-            example(resource)
+            example(skill)
             assertEquals(before, license.requestCount)
             tool(name)
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"本地缓存"}}]}"""))
@@ -179,10 +182,66 @@ class AgentChatPageTest : AppServerTestBase() {
                 compose.onAllNodesWithText("本地缓存").fetchSemanticsNodes().isNotEmpty() && exists("agent:send")
             }
             compose.onNodeWithText("本地缓存").assertExists()
-            assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains(app.getString(resource)))
+            assertTrue(skill.prompt(app) in sentMessages())
             assertTrue(requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8().contains("local_cache"))
             clearCurrentConversation()
         }
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp")
+    @Test fun groupedShortcutsAndLibraryUseTheSameEditablePromptWithoutSending() {
+        open()
+        val expected = listOf("write_local_rule", "block_false_capture", "tune_remark_template",
+            "consolidate_category_rules", "fix_unmapped_assets", "migrate_cleanup_category",
+            "triage_buffer_pending", "compare_monthly_spending", "reconcile_and_audit")
+        assertEquals(expected, AgentSkill.entries.map { it.id })
+        for (group in SkillGroup.entries) {
+            compose.onNodeWithText(app.getString(group.title)).assertExists()
+            assertEquals(2, AgentSkill.featured.count { it.group == group })
+        }
+        val quick = AgentSkill.BLOCK_FALSE_CAPTURE
+        example(quick)
+        click("agent:all-skills")
+        val list = compose.onNodeWithTag("agent:skill-list")
+        for (skill in AgentSkill.entries) {
+            list.performScrollToNode(hasTestTag("agent:skill:${skill.id}"))
+            compose.onNodeWithTag("agent:skill:${skill.id}").assertTextContains(app.getString(skill.title))
+                .assertTextContains(app.getString(skill.summary))
+            assertTrue(skill.tools.isNotEmpty() && skill.tools.all { it in skill.prompt(app) })
+        }
+        list.performScrollToNode(hasTestTag("agent:skill:${quick.id}"))
+        click("agent:skill:${quick.id}")
+        compose.onNodeWithText(quick.prompt(app)).assertExists()
+        for (tool in quick.tools) compose.onNodeWithText(tool).assertExists()
+        click("agent:use:${quick.id}")
+        compose.field("agent:input").assertTextContains(quick.prompt(app)).performTextReplacement("编辑技能指令")
+        compose.onNodeWithTag("agent:send").assertIsEnabled()
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun drawerSkillsCanBeCancelledOrUsedInAnExistingConversation() {
+        val page = open()
+        ask("已有提问", "已有答复")
+        sentMessages()
+        val sessions = drive { AgentSessions.access { list() } }
+        compose.field("agent:input").performTextInput("保留草稿")
+        tap("agent:drawer")
+        waitUntil { enabled("agent:skills") }
+        tap("agent:skills")
+        compose.onNodeWithTag("agent:skill-list").assertIsDisplayed()
+        compose.runOnIdle { page.requireActivity().onBackPressedDispatcher.onBackPressed() }
+        awaitDrawerClosed()
+        compose.field("agent:input").assertTextContains("保留草稿")
+        tap("agent:drawer")
+        tap("agent:skills")
+        val skill = AgentSkill.WRITE_LOCAL_RULE
+        click("agent:skill:${skill.id}")
+        click("agent:use:${skill.id}")
+        awaitDrawerClosed()
+        compose.field("agent:input").assertTextContains(skill.prompt(app))
+        compose.onNodeWithText("已有答复").assertExists()
+        assertEquals(sessions, drive { AgentSessions.access { list() } })
+        assertEquals(1, license.requestCount)
     }
 
     @Test fun eachLedgerLookupShowsProgressAndStopsWithoutAFollowUpRequest() {
@@ -213,10 +272,33 @@ class AgentChatPageTest : AppServerTestBase() {
         sendProposal()
     }
 
+    @Test fun captureToolsShowTheirOwnProgressAndStopWithoutChangingSettings() {
+        open()
+        val original = PrefManager.noteFormat
+        for ((name, status) in listOf("search_raw_data" to R.string.agent_search_raw,
+            "search_recognition_rules" to R.string.agent_search_recognition,
+            "get_capture_config" to R.string.agent_capture_config,
+            "search_buffer_pending" to R.string.agent_search_buffer)) {
+            val before = license.requestCount
+            tool(name)
+            // 让本地只读工具完成，在模型开始续答前检查实际显示的工具状态。
+            license.enqueue(MockResponse().setBody(" ".repeat(256 * 1024)).throttleBody(8192, 500, TimeUnit.MILLISECONDS))
+            compose.field("agent:input").performTextInput("检查采集")
+            tap("agent:send")
+            waitUntil { license.requestCount == before + 2 }
+            compose.onNodeWithText(app.getString(status)).assertIsDisplayed()
+            tap("agent:stop")
+            waitUntil { exists("agent:send") }
+            compose.onNodeWithText(app.getString(status)).assertDoesNotExist()
+        }
+        assertEquals(original, PrefManager.noteFormat)
+        assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
+    }
+
     @Test fun stopAfterFirstFinancialSseChunkAllowsNewMessage() {
         seedSessions(2)
         open()
-        example(R.string.agent_example_compare)
+        example(AgentSkill.COMPARE_MONTHLY_SPENDING)
         tool("query_yimu_stats")
         val frame = """data: {"choices":[{"delta":{"content":"对比结果"}}]}""" + "\n\n"
         license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
@@ -451,6 +533,74 @@ class AgentChatPageTest : AppServerTestBase() {
         checkPrompt(LOCAL_RULES, R.string.recognition_rules_local, "", app.getString(R.string.agent_rule_all_apps))
         assertEquals(original, drive { AgentSessions.access { list() } })
         assertEquals(0, license.requestCount)
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp")
+    @Test fun localRuleConfirmationShowsSampleFieldsRisksAndOnlyActualIgnoreHits() {
+        val result = RecognitionPreview(true, false,
+            mapOf("money" to "18.50", "shopName" to "样例店铺", "time" to "09:15"),
+            tested = 35, hits = 3, possibleFalsePositives = 1, examples = listOf("#21 脱敏样本"))
+        val preview = mutableStateOf<RecognitionPreview?>(result)
+        val type = mutableStateOf(ChangeType.CREATE_LOCAL_RULE)
+        val selected = mutableStateOf(true)
+        compose.setContent {
+            TestTheme {
+                val change = PlannedChange(1, type.value, "旧条件", "新条件", type.value.isDelete,
+                    ChangeImpact(0, 0, emptyList(), 0, preview.value))
+                ChangeRow(change, selected.value, enabled = true) { selected.value = it }
+            }
+        }
+        val target = compose.onNodeWithTag("agent:target:1")
+        target.assertTextEquals(app.getString(R.string.agent_preview_matched))
+        for (value in listOf("18.50", "样例店铺", "09:15", "#21 脱敏样本")) {
+            compose.onNodeWithText(value, substring = true).assertExists()
+        }
+        compose.onNodeWithTag("agent:preview-counts:1").assertTextEquals(app.getString(R.string.agent_preview_counts, 35, 3, 1))
+        compose.onNodeWithText(app.getString(R.string.agent_impact, 0, 0, 0)).assertDoesNotExist()
+        compose.onNodeWithTag("agent:select:1").performClick()
+        compose.runOnIdle {
+            assertFalse(selected.value)
+            type.value = ChangeType.UPDATE_LOCAL_RULE
+            preview.value = result.copy(ignored = true, extracted = emptyMap())
+        }
+        compose.onNodeWithText(app.getString(R.string.agent_local_update)).assertExists()
+        target.assertTextEquals(app.getString(R.string.agent_preview_blocked))
+        compose.onNodeWithText("18.50", substring = true).assertDoesNotExist()
+        compose.runOnIdle { preview.value = result.copy(targetMatched = false, ignored = true, extracted = emptyMap()) }
+        target.assertTextEquals(app.getString(R.string.agent_preview_missed))
+        compose.runOnIdle { preview.value = result.copy(targetMatched = null, extracted = emptyMap()) }
+        target.assertTextEquals(app.getString(R.string.agent_preview_no_target))
+        for ((kind, title) in listOf(ChangeType.DELETE_LOCAL_RULE to R.string.agent_local_delete,
+            ChangeType.TOGGLE_RECOGNITION_RULE to R.string.agent_recognition_toggle)) {
+            compose.runOnIdle { preview.value = null; type.value = kind }
+            compose.onNodeWithText(app.getString(title)).assertExists()
+            compose.onNodeWithTag("agent:recognition:1").assertDoesNotExist()
+            compose.onNodeWithText(app.getString(R.string.agent_impact, 0, 0, 0)).assertDoesNotExist()
+        }
+    }
+
+    @Test fun remarkSkillPreviewsConfigurationBeforeConfirmationAndSupportsRollback() {
+        val old = PrefManager.noteFormat
+        val updated = "【商户名称】 · 【金额】"
+        open(args = AiAssistantChatPage.skillArgs(AgentSkill.TUNE_REMARK_TEMPLATE))
+        tool("get_capture_config")
+        tool("propose_rule_changes", """{"summary":"调整备注","operations":[
+            {"type":"UPDATE_CAPTURE_CONFIG","key":"noteFormat","value":"$updated"}]}""")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { enabled("agent:apply") }
+        compose.onNodeWithText(app.getString(R.string.agent_config_update)).assertExists()
+        compose.onNodeWithText(updated, substring = true).assertExists()
+        compose.onNodeWithText(app.getString(R.string.agent_impact, 0, 0, 0)).assertDoesNotExist()
+        assertEquals(old, PrefManager.noteFormat)
+        assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
+        click("agent:apply")
+        waitUntil { enabled("agent:undo") }
+        assertEquals(updated, PrefManager.noteFormat)
+        assertEquals(updated, drive { db.settingDao().query(Setting.NOTE_FORMAT)?.value })
+        click("agent:undo")
+        waitUntil { exists("agent:undone") }
+        assertEquals(old, PrefManager.noteFormat)
+        assertTrue(drive { db.ruleChangeAuditDao().list().single().undone })
     }
 
     @Test fun consolidationReadsBothRuleStatesAndOnlyAppliesCheckedCleanupAfterDryRun() {
@@ -1060,6 +1210,7 @@ class AgentChatPageTest : AppServerTestBase() {
         tap("agent:drawer")
         waitUntil { exists("agent:session:$id") }
         compose.onNodeWithTag("agent:session:$id").assertIsNotEnabled()
+        compose.onNodeWithTag("agent:skills").assertIsEnabled()
         compose.onNodeWithTag("agent:history").assertIsNotEnabled()
         compose.onNodeWithTag("agent:settings").assertIsNotEnabled()
         // 两种主题对禁用按钮的语义标注不同，直接点按并核对会话没有被改写。
@@ -1141,6 +1292,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:session-list").performScrollToNode(hasTestTag("agent:session:${rows.last().id}"))
         compose.onNodeWithTag("agent:session:${rows.last().id}").assertIsDisplayed().assertIsNotSelected()
         compose.onNodeWithTag("agent:new").assertIsDisplayed()
+        compose.onNodeWithTag("agent:skills").assertIsDisplayed()
         compose.onNodeWithTag("agent:history").assertIsDisplayed()
         assertEquals(fixed, settings.getUnclippedBoundsInRoot())
 
@@ -1304,7 +1456,7 @@ class AgentChatPageTest : AppServerTestBase() {
             }
             license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
                 .setBody(stream + "data: [DONE]\n\n"))
-            example(R.string.agent_example_reconcile)
+            example(AgentSkill.RECONCILE_AND_AUDIT)
             compose.onNodeWithTag("agent:send").performClick()
             waitUntil { exists("agent:send") && compose.onAllNodesWithText(visible).fetchSemanticsNodes().size == 1 }
             clearCurrentConversation()

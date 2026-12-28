@@ -15,11 +15,14 @@
 
 package net.ankio.auto.ui.screen.billeditor
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -32,12 +35,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,10 +52,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,20 +75,30 @@ import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
+import net.ankio.theme.LocalUiMode
+import net.ankio.theme.UiMode
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
+import net.ankio.theme.compat.ThemeSwitch
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.yimu.RemoteBillRef
 import org.ezbook.server.refund.RefundTier
 
 object BillEditorTags {
     const val BOOK = "be:book"; const val MAIN_TYPES = "be:mainTypes"; const val AMOUNT = "be:amount"; const val FEE = "be:fee"
     const val NOT_COUNT = "be:notCount"; const val NOT_BUDGET = "be:notBudget"
+    const val REMOTE_INFO = "be:yimu"
+    const val EXCLUDED = "be:yimu:excluded"
+    const val OUTSIDE_BUDGET = "be:yimu:notBudget"
+    const val REIMBURSE = "be:yimu:reimburse"
+    const val REFUNDED = "be:yimu:refunded"
+    const val LOCATION = "be:yimu:location"
     const val RULE_CLOSE = "be:ruleClose"; const val CATEGORY = "be:category"; const val TIME = "be:time"
     const val CURRENCY = "be:currency"; const val TAGS = "be:tags"; const val REMARK = "be:remark"
     const val ACCOUNT1 = "be:account1"; const val ACCOUNT2 = "be:account2"; const val SWAP = "be:swap"
@@ -131,28 +151,31 @@ fun BillEditor(
     sources: List<BillInfoModel> = emptyList(),
     bookIcon: @Composable () -> Unit = {},
 ) {
-    @Suppress("UNUSED_VARIABLE") val v = s.version
-    val b: BillInfoModel = s.bill
+    // 草稿原地更新。为各卡片提供当前版本的只读快照，避免切换标记或分类后仍显示旧值。
+    val b = remember(s, s.version) { s.bill.copy() }
     val f = s.features
-    val c = AnkioTheme.colorScheme
-    val t = AnkioTheme.textStyles
     val main = s.mainType
     val d = AnkioTheme.design
-    FormSheetLayout(spacing = 8.dp, actions = {
+    FormSheetLayout(spacing = 10.dp, actions = {
         ThemeSecondaryButton(host::cancel, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag(BillEditorTags.CANCEL))
         ThemePrimaryButton(host::confirm, stringResource(R.string.btn_save), Modifier.weight(1f).testTag(BillEditorTags.SAVE))
     }) {
-        // 设计稿：顶部居中「账本」+ 大号金额
+        // 账本、金额和收支方向
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                Modifier.clip(RoundedCornerShape(99.dp)).testTag(BillEditorTags.BOOK).clickable(onClick = host::pickBook)
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(99.dp)).testTag(BillEditorTags.BOOK).clickable(onClick = host::pickBook)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) { bookIcon(); Spacer(Modifier.width(6.dp)); ThemeText(b.bookName, d.type.rowSub, d.colors.muted) }
+            ) {
+                bookIcon()
+                Spacer(Modifier.width(6.dp))
+                ThemeText(b.bookName, d.type.body, d.colors.text, Modifier.weight(1f, fill = false),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Chevron()
+            }
             AmountInput(if (b.currency.isBlank()) PrefManager.baseCurrency else b.currencyCode(), s.amountText, s::onAmount, Modifier.testTag(BillEditorTags.AMOUNT))
             conversionText?.let { ThemeText(it, d.type.rowSub, d.colors.muted) }
         }
-        // 设计稿：分段控件切换收支类型
         Segmented(
             BillEditorLogic.mainTypes(f), main, { s.setMainType(it) },
             label = { stringResource(if (it == BillType.Transfer) R.string.editor_transfer_short else billTypeLabel(it)) },
@@ -160,30 +183,12 @@ fun BillEditor(
             tag = { BillEditorTags.main(it) },
             modifier = Modifier.testTag(BillEditorTags.MAIN_TYPES),
         )
-        if (BillEditorLogic.showFee(main, f)) ThemeTextField(s.feeText, s::onFee, Modifier.fillMaxWidth().testTag(BillEditorTags.FEE),
-            label = stringResource(R.string.edit_fee), placeholder = stringResource(R.string.hint_fee),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
-        if (f.flagNotCount || f.flagNotBudget) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (f.flagNotCount) TagChip(stringResource(R.string.bill_flag_not_count), Modifier.testTag(BillEditorTags.NOT_COUNT),
-                selected = b.hasFlag(BillInfoModel.FLAG_NOT_COUNT), onClick = { s.setFlag(BillInfoModel.FLAG_NOT_COUNT, !b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) })
-            if (f.flagNotBudget) TagChip(stringResource(R.string.bill_flag_not_budget), Modifier.testTag(BillEditorTags.NOT_BUDGET),
-                selected = b.hasFlag(BillInfoModel.FLAG_NOT_BUDGET), onClick = { s.setFlag(BillInfoModel.FLAG_NOT_BUDGET, !b.hasFlag(BillInfoModel.FLAG_NOT_BUDGET)) })
-        }
-        // 规则
-        if (f.showRuleName && b.ruleName.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-            ThemeIcon(R.drawable.home_rule, null, tint = c.primary, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-            ThemeText(b.ruleName, t.body2, c.onSurfaceVariant, Modifier.weight(1f))
-            if (!b.generateByAi() && !s.ruleDisabled) ThemeIconButton(onClick = host::disableRule, modifier = Modifier.testTag(BillEditorTags.RULE_CLOSE)) {
-                ThemeIcon(R.drawable.ic_cancel, stringResource(R.string.disable_rule_title), tint = c.onSurfaceVariant)
-            }
-        }
         // 子类型
         val subs = BillEditorLogic.subTypes(main, f)
         if (subs.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             subs.forEach { st -> TagChip(stringResource(billTypeLabel(st)), Modifier.testTag(BillEditorTags.sub(st)), selected = b.type == st, onClick = { s.toggleSubType(st) }) }
         }
-        // 设计稿：键值行（左标签、右取值 + 箭头），行间细线
-        Column(Modifier.fillMaxWidth()) {
+        EditorCard(compact = main == BillType.Transfer) {
             if (main != BillType.Transfer) {
                 Field(stringResource(R.string.be_label_category), BillEditorTags.CATEGORY, b.cateName, host::pickCategory) {
                     CategoryIconByName(b.cateName, Modifier.size(24.dp), type = main.name,
@@ -195,7 +200,7 @@ fun BillEditor(
                 val stackTransfer = b.type == BillType.Transfer && (LocalConfiguration.current.screenWidthDp < 360 ||
                     b.accountNameFrom.length > 6 || b.accountNameTo.length > 6)
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!stackTransfer) ThemeText(stringResource(R.string.be_label_account), d.type.body, d.colors.muted, Modifier.width(64.dp))
+                    if (!stackTransfer) ThemeText(stringResource(R.string.be_label_account), d.type.body, d.colors.muted, Modifier.width(62.dp))
                     Box(Modifier.weight(1f)) { Accounts(s, host, personSuggestions, stackTransfer) }
                 }
                 RowDivider(0.dp)
@@ -205,12 +210,17 @@ fun BillEditor(
                 RowDivider(0.dp)
                 Field(stringResource(R.string.be_label_currency), BillEditorTags.CURRENCY, currencyName.ifEmpty { b.currencyCode() }, host::pickCurrency) {}
             }
+            if (BillEditorLogic.showFee(main, f)) {
+                ThemeTextField(s.feeText, s::onFee, Modifier.fillMaxWidth().testTag(BillEditorTags.FEE),
+                    label = stringResource(R.string.edit_fee), placeholder = stringResource(R.string.hint_fee),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
+            }
             if (BillEditorLogic.showTags(b.type, f)) {
                 RowDivider(0.dp)
                 val tags = b.getTagList()
                 Row(Modifier.fillMaxWidth().testTag(BillEditorTags.TAGS).clickable(onClick = host::pickTags).padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    ThemeText(stringResource(R.string.be_label_tags), d.type.body, d.colors.muted, Modifier.width(64.dp))
+                    ThemeText(stringResource(R.string.be_label_tags), d.type.body, d.colors.muted, Modifier.width(62.dp))
                     FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
                         if (tags.isEmpty()) TagChip(stringResource(R.string.bill_tag_unselected), onClick = host::pickTags)
                         else tags.forEach { TagChip(it, selected = true, onClick = host::pickTags) }
@@ -218,36 +228,127 @@ fun BillEditor(
                     Chevron()
                 }
             }
+            if (s.canMatch) RefundLink(s, host)
+            ThemeTextField(b.remark, { r -> s.edit { remark = r } },
+                Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(BillEditorTags.REMARK),
+                label = stringResource(R.string.float_remark), singleLine = false, maxLines = 8)
         }
-        if (s.canMatch) RefundLink(s, host)
-        ThemeTextField(b.remark, { r -> s.edit { remark = r } }, Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(BillEditorTags.REMARK),
-            label = stringResource(R.string.float_remark), singleLine = false, maxLines = 8)
-        if (f.remoteEdit) BillSources(sources, "be:sources")
-        if (!f.remoteEdit || canRememberRemote(b, sources)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ThemeCheckbox(s.rememberCategory, {
-                        s.rememberCategory = it
-                        if (!it) s.rememberTime = false
-                    }, Modifier.testTag(BillEditorTags.REMEMBER_CATEGORY))
-                    Spacer(Modifier.width(6.dp))
-                    ThemeText(stringResource(R.string.setting_auto_create_category), t.body2, c.onSurface)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ThemeCheckbox(s.rememberAsset, { s.rememberAsset = it }, Modifier.testTag(BillEditorTags.REMEMBER_ASSET))
-                    Spacer(Modifier.width(6.dp))
-                    ThemeText(stringResource(R.string.setting_auto_asset_mapping), t.body2, c.onSurface)
+        if (f.remoteInfo != null) {
+            RemoteStatus(f.remoteInfo, if (b.currency.isBlank()) PrefManager.baseCurrency else b.currencyCode())
+        } else if (!f.remoteEdit && !f.yiMu && (f.flagNotCount || f.flagNotBudget)) {
+            EditorCard {
+                ThemeText(stringResource(R.string.editor_bill_flags), d.type.rowTitle, d.colors.text)
+                if (f.flagNotCount) FlagSwitch(R.string.bill_flag_not_count, BillEditorTags.NOT_COUNT,
+                    b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) { s.setFlag(BillInfoModel.FLAG_NOT_COUNT, it) }
+                if (f.flagNotBudget) FlagSwitch(R.string.bill_flag_not_budget, BillEditorTags.NOT_BUDGET,
+                    b.hasFlag(BillInfoModel.FLAG_NOT_BUDGET)) { s.setFlag(BillInfoModel.FLAG_NOT_BUDGET, it) }
+            }
+        }
+        val parents = if (f.remoteEdit) sources else listOfNotNull(s.bill.takeIf { it.appDataId > 0 || it.id > 0 })
+        val offerMemory = !f.remoteEdit || canRememberRemote(b, sources)
+        val showRule = f.showRuleName && b.ruleName.isNotBlank()
+        if (showRule || parents.isNotEmpty() || offerMemory) EditorCard {
+            if (showRule) Row(verticalAlignment = Alignment.CenterVertically) {
+                ThemeIcon(R.drawable.home_rule, null, tint = d.colors.accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                ThemeText(b.ruleName, d.type.rowSub, d.colors.text, Modifier.weight(1f))
+                if (!b.generateByAi() && !s.ruleDisabled) ThemeIconButton(
+                    onClick = host::disableRule, modifier = Modifier.testTag(BillEditorTags.RULE_CLOSE),
+                ) {
+                    ThemeIcon(R.drawable.ic_cancel, stringResource(R.string.disable_rule_title), tint = d.colors.muted)
                 }
             }
-            if (s.rememberCategory) {
-                val (start, end) = BillEditorLogic.timeSlot(b.time)
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ThemeCheckbox(s.rememberTime, { s.rememberTime = it }, Modifier.testTag(BillEditorTags.REMEMBER_TIME))
-                    Column(Modifier.weight(1f).clickable { s.rememberTime = !s.rememberTime }.padding(start = 6.dp)) {
-                        ThemeText(stringResource(R.string.remember_time), d.type.rowSub, d.colors.text)
-                        ThemeText(stringResource(R.string.remember_time_window, start, end), d.type.caption, d.colors.muted)
-                    }
-                }
+            BillSources(parents, "be:sources")
+            if (offerMemory) MemoryOptions(s, b)
+        }
+    }
+}
+
+@Composable
+private fun EditorCard(compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val d = AnkioTheme.design
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, d.colors.line, RoundedCornerShape(16.dp))
+            .padding(horizontal = if (compact) 4.dp else 12.dp, vertical = 10.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun FlagSwitch(label: Int, tag: String, checked: Boolean, change: (Boolean) -> Unit) {
+    val d = AnkioTheme.design
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
+            .toggleable(checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ThemeText(stringResource(label), d.type.body, d.colors.text, Modifier.weight(1f))
+        ThemeSwitch(checked, change, Modifier.clearAndSetSemantics {})
+    }
+}
+
+@Composable
+private fun RemoteStatus(info: RemoteBillRef, currency: String) {
+    val d = AnkioTheme.design
+    @Composable fun detail(label: Int, value: String, tag: String, active: Boolean? = null) {
+        Row(Modifier.fillMaxWidth().testTag(tag).semantics(mergeDescendants = true) {}.padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            ThemeText(stringResource(label), d.type.rowSub, d.colors.muted, Modifier.widthIn(max = 110.dp))
+            if (active == null) {
+                ThemeText(value, d.type.body.copy(textAlign = TextAlign.End), d.colors.text, Modifier.weight(1f))
+            } else {
+                Spacer(Modifier.weight(1f))
+                ThemeText(value, d.type.caption, if (active) d.colors.accent else d.colors.muted,
+                    Modifier.background(if (active) d.colors.accentSoft else d.colors.muted.copy(alpha = .1f),
+                        RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+        }
+    }
+    val yes = stringResource(R.string.review_yes)
+    val no = stringResource(R.string.review_no)
+    EditorCard {
+        ThemeText(stringResource(R.string.editor_yimu_info), d.type.rowTitle, d.colors.text, Modifier.testTag(BillEditorTags.REMOTE_INFO))
+        ThemeText(stringResource(R.string.editor_yimu_hint), d.type.caption, d.colors.muted, Modifier.padding(vertical = 4.dp))
+        detail(R.string.bill_flag_not_count, if (info.isExcluded) yes else no, BillEditorTags.EXCLUDED, info.isExcluded)
+        detail(R.string.bill_flag_not_budget, if (info.isNotBudget) yes else no, BillEditorTags.OUTSIDE_BUDGET, info.isNotBudget)
+        detail(R.string.editor_reimburse, if (info.isReimburse) yes else no, BillEditorTags.REIMBURSE, info.isReimburse)
+        detail(R.string.editor_refunded, "${BillTool.formatAmount(info.refundedAmount)} $currency", BillEditorTags.REFUNDED)
+        detail(R.string.editor_location, info.location.ifBlank { stringResource(R.string.editor_no_location) }, BillEditorTags.LOCATION)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemoryOptions(s: BillEditorState, b: BillInfoModel) {
+    val d = AnkioTheme.design
+    @Composable fun option(tag: String, checked: Boolean, change: (Boolean) -> Unit, label: @Composable () -> Unit) {
+        Row(
+            Modifier.heightIn(min = 48.dp).testTag(tag)
+                .toggleable(checked, role = Role.Checkbox, onValueChange = change),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val indicator = if (!checked && LocalUiMode.current == UiMode.Miuix)
+                Modifier.border(1.dp, d.colors.muted.copy(alpha = .55f), CircleShape) else Modifier
+            ThemeCheckbox(checked, change, indicator.clearAndSetSemantics {})
+            label()
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        option(BillEditorTags.REMEMBER_CATEGORY, s.rememberCategory, {
+            s.rememberCategory = it
+            if (!it) s.rememberTime = false
+        }) { ThemeText(stringResource(R.string.setting_auto_create_category), d.type.body, d.colors.text) }
+        option(BillEditorTags.REMEMBER_ASSET, s.rememberAsset, { s.rememberAsset = it }) {
+            ThemeText(stringResource(R.string.setting_auto_asset_mapping), d.type.body, d.colors.text)
+        }
+    }
+    if (s.rememberCategory) {
+        val (start, end) = BillEditorLogic.timeSlot(b.time)
+        option(BillEditorTags.REMEMBER_TIME, s.rememberTime, { s.rememberTime = it }) {
+            Column {
+                ThemeText(stringResource(R.string.remember_time), d.type.rowSub, d.colors.text)
+                ThemeText(stringResource(R.string.remember_time_window, start, end), d.type.caption, d.colors.muted)
             }
         }
     }
@@ -258,10 +359,12 @@ fun BillEditor(
 private fun Field(label: String, tag: String, text: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     val d = AnkioTheme.design
     Row(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick).padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        ThemeText(label, d.type.body, d.colors.muted, Modifier.width(64.dp))
+        ThemeText(label, d.type.body, d.colors.muted, Modifier.width(62.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             icon()
-            ThemeText(text.ifEmpty { "-" }, d.type.body.copy(fontWeight = FontWeight.Medium), d.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ThemeText(text.ifEmpty { "-" }, d.type.body.copy(fontWeight = FontWeight.Medium), d.colors.text,
+                Modifier.weight(1f, fill = false), maxLines = if (tag == BillEditorTags.CATEGORY) 3 else 2,
+                overflow = TextOverflow.Ellipsis)
         }
         Chevron()
     }

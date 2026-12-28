@@ -82,6 +82,7 @@ object DataTags {
     fun content(id: Long) = "data:content:$id"
     fun test(id: Long) = "data:test:$id"
     fun create(id: Long) = "data:create:$id"
+    fun agent(id: Long) = "data:ai:$id"
     fun upload(id: Long) = "data:upload:$id"
     fun status(id: Long) = "data:status:$id"
     fun preview(id: Long) = "data:preview:$id"
@@ -109,6 +110,7 @@ fun DataScreen(
     onBack: (() -> Unit)? = null,
     onBuffer: (() -> Unit)? = null,
     allowUpload: Boolean = PrefManager.enableUpstreamRuleReport,
+    onAgent: ((Long) -> Unit)? = null,
 ) {
     val c = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_data), onBack, actions = {
@@ -153,7 +155,7 @@ fun DataScreen(
         }
         PagedLazyColumn(vm.list, empty = { EmptyHint(title = stringResource(R.string.empty_data_title), hint = stringResource(R.string.empty_data_hint)) }) { rows ->
             items(rows, key = { it.id }) { item ->
-                DataRow(item, appLabel(item.app), actions, allowUpload) { vm.requestDelete(item) }
+                DataRow(item, appLabel(item.app), actions, allowUpload, onAgent) { vm.requestDelete(item) }
             }
         }
     }
@@ -190,6 +192,7 @@ private fun DataRow(
     label: AppLabel?,
     actions: DataActions,
     allowUpload: Boolean,
+    onAgent: ((Long) -> Unit)?,
     onLongClick: () -> Unit,
 ) {
     val d = AnkioTheme.design
@@ -250,6 +253,11 @@ private fun DataRow(
                     DataTags.test(item.id)) { actions.test(item) }
                 CompactActionButton(R.string.data_create_rule, if (matched) ActionTone.SECONDARY else ActionTone.PRIMARY,
                     DataTags.create(item.id)) { actions.createRule(item) }
+                if (onAgent != null && item.id > 0) {
+                    CompactActionButton(R.string.skill_ai_data, ActionTone.SECONDARY, DataTags.agent(item.id)) {
+                        onAgent(item.id)
+                    }
+                }
                 if (allowUpload) {
                     val upload = if (item.hasValidMatch()) R.string.btn_upload_feedback else R.string.btn_upload_adapter
                     CompactActionButton(upload, ActionTone.SECONDARY, DataTags.upload(item.id)) { actions.upload(item) }

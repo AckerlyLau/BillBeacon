@@ -369,13 +369,15 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertEquals(ToolFailure.OTHER, error.toolFailure)
     }
 
-    @Test fun exclusionCanBeSetAndCleared() = scenario {
+    @Test fun localFlagChangesAloneNeverTriggerAnUnsupportedUpdate() = scenario {
         assertTrue(sync().success)
         for (value in listOf(true, false)) {
-            val row = bill.copy(flag = if (value) BillInfoModel.FLAG_NOT_COUNT else 0)
-            assertTrue(sync(row).success)
-            assertEquals(value, last("update_bill")["is_excluded"].asBoolean)
-            assertEquals(value, mirror()!!.isExcluded)
+            val flags = BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET
+            val saved = mirror()!!.copy(isExcluded = !value, isNotBudget = !value, isReimburse = true)
+            db.externalBillDao().upsert(saved)
+            assertTrue(sync(bill.copy(flag = if (value) flags else 0)).success)
+            assertEquals(saved, mirror())
+            assertEquals(listOf("add_bill"), calls.map { it.first })
         }
         assertEquals(1, db.mcpWriteAuditDao().activeForBill(bill.id).size)
     }

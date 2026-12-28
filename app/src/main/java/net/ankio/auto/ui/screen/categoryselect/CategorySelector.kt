@@ -14,95 +14,121 @@
  */
 package net.ankio.auto.ui.screen.categoryselect
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import org.ezbook.server.constant.BillType
-import net.ankio.auto.ui.screen.common.Segmented
-import net.ankio.auto.ui.screen.common.SheetTitle
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.EmptyHint
-import net.ankio.auto.ui.screen.common.TagChip
 import net.ankio.auto.ui.screen.common.CategoryUrlIcon
+import net.ankio.auto.ui.screen.common.EmptyHint
+import net.ankio.auto.ui.screen.common.Segmented
+import net.ankio.auto.ui.screen.common.SheetTitle
 import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeIcon
+import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
-import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeText
+import net.ankio.theme.compat.ThemeTextField
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.CategoryModel
 
 object CategorySelectorTags {
-    const val OK = "catsel_ok"
     const val TITLE = "catsel_title"
+    const val SEARCH = "catsel_search"
+    const val CLEAR = "catsel_clear"
+    const val DIRECT = "catsel_direct"
+    const val PARENTS = "catsel_parents"
+    const val CHILDREN = "catsel_children"
+    const val RESULTS = "catsel_results"
     fun type(name: String) = "catsel_type:$name"
     fun parent(id: Long) = "catsel_p:$id"
     fun child(id: Long) = "catsel_c:$id"
+    fun result(id: Long) = "catsel_result:$id"
 }
 
-/** 分类选择状态；[load] 参数为父分类 remoteId（"-1" 为一级分类） */
-/** 分类选择器可切换的收支类型 */
 val CategoryTypes = listOf(BillType.Expend, BillType.Income)
 
-/** 确认时若切换了收支 tab 返回新类型，否则 null */
 fun changedType(initial: BillType, current: BillType): BillType? = current.takeIf { it != initial && it in CategoryTypes }
 
-class CategorySelectorState(private val load: suspend (String) -> List<CategoryModel>) {
-    var loading by mutableStateOf(true); private set
-    var parents by mutableStateOf<List<CategoryModel>>(emptyList()); private set
-    var children by mutableStateOf<List<CategoryModel>>(emptyList()); private set
-    var parent by mutableStateOf<CategoryModel?>(null); private set
-    var child by mutableStateOf<CategoryModel?>(null); private set
+internal data class CategoryChoice(val parent: CategoryModel, val child: CategoryModel? = null) {
+    val item get() = child ?: parent
+    val path = if (child == null) parent.name.orEmpty() else "${parent.name} - ${child.name}"
+}
 
-    private suspend fun safe(id: String) = runCatching { load(id) }.getOrDefault(emptyList())
-        .filter { !it.isPanel() && !it.isAddBtn() }
+class CategorySelectorState(
+    private val currentCategory: String? = null,
+    private val load: suspend () -> List<CategoryModel>,
+) {
+    var loading by mutableStateOf(true)
+        private set
+    var query by mutableStateOf("")
+    private var groups = emptyMap<String, List<CategoryModel>>()
+    val parents get() = groups["-1"].orEmpty()
+    var parent by mutableStateOf<CategoryModel?>(null)
+        private set
+    val children get() = parent?.let { groups[it.remoteId] }.orEmpty()
+    internal var selected: CategoryChoice? = null
+        private set
+    internal var choices = emptyList<CategoryChoice>()
+        private set
 
     suspend fun refresh() {
         loading = true
-        parents = safe("-1")
+        groups = load().filterNot { it.isPanel() || it.isAddBtn() || it.name.isNullOrBlank() }
+            .groupBy { it.remoteParentId }
+        choices = buildList {
+            for (root in parents) {
+                add(CategoryChoice(root))
+                for (child in groups[root.remoteId].orEmpty()) add(CategoryChoice(root, child))
+            }
+        }
+        val current = currentCategory?.trim()
+        selected = choices.firstOrNull { it.path == current }
+            ?: choices.singleOrNull { it.child != null && "${it.parent.name}-${it.child.name}" == current }
+            ?: choices.singleOrNull { it.child != null && it.child.name == current }
+        parent = selected?.parent ?: parents.firstOrNull()
         loading = false
     }
 
-    /** 选择一级分类：重置二级分类并加载其子分类 */
-    suspend fun selectParent(p: CategoryModel) {
-        if (parent?.id == p.id) return
-        parent = p; child = null; children = emptyList()
-        val rows = safe(p.remoteId)
-        if (parent?.id == p.id) children = rows
+    fun selectParent(value: CategoryModel) {
+        parent = value
     }
-
-    /** 再次点击已选二级分类则取消 */
-    fun toggleChild(c: CategoryModel) { child = if (child?.id == c.id) null else c }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CategorySelector(
     state: CategorySelectorState,
@@ -111,59 +137,106 @@ fun CategorySelector(
     onTypeChange: ((BillType) -> Unit)? = null,
     onConfirm: (CategoryModel?, CategoryModel?) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 设计稿：标题 + 支出/收入 分段切换
+    val d = AnkioTheme.design
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (title != null) SheetTitle(title, Modifier.testTag(CategorySelectorTags.TITLE))
         if (type != null && onTypeChange != null && type in CategoryTypes) {
             Segmented(CategoryTypes, type, onTypeChange,
                 label = { stringResource(if (it == BillType.Income) R.string.float_income else R.string.float_expend) },
                 tag = { CategorySelectorTags.type(it.name) })
         }
-        when {
-            state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            state.parents.isEmpty() -> EmptyHint()
-            else -> LazyVerticalGrid(
-                GridCells.Fixed(4),
-                Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp),
-            ) {
-                items(state.parents, key = { it.id }) { p ->
-                    val sel = state.parent?.id == p.id
-                    val d = AnkioTheme.design
-                    Column(
-                        Modifier.padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp))
-                            .testTag(CategorySelectorTags.parent(p.id))
-                            .clickable { scope.launch { state.selectParent(p) } }.padding(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier.size(d.dimens.quickIcon).clip(RoundedCornerShape(d.dimens.quickIconRadius))
-                                .background(if (sel) d.colors.accent else d.colors.accentSoft).padding(9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) { CategoryUrlIcon(p.icon, Modifier.fillMaxSize(), p.name.orEmpty(), p.type) }
-                        Spacer(Modifier.height(6.dp))
-                        ThemeText(p.name.orEmpty(), d.type.caption, if (sel) d.colors.accent else d.colors.text, maxLines = 1)
+        ThemeTextField(
+            state.query, { state.query = it }, Modifier.fillMaxWidth().testTag(CategorySelectorTags.SEARCH),
+            placeholder = stringResource(R.string.selector_search_category),
+            leadingIcon = { ThemeIcon(Icons.Filled.Search, null, tint = d.colors.muted) },
+            trailingIcon = if (state.query.isEmpty()) null else ({
+                ThemeIconButton({ state.query = "" }, modifier = Modifier.testTag(CategorySelectorTags.CLEAR)) {
+                    ThemeIcon(Icons.Filled.Close, stringResource(R.string.selector_clear_search), tint = d.colors.muted)
+                }
+            }),
+        )
+        Box(Modifier.fillMaxWidth().weight(1f, fill = false).height(400.dp), contentAlignment = Alignment.Center) {
+            val query = state.query.trim()
+            when {
+                state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                state.parents.isEmpty() -> EmptyHint(compact = true)
+                query.isNotEmpty() -> key(state, query) {
+                    val matches = remember { state.choices.filter { it.path.contains(query, ignoreCase = true) } }
+                    if (matches.isEmpty()) EmptyHint(title = stringResource(R.string.selector_no_matches), compact = true)
+                    else LazyColumn(Modifier.fillMaxSize().testTag(CategorySelectorTags.RESULTS)) {
+                        items(matches, key = { it.item.id }) { choice ->
+                            CategoryOption(choice, choice.path, CategorySelectorTags.result(choice.item.id),
+                                choice == state.selected) { onConfirm(choice.parent, choice.child) }
+                        }
+                    }
+                }
+                else -> key(state) { CategoryColumns(state, onConfirm) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryColumns(state: CategorySelectorState, onConfirm: (CategoryModel, CategoryModel?) -> Unit) {
+    val parent = state.parent ?: return
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val first = state.parents.indexOf(parent).coerceAtLeast(0)
+        LazyColumn(
+            Modifier.width(102.dp).fillMaxHeight().testTag(CategorySelectorTags.PARENTS),
+            state = rememberLazyListState(first),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(state.parents, key = { it.id }) { root ->
+                CategoryOption(CategoryChoice(root), root.name.orEmpty(), CategorySelectorTags.parent(root.id),
+                    root == parent, rail = true) {
+                    state.selectParent(root)
+                    if (state.children.isEmpty()) onConfirm(root, null)
+                }
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            val direct = CategoryChoice(parent)
+            CategoryOption(direct, stringResource(R.string.selector_use_parent, direct.path),
+                CategorySelectorTags.DIRECT, direct == state.selected) { onConfirm(parent, null) }
+            key(parent.id) {
+                val firstChild = state.children.indexOfFirst { it == state.selected?.child }.coerceAtLeast(0)
+                LazyColumn(
+                    Modifier.fillMaxWidth().testTag(CategorySelectorTags.CHILDREN),
+                    state = rememberLazyListState(firstChild),
+                ) {
+                    items(state.children, key = { it.id }) { child ->
+                        val choice = CategoryChoice(parent, child)
+                        CategoryOption(choice, child.name.orEmpty(), CategorySelectorTags.child(child.id),
+                            choice == state.selected) { onConfirm(parent, child) }
                     }
                 }
             }
         }
-        if (state.children.isNotEmpty()) {
-            FlowRow(
-                Modifier.heightIn(max = 128.dp).verticalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                state.children.forEach { ch ->
-                    TagChip(ch.name.orEmpty(), Modifier.testTag(CategorySelectorTags.child(ch.id)),
-                        selected = state.child?.id == ch.id, onClick = { state.toggleChild(ch) },
-                        leadingIcon = {
-                            val path = "${state.parent?.name.orEmpty()} - ${ch.name.orEmpty()}"
-                            CategoryUrlIcon(ch.icon, Modifier.size(20.dp), path, ch.type)
-                        })
-                }
-            }
-        }
-        ThemePrimaryButton({ onConfirm(state.parent, state.child) }, stringResource(R.string.btn_confirm),
-            Modifier.fillMaxWidth().testTag(CategorySelectorTags.OK))
+    }
+}
+
+@Composable
+private fun CategoryOption(
+    choice: CategoryChoice,
+    label: String,
+    tag: String,
+    active: Boolean,
+    rail: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val d = AnkioTheme.design
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (active) d.colors.accentSoft else Color.Transparent)
+            .testTag(tag).semantics { selected = active }.clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CategoryUrlIcon(choice.item.icon, Modifier.size(if (rail) 24.dp else 28.dp), choice.path, choice.item.type)
+        val style = if (rail) d.type.rowSub else d.type.body
+        ThemeText(label, if (active) style.copy(fontWeight = FontWeight.SemiBold) else style,
+            if (active) d.colors.accent else d.colors.text, Modifier.weight(1f),
+            maxLines = if (rail) 2 else 3, overflow = TextOverflow.Ellipsis)
     }
 }

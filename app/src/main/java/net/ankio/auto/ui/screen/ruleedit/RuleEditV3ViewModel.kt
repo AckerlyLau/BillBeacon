@@ -27,6 +27,7 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.ai.AiFailure
 import net.ankio.auto.storage.LogPrivacy
 
@@ -53,11 +54,22 @@ class RuleEditV3ViewModel(
 
     fun onWebReleased() { runJs = null }
 
-    fun onWebReady(js: (String) -> Unit) { runJs = js; js("webviewCallback.setData(${rule.struct})") }
+    val ignore = LocalRuleCompiler.isIgnore(rule)
+
+    fun onWebReady(js: (String) -> Unit) {
+        runJs = js
+        val fields = RuleJsBuilder.parseForm(rule.struct) ?: JsonObject()
+        if (fields.has("autoRecord") || rule.autoRecord) fields.addProperty("autoRecord", rule.autoRecord.toString())
+        js("webviewCallback.setData($fields)")
+    }
 
     private fun form(raw: String?): JsonObject? {
         if (raw == null || raw == "null") { onEvent(RuleEditEvent.Toast(R.string.error_text)); return null }
-        return RuleJsBuilder.parseForm(raw) ?: run { onEvent(RuleEditEvent.Toast(R.string.rule_parse_form_failed)); null }
+        val fields = RuleJsBuilder.parseForm(raw)
+            ?: run { onEvent(RuleEditEvent.Toast(R.string.rule_parse_form_failed)); return null }
+        // 保留规则的行为，旧表单或正则助手返回的字段不能改变忽略/记账语义。
+        fields.addProperty("action", if (ignore) "ignore" else "record")
+        return fields
     }
 
     private var saving = false
@@ -69,6 +81,7 @@ class RuleEditV3ViewModel(
         rule.systemRuleName = f.get("systemRuleName").asString
         rule.struct = Gson().toJson(f)
         rule.name = f.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: rule.name
+        rule.autoRecord = !ignore && (f.get("autoRecord")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: rule.autoRecord)
         rule.js = js
         saving = true
         viewModelScope.launch {
@@ -113,6 +126,7 @@ class RuleEditV3ViewModel(
                 r == null || r.has("error") -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))
                 else -> {
                     r.addProperty("testData", testData)
+                    r.addProperty("action", if (ignore) "ignore" else "record")
                     runJs?.invoke("webviewCallback.setData($r)")
                     onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_success, error = false))
                 }

@@ -61,7 +61,8 @@ class CustomKeepAliveTest : AppServerTestBase() {
         val expected = setOf(
             Setting.RULE_VERSION, Setting.LANDSCAPE_DND, Setting.AUTO_GROUP, Setting.AUTO_GROUP_TIME_THRESHOLD,
             Setting.AUTO_TRANSFER_RECOGNITION, Setting.AUTO_TRANSFER_TIME_THRESHOLD, Setting.AI_BILL_RECOGNITION,
-            Setting.AI_VISION_RECOGNITION, Setting.NOTE_FORMAT, Setting.AI_CATEGORY_RECOGNITION,
+            Setting.AI_VISION_RECOGNITION, Setting.DATA_FILTER, Setting.DATA_FILTER_BLACKLIST,
+            Setting.LISTENER_APP_LIST, Setting.NOTE_FORMAT, Setting.AI_CATEGORY_RECOGNITION,
             Setting.SETTING_ASSET_MANAGER, Setting.SETTING_CURRENCY_MANAGER, Setting.SETTING_BASE_CURRENCY,
             Setting.AUTO_ASSET_MAPPING, Setting.AI_ASSET_MAPPING, Setting.DEFAULT_BOOK_NAME, Setting.FEATURE_AI_AVAILABLE,
             Setting.API_PROVIDER, Setting.API_URI, Setting.API_MODEL, Setting.AI_BILL_RECOGNITION_PROMPT,

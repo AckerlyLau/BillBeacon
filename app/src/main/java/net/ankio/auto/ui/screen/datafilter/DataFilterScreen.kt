@@ -30,7 +30,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.BackTopBar
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeTextField
@@ -38,6 +40,7 @@ import net.ankio.theme.compat.ThemeTextField
 object DataFilterTags {
     const val WHITELIST = "data_filter_whitelist"
     const val BLACKLIST = "data_filter_blacklist"
+    const val AI = "data_filter:ai"
     const val SAVE = "data_filter_save"
 }
 
@@ -46,9 +49,13 @@ fun DataFilterScreen(
     viewModel: DataFilterViewModel,
     onBack: () -> Unit,
     onSaved: () -> Unit,
+    onBlock: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().imePadding()) {
-        BackTopBar(title = stringResource(R.string.title_data_filter), onBack = onBack)
+        BackTopBar(title = stringResource(R.string.title_data_filter), onBack = onBack) {
+            if (onBlock != null) CompactActionButton(R.string.skill_ai_filter, ActionTone.SECONDARY,
+                DataFilterTags.AI, onClick = onBlock)
+        }
         Column(
             modifier = Modifier
                 .weight(1f)

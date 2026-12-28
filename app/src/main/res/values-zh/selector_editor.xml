@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="selector_search_category">搜索一级或二级分类</string>
+    <string name="selector_clear_search">清空搜索</string>
+    <string name="selector_use_parent">直接使用「%1$s」</string>
+    <string name="selector_no_matches">没有匹配的分类</string>
+    <string name="editor_bill_flags">账单标记</string>
+    <string name="editor_yimu_info">一木状态信息</string>
+    <string name="editor_yimu_hint">以下信息仅展示，需在一木中修改</string>
+    <string name="editor_reimburse">报销</string>
+    <string name="editor_refunded">已退金额</string>
+    <string name="editor_location">地点</string>
+    <string name="editor_no_location">未设置</string>
+</resources>

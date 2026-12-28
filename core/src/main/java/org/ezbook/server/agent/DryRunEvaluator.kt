@@ -5,15 +5,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.ezbook.server.analysis.AssetsMap
+import org.ezbook.server.analysis.formatRuleName
 import org.ezbook.server.analysis.pickRuleCategory
 import org.ezbook.server.analysis.sanitizeCategoryMetaForRule
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.engine.JsExecutor
+import org.ezbook.server.engine.RuleGenerator
 import org.ezbook.server.rule.CategoryRuleSpec
+import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.DataConvert
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -187,7 +192,88 @@ class DryRunEvaluator(
 
     internal suspend fun compare(
         db: AppDatabase, stateAtApproval: RuleState, changes: List<Mutation>,
+        privacy: AgentPrivacy = AgentPrivacy("", ""),
     ): Preview = withContext(Dispatchers.Default) {
+        val billChanges = changes.filter { it.type.table.appliesToBills }
+        val bills = if (billChanges.isEmpty()) Preview(emptyList(), emptyList())
+            else compareBills(db, stateAtApproval, billChanges)
+        val impacts = bills.impacts.iterator()
+        Preview(changes.map { change ->
+            when {
+                change.type.table.appliesToBills -> impacts.next()
+                change.type == ChangeType.CREATE_LOCAL_RULE || change.type == ChangeType.UPDATE_LOCAL_RULE ->
+                    recognition(db, change, privacy)
+                else -> ChangeImpact(0, 0, emptyList(), 0)
+            }
+        }, bills.corrections)
+    }
+
+    /** 只执行本次从表单重新编译的规则。样本走 data 入参，绝不嵌入脚本或审计。 */
+    private suspend fun recognition(db: AppDatabase, change: Mutation, privacy: AgentPrivacy): ChangeImpact {
+        val rule = requireNotNull(change.after).recognitionModel()
+        val spec = LocalRuleCompiler.fromRule(rule)
+        val dao = db.dataDao()
+        val id = JsonParser.parseString(change.input).asJsonObject.integer("appDataId")
+        // 与 BillService 一致，先试原始报文，再试便于用户编写规则的键值文本。
+        fun variants(raw: String) = listOf(raw, DataConvert.convert(raw)).distinct()
+        val target = if (id != null) {
+            val row = dao.captureSamples(rule.app, rule.type, 1, id = id).singleOrNull() ?: invalid("appDataId")
+            variants(row.data)
+        } else spec.testData.takeIf { it.isNotBlank() }?.let(::variants)
+        val recent = dao.captureSamples(rule.app, rule.type, 51).filterNot { it.id == id }.take(50)
+        val inputs = listOfNotNull(target) + recent.map { variants(it.data) }
+        // 生产引擎会跳过单条失败的脚本，故先显式校验 QuickJS 正则（即使没有样本）。
+        val code = """
+            (function(inputs) {
+                new RegExp(${json.toJson(spec.regex)});
+                function test(data) {
+                    var output = null;
+                    function print(text) { output = JSON.parse(text); }
+                    ${RuleGenerator.buildRuleJs("", listOf(rule))}
+                    return output;
+                }
+                return JSON.stringify(inputs.map(variants => {
+                    for (const data of variants) {
+                        const result = test(data);
+                        if (result) return result;
+                    }
+                    return null;
+                }));
+            })(JSON.parse(data))
+        """.trimIndent()
+        val raw = evaluate(code, json.toJson(inputs))
+        val results = JsonParser.parseString(raw).asJsonArray
+        if (results.size() != inputs.size) invalid("syntax")
+        val first = if (target == null) null else results[0].takeIf { it.isJsonObject }?.asJsonObject
+        val extracted = buildMap {
+            for (field in listOf("type", "money", "shopName", "shopItem", "accountNameFrom",
+                "accountNameTo", "fee", "currency", "timeText")) {
+                val value = first?.get(field)?.asString?.takeIf { it.isNotBlank() } ?: continue
+                put(if (field == "timeText") "time" else field, privacy.captureText(value, 100))
+            }
+        }
+        val start = if (target != null) 1 else 0
+        val hits = recent.indices.filter { results[it + start].isJsonObject }
+        val ignore = spec.action == "ignore"
+        // 采集表只有来源名称。限同一应用、同一渠道，按修改前的名称兼容带前缀及旧裸名。
+        val previous = change.before?.takeIf {
+            it.recognition?.app == rule.app && it.recognition.type == rule.type
+        }?.name
+        val ownNames = if (previous == null) emptySet() else
+            setOf(previous, formatRuleName(previous, DataType.valueOf(rule.type)))
+        // 前置忽略会截断后续识别，需保留对其他样本的全部风险提示。
+        val risks = hits.filter { i -> ignore || recent[i].match && recent[i].rule !in ownNames }
+        val examples = (risks + hits).distinct().take(3).map { i ->
+            "#${recent[i].id} ${privacy.captureText(inputs[i + start].last(), 96)}"
+        }
+        val preview = RecognitionPreview(target?.let { first != null }, ignore, extracted,
+            recent.size, hits.size, risks.size, examples)
+        return ChangeImpact(hits.size, 0, emptyList(), 0, preview)
+    }
+
+    private suspend fun compareBills(
+        db: AppDatabase, stateAtApproval: RuleState, changes: List<Mutation>,
+    ): Preview {
         val (rows, catalog, common) = stateAtApproval
         val time = now()
         val samples = db.samples(days.coerceIn(30, 90), time)
@@ -282,6 +368,6 @@ class DryRunEvaluator(
             ) return@mapIndexedNotNull null
             HistoryCorrection(remote, b, target.category)
         }
-        Preview(impacts, corrections)
+        return Preview(impacts, corrections)
     }
 }

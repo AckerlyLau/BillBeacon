@@ -13,6 +13,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import com.google.gson.Gson
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -27,17 +28,26 @@ import net.ankio.auto.ui.api.LocalAppNavigator
 import net.ankio.auto.ui.api.findComponentActivity
 import net.ankio.auto.ui.nav.ComposeNavigator
 import net.ankio.auto.ui.nav.NavRegistry
+import net.ankio.auto.ui.page.CategoryPage
 import net.ankio.auto.ui.page.MappingPage
 import net.ankio.auto.ui.page.RuleManagePage
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
 import net.ankio.auto.ui.screen.agent.AgentSessions
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.screen.aisummary.AiSummaryTags
+import net.ankio.auto.ui.screen.assetmap.AssetMapTags
+import net.ankio.auto.ui.screen.category.CategoryTags
 import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.common.DesignTags
+import net.ankio.auto.ui.screen.common.EmptyStateTags
+import net.ankio.auto.ui.screen.data.DataTags
+import net.ankio.auto.ui.screen.datafilter.DataFilterTags
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.mapping.MappingTags
+import net.ankio.auto.ui.screen.remark.RemarkFormatTags
+import net.ankio.auto.ui.screen.rule.LOCAL_RULES
 import net.ankio.auto.ui.screen.rule.RuleTags
 import net.ankio.auto.ui.screen.rule.rule
 import net.ankio.auto.ui.screen.setting.SettingTags
@@ -50,7 +60,11 @@ import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.AnalysisTaskModel
+import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookNameModel
+import org.ezbook.server.rule.LocalRuleCompiler
+import org.ezbook.server.rule.LocalRuleSpec
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -289,6 +303,95 @@ class HomeScreenTest : AppServerTestBase() {
         compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
         checkEntry(MappingTags.ASSISTANT)
         assertEquals(0, license.requestCount)
+    }
+
+    private fun openSkillEntry(tag: String, skill: AgentSkill, sampleId: Long = 0L) {
+        await { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        val button = compose.onNodeWithTag(tag)
+        if (!button.isDisplayed()) button.performScrollTo()
+        button.assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            val entry = nav.currentBackStackEntry!!
+            assertEquals(R.id.aiAssistantChatPage, entry.arguments!!.getInt("dest"))
+            val args = requireNotNull(entry.savedStateHandle.get<Bundle>(NavRegistry.ARGS_KEY))
+            assertEquals(skill.id, args.getString("skill"))
+            assertEquals(sampleId, args.getLong("appDataId"))
+            assertEquals(if (sampleId > 0) setOf("skill", "appDataId") else setOf("skill"), args.keySet())
+        }
+        val prompt = skill.prompt(app, sampleId)
+        await { compose.onAllNodesWithTag("agent:input").fetchSemanticsNodes().isNotEmpty() }
+        compose.field("agent:input").assertTextContains(prompt).performTextReplacement("仅检查样例")
+        compose.onNodeWithTag("agent:send").assertIsEnabled()
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        assertEquals(0, license.requestCount)
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp")
+    @Test fun rawDataAndLocalRuleEntriesKeepTheOriginalSessionAndTabDraft() {
+        val sample = drive {
+            db.dataDao().insert(AppDataModel().apply {
+                app = "example.capture"
+                time = System.currentTimeMillis()
+                data = "合成报文不进草稿"
+            })
+        }
+        openTabs()
+        select(HomeTabs.AI)
+        compose.field("agent:input").performTextInput("底栏独立草稿")
+        val original = drive { AgentSessions.access { list() } }
+        compose.runOnIdle { navigator.navigate(R.id.dataPage) }
+        val question = AgentSkill.WRITE_LOCAL_RULE.prompt(app, sample)
+        assertTrue("search_raw_data(id=$sample)" in question && "action=ignore" in question)
+        assertFalse("合成报文不进草稿" in question)
+        openSkillEntry(DataTags.agent(sample), AgentSkill.WRITE_LOCAL_RULE, sample)
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.runOnIdle { navigator.navigate(R.id.rulePage) }
+        compose.onNodeWithTag(RuleTags.WRITE).assertDoesNotExist()
+        compose.onNodeWithTag(RuleTags.chip("creator$LOCAL_RULES")).performClick()
+        openSkillEntry(EmptyStateTags.ACTION, AgentSkill.WRITE_LOCAL_RULE)
+        openSkillEntry(RuleTags.WRITE, AgentSkill.WRITE_LOCAL_RULE)
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.field("agent:input").assertTextContains("底栏独立草稿")
+        assertEquals(original, drive { AgentSessions.access { list() } })
+    }
+
+    @Test fun ignoreBadgeAppearsOnlyForLocalIgnoreRules() {
+        drive {
+            db.ruleDao().insert(rule(1, "example.capture"))
+            db.ruleDao().insert(rule(2, "example.capture").apply {
+                struct = LocalRuleCompiler.toStruct(LocalRuleSpec(action = "ignore", regex = "sample"), "skipSample")
+            })
+        }
+        openTabs()
+        compose.runOnIdle { navigator.navigate(R.id.rulePage) }
+        compose.onNodeWithTag(RuleTags.chip("creator$LOCAL_RULES")).performClick()
+        await { compose.onAllNodesWithTag(RuleTags.details(1)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(RuleTags.ignore(2), useUnmergedTree = true)
+            .assertIsDisplayed().assertTextEquals(app.getString(R.string.skill_ignore_badge))
+        compose.onNodeWithTag(RuleTags.ignore(1), useUnmergedTree = true).assertDoesNotExist()
+        openSkillEntry(RuleTags.WRITE, AgentSkill.WRITE_LOCAL_RULE)
+    }
+
+    @Config(qualifiers = "en-rUS-w320dp-h640dp")
+    @Test fun settingsMappingsAndBufferOpenTheRightSkillsWithSeparateDrafts() {
+        PrefManager.featureAssetManage = true
+        openTabs()
+        select(HomeTabs.AI)
+        compose.field("agent:input").performTextInput("This stays in the tab")
+        fun check(dest: Int, tag: String, skill: AgentSkill, args: Bundle? = null) {
+            compose.runOnIdle { navigator.navigate(dest, args) }
+            openSkillEntry(tag, skill)
+            compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+            compose.field("agent:input").assertTextContains("This stays in the tab")
+        }
+        check(R.id.dataFilterPage, DataFilterTags.AI, AgentSkill.BLOCK_FALSE_CAPTURE)
+        check(R.id.remarkFormatPage, RemarkFormatTags.AI, AgentSkill.TUNE_REMARK_TEMPLATE)
+        check(R.id.assetMapPage, AssetMapTags.AI, AgentSkill.FIX_UNMAPPED_ASSETS)
+        check(R.id.mappingPage, AssetMapTags.AI, AgentSkill.FIX_UNMAPPED_ASSETS, MappingPage.args(MappingTab.Asset))
+        check(R.id.categoryPage, CategoryTags.AI, AgentSkill.MIGRATE_CLEANUP_CATEGORY, Bundle().apply {
+            putString(CategoryPage.ARG_BOOK_MODEL, Gson().toJson(BookNameModel().apply { name = "Example" }))
+        })
+        check(R.id.billBufferPage, "buffer:ai", AgentSkill.TRIAGE_BUFFER_PENDING)
     }
 
     @Test fun imeHidesOnlyTheAiBarAndReleasesTheSpaceWhenClosed() {

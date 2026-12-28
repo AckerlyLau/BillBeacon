@@ -72,6 +72,7 @@ import net.ankio.auto.ui.screen.common.PagedLazyColumn
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.auto.ui.screen.common.Segmented
+import net.ankio.auto.ui.screen.common.StatusTag
 import net.ankio.auto.ui.screen.common.TagChip
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
@@ -83,6 +84,7 @@ import net.ankio.theme.compat.ThemeSwitch
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
 
 object RuleTags {
     const val SIDEBAR = "rule:sidebar"
@@ -96,6 +98,8 @@ object RuleTags {
     fun count(pkg: String) = "rule:count:$pkg"
     const val SEARCH = "rule:search"
     const val ASSISTANT = "rule:assistant"
+    const val WRITE = "rule:local:write"
+    fun ignore(id: Int) = "rule:ignore:$id"
     const val CONSOLIDATE = "rule:cat:consolidate"
     const val ADD = "rule:add"
     const val BATCH = "rule:batch"
@@ -125,6 +129,7 @@ fun RuleManageScreen(
     fixedTab: Int? = null,
     onAgent: ((Int) -> Unit)? = null,
     onConsolidate: (() -> Unit)? = null,
+    onWriteRule: (() -> Unit)? = null,
 ) {
     val c = AnkioTheme.colorScheme
     val categoryOnly = fixedTab == 1
@@ -144,13 +149,13 @@ fun RuleManageScreen(
         }
     }) {
         if (categoryOnly) CategoryRulesTab(category, onEditCategoryRule, onConsolidate)
-        else DataRulesTab(data, onEditRule)
+        else DataRulesTab(data, onEditRule, onWriteRule)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit) {
+private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit, onWriteRule: (() -> Unit)?) {
     Segmented(
         listOf(CLOUD_RULES, LOCAL_RULES), vm.creator, vm::filterCreator,
         label = { stringResource(if (it == CLOUD_RULES) R.string.recognition_rules_cloud else R.string.recognition_rules_local) },
@@ -169,6 +174,9 @@ private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit) {
         ) {
             listOf("", "NOTICE", "DATA", "OCR").forEach { type ->
                 DesignChip(sourceLabel(type), vm.type == type, RuleTags.chip("type$type")) { vm.filterType(type) }
+            }
+            if (!cloud && onWriteRule != null) {
+                CompactActionButton(R.string.skill_ai_write, ActionTone.PRIMARY, RuleTags.WRITE, onClick = onWriteRule)
             }
         }
         if (!cloud && apps.size > 1) {
@@ -206,8 +214,12 @@ private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit) {
                             title = stringResource(if (filtered) R.string.empty_rule_search_title else R.string.empty_rule_title),
                             modifier = Modifier.verticalScroll(rememberScrollState()),
                             hint = hint?.let { stringResource(it) },
-                            actionLabel = if (filtered) stringResource(R.string.rule_clear_filters) else null,
-                            onAction = vm::clearFilters,
+                            actionLabel = when {
+                                filtered -> stringResource(R.string.rule_clear_filters)
+                                !cloud && onWriteRule != null -> stringResource(R.string.skill_ai_write)
+                                else -> null
+                            },
+                            onAction = if (filtered) vm::clearFilters else onWriteRule,
                             icon = Icons.AutoMirrored.Outlined.Rule,
                             compact = cloud,
                         )
@@ -241,7 +253,8 @@ private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, 
     val d = AnkioTheme.design
     val source = sourceLabel(rule.type)
     val subtitle = if (app.isNullOrEmpty()) source else "$source · $app"
-    val hint = ruleDescriptionRes(rule)
+    val ignore = remember(rule.creator, rule.struct) { LocalRuleCompiler.isIgnore(rule) }
+    val hint = if (ignore) null else ruleDescriptionRes(rule)
     var expanded by remember(rule.id) { mutableStateOf(false) }
     DesignCard {
         @Suppress("UNUSED_VARIABLE") val version = vm.version
@@ -258,7 +271,13 @@ private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    ThemeText(rule.name, d.type.rowTitle, d.colors.text)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ThemeText(rule.name, d.type.rowTitle, d.colors.text)
+                        if (ignore) {
+                            StatusTag(stringResource(R.string.skill_ignore_badge), d.colors.accent, d.colors.accentSoft,
+                                Modifier.testTag(RuleTags.ignore(rule.id)))
+                        }
+                    }
                     ThemeText(if (hint != null && expanded) stringResource(hint, subtitle) else subtitle,
                         d.type.rowSub, d.colors.muted)
                 }
@@ -281,7 +300,7 @@ private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, 
         ) {
             RuleSwitch(R.string.rule_switch_enable, stringResource(R.string.recognition_rules_enable, rule.name),
                 RuleTags.enable(rule.id), rule.enabled) { vm.setEnabled(rule, it) }
-            RuleSwitch(R.string.rule_switch_auto, stringResource(R.string.recognition_rules_auto, rule.name),
+            if (!ignore) RuleSwitch(R.string.rule_switch_auto, stringResource(R.string.recognition_rules_auto, rule.name),
                 RuleTags.auto(rule.id), rule.autoRecord) { vm.setAutoRecord(rule, it) }
         }
     }

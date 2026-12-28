@@ -91,7 +91,8 @@ class YiMuLedgerReaderTest : CoreTestBase() {
             args("bill_id" to 32, "type" to "income", "time" to time, "amount" to 30,
                 "location" to "Gate B", "not_into_budget" to true),
             args("bill_id" to 33, "type" to "expense", "time" to time, "amount" to 4,
-                "currency" to "USD", "not_into_budget" to true, "not_into_total" to true),
+                "currency" to "USD", "not_into_budget" to true, "not_into_total" to true,
+                "location" to "Gate C", "is_reimburse" to true, "refunded_amount" to 1.25),
         )
         respond = { name, _ -> if (name == "query_bills") args("bills" to rows).toString() else null }
         val live = reader.feb("gate a")
@@ -100,14 +101,20 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertEquals(BillInfoModel.FLAG_NOT_BUDGET, live.rows.single().flag)
         assertEquals("", live.rows.single().currency)
         assertEquals(3, db.externalBillDao().count())
-        val foreign = reader.feb().rows.single { it.currency == "USD" }
+        val online = reader.feb()
+        val foreign = online.rows.single { it.currency == "USD" }
+        val link = RemoteBillRef("33", emptyList(), type = "expense", isExcluded = true, isNotBudget = true,
+            isReimburse = true, refundedAmount = 1.25, location = "Gate C")
+        assertEquals(link, online.remoteLinks[foreign.id])
         assertEquals(BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET, foreign.flag)
 
         redirect = true
         val cached = reader.feb("GATE A")
         assertTrue(cached.degraded && !cached.fromRemote)
         assertEquals(live.rows, cached.rows)
-        assertEquals(foreign, reader.feb().rows.single { it.currency == "USD" })
+        val offline = reader.feb()
+        assertEquals(foreign, offline.rows.single { it.currency == "USD" })
+        assertEquals(link, offline.remoteLinks[foreign.id])
         assertEquals(mapOf("income" to 30.0, "expense" to 12.5), reader.monthlyStats(2024, 2))
     }
 

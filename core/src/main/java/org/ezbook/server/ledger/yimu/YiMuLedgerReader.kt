@@ -25,6 +25,11 @@ data class RemoteBillRef(
     val initialTags: List<String>,
     val localBillId: Long = 0L,
     val type: String = "",
+    val isExcluded: Boolean = false,
+    val isNotBudget: Boolean = false,
+    val isReimburse: Boolean = false,
+    val refundedAmount: Double = 0.0,
+    val location: String = "",
 )
 
 data class LedgerBillView(
@@ -124,7 +129,11 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
             val tags = row.tags()
             val display = row.toDisplayBill(local, tags)
             if (!display.matches(keyword, row.location)) return@mapNotNull null
-            links[display.id] = RemoteBillRef(row.remoteId, tags, local?.id ?: 0L, row.type)
+            links[display.id] = RemoteBillRef(
+                row.remoteId, tags, local?.id ?: 0L, row.type,
+                isExcluded = row.isExcluded, isNotBudget = row.isNotBudget, isReimburse = row.isReimburse,
+                refundedAmount = row.refundedAmount, location = row.location,
+            )
             display
         }
         val groups = bills.groupBy { localDate(it.time).toString() }.map { (date, list) -> OrderGroup(date, list) }

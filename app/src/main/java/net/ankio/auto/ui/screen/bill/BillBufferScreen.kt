@@ -233,7 +233,12 @@ interface BufferActions {
 }
 
 @Composable
-fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: () -> Unit) {
+fun BillBufferScreen(
+    vm: BillBufferViewModel,
+    actions: BufferActions,
+    onBack: () -> Unit,
+    onTriage: (() -> Unit)? = null,
+) {
     var discard by remember { mutableStateOf(emptyList<BufferEntry>()) }
     var confirmRemote by remember { mutableStateOf(emptyList<BufferEntry>()) }
     fun approve(chosen: List<BufferEntry>) {
@@ -257,10 +262,14 @@ fun BillBufferScreen(vm: BillBufferViewModel, actions: BufferActions, onBack: ()
         }
     }) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemeText(stringResource(R.string.buffer_retention), d.type.rowSub, d.colors.muted, Modifier.weight(1f))
                 DesignChip(stringResource(R.string.yimu_days, vm.days), true, "buffer:days") {
                     vm.setRetention(if (vm.days == 7) 30 else 7)
+                }
+                if (!vm.multi && onTriage != null) {
+                    CompactActionButton(R.string.skill_ai_triage, ActionTone.SECONDARY, "buffer:ai", !vm.busy, onTriage)
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),

@@ -30,6 +30,7 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.http.api.RuleManageAPI
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.rule.CategoryRulesViewModel
 import net.ankio.auto.ui.screen.rule.DataRulesViewModel
@@ -120,7 +121,8 @@ class RuleManagePage : ComposePage() {
             onEditCategoryRule = { r ->
                 appNav().navigate(R.id.categoryRuleEditPage, r?.let { Bundle().apply { putString("data", Gson().toJson(it)); putLong("ruleId", it.id) } })
             },
-            onConsolidate = { appNav().navigate(R.id.aiAssistantChatPage, AiAssistantChatPage.consolidateArgs()) },
+            onWriteRule = { openSkill(AgentSkill.WRITE_LOCAL_RULE) },
+            onConsolidate = { openSkill(AgentSkill.CONSOLIDATE_CATEGORY_RULES) },
             onAgent = { section ->
                 val args = if (section == 1) {
                     AiAssistantChatPage.args(MappingTab.CategoryRule)

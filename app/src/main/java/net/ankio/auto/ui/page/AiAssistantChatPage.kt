@@ -13,6 +13,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.agent.AgentChatScreen
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.rule.CLOUD_RULES
 import net.ankio.auto.ui.screen.rule.LOCAL_RULES
@@ -31,10 +32,14 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
         val tab = MappingTab.entries.firstOrNull { it.name == arguments?.getString("mapping") }
         val creator = arguments?.getString("ruleCreator")
         val appName = arguments?.getString("ruleAppName").orEmpty()
-        // 共用会话，映射与识别规则入口各自编辑提示，保留底栏未发送的草稿。
+        val skillId = arguments?.getString("skill")
+        val skill = AgentSkill.entries.firstOrNull { it.id == skillId }
+            ?: AgentSkill.CONSOLIDATE_CATEGORY_RULES.takeIf { arguments?.getBoolean("consolidate") == true }
+        val appDataId = arguments?.getLong("appDataId") ?: 0L
+        // 业务页复用当前会话，编辑器独立，不将业务提示写入底栏草稿。
         val editor = when {
-            arguments?.getBoolean("consolidate") == true -> remember(vm.active.id) {
-                mutableStateOf(getString(R.string.agent_consolidate_prompt))
+            skill != null -> remember(skill, appDataId, vm.active.id) {
+                mutableStateOf(skill.prompt(requireContext(), appDataId))
             }
             tab != null -> remember(tab, vm.active.id) {
                 mutableStateOf(getString(R.string.agent_mapping_prompt, getString(tab.title)))
@@ -51,7 +56,12 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
     }
 
     companion object {
-        fun consolidateArgs() = Bundle().apply { putBoolean("consolidate", true) }
+        fun skillArgs(skill: AgentSkill, appDataId: Long = 0L) = Bundle().apply {
+            putString("skill", skill.id)
+            if (appDataId > 0) putLong("appDataId", appDataId)
+        }
+
+        fun consolidateArgs() = skillArgs(AgentSkill.CONSOLIDATE_CATEGORY_RULES)
 
         fun args(tab: MappingTab) = Bundle().apply { putString("mapping", tab.name) }
 
@@ -60,4 +70,8 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
             putString("ruleAppName", appName)
         }
     }
+}
+
+internal fun ComposePage.openSkill(skill: AgentSkill, appDataId: Long = 0L) {
+    appNav().navigate(R.id.aiAssistantChatPage, AiAssistantChatPage.skillArgs(skill, appDataId))
 }

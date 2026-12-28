@@ -1413,7 +1413,7 @@
     <string name="agent_open">Open AI ledger assistant</string>
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">Tune with AI</string>
-    <string name="agent_privacy">Your model can read totals, masked bill samples, rules and catalog entries. Queries and checks are read-only. You choose which bill and rule changes to confirm.</string>
+    <string name="agent_privacy">Your model can read masked messages and bill samples, totals, rules, catalog entries and capture settings. Queries are read-only. You confirm changes.</string>
     <string name="agent_custom">Use a separate model</string>
     <string name="agent_custom_note">Settings for a separate model are saved as you edit. Turn this off to use the general model. Tool and reasoning settings stay separate.</string>
     <string name="agent_model">Model</string>
@@ -1457,15 +1457,11 @@
     <string name="agent_history">Rule change history</string>
     <string name="agent_clear">Clear conversation</string>
     <string name="agent_welcome">Record a bill, review your finances or tune your rules</string>
-    <string name="agent_example_rule">Suggest a drinks rule based on recent coffee purchases</string>
-    <string name="agent_example_asset">Suggest mappings for unassigned accounts</string>
     <string name="agent_mapping_prompt">Review my %1$s and suggest changes</string>
     <string name="agent_reasoning">Reasoning</string>
     <string name="agent_catalog">Checking your catalog…</string>
     <string name="agent_rules">Reading category rules…</string>
     <string name="agent_maps">Looking up mappings…</string>
-    <string name="agent_example_compare">Compare spending with last month and show which categories grew most</string>
-    <string name="agent_example_reconcile">Check this month for discrepancies and misclassified bills, then suggest rule changes</string>
     <string name="agent_stats">Checking ledger statistics…</string>
     <string name="agent_bills">Searching bills…</string>
     <string name="agent_write_preview">Preparing bill changes for review…</string>
@@ -1485,7 +1481,7 @@
     <string name="agent_chart_peak">Peak · %1$s</string>
     <string name="agent_reconcile">Reconciling bills and checking categories…</string>
     <string name="agent_samples">Looking up recent samples…</string>
-    <string name="agent_dry_run">Previewing the last 30 days…</string>
+    <string name="agent_dry_run">Testing and previewing changes…</string>
     <string name="agent_placeholder">Bills or rules</string>
     <string name="agent_stop">Stop</string>
     <string name="agent_send">Send</string>
@@ -1512,7 +1508,7 @@
     <string name="agent_impact">30 days · %1$d hits · %2$d changes · %3$d recategorized</string>
     <string name="agent_no_history">No changes applied yet</string>
     <string name="agent_rollback">Undo batch</string>
-    <string name="agent_undo_note">Restore the previous rules and mappings. Changes to bills in YiMu will remain.</string>
+    <string name="agent_undo_note">Restore the previous rules, mappings and capture settings. Changes to bills in YiMu will remain.</string>
     <string name="agent_more">Load more</string>
     <string name="restore_archive_failed">Unable to restore. Check the archive and recovery code.</string>
     <string name="backup_include_credentials">Include service credentials</string>

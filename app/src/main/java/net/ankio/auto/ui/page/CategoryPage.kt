@@ -27,6 +27,7 @@ import net.ankio.auto.R
 import net.ankio.auto.http.api.CategoryAPI
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.dialog.BookSelectorDialog
 import net.ankio.auto.ui.screen.category.CategoryMessage
 import net.ankio.auto.ui.screen.category.CategoryRepository
@@ -79,6 +80,7 @@ class CategoryPage : ComposePage() {
         }).also { if (vm == null) { vm = it; it.refresh() } }
         CategoryScreen(
             viewModel, onBack = ::navigateUp,
+            onMigrate = { openSkill(AgentSkill.MIGRATE_CLEANUP_CATEGORY) },
             onSwitchBook = {
                 BaseSheetDialog.create<BookSelectorDialog>(requireContext()).setShowSelect(false)
                     .setCallback { b, _ ->

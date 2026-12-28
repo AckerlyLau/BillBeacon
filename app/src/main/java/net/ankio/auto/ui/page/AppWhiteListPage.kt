@@ -16,6 +16,8 @@
 package net.ankio.auto.ui.page
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -32,6 +34,7 @@ class AppWhiteListPage : ComposePage() {
         val vm = viewModel<AppWhiteListViewModel>(factory = viewModelFactory {
             initializer { AppWhiteListViewModel(WhiteListRepository.Default(app)) }
         })
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
         AppWhiteListScreen(vm, onBack = ::navigateUp)
     }
 }

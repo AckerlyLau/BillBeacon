@@ -21,6 +21,8 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.db.model.SettingModel
 import org.ezbook.server.engine.JsExecutor
+import org.ezbook.server.rule.LocalRuleCompiler
+import org.ezbook.server.rule.LocalRuleSpec
 import org.ezbook.server.analysis.AnalysisParams
 import org.ezbook.server.ledger.yimu.AutoMergeSummary
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
@@ -83,6 +85,41 @@ class BillServicePipelineTest : CoreTestBase() {
     }
 
     private val now get() = System.currentTimeMillis()
+
+    @Test fun realQuickJsIgnorePrecedesBothRecordSourcesAndKeepsMatchedRawData() = runBlocking<Unit> {
+        val pkg = "example.notifications"
+        suspend fun add(key: String, spec: LocalRuleSpec, source: String) = RuleModel().apply {
+            app = pkg
+            type = spec.type
+            name = spec.name
+            creator = source
+            systemRuleName = key
+            struct = LocalRuleCompiler.toStruct(spec, key)
+            js = LocalRuleCompiler.compile(spec, key)
+            id = db.ruleDao().insert(this).toInt()
+        }
+        val ignore = add("skip_1", LocalRuleSpec(name = "消息过滤", action = "ignore", regex = "text:活动提醒"), "user")
+        val broad = LocalRuleSpec(name = "普通识别", regex = """提醒 (\d+)""", money = "$1")
+        add("pay_1", broad, "user")
+        add("pay_2", broad, "system")
+
+        BillService(db).use { service ->
+            suspend fun analyzeRaw(text: String) =
+                service.analyze(AnalysisParams(pkg, "NOTICE", false, """{"text":"$text"}"""), app)
+            val blocked = analyzeRaw("活动提醒 15")
+            assertEquals(404, blocked.code)
+            assertTrue("忽略" in blocked.msg)
+            val source = db.dataDao().load(10, 0, "", null, null, null).single()
+            assertTrue(source.match)
+            assertTrue("消息过滤" in source.rule)
+            assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
+
+            ignore.enabled = false
+            db.ruleDao().update(ignore)
+            assertEquals(16.0, analyzeRaw("活动提醒 16").data!!.billInfoModel.money, 0.0)
+            assertEquals(0, ai.requestCount)
+        }
+    }
 
     @Test fun ruleMatchSavesBillWithoutCallingAi() {
         js.bill = """{"type":"Expend","money":23.4,"shopName":"星巴克","channel":"微信","time":$now}"""

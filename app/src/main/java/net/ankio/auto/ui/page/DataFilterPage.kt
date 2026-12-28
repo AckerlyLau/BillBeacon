@@ -16,8 +16,11 @@
 package net.ankio.auto.ui.page
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.screen.datafilter.DataFilterScreen
 import net.ankio.auto.ui.screen.datafilter.DataFilterViewModel
 
@@ -25,10 +28,13 @@ import net.ankio.auto.ui.screen.datafilter.DataFilterViewModel
 class DataFilterPage : ComposePage() {
     @Composable
     override fun Content() {
+        val vm = viewModel<DataFilterViewModel>()
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
         DataFilterScreen(
-            viewModel = viewModel<DataFilterViewModel>(),
+            viewModel = vm,
             onBack = ::navigateUp,
             onSaved = ::navigateUp,
+            onBlock = { openSkill(AgentSkill.BLOCK_FALSE_CAPTURE) },
         )
     }
 }

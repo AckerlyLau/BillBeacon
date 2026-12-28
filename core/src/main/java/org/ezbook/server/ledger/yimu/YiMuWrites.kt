@@ -25,28 +25,22 @@ abstract class YiMuWrites internal constructor(
             "book", "category", "sub_category")
     }
 
-    // 请求参数只能包含一木写接口支持的字段；确认后再按同一行补回仅供本机保留的信息。
-    private fun ExternalBillModel.withInput(input: BillInput) =
-        copy(isNotBudget = input.notBudget, location = input.location, currency = input.currency)
-
     suspend fun addBill(bill: BillInput, localBillId: Long = 0) =
-        write("add_bill", bill.params(), localBillId) { row, _ -> row.withInput(bill) }
+        write("add_bill", bill.params(), localBillId)
 
     suspend fun addBills(bills: List<BillInput>, localBillId: Long = 0): WriteResult {
         require(bills.size in 1..50)
-        return write("add_bills", args("bills" to bills.map { it.params() }, "create_tags" to true), localBillId) { row, index ->
-            row.withInput(bills[index])
-        }
+        return write("add_bills", args("bills" to bills.map { it.params() }, "create_tags" to true), localBillId)
     }
 
-    @Suppress("UNUSED_PARAMETER") // 保留调用签名，协议不支持账本和还款标志。
+    @Suppress("UNUSED_PARAMETER") // 保留调用签名，协议不支持账本、还款和预算标志。
     suspend fun addTransfer(
         fromAccount: String, toAccount: String, amount: Double, fee: Double, time: Long, remark: String,
         localBillId: Long = 0, bookName: String = "", repayment: Boolean = false, notBudget: Boolean = false,
     ) = write("add_transfer", args(
         "from_account" to fromAccount, "to_account" to toAccount, "amount" to amount, "fee" to fee,
         "time" to minute(time), "remark" to remark,
-    ), localBillId) { row, _ -> row.copy(isNotBudget = notBudget) }
+    ), localBillId)
 
     suspend fun updateBill(id: String, patch: BillPatch, localBillId: Long = 0) =
         updateBill(id, patch, localBillId, null)
@@ -58,12 +52,18 @@ abstract class YiMuWrites internal constructor(
             args(
                 "id" to mcpId(id), "type" to type, "amount" to amount, "time" to time?.let(::minute),
                 "category" to category, "sub_category" to subCategory, "account" to account, "book" to book,
-                "remark" to remark, "is_excluded" to excluded, "is_reimburse" to reimburse,
+                "remark" to remark,
                 "tags" to tags?.cleanTags(), "create_tags" to createTags,
             )
         }
         require(id.isNotBlank() && params.keySet().any { it != "id" && it != "create_tags" })
-        return write("update_bill", params, localBillId, mirror = mirror)
+        // 通用补丁可携带本地标记。一木没有写这些标记，不能让调用方的预览覆盖镜像。
+        val saved = if (mirror != null && (patch.excluded != null || patch.reimburse != null)) {
+            Db.get().externalBillDao().find("yimu_mcp", id)?.let { old ->
+                mirror.copy(isExcluded = old.isExcluded, isReimburse = old.isReimburse)
+            }
+        } else mirror
+        return write("update_bill", params, localBillId, mirror = saved)
     }
 
     suspend fun setBillTags(
@@ -111,9 +111,18 @@ abstract class YiMuWrites internal constructor(
         }
     }
 
+    private fun ExternalBillModel.withReportedDetails(result: JsonElement?): ExternalBillModel {
+        if (result?.isJsonObject != true) return this
+        val details = result.bill()
+        return copy(
+            isExcluded = details.isExcluded, isNotBudget = details.isNotBudget, isReimburse = details.isReimburse,
+            location = transport.redact(details.location), refundedAmount = details.refundedAmount,
+            currency = transport.redact(details.currency),
+        )
+    }
+
     private suspend fun write(
         action: String, params: JsonObject, localBillId: Long, mirror: ExternalBillModel? = null,
-        decorateAdded: (ExternalBillModel, Int) -> ExternalBillModel = { row, _ -> row },
     ): WriteResult {
         val proof = YiMuWriteTarget(params, action)
         val data = transport.callChecked(action, params, beforeSend = {
@@ -145,11 +154,15 @@ abstract class YiMuWrites internal constructor(
                 for ((index, id) in ids.withIndex()) {
                     val input = inputs.getOrNull(index)
                     if (input != null) {
-                        val row = decorateAdded(input.bill(), index)
+                        // 以实际发送的参数创建镜像。只读信息仅能来自一木返回的对应账单。
+                        val result = if (action == "add_bills") {
+                            data.field("bills", "results")?.takeIf { it.isJsonArray }?.asJsonArray?.elementAtOrNull(index)
+                        } else data
+                        val confirmed = result?.field("after", "bill") ?: result
+                        val row = input.bill().withReportedDetails(confirmed)
                         val transfer = action == "add_transfer"
-                        val confirmed = data.field("after", "bill") ?: data
-                        val type = if (!transfer) row.type else if (confirmed.str("type") == "repayment") "repayment" else "transfer"
-                        val book = if (transfer) transport.redact(confirmed.str("book", "book_name")) else row.bookName
+                        val type = if (!transfer) row.type else if (confirmed?.str("type") == "repayment") "repayment" else "transfer"
+                        val book = if (transfer) transport.redact(confirmed?.str("book", "book_name").orEmpty()) else row.bookName
                         dao.upsert(row.copy(remoteId = id, origin = "self_written", type = type, bookName = book).withFingerprint())
                         linkBill(localBillId, id, action)
                     } else if (action == "delete_bill") {

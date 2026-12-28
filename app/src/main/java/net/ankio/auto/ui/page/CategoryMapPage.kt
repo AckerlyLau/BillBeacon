@@ -26,7 +26,7 @@ import net.ankio.auto.ui.screen.categorymap.CategoryMapScreen
 import net.ankio.auto.ui.screen.categorymap.CategoryMapViewModel
 import net.ankio.auto.utils.BillTool
 
-/** 分类映射 —— nav_graph 宿主；选择器暂沿用旧 View 弹窗 */
+/** 分类映射 —— nav_graph 宿主 */
 class CategoryMapPage : ComposePage() {
     private var model: CategoryMapViewModel? = null
 
@@ -48,6 +48,7 @@ class CategoryMapPage : ComposePage() {
                         .setTitle(getString(R.string.map_pick_category, item.name))
                         .setBook(book.remoteId)
                         .setType(type)
+                        .setCurrentCategory(item.mapName).allowTypeSwitch()
                         .setCallback { c1, c2 ->
                             vm.updateMapping(item, BillTool.getCateName(c1?.name ?: "", c2?.name))
                         }

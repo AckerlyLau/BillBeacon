@@ -1385,7 +1385,7 @@
     <string name="agent_open">打开 AI 账务助手</string>
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">AI 帮我调</string>
-    <string name="agent_privacy">所选模型可按需读取财务统计、脱敏账单样本、规则和目录。查账与巡检只读，账单和规则变更需你勾选确认。</string>
+    <string name="agent_privacy">模型按需读取脱敏报文和账单样本、统计、规则、目录及采集设置。查询只读，修改前由你确认。</string>
     <string name="agent_custom">使用独立模型</string>
     <string name="agent_custom_note">独立模型配置随编辑保存。关闭后复用通用模型，思考和工具设置仍独立生效。</string>
     <string name="agent_model">模型名称</string>
@@ -1429,15 +1429,11 @@
     <string name="agent_history">规则变更记录</string>
     <string name="agent_clear">清空会话</string>
     <string name="agent_welcome">想记账、查账，还是调整规则？</string>
-    <string name="agent_example_rule">看看最近的咖啡消费，建议一条饮品分类规则</string>
-    <string name="agent_example_asset">检查尚未映射的账户，给我一份调整建议</string>
     <string name="agent_mapping_prompt">帮我检查「%1$s」并提出调整建议</string>
     <string name="agent_reasoning">思考过程</string>
     <string name="agent_catalog">正在核对账本和分类目录…</string>
     <string name="agent_rules">正在查询分类规则…</string>
     <string name="agent_maps">正在查询映射…</string>
-    <string name="agent_example_compare">对比本月和上月支出，分析主要增长分类</string>
-    <string name="agent_example_reconcile">巡检本月对账差异和分错类的账单，给出调整方案</string>
     <string name="agent_stats">正在查询账本统计…</string>
     <string name="agent_bills">正在检索账单明细…</string>
     <string name="agent_write_preview">正在准备账单变更明细…</string>
@@ -1457,7 +1453,7 @@
     <string name="agent_chart_peak">峰值 · %1$s</string>
     <string name="agent_reconcile">正在对账并巡检账单…</string>
     <string name="agent_samples">正在查找近期账单样本…</string>
-    <string name="agent_dry_run">正在试跑近 30 天账单…</string>
+    <string name="agent_dry_run">正在试跑并预览变更…</string>
     <string name="agent_placeholder">记账、查账、调规则</string>
     <string name="agent_stop">停止</string>
     <string name="agent_send">发送</string>
@@ -1484,7 +1480,7 @@
     <string name="agent_impact">近 30 天 · 命中 %1$d 笔 · 变更 %2$d · 改分类 %3$d</string>
     <string name="agent_no_history">还没有已应用的变更</string>
     <string name="agent_rollback">撤销本批变更</string>
-    <string name="agent_undo_note">将恢复本批规则和映射的原始状态，已修改的一木账单保持不变。</string>
+    <string name="agent_undo_note">将恢复本批规则、映射和采集设置的原始状态，已修改的一木账单保持不变。</string>
     <string name="agent_more">加载更多</string>
     <string name="restore_archive_failed">无法恢复，请检查备份文件和恢复码。</string>
     <string name="backup_include_credentials">备份中包含服务凭据</string>

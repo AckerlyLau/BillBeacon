@@ -37,7 +37,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.AssetIconByName
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.PagedLazyColumn
@@ -54,6 +56,7 @@ import org.ezbook.server.db.model.AssetsMapModel
 object AssetMapTags {
     const val ADD = "asset_map_add"
     const val REAPPLY = "asset_map_reapply"
+    const val AI = "asset_map:ai"
     fun row(id: Long) = "asset_map_row_$id"
     fun up(id: Long) = "asset_map_up_$id"
     fun down(id: Long) = "asset_map_down_$id"
@@ -61,11 +64,20 @@ object AssetMapTags {
 }
 
 @Composable
-fun AssetMapScreen(vm: AssetMapViewModel, onBack: () -> Unit, onEdit: (AssetsMapModel?) -> Unit) {
+fun AssetMapScreen(
+    vm: AssetMapViewModel,
+    onBack: () -> Unit,
+    onFixAssets: (() -> Unit)? = null,
+    onEdit: (AssetsMapModel?) -> Unit,
+) {
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
     Box(Modifier.fillMaxSize()) {
         ListPage(stringResource(R.string.title_map), onBack, actions = {
+            if (onFixAssets != null) Box(Modifier.padding(vertical = 8.dp)) {
+                CompactActionButton(R.string.skill_ai_assets, ActionTone.SECONDARY, AssetMapTags.AI,
+                    enabled = !vm.reapplying, onClick = onFixAssets)
+            }
             ThemeIconButton(onClick = vm::requestReapply, enabled = !vm.reapplying, modifier = Modifier.testTag(AssetMapTags.REAPPLY)) {
                 ThemeIcon(R.drawable.icon_restart, stringResource(R.string.reapply_asset_mapping), tint = colors.onSurface)
             }

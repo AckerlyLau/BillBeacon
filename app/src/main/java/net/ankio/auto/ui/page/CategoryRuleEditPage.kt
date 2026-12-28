@@ -32,7 +32,7 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import org.ezbook.server.db.model.CategoryRuleModel
 
-/** 分类规则编辑 —— nav_graph 宿主；账本/分类选择沿用旧对话框 */
+/** 分类规则编辑 —— nav_graph 宿主 */
 class CategoryRuleEditPage : ComposePage() {
 
     @Composable
@@ -55,6 +55,7 @@ class CategoryRuleEditPage : ComposePage() {
                 BaseSheetDialog.create<BookSelectorDialog>(requireContext()).setShowSelect(true)
                     .setCallback { book, type ->
                         BaseSheetDialog.create<CategorySelectorDialog>(requireContext()).setBook(book.remoteId).setType(type)
+                            .setCurrentCategory(vm.spec.category).allowTypeSwitch()
                             .setCallback { parent, child ->
                                 vm.setCategory(parent?.name?.let { BillTool.getCateName(it, child?.name) } ?: CategoryRuleSpec.DEFAULT_CATEGORY)
                             }.show(cancel = true)

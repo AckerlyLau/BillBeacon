@@ -16,7 +16,9 @@
 package net.ankio.auto.ui.screen.remark
 
 import androidx.compose.foundation.layout.imePadding
+import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.BackTopBar
+import net.ankio.auto.ui.screen.common.CompactActionButton
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import net.ankio.theme.compat.ThemeTopAppBar
 
 object RemarkFormatTags {
     const val TEMPLATE = "remark_template"
+    const val AI = "remark:ai"
     const val SAVE = "remark_save"
     fun placeholder(token: String) = "remark_placeholder_$token"
 }
@@ -56,9 +59,13 @@ fun RemarkFormatScreen(
     viewModel: RemarkFormatViewModel,
     onBack: () -> Unit,
     onSaved: () -> Unit,
+    onTune: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().imePadding()) {
-        BackTopBar(title = stringResource(R.string.setting_bill_remark), onBack = onBack)
+        BackTopBar(title = stringResource(R.string.setting_bill_remark), onBack = onBack) {
+            if (onTune != null) CompactActionButton(R.string.skill_ai_remark, ActionTone.SECONDARY,
+                RemarkFormatTags.AI, onClick = onTune)
+        }
         Column(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
