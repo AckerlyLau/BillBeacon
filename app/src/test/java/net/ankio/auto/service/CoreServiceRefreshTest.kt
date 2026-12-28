@@ -9,7 +9,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
 import net.ankio.auto.R
 import net.ankio.auto.http.api.JsAPI
-import org.ezbook.server.ai.AiFailure
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.models.BillResultModel
 import org.ezbook.server.models.ResultModel
@@ -144,7 +143,7 @@ class CoreServiceRefreshTest : AppServerTestBase() {
         @Implementation fun analysis(
             type: DataType, data: String, appPackage: String, fromAppData: Boolean, manual: Boolean,
             continuation: Continuation<ResultModel<BillResultModel>>,
-        ): Any = ResultModel<BillResultModel>(404, AiFailure.from(Exception("hidden"), 429).message.orEmpty())
+        ): Any = ResultModel<BillResultModel>(404, "AI HTTP 429 触发限流或配额不足")
     }
 
     @Test @Config(shadows = [Capture::class, NoNativeOcr::class, Sensors::class, AiLimit::class])
@@ -168,7 +167,7 @@ class CoreServiceRefreshTest : AppServerTestBase() {
             PrefManager.featureAiAvailable = true
             PrefManager.aiVisionRecognition = false
             val errors = listOf(app.getString(R.string.ocr_screenshot_failed), app.getString(R.string.ocr_error_empty_result),
-                AiFailure.from(Exception(), 429).message)
+                "AI HTTP 429 触发限流或配额不足")
             for ((step, expected) in errors.withIndex()) {
                 PrefManager.aiBillRecognition = step == 2
                 capture.allowed = step != 0

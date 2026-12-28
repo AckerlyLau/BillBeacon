@@ -15,6 +15,9 @@
 
 package net.ankio.auto.ui.page.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,12 +29,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,16 +56,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.RowDivider
@@ -67,6 +76,8 @@ import net.ankio.auto.ui.screen.intro.ai.AiSavedConfig
 import net.ankio.auto.ui.screen.intro.ai.AiSettingsForm
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
+import net.ankio.auto.ui.screen.intro.ai.AiTestActions
+import net.ankio.auto.ui.screen.intro.ai.label
 import net.ankio.auto.ui.screen.intro.ai.FormRow
 import net.ankio.auto.ui.screen.intro.ai.InlineField
 import net.ankio.auto.ui.screen.intro.ai.PopupValue
@@ -77,8 +88,10 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemePrimaryButton
+import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeSwitch
 import net.ankio.theme.compat.ThemeText
+import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.agent.AgentCapabilities
 import org.ezbook.server.agent.AgentLlmClient
 import org.ezbook.server.agent.AgentOptions
@@ -95,9 +108,7 @@ internal object AgentSettings {
     // 聊天读已生效的配置。设置页探测使用当前表单快照，不保存通用模型草稿。
     suspend fun client(draft: AiSavedConfig? = null): AgentLlmClient = with(PrefManager) {
         val options = synchronized(PrefManager) {
-            val explicit = draft ?: if (agentUseCustomModel) {
-                AiSavedConfig(agentApiProvider, agentApiKey, agentApiUri, agentApiModel)
-            } else null
+            val explicit = draft
             AgentOptions(
                 custom = explicit != null, provider = explicit?.provider.orEmpty(), uri = explicit?.apiUri.orEmpty(),
                 key = explicit?.apiKey.orEmpty(), model = explicit?.model.orEmpty(),
@@ -112,37 +123,100 @@ internal object AgentSettings {
 
 class AiConfigPage : ComposePage() {
     @Composable
-    override fun Content() {
-        val base = viewModel<AiViewModel>()
-        var custom by remember { mutableStateOf(PrefManager.agentUseCustomModel) }
-        val d = AnkioTheme.design
-        ListPage(stringResource(R.string.setting_title_ai_config), ::navigateUp) {
-            Column(
-                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-                    .padding(horizontal = d.dimens.pageMargin, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SectionLabel(stringResource(R.string.ai_config_base))
-                ThemeText(stringResource(R.string.ai_config_shared_note), d.type.rowSub, d.colors.muted)
-                AiSettingsForm(base)
+    override fun Content() = AiProfilesScreen(viewModel(), ::navigateUp)
+}
 
-                SectionLabel(stringResource(R.string.agent_options))
-                DesignCard {
-                    SwitchRow("agentCustom", R.string.agent_custom, R.string.agent_custom_note, custom) {
-                        PrefManager.agentUseCustomModel = it
-                        custom = it
-                    }
+@Composable
+internal fun AiProfilesScreen(vm: AiViewModel, back: () -> Unit) {
+    val d = AnkioTheme.design
+    val editing = vm.editing
+    val title = when {
+        !editing -> R.string.setting_title_ai_config
+        vm.draft.id.isBlank() -> R.string.ai_profile_new
+        else -> R.string.ai_profile_edit
+    }
+    BackHandler(enabled = editing) { vm.cancelEdit() }
+    DisposableEffect(vm) { onDispose { vm.cancelRequest() } }
+    ListPage(stringResource(title), if (editing) vm::cancelEdit else back) {
+        val scroll = key(editing) { rememberScrollState() }
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(scroll)
+                .padding(horizontal = d.dimens.pageMargin, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (editing) {
+                AiSettingsForm(vm)
+                ThemeText(stringResource(R.string.agent_key_note), d.type.caption, d.colors.muted)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ThemeSecondaryButton(vm::cancelEdit, text = stringResource(R.string.btn_cancel),
+                        modifier = Modifier.weight(1f).testTag("ai_profile_cancel"))
+                    ThemePrimaryButton({ vm.save() }, text = stringResource(R.string.btn_save),
+                        modifier = Modifier.weight(1f).testTag("ai_profile_save"), enabled = !vm.isLoading)
                 }
-                val active = if (custom) {
-                    val assistant = viewModel<AiViewModel>(key = "assistant", factory = viewModelFactory {
-                        initializer { AiViewModel(assistant = true) }
-                    })
-                    AiSettingsForm(assistant)
-                    ThemeText(stringResource(R.string.agent_key_note), d.type.caption, d.colors.muted)
-                    assistant
-                } else base
-                AssistantParameters(active)
+            } else {
+                Profiles(vm)
             }
+            AssistantParameters(vm)
+        }
+    }
+}
+
+@Composable
+private fun Profiles(vm: AiViewModel) {
+    val d = AnkioTheme.design
+    var deleting by remember { mutableStateOf<AiModelProfile?>(null) }
+    SectionLabel(stringResource(R.string.ai_config_base))
+    ThemeText(stringResource(R.string.ai_config_shared_note), d.type.rowSub, d.colors.muted)
+    vm.profiles.forEach { profile ->
+        key(profile.id) {
+            ProfileCard(profile, profile.id == vm.activeId, { vm.activate(profile.id) },
+                { vm.edit(profile.id) }, { deleting = profile })
+        }
+    }
+    ThemePrimaryButton(vm::beginNew, text = stringResource(R.string.ai_profile_new),
+        modifier = Modifier.fillMaxWidth().testTag("ai_profile_new"))
+    if (vm.activeId.isNotEmpty()) {
+        SectionLabel(stringResource(R.string.ai_test_connection))
+        AiTestActions(vm.testResult, vm.isLoading, vm::testTextAi, vm::testVisionAi)
+    }
+    deleting?.let { profile ->
+        ConfirmSheet(
+            stringResource(R.string.ai_profile_delete),
+            stringResource(R.string.ai_profile_delete_message, profile.name),
+            { vm.delete(profile.id); deleting = null }, { deleting = null },
+            confirmText = stringResource(R.string.delete), cancelText = stringResource(R.string.btn_cancel),
+        )
+    }
+}
+
+@Composable
+private fun ProfileCard(
+    profile: AiModelProfile, active: Boolean, activate: () -> Unit, edit: () -> Unit, delete: () -> Unit,
+) {
+    val d = AnkioTheme.design
+    val frame = if (active) Modifier.border(1.dp, d.colors.accent, RoundedCornerShape(d.dimens.cardRadius)) else Modifier
+    DesignCard(frame.testTag("ai_profile:${profile.id}").semantics { selected = active }, onClick = activate) {
+        Column(Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (active) {
+                    ThemeIcon(Icons.Filled.CheckCircle, stringResource(R.string.ai_profile_active),
+                        Modifier.padding(end = 6.dp).size(20.dp), tint = d.colors.accent)
+                }
+                ThemeText(profile.name, d.type.rowTitle, d.colors.text, Modifier.weight(1f),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ThemeIconButton(edit, Modifier.testTag("ai_profile_edit:${profile.id}")) {
+                    ThemeIcon(Icons.Filled.Edit, stringResource(R.string.edit), Modifier.size(20.dp), tint = d.colors.muted)
+                }
+                ThemeIconButton(delete, Modifier.testTag("ai_profile_delete:${profile.id}")) {
+                    ThemeIcon(Icons.Filled.Delete, stringResource(R.string.delete), Modifier.size(20.dp), tint = d.colors.danger)
+                }
+            }
+            ThemeText(profile.protocol.label, d.type.caption, d.colors.accent,
+                Modifier.background(d.colors.accentSoft, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+            ThemeText(profile.model, d.type.body, d.colors.text, Modifier.padding(top = 6.dp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            ThemeText(profile.baseUrl.substringBefore('?'), d.type.rowSub, d.colors.muted, Modifier.padding(top = 2.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -176,7 +250,7 @@ private fun AssistantParameters(active: AiViewModel) {
         "react" to "JSON ReAct",
     )
     fun validTemperature() = temp.toDoubleOrNull()?.let { it in 0.0..1.5 } == true
-    SectionLabel(stringResource(R.string.agent_request))
+    SectionLabel(stringResource(R.string.agent_options))
     DesignCard {
         Column(Modifier.padding(horizontal = d.dimens.cardPadding)) {
             FormRow(stringResource(R.string.agent_temperature), PrefsTags.item("agentTemp")) {
@@ -212,9 +286,9 @@ private fun AssistantParameters(active: AiViewModel) {
         it.saveIfValid()
     }
 
-    // 修改任何生效参数即移除旧的协程作用域。另一份表单的编辑不会中断本次探测。
+    // 切换档案或修改参数时取消在途探测。
     key(active, active.draft, temp, thinking, mode, budget) {
-        CapabilityProbe(active.draft, validTemperature() && budget.trigger != null)
+        CapabilityProbe(active.draft, active.draft.valid && validTemperature() && budget.trigger != null)
     }
 }
 
@@ -328,7 +402,7 @@ private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
                 }
                 ensureActive()
                 // 表单可能已修改，而取消旧作用域的下一次重组还没执行。
-                if (active.draft != draft || active.assistant != PrefManager.agentUseCustomModel) return@launch
+                if (active.draft != draft) return@launch
                 val length = limits.contextLength
                 if (limits.source == LimitsSource.NONE || length == null || length !in PrefManager.agentContextRange) {
                     ToastUtils.warn(R.string.agent_limits_none)
@@ -339,7 +413,7 @@ private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
                 ToastUtils.info(context.getString(source, length))
             }
         },
-        enabled = !loading,
+        enabled = draft.valid && !loading,
         modifier = Modifier.size(44.dp).testTag(PrefsTags.item("agentFetchLimits"))
             .semantics(mergeDescendants = true) { if (loading) disabled() },
     ) {

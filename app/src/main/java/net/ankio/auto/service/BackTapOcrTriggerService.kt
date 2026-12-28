@@ -66,6 +66,7 @@ class BackTapOcrTriggerService : ICoreService() {
                 putExtra("manual", false)
             }
             runCatching { coreService.startService(intent) }
+                .onFailure { Logger.w("Starting back tap OCR failed: ${it.javaClass.simpleName}") }
         }
         next.start()
         if (next.isStarted()) {
@@ -83,6 +84,7 @@ class BackTapOcrTriggerService : ICoreService() {
     override fun onDestroy() {
         destroyed = true
         runCatching { coreService.unregisterReceiver(screenReceiver) }
+            .onFailure { Logger.w("Unregistering screen receiver failed: ${it.javaClass.simpleName}") }
         stopDetector()
     }
 

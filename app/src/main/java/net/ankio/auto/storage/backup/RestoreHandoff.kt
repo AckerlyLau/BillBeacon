@@ -10,7 +10,10 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.utils.AiProfiles
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.constant.Setting
 import java.io.File
 
@@ -37,7 +40,14 @@ internal class RestoreHandoff(context: Context) {
     // An empty map prevents legacy settings.xml or MMKV secrets from being migrated as device keys.
     fun prepare(workspace: File, credentials: File?): File {
         val values = credentials?.let(::read).orEmpty()
-        return workspace.resolve("handoff.json").apply { writeText(Gson().toJson(values)) }
+        // Comparing the former server prevents a plain archive from redirecting an existing
+        // device key, even if it reuses a profile ID. This snapshot never enters the archive.
+        val before = PrefManager.aiProfiles.ifEmpty {
+            listOf(AiModelProfile("legacy", "", AiProtocol.from(PrefManager.apiProvider), PrefManager.apiUri, ""))
+        }
+        return workspace.resolve("handoff.json").apply {
+            writeText(Gson().toJson(values + ("previous" to AiProfiles.encode(before))))
+        }
     }
 
     fun install(file: File) {
@@ -53,10 +63,14 @@ internal class RestoreHandoff(context: Context) {
     fun onStartup(): Int? {
         if (!pending.isFile) {
             PrefManager.migrateCredentials()
+            PrefManager.migrateAiProfiles()
             return if (rolledBack.delete()) R.string.restore_rolled_back else null
         }
         try {
-            PrefManager.migrateCredentials(read(pending))
+            val restored = read(pending)
+            val before = JsonParser.parseString(pending.readText()).asJsonObject["previous"]?.asString ?: "[]"
+            PrefManager.migrateCredentials(restored)
+            PrefManager.migrateAiProfiles(restored, AiProfiles.decode(before))
         } catch (e: Exception) {
             Logger.w("Restore credentials failed: ${e.javaClass.simpleName}")
             return R.string.restore_credentials_failed

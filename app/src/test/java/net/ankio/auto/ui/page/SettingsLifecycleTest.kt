@@ -4,7 +4,6 @@ import android.app.LocaleManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Bundle
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -46,8 +45,8 @@ import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.ui.screen.setting.SettingViewModel
 import net.ankio.auto.utils.PrefManager
-import net.ankio.theme.LocalUiMode
-import net.ankio.theme.UiMode
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import okhttp3.mockwebserver.MockResponse
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
@@ -89,12 +88,47 @@ class SettingsLifecycleTest : AppServerTestBase() {
         assertEquals(R.id.aiAssistantChatPage, destination)
     }
 
+    @Test fun freshIntroCanSkipAiOrSaveTheFirstProfileWithoutSendingAnything() {
+        val intro = IntroViewModel()
+        val vm = AiViewModel()
+        var next = 0
+        compose.setContent {
+            TestTheme { AiScreen(intro, onBack = {}, onNext = { next++ }, aiVm = vm) }
+        }
+        fun proceed() = compose.onNodeWithText(app.getString(R.string.action_next)).performClick()
+        fun enter(tag: String, value: String) {
+            compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+                .performScrollTo().performTextReplacement(value)
+        }
+        proceed()
+        assertEquals(1, next)
+        assertTrue(PrefManager.aiProfiles.isEmpty())
+        compose.onNodeWithTag(AiFormTags.PROVIDER).performScrollTo().performClick()
+        compose.onNodeWithText("Anthropic Claude").performClick()
+        enter(AiFormTags.MODEL, "first-model")
+        proceed()
+        assertEquals(1, next)
+        assertTrue(PrefManager.aiProfiles.isEmpty())
+        enter(AiFormTags.URI, license.url("/first").toString())
+        enter(AiFormTags.TOKEN, "first-fixture")
+        proceed()
+        compose.waitForIdle()
+        assertEquals(2, next)
+        val first = PrefManager.aiProfiles.single()
+        assertEquals(first.id, PrefManager.activeAiProfileId)
+        assertEquals(AiProtocol.ANTHROPIC, first.protocol)
+        assertEquals("first-model", PrefManager.apiModel)
+        assertEquals("first-fixture", PrefManager.apiKey)
+        assertEquals(0, license.requestCount)
+    }
+
     @Test fun onboardingKeepsOnlyTheGeneralModelFormAndCanFetchModels() {
         PrefManager.agentUseCustomModel = true
         PrefManager.agentApiModel = "separate"
         PrefManager.apiProvider = "ChatGPT"
         PrefManager.apiUri = license.url("/intro/v1").toString()
         PrefManager.apiModel = "current"
+        PrefManager.migrateAiProfiles()
         val intro = IntroViewModel()
         val vm = AiViewModel()
         var next = false
@@ -110,10 +144,13 @@ class SettingsLifecycleTest : AppServerTestBase() {
         assertEquals("/intro/v1/models", license.takeRequest().path)
         assertEquals("from-list", vm.model)
         assertEquals("current", PrefManager.apiModel)
-        assertEquals("separate", PrefManager.agentApiModel)
+        assertEquals("separate", PrefManager.aiProfiles.last().model)
         compose.onNodeWithText(app.getString(R.string.action_back)).performClick()
         compose.onNodeWithText(app.getString(R.string.action_next)).performClick()
         assertTrue(returned && next)
+        assertEquals("from-list", PrefManager.apiModel)
+        assertEquals(2, PrefManager.aiProfiles.size)
+        assertEquals("separate", PrefManager.aiProfiles.last().model)
     }
 
     @Test fun unifiedPageSavesOnlyTheBaseConfigurationThatPassedTesting() {
@@ -122,6 +159,7 @@ class SettingsLifecycleTest : AppServerTestBase() {
         PrefManager.apiProvider = "ChatGPT"
         PrefManager.apiUri = license.url("/").toString()
         PrefManager.apiModel = "previous"
+        PrefManager.migrateAiProfiles()
         PrefManager.featureAiAvailable = false
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
@@ -129,18 +167,25 @@ class SettingsLifecycleTest : AppServerTestBase() {
         fun awaitLoad() = drive { withTimeout(5000) { while (vm.isLoading) delay(10) } }
         awaitLoad()
         assertEquals(license.url("/").toString(), vm.apiUri)
+        val edit = "ai_profile_edit:${PrefManager.activeAiProfileId}"
+        compose.onNodeWithTag(edit).performScrollTo().performClick()
         compose.runOnIdle { vm.updateModel("tested") }
         license.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"""))
         compose.onNodeWithText(app.getString(R.string.pref_ai_test_text)).performScrollTo().performClick()
         awaitLoad()
         assertTrue(vm.testResult is AiTestResult.Success)
+        assertEquals("previous", PrefManager.apiModel)
+        compose.onNodeWithTag("ai_profile_save").performScrollTo().performClick()
+        compose.onNodeWithTag(edit).performScrollTo().performClick()
         compose.runOnIdle { vm.updateModel("untested") }
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        assertFalse(returned)
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
         assertTrue(returned)
         assertTrue(PrefManager.featureAiAvailable)
         assertEquals("tested", PrefManager.apiModel)
-        assertEquals("separate", PrefManager.agentApiModel)
+        assertEquals("separate", PrefManager.aiProfiles.last().model)
     }
 
     @Test fun yimuGroupsAndAvailabilityFollowTheSwitchImmediately() {
@@ -189,7 +234,7 @@ class SettingsLifecycleTest : AppServerTestBase() {
         PrefManager.yimuMcpEnabled = true
         PrefManager.yimuMcpSilentWrite = false
         val page = YiMuMcpPage()
-        compose.setContent { CompositionLocalProvider(LocalUiMode provides UiMode.Material) { page.Render(nav) } }
+        compose.setContent { page.Render(nav) }
         compose.onNodeWithText(app.getString(R.string.yimu_mode_note)).assertExists()
         compose.onNodeWithText(app.getString(R.string.yimu_merge_standard_note)).assertExists()
         fun singleLine(key: String, value: String) {
@@ -360,14 +405,13 @@ class SettingsLifecycleTest : AppServerTestBase() {
     }
 
     @Test fun failedDraftIsIsolatedFromTheActiveAiProfile() {
-        PrefManager.apiProvider = "ChatGPT"
-        PrefManager.apiModel = "active"
-        PrefManager.apiKey = "saved"
+        PrefManager.saveAiProfile(AiModelProfile("base", "Test", AiProtocol.OPENAI_CHAT,
+            license.url("/stable/v1").toString(), "active"), "saved")
         PrefManager.featureAiAvailable = true
         drive { PrefManager.syncAllToBackend() }
         val vm = AiViewModel()
         drive { withTimeout(5000) { while (vm.isLoading) delay(10) } }
-        assertTrue(vm.providerList.contains("ChatGPT"))
+        assertEquals(AiProtocol.OPENAI_CHAT.id, vm.provider)
         license.enqueue(MockResponse().setResponseCode(401))
         vm.updateApiUri(license.url("/").toString())
         vm.updateToken("draft")

@@ -58,7 +58,7 @@ import net.ankio.theme.compat.ThemeText
 
 /*
  * 设计稿基础组件：页面大标题、分区标签、卡片、图标底块、状态点、胶囊标签。
- * 只依赖 theme 的设计令牌（AnkioTheme.design），Miuix / Material 两套引擎共用。
+ * 统一使用 AnkioTheme.design 的设计令牌。
  */
 
 object DesignTags {

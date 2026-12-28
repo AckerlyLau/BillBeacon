@@ -49,5 +49,4 @@
 
 # MMKV / Toaster / zip4j
 -keep class com.tencent.mmkv.** { *; }
--keep class com.hjq.toast.** { *; }
 -dontwarn net.lingala.zip4j.**

@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.home.home.cards.status
 
+import net.ankio.auto.storage.Logger
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,7 +82,7 @@ fun StatusCardContent(
             runCatching {
                 ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+            }.onFailure { Logger.w("Opening overlay settings failed: ${it.javaClass.simpleName}") }
         },
     )
 }

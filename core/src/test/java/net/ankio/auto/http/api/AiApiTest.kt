@@ -1,6 +1,7 @@
 package net.ankio.auto.http.api
 
 import kotlinx.coroutines.runBlocking
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.testing.CoreTestBase
 import org.ezbook.server.constant.*
@@ -36,10 +37,10 @@ class AiApiTest : CoreTestBase() {
             ServerLog.debugMode = true
             ServerLog.extendLoggerPrinter = { logs.add(it) }
             mock.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"message":"private-response"}}"""))
-            val result = AiAPI.request("private-prompt", "private-user", "ChatGPT", "private-key", uri)
+            val result = AiAPI.request("private-prompt", "private-user", "ChatGPT", "private-key", uri, "demo")
             val failure = result.exceptionOrNull() ?: error("Expected HTTP failure")
             assertTrue(coreFailure(failure).contains("HTTP 403"))
-            assertTrue(logs.any { "AI SDK completion: http_403" in it })
+            assertTrue(logs.any { "AI completion: http_403" in it })
             assertFalse(logs.any { "private-" in it })
             val invalid = coreFailure(IllegalArgumentException("private-data"))
             assertTrue("AiApiTest" in invalid && "invalid argument" in invalid && "private-data" !in invalid)
@@ -51,12 +52,13 @@ class AiApiTest : CoreTestBase() {
 
     @Test fun providerInfoNeverChangesConfiguration() = runBlocking<Unit> {
         val names = AiAPI.getProviders()
-        assertTrue(names.containsAll(listOf("ChatGPT", "Gemini")))
-        assertTrue(AiAPI.getInfo("DeepSeek").containsKey("apiUri"))
+        assertEquals(listOf("openai_chat", "openai_responses", "gemini", "anthropic"), names)
+        assertEquals(AiProtocol.OPENAI_CHAT, AiProtocol.from("DeepSeek"))
         assertNull(db.settingDao().query(Setting.API_PROVIDER))
         SettingAPI.set(Setting.API_PROVIDER, "ChatGPT")
         val before = SettingAPI.list().associate { it.key to it.value }
-        AiAPI.getInfo("Gemini")
+        assertEquals(AiProtocol.GEMINI, AiProtocol.from("Gemini"))
+        assertEquals(AiProtocol.ANTHROPIC, AiProtocol.from("Claude"))
         assertEquals(before, SettingAPI.list().associate { it.key to it.value })
     }
 
@@ -71,7 +73,7 @@ class AiApiTest : CoreTestBase() {
         val body = mock.takeRequest().body.readUtf8()
         assertTrue(body, body.contains("gpt-x") && body.contains("\"S\"") && body.contains("\"U\""))
         mock.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":{"message":"boom"}}"""))
-        val error = AiAPI.request("S", "U", "ChatGPT", "", uri).exceptionOrNull()
+        val error = AiAPI.request("S", "U", "ChatGPT", "", uri, "demo").exceptionOrNull()
         assertTrue(error?.message?.contains("HTTP 500") == true && "boom" !in error.message.orEmpty())
     }
 
@@ -82,16 +84,20 @@ class AiApiTest : CoreTestBase() {
         assertNull(db.settingDao().query(Setting.API_KEY))
     }
 
-    @Test fun recognitionSdkNeverForwardsCredentialsOrBillContentToAnotherOrigin() = runBlocking<Unit> {
+    @Test fun recognitionNeverForwardsCredentialsOrBillContentToAnotherOrigin() = runBlocking<Unit> {
         MockWebServer().use { other ->
             other.start()
-            for (provider in listOf("Gemini", "ChatGPT")) {
+            for (protocol in AiProtocol.entries) {
+                val provider = protocol.id
                 other.enqueue(MockResponse().setResponseCode(403))
                 mock.enqueue(MockResponse().setResponseCode(307).setHeader("Location", other.url("/cross-site")))
                 val failure = AiAPI.request("s", "private-bill", provider, "private-key", uri, "m").exceptionOrNull()
                 val request = mock.takeRequest()
-                if (provider == "Gemini") assertEquals("private-key", request.getHeader("x-goog-api-key"))
-                else assertEquals("Bearer private-key", request.getHeader("Authorization"))
+                when (protocol) {
+                    AiProtocol.GEMINI -> assertEquals("private-key", request.getHeader("x-goog-api-key"))
+                    AiProtocol.ANTHROPIC -> assertEquals("private-key", request.getHeader("x-api-key"))
+                    else -> assertEquals("Bearer private-key", request.getHeader("Authorization"))
+                }
                 assertEquals("redirect", (failure as? org.ezbook.server.ai.AiFailure)?.code)
                 assertEquals(0, other.requestCount)
             }
@@ -156,7 +162,7 @@ class AiApiTest : CoreTestBase() {
         assertEquals(listOf("你"), stream().take(1).toList())
     }
 
-    @Test fun omittedKeyUsesCurrentCredentialOnEditedEndpointWhileExplicitEmptyRemovesIt() = runBlocking<Unit> {
+    @Test fun onlyUnchangedEndpointCanReuseOmittedKeyAndExplicitEmptyAlwaysClearsIt() = runBlocking<Unit> {
         org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "saved-local" }
         assertTrue(SettingAPI.setBatch(mapOf(Setting.API_PROVIDER to "DeepSeek", Setting.API_URI to mock.url("/old").toString())))
         for (draft in listOf<String?>(null, "", "custom")) {
@@ -164,7 +170,12 @@ class AiApiTest : CoreTestBase() {
             val result = AiAPI.request("s", "u", "ChatGPT", draft, uri, "m")
             assertTrue(result.isFailure)
             val sent = mock.takeRequest().getHeader("Authorization").orEmpty()
-            if (draft == "") assertTrue(sent.isBlank()) else assertEquals("Bearer ${draft ?: "saved-local"}", sent)
+            if (draft.isNullOrEmpty()) assertTrue(sent.isBlank()) else assertEquals("Bearer $draft", sent)
+        }
+        for (draft in listOf<String?>(null, "")) {
+            mock.enqueue(failure())
+            assertTrue(AiAPI.request("s", "u", "DeepSeek", draft, model = "m").isFailure)
+            assertEquals(if (draft == null) "Bearer saved-local" else null, mock.takeRequest().getHeader("Authorization"))
         }
         assertNull(db.settingDao().query(Setting.API_KEY))
     }

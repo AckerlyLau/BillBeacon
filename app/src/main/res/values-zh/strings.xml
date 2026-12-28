@@ -330,9 +330,9 @@
 
     <string name="setting_title_ai_config">AI 配置</string>
     <string name="setting_ai_config">AI 配置</string>
-    <string name="setting_ai_config_summary">配置共用模型与 AI 账务助手选项</string>
-    <string name="ai_config_base">通用 AI 模型</string>
-    <string name="ai_config_shared_note">识账、分类、月度总结与账务助手默认共用此模型。文本或视觉连接测试通过后保存。</string>
+    <string name="setting_ai_config_summary">管理模型档案与账务助手设置</string>
+    <string name="ai_config_base">模型档案</string>
+    <string name="ai_config_shared_note">点选档案即可切换。识账、分类、月度总结和账务助手共用当前模型。</string>
     <string name="agent_options">AI 账务助手</string>
     <string name="setting_ai_feature_available">启用 AI 功能</string>
     <string name="setting_ai_feature_available_summary">AI 功能总开关，关闭后将禁用识别与分析</string>
@@ -341,8 +341,8 @@
     <string name="ai_test_vision">测试视觉能力</string>
     <string name="ai_test_result">测试结果</string>
     <string name="ai_test_success_message">AI 连接成功！模型工作正常。</string>
-    <string name="ai_test_failed_message">连接失败，请检查服务商、地址、模型和密钥。</string>
-    <string name="ai_test_no_config">请选择服务商或填写自定义端点，再输入模型名称。</string>
+    <string name="ai_test_failed_message">连接失败，请检查协议、地址、模型和密钥。</string>
+    <string name="ai_test_no_config">请先填写基础地址和模型名，再测试连接。</string>
     <string name="setting_backup_to_local">备份到本地</string>
     <string name="setting_backup_to_local_summary">导出数据到本地文件</string>
     <string name="setting_restore_from_local">从本地恢复</string>
@@ -533,18 +533,17 @@
 
     <!-- Page titles & subtitles -->
     <string name="ai_settings_title">AI 设置</string>
-    <string name="ai_settings_subtitle">配置您首选的 AI 服务、模型和 API 令牌</string>
+    <string name="ai_settings_subtitle">选择协议并填写服务信息。点下一步保存档案，也可以留空跳过。</string>
 
     <!-- Form hints / labels -->
     <string name="ai_fetch_models">拉取模型列表</string>
     <string name="ai_choose_model">选择模型</string>
     <string name="ai_models_unavailable">未获取到模型，请检查地址和密钥，或手动输入模型名。</string>
-    <string name="ai_endpoint_required">请先填写自定义端点的 API 地址。</string>
+    <string name="ai_endpoint_required">请先填写有效的基础地址，地址中不能包含密钥。</string>
     <string name="ai_temperature_invalid">请输入 0.0 到 1.5 之间的温度。</string>
-    <string name="ai_provider_hint">AI 提供商</string>
+    <string name="ai_provider_hint">协议</string>
     <string name="ai_model_hint">AI 模型</string>
-    <string name="ai_token_hint">API 令牌</string>
-    <string name="ai_get_token">获取令牌</string>
+    <string name="ai_token_hint">API 密钥</string>
     <string name="ai_local_model_path">模型文件</string>
 
     <string name="action_run">运行</string>
@@ -568,19 +567,13 @@
 
     <string name="settings_theme">主题</string>
     <string name="settings_color_mode">颜色模式</string>
-    <string name="color_mode_system_miui">系统（MIUI）</string>
-    <string name="color_mode_light_miui">浅色（MIUI）</string>
-    <string name="color_mode_dark_miui">深色（MIUI）</string>
+    <string name="color_mode_system_miui">系统</string>
+    <string name="color_mode_light_miui">浅色</string>
+    <string name="color_mode_dark_miui">深色</string>
     <string name="color_mode_system_monet">系统（Monet）</string>
     <string name="color_mode_light_monet">浅色（Monet）</string>
     <string name="color_mode_dark_monet">深色（Monet）</string>
     <string name="color_mode_dark_amoled">深色（AMOLED）</string>
-    <string name="settings_ui_mode">界面风格</string>
-    <string name="settings_ui_mode_summary">Miuix（澎湃风格）或 Material Design</string>
-    <string name="settings_ui_mode_miuix">Miuix</string>
-    <string name="settings_ui_mode_material">Material</string>
-    <string name="settings_miuix_monet">Miuix 动态色</string>
-    <string name="settings_miuix_monet_summary">Miuix 模式下启用动态色（MIUI 设备可能冲突）</string>
     <string name="settings_system_theme_color">系统主题颜色</string>
     <string name="settings_theme_color">主题颜色</string>
     <string name="dark_theme">深色主题</string>
@@ -1089,7 +1082,7 @@
     <string name="setting_desc_data_management">自动备份 · 本地备份 · WebDAV备份</string>
 
     <string name="setting_title_appearance">外观设置</string>
-    <string name="setting_desc_appearance">UI风格 · 颜色模式 · 主题色</string>
+    <string name="setting_desc_appearance">颜色模式 · 主题色 · 显示比例</string>
 
     <string name="setting_title_system">系统设置</string>
     <string name="setting_desc_system">规则与上游服务 · 高级功能</string>
@@ -1147,7 +1140,6 @@
     <string name="setting_bill_export_test_queued">账单导出已启动</string>
     <string name="setting_bill_export_test_success">账单导出完成：读取 %1$d 条，发送 %2$d 条</string>
     <string name="setting_bill_export_test_failed">账单导出失败：%1$s</string>
-    <string name="ai_provider_empty">暂无可用的提供商</string>
     <string name="perm_optional_missing_hint">还有 %1$d 项可选权限未授予，部分功能可能受限</string>
     <string name="success_view_doc">查看文档</string>
     <string name="analysis_task_created">分析任务创建成功，正在后台处理...</string>
@@ -1386,17 +1378,9 @@
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">AI 帮我调</string>
     <string name="agent_privacy">模型按需读取脱敏报文和账单样本、统计、规则、目录及采集设置。查询只读，修改前由你确认。</string>
-    <string name="agent_custom">使用独立模型</string>
-    <string name="agent_custom_note">独立模型配置随编辑保存。关闭后复用通用模型，思考和工具设置仍独立生效。</string>
-    <string name="agent_model">模型名称</string>
-    <string name="agent_shared">复用记账 AI</string>
-    <string name="agent_custom_endpoint">自定义端点</string>
-    <string name="agent_endpoint">API 地址</string>
-    <string name="agent_endpoint_note">留空使用服务商默认地址，自定义接口请填入完整基础地址。</string>
-    <string name="agent_key">助手 API 密钥</string>
+    <string name="agent_custom">临时测试</string>
+    <string name="agent_shared">当前模型档案</string>
     <string name="agent_key_note">默认仅保存在本机，可选择随加密备份迁移。</string>
-    <string name="agent_default_model">使用服务商默认模型</string>
-    <string name="agent_request">请求参数</string>
     <string name="agent_advanced">高级选项</string>
     <string name="agent_advanced_open">展开高级选项</string>
     <string name="agent_advanced_close">收起高级选项</string>
@@ -1421,7 +1405,7 @@
     <string name="agent_auto">自动检测</string>
     <string name="agent_native">优先使用原生工具</string>
     <string name="agent_probe">探测工具调用能力</string>
-    <string name="agent_probe_note">按当前填写的配置探测，不保存通用模型草稿。工具能力按地址和模型缓存。</string>
+    <string name="agent_probe_note">按当前配置探测，不保存草稿。工具能力按地址和模型缓存。</string>
     <string name="agent_native_ok">连接成功，支持原生工具调用</string>
     <string name="agent_react_ok">连接成功，将使用 JSON ReAct</string>
     <string name="agent_connection_error">助手请求失败，请检查模型配置与网络</string>
@@ -1454,7 +1438,7 @@
     <string name="agent_reconcile">正在对账并巡检账单…</string>
     <string name="agent_samples">正在查找近期账单样本…</string>
     <string name="agent_dry_run">正在试跑并预览变更…</string>
-    <string name="agent_placeholder">记账、查账、调规则</string>
+    <string name="agent_placeholder">记账、查账、规则</string>
     <string name="agent_stop">停止</string>
     <string name="agent_send">发送</string>
     <string name="agent_voice">语音输入</string>

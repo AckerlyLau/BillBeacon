@@ -25,13 +25,19 @@ import android.content.Context.MODE_PRIVATE
 import android.content.pm.PackageManager
 import androidx.core.content.edit
 import android.content.SharedPreferences
+import com.google.gson.JsonObject
 import com.tencent.mmkv.MMKV
+import java.util.UUID
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.storage.backup.BackupGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.App
 import net.ankio.auto.BuildConfig
+import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.SettingAPI
 import net.ankio.auto.storage.Logger
@@ -130,11 +136,21 @@ object PrefManager {
     @androidx.annotation.VisibleForTesting
     internal fun useForTest(preferences: SharedPreferences?) {
         epoch++
-        testSecrets.clear()
+        if (preferences == null || preferences !== prefOverride) testSecrets.clear()
         LogPrivacy.clearForTest()
         checkedLegacyRoom = false
         prefOverride = preferences
-        if (preferences != null) bindCaptureConfig() else CaptureConfigMirror.install(null)
+        if (preferences != null) {
+            bindCaptureConfig()
+            migrateAiProfiles()
+            bindAi()
+        } else {
+            CaptureConfigMirror.install(null)
+            CoreRuntime.setAiSecretProvider(null)
+            CoreRuntime.setAiProfileProvider(null)
+            CoreRuntime.setApiKeyProvider { "" }
+            CoreRuntime.setBoundApiKeyProvider(null)
+        }
     }
 
     /** 事务已经落库，只更新本机值，避免经 setter 再次排队覆盖后续回滚。 */
@@ -281,6 +297,8 @@ object PrefManager {
         AI_ASSET_MAPPING(Setting.AI_ASSET_MAPPING, { aiAssetMapping.toString() }),
         DEFAULT_BOOK_NAME(Setting.DEFAULT_BOOK_NAME, { defaultBook }),
         FEATURE_AI_AVAILABLE(Setting.FEATURE_AI_AVAILABLE, { featureAiAvailable.toString() }),
+        AI_PROFILES(Setting.AI_PROFILES, { AiProfiles.encode(aiProfiles) }),
+        AI_ACTIVE_PROFILE_ID(Setting.AI_ACTIVE_PROFILE_ID, { activeAiProfileId }),
         API_PROVIDER(Setting.API_PROVIDER, { apiProvider }),
         API_URI(Setting.API_URI, { apiUri }),
         API_MODEL(Setting.API_MODEL, { apiModel }),
@@ -499,7 +517,7 @@ object PrefManager {
     @set:Synchronized
     var agentApiUri: String
         get() = getString(Setting.AGENT_API_URI, DefaultData.AGENT_API_URI)
-        set(value) = putString(Setting.AGENT_API_URI, value.trim())
+        set(value) = putString(Setting.AGENT_API_URI, AiProfiles.cleanEndpoint(value))
 
     var agentApiKey: String
         get() = deviceSecret(Setting.AGENT_API_KEY)
@@ -594,7 +612,8 @@ object PrefManager {
     @Synchronized
     private fun putDeviceSecret(key: String, value: String) {
         check(!BackupGate.closed)
-        LogPrivacy.protect(key, value)
+        if (key == Setting.AI_PROFILE_KEYS) LogPrivacy.protectProfiles(AiProfiles.keys(value).values)
+        else LogPrivacy.protect(key, value)
         if (prefOverride == null) {
             check(mcpSecrets.encode(key, value))
             mcpSecrets.sync()
@@ -615,14 +634,182 @@ object PrefManager {
             App.launchIO { SettingAPI.clearLocalSecrets() }
         }
         val current = if (prefOverride == null) mcpSecrets.getString(key, null) else testSecrets[key]
-        if (!pref.contains(key)) return current.orEmpty().also { LogPrivacy.protect(key, it) }
+        if (!pref.contains(key)) return current.orEmpty().also {
+            if (key != Setting.AI_PROFILE_KEYS) LogPrivacy.protect(key, it)
+        }
         val migrated = current ?: getString(key, "")
         putDeviceSecret(key, migrated)
         return migrated
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    internal fun boundApiKey(provider: String, uri: String): String = apiKey
+    internal fun bindAi() {
+        CoreRuntime.setApiKeyProvider { apiKey }
+        CoreRuntime.setBoundApiKeyProvider(::boundApiKey)
+        CoreRuntime.setAiSecretProvider(::aiSecrets)
+        CoreRuntime.setAiProfileProvider {
+            synchronized(this) {
+                // An intentionally empty selection must not resurrect a stale Room mirror.
+                activeAiProfile() ?: if (pref.contains(Setting.AI_PROFILES)) {
+                    AiModelProfile("", "", AiProtocol.OPENAI_CHAT, "", "") to ""
+                } else null
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun boundApiKey(provider: String, uri: String): String {
+        if (!pref.contains(Setting.AI_PROFILES)) return apiKey
+        val (profile, key) = activeAiProfile() ?: return ""
+        return key.takeIf { provider == profile.protocol.id && uri == profile.baseUrl }.orEmpty()
+    }
+
+    @Synchronized
+    internal fun aiSecrets(): Collection<String> = profileKeys().values + listOf(apiKey, agentApiKey)
+
+    private fun profileKeys() = AiProfiles.keys(deviceSecret(Setting.AI_PROFILE_KEYS))
+
+    val aiProfiles: List<AiModelProfile>
+        @Synchronized get() = AiProfiles.decode(getString(Setting.AI_PROFILES, "[]"))
+
+    val activeAiProfileId: String
+        @Synchronized get() = getString(Setting.AI_ACTIVE_PROFILE_ID, "")
+
+    @Synchronized
+    fun aiProfileKey(id: String): String = profileKeys()[id].orEmpty()
+
+    /** Read metadata and its key under the same monitor, independent of asynchronous Room mirrors. */
+    @Synchronized
+    internal fun activeAiProfile(): Pair<AiModelProfile, String>? {
+        val id = activeAiProfileId
+        val profile = aiProfiles.find { it.id == id } ?: return null
+        return profile to aiProfileKey(id)
+    }
+
+    @Synchronized
+    fun saveAiProfile(profile: AiModelProfile, key: String) {
+        require(profile.id.isNotBlank() && profile.name.isNotBlank() && profile.model.isNotBlank())
+        require(AiProfiles.validEndpoint(profile.baseUrl) && profile.safeMetadata(aiSecrets() + key))
+        val profiles = aiProfiles.toMutableList()
+        val index = profiles.indexOfFirst { it.id == profile.id }
+        if (index < 0) profiles.add(profile) else profiles[index] = profile
+        storeProfiles(profiles, activeAiProfileId.ifBlank { profile.id }, profileKeys() + (profile.id to key))
+    }
+
+    @Synchronized
+    fun activateAiProfile(id: String) {
+        val profiles = aiProfiles
+        if (id != activeAiProfileId && profiles.any { it.id == id }) storeProfiles(profiles, id, profileKeys())
+    }
+
+    @Synchronized
+    fun deleteAiProfile(id: String) {
+        val profiles = aiProfiles
+        if (profiles.none { it.id == id }) return
+        val remaining = profiles.filterNot { it.id == id }
+        val active = if (id == activeAiProfileId) remaining.firstOrNull()?.id.orEmpty() else activeAiProfileId
+        storeProfiles(remaining, active, profileKeys() - id)
+    }
+
+    private fun storeProfiles(
+        profiles: List<AiModelProfile>, active: String, keys: Map<String, String>, notify: Boolean = true,
+    ) {
+        val selected = profiles.find { it.id == active }
+        val credentials = JsonObject()
+        for (profile in profiles) keys[profile.id]?.takeIf(String::isNotBlank)?.let {
+            credentials.addProperty(profile.id, it)
+        }
+        val encoded = if (credentials.size() == 0) "" else credentials.toString()
+        if (deviceSecret(Setting.AI_PROFILE_KEYS) != encoded) putDeviceSecret(Setting.AI_PROFILE_KEYS, encoded)
+        else LogPrivacy.protectProfiles(keys.values)
+        val selectedKey = selected?.let { keys[it.id] }.orEmpty()
+        if (apiKey != selectedKey) apiKey = selectedKey
+        pref.edit(commit = true) {
+            putString(Setting.AI_PROFILES, AiProfiles.encode(profiles))
+            putString(Setting.AI_ACTIVE_PROFILE_ID, selected?.id.orEmpty())
+            putString(Setting.API_PROVIDER, selected?.protocol?.id.orEmpty())
+            putString(Setting.API_URI, selected?.baseUrl.orEmpty())
+            putString(Setting.API_MODEL, selected?.model.orEmpty())
+        }
+        if (notify) {
+            val owner = epoch
+            App.launchIO { if (owner == epoch) syncAiSettings(owner) }
+        }
+    }
+
+    internal suspend fun syncAiSettings(owner: Long = epoch) = CaptureConfigMirror.serialized {
+        if (!BackupGate.closed && owner == epoch) {
+            val settings = synchronized(this@PrefManager) {
+                mapOf(
+                    Setting.AI_PROFILES to AiProfiles.encode(aiProfiles),
+                    Setting.AI_ACTIVE_PROFILE_ID to activeAiProfileId,
+                    Setting.API_PROVIDER to apiProvider, Setting.API_URI to apiUri, Setting.API_MODEL to apiModel,
+                )
+            }
+            SettingAPI.setBatch(settings)
+        }
+    }
+
+    /** Legacy preferences can arrive either on upgrade or after a .pk handoff. Never borrow an
+     * existing device's key for a different server imported from a credential-free archive. */
+    @Synchronized
+    internal fun migrateAiProfiles(restored: Map<String, String>? = null, previous: List<AiModelProfile> = emptyList()) {
+        val stored = aiProfiles
+        val noLegacy = apiUri.isBlank() && apiModel.isBlank() && getString(Setting.API_PROVIDER, "").isBlank()
+        // A blank archive replacing saved profiles must not resurrect the former active key as
+        // a legacy account on the following restart.
+        val clearedByRestore = restored != null && Setting.API_KEY !in restored && previous.any { it.id != "legacy" }
+        if (stored.isNotEmpty() || (noLegacy && !agentUseCustomModel &&
+                (pref.contains(Setting.AI_PROFILES) || clearedByRestore))) {
+            val keys = profileKeys()
+            val retained = if (restored == null || Setting.AI_PROFILE_KEYS in restored) keys
+            else keys.filterKeys { id ->
+                val old = previous.find { it.id == id }
+                val incoming = stored.find { it.id == id }
+                old != null && incoming != null && old.protocol == incoming.protocol && old.baseUrl == incoming.baseUrl
+            }
+            val selected = activeAiProfileId.takeIf { (it.isBlank() && pref.contains(Setting.AI_ACTIVE_PROFILE_ID)) || stored.any { p -> p.id == it } }
+                ?: stored.firstOrNull()?.id.orEmpty()
+            storeProfiles(stored, selected, retained, notify = false)
+            return
+        }
+        val profiles = mutableListOf<AiModelProfile>()
+        val keys = mutableMapOf<String, String>()
+        fun add(name: String, provider: String, uri: String, model: String, key: String) {
+            val id = UUID.randomUUID().toString()
+            fun cleanField(value: String) = org.ezbook.server.log.redactSensitiveFields(value, false, listOf(key))
+            profiles += AiModelProfile(id, cleanField(name), AiProtocol.from(provider),
+                cleanField(AiProfiles.legacyBase(provider, uri)), cleanField(model))
+            keys[id] = key
+        }
+        val base = getString(Setting.API_PROVIDER, "")
+        val previousBase = previous.find { it.id == "legacy" }
+        val sameLegacy = previousBase != null && previousBase.baseUrl == apiUri && previousBase.protocol == AiProtocol.from(base)
+        val key = if (restored == null) apiKey.ifBlank { AiProfiles.legacyKey(apiUri) }
+            else restored[Setting.API_KEY] ?: if (sameLegacy) apiKey else ""
+        if (base.isNotBlank() || apiUri.isNotBlank() || apiModel.isNotBlank() || (restored == null && key.isNotBlank())) {
+            val provider = base.ifBlank { if (apiUri.isBlank()) "DeepSeek" else "" }
+            add(provider.ifBlank { apiModel.ifBlank { "OpenAI Chat" } }, provider, apiUri, apiModel, key)
+        }
+        val active = profiles.firstOrNull()?.id.orEmpty()
+        val oldKey = if (restored == null) agentApiKey.ifBlank { AiProfiles.legacyKey(agentApiUri) }
+            else restored[Setting.AGENT_API_KEY].orEmpty()
+        if (agentUseCustomModel && (agentApiUri.isNotBlank() || agentApiModel.isNotBlank() || oldKey.isNotBlank())) {
+            add(autoApp.getString(R.string.ai_profile_previous_assistant), agentApiProvider, agentApiUri, agentApiModel, oldKey)
+        }
+        if (profiles.isNotEmpty()) {
+            storeProfiles(profiles, active, keys, notify = false)
+            if (agentUseCustomModel) {
+                pref.edit(commit = true) {
+                    remove(Setting.AGENT_USE_CUSTOM_MODEL)
+                    remove(Setting.AGENT_API_PROVIDER)
+                    remove(Setting.AGENT_API_URI)
+                    remove(Setting.AGENT_API_MODEL)
+                }
+                agentApiKey = ""
+            }
+        }
+        if (agentApiUri != AiProfiles.cleanEndpoint(agentApiUri)) agentApiUri = AiProfiles.cleanEndpoint(agentApiUri)
+    }
 
     /** 普通升级允许迁移历史设置；恢复时只接受独立加密条目，不从旧包的普通偏好取凭据。 */
     @Synchronized
@@ -872,7 +1059,7 @@ object PrefManager {
     @set:Synchronized
     var apiUri: String
         get() = getString(Setting.API_URI, DefaultData.API_URI)
-        set(value) = putString(Setting.API_URI, value.trim())
+        set(value) = putString(Setting.API_URI, AiProfiles.cleanEndpoint(value))
 
     /** 直连模型（与核心 SettingUtils.apiModel 对齐） */
     var apiModel: String

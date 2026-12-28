@@ -16,7 +16,6 @@
 package net.ankio.auto.ui.screen.intro.ai
 
 import net.ankio.theme.compat.ThemeCircularProgressIndicator
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -57,8 +57,7 @@ import net.ankio.theme.compat.ThemeText
 /**
  * 引导页 – AI 设置。
  *
- * 纯 Compose 实现：Provider、Token、API 地址、Model 表单，
- * 支持刷新模型、获取令牌、测试连接。
+ * 与配置页使用同一个档案表单。留空跳过，下一步保存当前档案。
  */
 @Composable
 fun AiScreen(
@@ -71,7 +70,7 @@ fun AiScreen(
         formContent = { AiSettingsForm(vm = aiVm) },
         isLoading = aiVm.isLoading,
         onBack = onBack,
-        onNext = onNext,
+        onNext = { if (!aiVm.isLoading && aiVm.finishIntro()) onNext() },
     )
 }
 
@@ -90,6 +89,7 @@ private fun AiScreenContent(
                 .fillMaxSize()
                 .background(colors.background)
                 .windowInsetsPadding(WindowInsets.systemBars)
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
         ) {
             ThemeText(
@@ -171,23 +171,21 @@ private fun AiScreenPreview(
         AiScreenContent(
             formContent = {
                 AiSettingsFormContent(
-                    provider = "OpenAI",
-                    token = "sk-***",
+                    name = "Example",
+                    provider = "openai_chat",
+                    token = "",
                     apiUri = "https://api.openai.com/v1",
                     model = "gpt-4o",
-                    providerList = listOf("OpenAI", "Anthropic", "DeepSeek"),
+                    onNameChange = {},
                     models = listOf("gpt-4o", "gpt-4o-mini"),
-                    tokenErrorResId = null,
                     testResult = null,
                     onProviderChange = {},
                     onTokenChange = {},
                     onApiUriChange = {},
                     onModelChange = {},
-                    onProviderDropdownOpen = {},
                     onFetchModels = {},
                     onTestTextAi = {},
                     onTestVisionAi = {},
-                    onOpenGetTokenUrl = {},
                 )
             },
             isLoading = false,

@@ -402,9 +402,9 @@ internal fun ChangeRow(change: PlannedChange, chosen: Boolean, enabled: Boolean,
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
     val tint = when {
-        change.destructive -> colors.semantic.error
-        change.before == null -> colors.semantic.success
-        else -> colors.semantic.info
+        change.destructive -> AnkioTheme.semantic.error
+        change.before == null -> AnkioTheme.semantic.success
+        else -> AnkioTheme.semantic.info
     }
     val title = when (change.type) {
         ChangeType.CREATE_CATEGORY_RULE -> R.string.agent_create_rule

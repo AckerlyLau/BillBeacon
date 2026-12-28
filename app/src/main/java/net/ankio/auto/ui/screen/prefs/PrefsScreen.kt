@@ -40,8 +40,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.Chevron
@@ -157,7 +155,7 @@ private fun EditSheet(p: TextPref, c: PrefsController) {
                 modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(PrefsTags.EDIT_FIELD),
                 singleLine = !p.multiLine, maxLines = if (p.multiLine) 8 else 1,
                 placeholder = p.placeholder,
-                visualTransformation = if (p.password) PasswordVisualTransformation() else VisualTransformation.None,
+                secure = p.password,
                 keyboardOptions = when { p.numeric -> KeyboardOptions(keyboardType = KeyboardType.Number); p.password -> KeyboardOptions(keyboardType = KeyboardType.Password); else -> KeyboardOptions.Default },
             )
         }

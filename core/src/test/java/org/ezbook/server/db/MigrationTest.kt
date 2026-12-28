@@ -52,7 +52,7 @@ class MigrationTest {
         }
     }
 
-    @After fun close() { runCatching { Db.get().close() } }
+    @After fun close() { if (Db.isAvailable()) Db.get().close() }
 
     @Test fun migratesActual21WithoutChangingOldTables() = migrateTo26(21)
     @Test fun migratesActual22WithoutChangingOldTables() = migrateTo26(22)

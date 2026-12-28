@@ -115,7 +115,6 @@ class WebDAVManager {
     private suspend fun deleteFile(filename: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
             requestUtils.delete(fileUrl(filename)).getOrThrow()
-            Unit
-        }.onFailure { Logger.w("WebDAV DELETE failed: ${it.javaClass.simpleName}") }
+        }.map { Unit }.onFailure { Logger.w("WebDAV DELETE failed: ${it.javaClass.simpleName}") }
     }
 }

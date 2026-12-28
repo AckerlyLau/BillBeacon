@@ -60,9 +60,9 @@ class RequestsUtilsTest {
 
     @Test fun jsonFormAndRawPosts() = runBlocking {
         val c = client()
-        c.json("$base/j", JsonObject().apply { addProperty("m", 1) }).getOrThrow()
-        c.jsonStr("$base/s", "{\"a\":2}").getOrThrow()
-        c.form("$base/f", hashMapOf("k" to "v")).getOrThrow()
+        assertEquals("ok:POST", c.json("$base/j", JsonObject().apply { addProperty("m", 1) }).getOrThrow())
+        assertEquals("ok:POST", c.jsonStr("$base/s", "{\"a\":2}").getOrThrow())
+        assertEquals("ok:POST", c.form("$base/f", hashMapOf("k" to "v")).getOrThrow())
         val j = server.takeRequest()
         assertEquals("application/json; charset=utf-8", j.getHeader("Content-Type"))
         assertEquals("{\"m\":1}", j.body.readUtf8())

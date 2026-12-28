@@ -1,5 +1,7 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.ModelReply
+import org.ezbook.server.ai.Turn
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -160,13 +162,13 @@ class AgentContextCompactionTest : CoreTestBase() {
         assertEquals("正常", events.filterIsInstance<AgentEvent.TextDelta>().single().text)
         val summary = next()
         assertFalse(summary.has("tools"))
-        assertEquals("disabled", summary.getAsJsonObject("thinking")["type"].asString)
+        assertFalse(summary.has("thinking") || summary.has("reasoning"))
         assertFalse("工具定义" in summary.toString())
         for (marker in listOf("上次摘要", "提问-1", "答复-3")) assertTrue(marker in summary.toString())
         for (marker in listOf("提问-4", "答复-5", "新问题")) assertFalse(marker in summary.toString())
         val actual = next()
         assertTrue(actual.has("tools"))
-        assertEquals("enabled", actual.getAsJsonObject("thinking")["type"].asString)
+        assertFalse(actual.has("thinking") || actual.has("enable_thinking"))
         assertTrue("归纳结论" in actual.toString())
         assertFalse("提问-1" in actual.toString() || "上次摘要" in actual.toString())
         assertEquals(listOf("提问-4", "答复-4", "提问-5", "答复-5", "新问题"), actual.messages().takeLast(5))

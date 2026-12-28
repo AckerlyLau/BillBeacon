@@ -111,7 +111,13 @@ class TapBackDetector(
     fun stop() {
         started = false
         tapRuntime = null
-        listener?.let { runCatching { sensorManager.unregisterListener(it) } }
+        listener?.let {
+            try {
+                sensorManager.unregisterListener(it)
+            } catch (e: RuntimeException) {
+                TapLogger.w(SUB, "Back tap unregistration failed: ${e.javaClass.simpleName}")
+            }
+        }
         listener = null
         // 先断开旧回调，再在同一队列里关闭旧解释器。快速重启时不能误关下一次的实例。
         val handler = sensorHandler

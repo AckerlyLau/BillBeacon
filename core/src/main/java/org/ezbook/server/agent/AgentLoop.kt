@@ -1,6 +1,10 @@
 package org.ezbook.server.agent
 
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.ai.MAX_MODEL_CALLS
+import org.ezbook.server.ai.ModelReply
+import org.ezbook.server.ai.ToolRequest
+import org.ezbook.server.ai.Turn
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.Strictness
@@ -32,7 +36,7 @@ class AgentLoop(
     private val tools: AgentToolRegistry = AgentToolRegistry(),
     private val contextManager: AgentContextManager = AgentContextManager(),
 ) {
-    internal companion object { const val maxSteps = 16 }
+    internal companion object { const val maxSteps = MAX_MODEL_CALLS }
 
     private fun nativeTools() = when (client.profile.mode) {
         "native" -> true
@@ -171,7 +175,8 @@ class AgentLoop(
                 results.add(result.content)
             }
             context.steps += Turn("assistant", if (native) privacy.conversation(text) else "",
-                historyCalls, results, privacy.conversation(reply.thought.toString()))
+                historyCalls, results, privacy.conversation(reply.thought.toString()),
+                reasoningBlocks = reply.reasoningBlocks.filterNot { privacy.sensitive(it) })
         }
         throw AiFailure("limit")
     }.safeFailures()

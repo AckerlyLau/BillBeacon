@@ -9,10 +9,13 @@ import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.page.settings.AgentSettings
 import net.ankio.auto.ui.page.settings.AiConfigPage
+import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.intro.ai.AiFormTags
 import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
@@ -35,16 +38,10 @@ class AiConfigAdvancedTest : AppServerTestBase() {
 
     @Before fun configure() {
         ToastUtils.init(app)
-        with(PrefManager) {
-            apiProvider = "ChatGPT"
-            apiUri = license.url("/base/v1").toString()
-            apiModel = "base-model"
-            apiKey = "base-fixture"
-            agentApiProvider = "Gemini"
-            agentApiUri = license.url("/independent/v1beta").toString()
-            agentApiModel = "independent-model"
-            agentApiKey = "independent-fixture"
-        }
+        PrefManager.saveAiProfile(AiModelProfile("base", "Base", AiProtocol.OPENAI_CHAT,
+            license.url("/base/v1").toString(), "base-model"), "base-fixture")
+        PrefManager.saveAiProfile(AiModelProfile("second", "Secondary", AiProtocol.GEMINI,
+            license.url("/independent/v1beta").toString(), "current-model"), "independent-fixture")
     }
 
     private fun row(name: String) = compose.onNodeWithTag(PrefsTags.item(name))
@@ -72,6 +69,80 @@ class AiConfigAdvancedTest : AppServerTestBase() {
     }
 
     private fun request() = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
+    @Test fun profileCardsHaveOneSelectionAndEditsAndDeletionRequireConfirmation() {
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        row("agentCustom").assertDoesNotExist()
+        compose.onNodeWithTag("ai_profile:base").assertIsSelected()
+        tap("ai_profile_new")
+        tap(AiFormTags.PROVIDER)
+        for (protocol in listOf("OpenAI Responses", "Google Gemini", "Anthropic Claude")) {
+            compose.onNodeWithText(protocol).assertExists()
+        }
+        compose.onNodeWithText("OpenAI Responses").performClick()
+        edit(AiFormTags.NAME, "Third")
+        edit(AiFormTags.URI, license.url("/third/v1").toString())
+        edit(AiFormTags.MODEL, "model-three")
+        edit(AiFormTags.TOKEN, "private-fixture-three")
+        compose.onNodeWithText("private-fixture", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(2, PrefManager.aiProfiles.size)
+        tap("ai_profile_save")
+        compose.waitForIdle()
+        val third = PrefManager.aiProfiles.single { it.name == "Third" }
+        assertEquals(AiProtocol.OPENAI_RESPONSES, third.protocol)
+        assertEquals("base", PrefManager.activeAiProfileId)
+        tap("ai_profile:" + third.id)
+        compose.onNodeWithTag("ai_profile:base").assertIsNotSelected()
+        compose.onNodeWithTag("ai_profile:" + third.id).assertIsSelected()
+        assertEquals("private-fixture-three", PrefManager.apiKey)
+        assertEquals(AiProtocol.OPENAI_RESPONSES, drive { AgentSettings.client().profile.protocol })
+        tap("ai_profile_edit:" + third.id)
+        edit(AiFormTags.TOKEN, "discard-this")
+        edit(AiFormTags.MODEL, "discarded")
+        tap("ai_profile_cancel")
+        assertEquals(third, PrefManager.activeAiProfile()?.first)
+        assertEquals("private-fixture-three", PrefManager.apiKey)
+        tap("ai_profile_edit:" + third.id)
+        edit(AiFormTags.MODEL, "model-updated")
+        tap("ai_profile_save")
+        compose.waitForIdle()
+        assertEquals("model-updated", PrefManager.apiModel)
+        assertEquals("private-fixture-three", PrefManager.apiKey)
+        tap("ai_profile_delete:" + third.id)
+        compose.onNodeWithTag(ConfirmTags.CANCEL).performClick()
+        assertEquals(3, PrefManager.aiProfiles.size)
+        tap("ai_profile_delete:" + third.id)
+        compose.onNodeWithTag(ConfirmTags.OK).performClick()
+        compose.onNodeWithTag("ai_profile:" + third.id).assertDoesNotExist()
+        compose.onNodeWithTag("ai_profile:base").assertIsSelected()
+        assertEquals("base-fixture", PrefManager.apiKey)
+        assertTrue(PrefManager.aiProfileKey(third.id).isEmpty())
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun textAndVisionUseOnlyActiveCredentialsAndSendAnImageOnlyForVision() {
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        for ((button, reply) in listOf(R.string.pref_ai_test_text to "hello", R.string.pref_ai_test_vision to "red")) {
+            license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"$reply"}}]}"""))
+            compose.onNodeWithText(app.getString(button)).performScrollTo().performClick()
+            val success = app.getString(R.string.ai_test_success_message) + "\n\n" + reply
+            waitFor { compose.onAllNodesWithText(success).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(AiFormTags.RESULT).performScrollTo().assertIsDisplayed()
+            val req = request()
+            assertEquals("/base/v1/chat/completions", req.path)
+            assertEquals("Bearer base-fixture", req.getHeader("Authorization"))
+            val body = req.body.readUtf8()
+            assertEquals("base-model", JsonParser.parseString(body).asJsonObject["model"].asString)
+            assertEquals(button == R.string.pref_ai_test_vision, "data:image/png;base64," in body)
+            assertFalse("fixture" in body)
+        }
+        assertTrue(PrefManager.featureAiAvailable)
+        assertEquals(2, license.requestCount)
+    }
 
     private fun fetch(feedback: String) {
         click("agentFetchLimits")
@@ -119,6 +190,7 @@ class AiConfigAdvancedTest : AppServerTestBase() {
 
     @Test fun sharedDraftFetchAndProbeUseTheSameUnsavedModelAndAllowManualOverride() {
         open()
+        compose.onNodeWithTag("ai_profile_edit:base").performScrollTo().performClick()
         edit(AiFormTags.URI, license.url("/draft/v1").toString())
         edit(AiFormTags.TOKEN, "draft-fixture")
         edit(AiFormTags.MODEL, "draft-model")
@@ -147,7 +219,7 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertEquals("base-model", PrefManager.apiModel)
         assertEquals(license.url("/base/v1").toString(), PrefManager.apiUri)
         assertTrue(PrefManager.apiKey == "base-fixture")
-        assertTrue(PrefManager.agentApiKey == "independent-fixture")
+        assertTrue(PrefManager.aiProfileKey("second") == "independent-fixture")
     }
 
     @Test fun activeIndependentModelWinsEvenWhenSharedMetadataIsDelayed() {
@@ -168,8 +240,7 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             click("agentFetchLimits")
             waitFor { license.requestCount == 1 }
             row("agentFetchLimits").assertIsNotEnabled()
-            click("agentCustom")
-            edit(PrefsTags.item("agentModel"), "current-model")
+            compose.onNodeWithTag("ai_profile:second").performScrollTo().performClick()
             fetch(app.getString(R.string.agent_limits_api, 64000))
         } finally {
             release.countDown()
@@ -184,11 +255,12 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertNull(gemini.getHeader("Authorization"))
         assertEquals(2, license.requestCount)
         val profile = drive { AgentSettings.client().profile }
-        assertTrue(profile.custom)
+        assertFalse(profile.custom)
         assertEquals("current-model", profile.model)
         assertEquals(64000, profile.contextLength)
         assertEquals(2048, profile.maxOutputTokens)
-        assertEquals("base-model", PrefManager.apiModel)
+        assertEquals("current-model", PrefManager.apiModel)
+        assertEquals("base-model", PrefManager.aiProfiles.first().model)
         assertEquals(app.getString(R.string.agent_limits_api, 64000), ShadowToast.getTextOfLatestToast())
     }
 
@@ -200,6 +272,7 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         fetch(app.getString(R.string.agent_limits_none))
         assertEquals(50000, PrefManager.agentContextLength)
         assertEquals(0, PrefManager.agentMaxOutputTokens)
+        compose.onNodeWithTag("ai_profile_edit:base").performScrollTo().performClick()
         edit(AiFormTags.MODEL, "gpt-4o")
         fetch(app.getString(R.string.agent_limits_spec, 128000))
         assertEquals(128000, PrefManager.agentContextLength)

@@ -1,6 +1,8 @@
 package org.ezbook.server.agent
 
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.ai.ModelReply
+import org.ezbook.server.ai.Turn
 import org.ezbook.server.log.LONG_NUMBER
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -40,7 +42,7 @@ internal fun estimateTokens(text: String, messages: Int = 0): Int {
 }
 
 internal fun JsonObject.promptEstimate(): Int {
-    val messages = get("messages")?.asJsonArray?.size() ?: (get("contents").asJsonArray.size() + 1)
+    val messages = get("messages")?.asJsonArray?.size() ?: ((get("contents") ?: get("input")).asJsonArray.size() + 1)
     return estimateTokens(toString(), messages)
 }
 

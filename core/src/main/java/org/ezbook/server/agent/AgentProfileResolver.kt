@@ -3,10 +3,11 @@ package org.ezbook.server.agent
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import org.ezbook.server.ai.AiManager
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiTarget
+import org.ezbook.server.ai.activeAiTarget
 import org.ezbook.server.constant.DefaultData
-import org.ezbook.server.settings.SettingUtils
 import java.security.MessageDigest
 
 class AgentOptions(
@@ -35,37 +36,14 @@ class AgentProfile(
     val maxOutputReserve = outputReserve(contextLength, maxOutputTokens)
     val compactTriggerTokens = compactTriggerTokens(contextLength, maxOutputTokens, compactThreshold)
 
-    private val service = endpoint.substringBefore('?')
-    val gemini = !service.contains("/openai", true) &&
-        !service.contains("/chat/completions", true) && (provider.contains("gemini", true) ||
-        service.contains("generativelanguage.googleapis.com", true) || service.contains(":generateContent", true) ||
-        service.contains(":streamGenerateContent", true))
-
-    internal fun url(): HttpUrl {
-        require(model.isNotBlank() && model.length < 300)
-        val base = endpoint.trim().toHttpUrl()
-        require(base.username.isEmpty() && base.password.isEmpty() && base.fragment == null)
-        val path = base.encodedPath.trimEnd('/')
-        val builder = base.newBuilder()
-        if (gemini) {
-            val prefix = path.substringBefore("/models/").ifEmpty { "/v1beta" }
-            val name = model.removePrefix("models/")
-            require(name.matches(Regex("[a-zA-Z0-9_.-]+")))
-            builder.encodedPath("$prefix/models/$name:streamGenerateContent").setQueryParameter("alt", "sse")
-        } else if (!path.endsWith("/chat/completions")) {
-            val suffix = when {
-                path.endsWith("/openai") || "/openai/deployments/" in path -> ""
-                path.substringAfterLast('/').matches(Regex("v\\d+(?:beta)?")) -> ""
-                provider == "智谱清言" -> "/paas/v4"
-                else -> "/v1"
-            }
-            builder.encodedPath("$path$suffix/chat/completions")
-        }
-        return builder.build()
-    }
+    val protocol = AiProtocol.from(provider)
+    val gemini get() = protocol == AiProtocol.GEMINI
+    internal val target = AiTarget(AiModelProfile("", "", protocol, endpoint, model), key)
+    internal val address get() = target.endpoint
+    internal fun url(): HttpUrl = address.completion(model, stream = true)
 
     internal fun cacheId(): String {
-        val input = "${url()}\n$model".toByteArray()
+        val input = "${protocol.id}\n${url()}\n$model".toByteArray()
         return MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) }
     }
 }
@@ -80,15 +58,13 @@ fun compactTriggerTokens(contextLength: Int, maxOutputTokens: Int, compactThresh
 
 object AgentProfileResolver {
     suspend fun resolve(options: AgentOptions = AgentOptions()): AgentProfile {
-        val manager = AiManager.getInstance()
-        val provider = if (options.custom) options.provider.trim() else SettingUtils.apiProvider()
-        val defaults = if (provider in manager.getProviderNames()) manager.getProviderInfo(provider) else emptyMap()
-        val endpoint = if (options.custom) options.uri else SettingUtils.apiUri("")
-        val model = if (options.custom) options.model else SettingUtils.apiModel("")
+        val current = if (options.custom) null else activeAiTarget()
+        val profile = current?.profile
         return AgentProfile(
-            provider, endpoint.trim().ifBlank { defaults["apiUri"].orEmpty() },
-            (if (options.custom) options.key else SettingUtils.boundApiKey(provider, endpoint)).trim(),
-            model.trim().ifBlank { defaults["apiModel"].orEmpty() },
+            profile?.protocol?.id ?: AiProtocol.from(options.provider).id,
+            (profile?.baseUrl ?: options.uri).trim(),
+            (current?.key ?: options.key).trim(),
+            (profile?.model ?: options.model).trim(),
             options.custom, options.temperature.toDoubleOrNull()?.takeIf { it in 0.0..1.5 } ?: 0.2,
             options.thinking, options.mode.takeIf { it in listOf("auto", "native", "react") } ?: "auto",
             options.contextLength.takeIf { it in 4096..2_000_000 } ?: DefaultData.AGENT_CONTEXT_LENGTH,

@@ -10,10 +10,11 @@ data class ModelLimitsResult(val contextLength: Int?, val maxOutputTokens: Int?,
 
 /** 从已经验证的对话地址派生路径。用户输入的模型 ID 只能作为路径段，不能更改主机或查询参数。 */
 internal fun AgentProfile.modelUrls(): List<HttpUrl> {
-    val chat = url()
-    if (gemini) return listOf(chat.newBuilder().removeAllQueryParameters("alt")
-        .encodedPath(chat.encodedPath.substringBeforeLast(":streamGenerateContent")).build())
-    val list = chat.newBuilder().encodedPath(chat.encodedPath.trimEnd('/').removeSuffix("/chat/completions") + "/models").build()
+    val list = address.models()
+    if (gemini) {
+        val detail = address.completion(model, stream = false)
+        return listOf(detail.newBuilder().encodedPath(detail.encodedPath.removeSuffix(":generateContent")).build())
+    }
     val segments = model.split('/')
     if (segments.any { it.isBlank() || it == "." || it == ".." }) return listOf(list)
     val detail = list.newBuilder().apply { segments.forEach { addPathSegment(it) } }.build()
@@ -40,7 +41,7 @@ internal fun JsonElement.limits(model: String, listing: Boolean): ModelLimitsRes
         }
     }
     val context = read(4096..2_000_000, "inputTokenLimit", "context_length", "max_context_length",
-        "max_model_len", "input_token_limit", "context_window") ?: return null
+        "max_model_len", "input_token_limit", "context_window", "max_input_tokens") ?: return null
     val output = read(1 until context, "outputTokenLimit", "max_output_tokens", "max_completion_tokens", "output_token_limit")
     return ModelLimitsResult(context, output?.coerceAtMost(minOf(context / 4, 32_768)), LimitsSource.API)
 }

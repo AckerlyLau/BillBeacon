@@ -10,20 +10,14 @@ import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
-import net.ankio.ai.AiEnv
 
 /** 只传递稳定的原因码。上游异常常带完整请求/响应，不能保留为 cause。 */
 class AiFailure internal constructor(val code: String) : IOException(description(code)) {
     companion object {
-        private val sdkStatus = Regex("""^(?:HTTP |Request failed: |Failed to get models: )([45]\d{2})\b""")
-
-        fun from(error: Throwable, status: Int? = null): AiFailure {
+        fun from(error: Throwable): AiFailure {
             if (error is CancellationException) throw error
             if (error is AiFailure) return error
-            val http = status ?: sdkStatus.find(error.message.orEmpty())?.groupValues?.get(1)?.toInt()
             return when {
-                http != null && http in 400..599 -> AiFailure("http_$http")
-                error is AiEnv.CrossOriginRedirect -> AiFailure("redirect")
                 error is InterruptedIOException -> AiFailure("timeout")
                 error is SSLException -> AiFailure("tls")
                 error is UnknownHostException -> AiFailure("dns")

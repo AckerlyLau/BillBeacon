@@ -285,7 +285,11 @@ class BillBufferPageTest : AppServerTestBase() {
         for (label in listOf("Food", "Home", "Tag A", "Tag B", "Card channel", "Matching rule")) {
             compose.onNodeWithText(label).assertExists()
         }
-        compose.onNodeWithText("Wallet", substring = true).assertTextContains("Before work", substring = true)
+        // 账户和备注在明细卡中分两行，均应位于当前账单，而非依赖父节点的语义合并。
+        val inBill = hasAnyAncestor(hasTestTag(BillRowTags.row(row.id)))
+        for (value in listOf("Wallet", "Before work")) {
+            compose.onNode(inBill and hasText(value, substring = true), useUnmergedTree = true).assertExists()
+        }
         detail(BillRowTags.icon(row.id)).assertWidthIsEqualTo(26.dp).assertHeightIsEqualTo(26.dp)
         val amount = "${BillTool.formatAmount(row.money)} USD"
         compose.onNodeWithText("-$amount").assertExists()

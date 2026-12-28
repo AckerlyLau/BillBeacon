@@ -21,6 +21,7 @@ import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 import org.ezbook.server.constant.Setting
+import net.ankio.auto.utils.AiProfiles
 import org.w3c.dom.Element
 
 /**
@@ -48,7 +49,9 @@ object PreferencesSnapshot {
         val document = builder.newDocument()
         val root = document.createElement("map")
         document.appendChild(root)
-        for ((key, value) in settings) {
+        for ((key, raw) in settings) {
+            if (key in Setting.credentialKeys) continue
+            val value = if (raw is String) sanitize(key, raw) else raw
             val tag = when (value) {
                 is String -> "string"
                 is Int -> "int"
@@ -71,9 +74,16 @@ object PreferencesSnapshot {
             var removed = false
             for (i in map.childNodes.length - 1 downTo 0) {
                 val child = map.childNodes.item(i) as? Element ?: continue
-                if (child.getAttribute("name") in Setting.credentialKeys) {
+                val key = child.getAttribute("name")
+                if (key in Setting.credentialKeys) {
                     map.removeChild(child)
                     removed = true
+                } else if (child.tagName == "string") {
+                    val safe = sanitize(key, child.textContent)
+                    if (safe != child.textContent) {
+                        child.textContent = safe
+                        removed = true
+                    }
                 }
             }
             if (removed) writer.transform(DOMSource(prefs), StreamResult(target)) else file.copyTo(target)
@@ -163,6 +173,12 @@ object PreferencesSnapshot {
         } finally {
             workspace.deleteRecursively()
         }
+    }
+
+    private fun sanitize(key: String, value: String) = when (key) {
+        Setting.API_URI, Setting.AGENT_API_URI -> AiProfiles.cleanEndpoint(value)
+        Setting.AI_PROFILES -> AiProfiles.encode(AiProfiles.decode(value))
+        else -> value
     }
 
     private fun deleteBackupXmlFiles(prefsDir: File) {

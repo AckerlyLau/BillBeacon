@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -51,12 +53,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.inputText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -64,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.RowDivider
-import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
@@ -74,19 +74,34 @@ import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeSuperListPopup
 import net.ankio.theme.compat.ThemeText
+import net.ankio.theme.compat.rememberBoundTextFieldState
+import org.ezbook.server.ai.AiProtocol
 
-/** 引导、通用和独立配置共用同一张模型卡。收起独立配置时取消仍在途的请求。 */
+internal val AiProtocol.label: String get() = when (this) {
+    AiProtocol.OPENAI_CHAT -> "OpenAI Chat"
+    AiProtocol.OPENAI_RESPONSES -> "OpenAI Responses"
+    AiProtocol.GEMINI -> "Google Gemini"
+    AiProtocol.ANTHROPIC -> "Anthropic Claude"
+}
+
+private val AiProtocol.example: String get() = when (this) {
+    AiProtocol.OPENAI_CHAT, AiProtocol.OPENAI_RESPONSES -> "https://api.openai.com/v1"
+    AiProtocol.GEMINI -> "https://generativelanguage.googleapis.com/v1beta"
+    AiProtocol.ANTHROPIC -> "https://api.anthropic.com"
+}
+
 @Composable
 fun AiSettingsForm(vm: AiViewModel) {
     DisposableEffect(vm) { onDispose { vm.cancelRequest() } }
     AiSettingsFormContent(
+        name = vm.draft.name,
         provider = vm.provider,
         token = vm.token,
         apiUri = vm.apiUri,
         model = vm.model,
-        providerList = vm.providerList,
         models = vm.models,
         testResult = vm.testResult,
+        onNameChange = vm::updateName,
         onProviderChange = vm::updateProvider,
         onTokenChange = vm::updateToken,
         onApiUriChange = vm::updateApiUri,
@@ -94,8 +109,6 @@ fun AiSettingsForm(vm: AiViewModel) {
         onFetchModels = vm::fetchModels,
         onTestTextAi = vm::testTextAi,
         onTestVisionAi = vm::testVisionAi,
-        onOpenGetTokenUrl = vm::openGetTokenUrl,
-        assistant = vm.assistant,
         loading = vm.isLoading,
         fetchError = vm.fetchError,
     )
@@ -103,63 +116,53 @@ fun AiSettingsForm(vm: AiViewModel) {
 
 @Composable
 internal fun AiSettingsFormContent(
+    name: String,
     provider: String,
     token: String,
     apiUri: String,
     model: String,
-    providerList: List<String>,
     models: List<String>,
-    tokenErrorResId: Int? = null,
     testResult: AiTestResult?,
+    onNameChange: (String) -> Unit,
     onProviderChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
     onApiUriChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
-    onProviderDropdownOpen: () -> Unit = {},
     onFetchModels: () -> Unit,
     onTestTextAi: () -> Unit,
     onTestVisionAi: () -> Unit,
-    onOpenGetTokenUrl: () -> Unit,
-    assistant: Boolean = false,
     loading: Boolean = false,
     fetchError: AiNotice? = null,
 ) {
     val d = AnkioTheme.design
-    val custom = stringResource(R.string.agent_custom_endpoint)
-    fun tag(base: String, key: String) = if (assistant) PrefsTags.item(key) else base
+    val protocol = AiProtocol.from(provider)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DesignCard {
             Column(Modifier.padding(horizontal = d.dimens.cardPadding)) {
+                FormRow(stringResource(R.string.ai_profile_name), AiFormTags.NAME) {
+                    InlineField(name, onNameChange, stringResource(R.string.ai_profile_name_hint),
+                        label = R.string.ai_profile_name)
+                }
+                RowDivider(0.dp)
                 PopupValue(
                     label = stringResource(R.string.ai_provider_hint),
-                    tag = tag(AiFormTags.PROVIDER, "agentProvider"),
-                    value = provider.ifBlank { custom },
-                    options = listOf(custom) + providerList,
-                    onValueChange = { onProviderChange(if (it == custom) "" else it) },
-                    onExpandRequest = onProviderDropdownOpen,
+                    tag = AiFormTags.PROVIDER,
+                    value = protocol.label,
+                    options = AiProtocol.entries.map { it.label },
+                    onValueChange = { selected -> onProviderChange(AiProtocol.entries.first { it.label == selected }.id) },
                 )
                 RowDivider(0.dp)
-                FormRow(stringResource(R.string.setting_bill_one_api_uri), tag(AiFormTags.URI, "agentUri"), longValue = true) {
-                    InlineField(apiUri, onApiUriChange, "https://", keyboard = KeyboardType.Uri, label = R.string.setting_bill_one_api_uri)
+                FormRow(stringResource(R.string.setting_bill_one_api_uri), AiFormTags.URI, longValue = true) {
+                    InlineField(apiUri, onApiUriChange, protocol.example, keyboard = KeyboardType.Uri,
+                        label = R.string.setting_bill_one_api_uri)
                 }
                 RowDivider(0.dp)
-                FormRow(stringResource(R.string.ai_token_hint), tag(AiFormTags.TOKEN, "agentKey")) {
-                    InlineField(token, onTokenChange, "sk-…", keyboard = KeyboardType.Password,
-                        password = true, modifier = Modifier.weight(1f),
-                        label = if (assistant) R.string.agent_key else R.string.ai_token_hint)
-                    if (provider.isNotBlank()) {
-                        ThemeIconButton(onClick = onOpenGetTokenUrl, modifier = Modifier.size(44.dp)) {
-                            ThemeIcon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.ai_get_token),
-                                Modifier.size(18.dp), tint = d.colors.accent)
-                        }
-                    }
-                }
-                if (tokenErrorResId != null) {
-                    ThemeText(stringResource(tokenErrorResId), d.type.caption, d.colors.danger,
-                        Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                FormRow(stringResource(R.string.ai_token_hint), AiFormTags.TOKEN) {
+                    InlineField(token, onTokenChange, stringResource(R.string.ai_profile_key_hint),
+                        password = true, label = R.string.ai_token_hint)
                 }
                 RowDivider(0.dp)
-                FormRow(stringResource(R.string.ai_model_hint), tag(AiFormTags.MODEL, "agentModel"), longValue = true) {
+                FormRow(stringResource(R.string.ai_model_hint), AiFormTags.MODEL, longValue = true) {
                     InlineField(model, onModelChange, "model", modifier = Modifier.weight(1f), label = R.string.ai_model_hint)
                     var showModels by remember { mutableStateOf(false) }
                     if (models.isNotEmpty()) {
@@ -172,7 +175,7 @@ internal fun AiSettingsFormContent(
                     }
                     ThemeIconButton(
                         onClick = { showModels = true; onFetchModels() }, enabled = !loading,
-                        modifier = Modifier.size(44.dp).testTag(tag(AiFormTags.FETCH, "agentFetch"))
+                        modifier = Modifier.size(44.dp).testTag(AiFormTags.FETCH)
                             .semantics(mergeDescendants = true) { if (loading) disabled() },
                     ) {
                         ThemeIcon(Icons.Filled.Refresh, stringResource(R.string.ai_fetch_models),
@@ -185,32 +188,38 @@ internal fun AiSettingsFormContent(
                 }
             }
         }
-        if (!assistant) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ThemeSecondaryButton(onClick = onTestTextAi, text = stringResource(R.string.pref_ai_test_text),
-                    modifier = Modifier.weight(1f), enabled = !loading)
-                ThemePrimaryButton(onClick = onTestVisionAi, text = stringResource(R.string.pref_ai_test_vision),
-                    modifier = Modifier.weight(1f), enabled = !loading)
-            }
-            if (testResult != null) {
-                AiResultCard(
-                    title = stringResource(R.string.ai_test_result),
-                    message = when (testResult) {
-                        AiTestResult.NoConfig -> stringResource(R.string.ai_test_no_config)
-                        is AiTestResult.Success -> stringResource(R.string.ai_test_success_message) + "\n\n" + testResult.response
-                        is AiTestResult.Failed -> testResult.issue.text()
-                        is AiTestResult.VisionUnsupported ->
-                            stringResource(R.string.ai_test_vision_unsupported, testResult.response)
-                    },
-                    success = testResult is AiTestResult.Success,
-                    modifier = Modifier.testTag(AiFormTags.RESULT),
-                )
-            }
-        }
+        AiTestActions(testResult, loading, onTestTextAi, onTestVisionAi)
+    }
+}
+
+@Composable
+internal fun AiTestActions(
+    testResult: AiTestResult?, loading: Boolean, onTestTextAi: () -> Unit, onTestVisionAi: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ThemeSecondaryButton(onClick = onTestTextAi, text = stringResource(R.string.pref_ai_test_text),
+            modifier = Modifier.weight(1f), enabled = !loading)
+        ThemePrimaryButton(onClick = onTestVisionAi, text = stringResource(R.string.pref_ai_test_vision),
+            modifier = Modifier.weight(1f), enabled = !loading)
+    }
+    if (testResult != null) {
+        AiResultCard(
+            title = stringResource(R.string.ai_test_result),
+            message = when (testResult) {
+                AiTestResult.NoConfig -> stringResource(R.string.ai_test_no_config)
+                is AiTestResult.Success -> stringResource(R.string.ai_test_success_message) + "\n\n" + testResult.response
+                is AiTestResult.Failed -> testResult.issue.text()
+                is AiTestResult.VisionUnsupported ->
+                    stringResource(R.string.ai_test_vision_unsupported, testResult.response)
+            },
+            success = testResult is AiTestResult.Success,
+            modifier = Modifier.testTag(AiFormTags.RESULT),
+        )
     }
 }
 
 object AiFormTags {
+    const val NAME = "ai_form_name"
     const val PROVIDER = "ai_form_provider"
     const val URI = "ai_form_uri"
     const val TOKEN = "ai_form_token"
@@ -271,23 +280,34 @@ internal fun InlineField(
     val d = AnkioTheme.design
     val fieldName = stringResource(label)
     val style = d.type.body.copy(color = d.colors.text, textAlign = TextAlign.End)
-    BasicTextField(
-        value = value, onValueChange = onChange, singleLine = true, textStyle = style,
-        cursorBrush = SolidColor(d.colors.accent),
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        // 视觉变换仅遮盖 EditableText。辅助功能树中的 InputText 同样不能保留原始密钥。
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-            contentDescription = fieldName
-            if (password) inputText = AnnotatedString("•".repeat(value.length))
-        },
-        decorationBox = { inner ->
-            Box(contentAlignment = Alignment.CenterEnd) {
-                if (value.isEmpty()) ThemeText(placeholder, style, d.colors.muted, maxLines = 1)
-                inner()
-            }
-        },
-    )
+    val state = rememberBoundTextFieldState(value, onChange)
+    val field = modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+        contentDescription = fieldName
+        if (password) {
+            val mask = AnnotatedString("•".repeat(state.text.length))
+            inputText = mask
+            editableText = mask
+        }
+    }
+    val decoration: @Composable (@Composable () -> Unit) -> Unit = { inner ->
+        Box(contentAlignment = Alignment.CenterEnd) {
+            if (state.text.isEmpty()) ThemeText(placeholder, style, d.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            inner()
+        }
+    }
+    if (password) {
+        BasicSecureTextField(
+            state = state, modifier = field, textStyle = style, cursorBrush = SolidColor(d.colors.accent),
+            textObfuscationMode = TextObfuscationMode.Hidden,
+            decorator = { inner -> decoration(inner) },
+        )
+    } else {
+        BasicTextField(
+            state = state, modifier = field, textStyle = style, cursorBrush = SolidColor(d.colors.accent),
+            lineLimits = TextFieldLineLimits.SingleLine, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            decorator = { inner -> decoration(inner) },
+        )
+    }
 }
 
 /** 整行可点击，下拉菜单和行内模型选择共用同一套锚点。 */

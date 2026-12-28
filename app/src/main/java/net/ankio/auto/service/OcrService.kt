@@ -214,6 +214,7 @@ class OcrService : ICoreService() {
         } finally {
             if (!PrefManager.ocrAccessibilityKeepAlive) {
                 runCatching { SelectToSpeakService.instance?.disableSelf() }
+                    .onFailure { Logger.w("Disabling accessibility service failed: ${it.javaClass.simpleName}") }
             }
         }
     }

@@ -24,5 +24,6 @@ object NightMode {
     fun apply(context: Context) {
         val ui = context.getSystemService(UiModeManager::class.java) ?: return
         runCatching { ui.setApplicationNightMode(toUiMode(ThemeSettings.colorModeToNightMode())) }
+            .onFailure { android.util.Log.w("BillBeacon", "Applying night mode failed: ${it.javaClass.simpleName}") }
     }
 }

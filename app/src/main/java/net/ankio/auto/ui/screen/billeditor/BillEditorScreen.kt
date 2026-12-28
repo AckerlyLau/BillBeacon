@@ -36,10 +36,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.runtime.Composable
@@ -75,8 +75,6 @@ import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.LocalUiMode
-import net.ankio.theme.UiMode
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
@@ -85,6 +83,7 @@ import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeSwitch
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
+import net.ankio.theme.compat.rememberBoundTextFieldState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.yimu.RemoteBillRef
@@ -328,9 +327,7 @@ private fun MemoryOptions(s: BillEditorState, b: BillInfoModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val indicator = if (!checked && LocalUiMode.current == UiMode.Miuix)
-                Modifier.border(1.dp, d.colors.muted.copy(alpha = .55f), CircleShape) else Modifier
-            ThemeCheckbox(checked, change, indicator.clearAndSetSemantics {})
+            ThemeCheckbox(checked, change, Modifier.clearAndSetSemantics {})
             label()
         }
     }
@@ -378,9 +375,10 @@ private fun AmountInput(code: String, value: String, onChange: (String) -> Unit,
         ThemeText(BillTool.currencySymbol(code), d.type.sheetAmount.copy(fontSize = 26.sp), d.colors.text)
         Spacer(Modifier.width(4.dp))
         BasicTextField(
-            value, onChange, modifier.width(IntrinsicSize.Min).widthIn(min = 60.dp),
+            state = rememberBoundTextFieldState(value, onChange),
+            modifier = modifier.width(IntrinsicSize.Min).widthIn(min = 60.dp),
             textStyle = d.type.sheetAmount.copy(color = d.colors.text),
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(d.colors.accent),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         )

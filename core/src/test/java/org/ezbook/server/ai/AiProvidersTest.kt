@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** 各 AI 提供商的请求构造、非流式/流式解析与错误映射（MockWebServer 模拟） */
+/** 兼容旧档案的协议的请求构造、非流式/流式解析与错误映射（MockWebServer 模拟） */
 class AiProvidersTest : CoreTestBase() {
     private val mock = MockWebServer()
     private val ai get() = AiManager.getInstance()
@@ -38,58 +38,54 @@ class AiProvidersTest : CoreTestBase() {
         .setBody(chunks.joinToString("") { "data: {\"choices\":[{\"delta\":{\"content\":\"$it\"}}]}\n\n" } + "data: [DONE]\n\n")
 
     @Test fun openAiCompatibleProvidersRequestAndStripThink() = runBlocking {
-        var ok = 0
-        for (name in ai.getProviderNames().filter { it != "Gemini" && it != "BigModel" && it != "bm" }) {
-            val provider = ai.getProvider(name)
+        for (name in listOf("ChatGPT", "DeepSeek", "智谱清言", "通义千问", "Kimi", "MiMo", "兼容网关")) {
+            db.settingDao().set(Setting.API_PROVIDER, name)
             mock.enqueue(openAiOk("<think>推理</think>\n结果:$name"))
-            val r = ai.request("sys", "user", provider)
-            if (r.isFailure) continue // 非 OpenAI 兼容的提供商在下方单独测试
+            val r = ai.request("sys", "user")
             assertEquals("结果:$name", r.getOrThrow())
             val req = mock.takeRequest()
             assertTrue(req.path!!.endsWith("/chat/completions"))
             assertEquals("Bearer sk-test", req.getHeader("Authorization"))
             val body = req.body.readUtf8()
             assertTrue(body, body.contains("\"m1\"") && body.contains("sys") && body.contains("user"))
-            ok++
         }
-        assertTrue("OpenAI 兼容提供商成功数：$ok", ok >= 7)
+        assertEquals(7, mock.requestCount)
     }
 
     @Test fun openAiStreamAndImageAndErrors() = runBlocking {
-        val p = ai.getProvider("ChatGPT")
+        db.settingDao().set(Setting.API_PROVIDER, AiProtocol.OPENAI_CHAT.id)
         mock.enqueue(sse("你", "好"))
         val chunks = mutableListOf<String>()
-        ai.requestStream("s", "u", p) { chunks.add(it) }
+        ai.requestStream("s", "u") { chunks.add(it) }
         assertEquals("你好", chunks.joinToString(""))
         assertTrue(mock.takeRequest().body.readUtf8().contains("\"stream\":true"))
 
         mock.enqueue(openAiOk("ok"))
-        assertEquals("ok", ai.request("s", "u", p, image = "data:image/png;base64,AAAA").getOrThrow())
+        assertEquals("ok", ai.request("s", "u", image = "data:image/png;base64,AAAA").getOrThrow())
         assertTrue(mock.takeRequest().body.readUtf8().contains("image_url"))
 
         mock.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad key"}}"""))
-        val err = ai.request("s", "u", p).exceptionOrNull()!!.message!!
+        val err = ai.request("s", "u").exceptionOrNull()!!.message!!
         assertTrue("HTTP 401" in err && "bad key" !in err)
 
         mock.enqueue(MockResponse().setBody("""{"choices":[]}"""))
-        assertTrue(ai.request("s", "u", p).isFailure)
+        assertTrue(ai.request("s", "u").isFailure)
     }
 
     @Test fun openAiModelsList() = runBlocking {
         mock.enqueue(MockResponse().setBody("""{"data":[{"id":"gpt-a"},{"id":"gpt-b"}]}"""))
-        assertEquals(listOf("gpt-a", "gpt-b"), ai.getAvailableModels("ChatGPT"))
+        assertEquals(listOf("gpt-a", "gpt-b"), ai.models())
         assertTrue(mock.takeRequest().path!!.endsWith("/v1/models"))
         mock.enqueue(MockResponse().setResponseCode(500))
-        val error = runCatching { ai.getAvailableModels("ChatGPT") }.exceptionOrNull()
+        val error = runCatching { ai.models() }.exceptionOrNull()
         assertTrue(error is AiFailure && error.code == "http_500")
-        val info = ai.getProviderInfo("ChatGPT")
-        assertTrue(info.toString(), info.isNotEmpty())
+        assertEquals("GET", mock.takeRequest().method)
     }
 
     @Test fun gemini() = runBlocking {
-        val p = ai.getProvider("Gemini")
+        db.settingDao().set(Setting.API_PROVIDER, AiProtocol.GEMINI.id)
         mock.enqueue(MockResponse().setBody("""{"candidates":[{"content":{"parts":[{"text":"答案"}]}}]}"""))
-        assertEquals("答案", ai.request("s", "u", p, image = "data:image/jpeg;base64,QUJD").getOrThrow())
+        assertEquals("答案", ai.request("s", "u", image = "data:image/jpeg;base64,QUJD").getOrThrow())
         val req = mock.takeRequest()
         assertTrue(req.path!!, req.path!!.contains(":generateContent"))
         assertTrue(req.body.readUtf8().contains("QUJD"))
@@ -99,31 +95,34 @@ class AiProvidersTest : CoreTestBase() {
                 "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"B\"}]}}]}\n\n"
         ))
         val out = StringBuilder()
-        ai.requestStream("s", "u", p) { out.append(it) }
+        ai.requestStream("s", "u") { out.append(it) }
         assertEquals("AB", out.toString())
         assertTrue(mock.takeRequest().path!!.contains("alt=sse"))
 
         mock.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"quota"}}"""))
-        assertTrue(ai.request("s", "u", p).isFailure)
+        assertTrue(ai.request("s", "u").isFailure)
 
         mock.enqueue(MockResponse().setBody("""{"models":[{"name":"models/g1"},{"name":"models/g2"}]}"""))
-        assertEquals(listOf("models/g1", "models/g2"), p.getAvailableModels())
+        assertEquals(listOf("models/g1", "models/g2"), ai.models())
         mock.enqueue(MockResponse().setResponseCode(403))
-        assertTrue(p.getAvailableModels().isEmpty())
+        assertEquals("http_403", (runCatching { ai.models() }.exceptionOrNull() as AiFailure).code)
     }
 
-    @Test fun bigModel() = runBlocking {
-        val p = ai.getProvider("智谱清言")
-        assertFalse(p.getAvailableModels().isEmpty())
+    @Test fun migratedProviderKeepsExplicitGatewayVersion() = runBlocking {
+        db.settingDao().set(Setting.API_PROVIDER, "智谱清言")
+        db.settingDao().set(Setting.API_URI, mock.url("/paas/v4").toString())
+        mock.enqueue(MockResponse().setBody("""{"data":[{"id":"m1"}]}"""))
+        assertEquals(listOf("m1"), ai.models())
+        assertEquals("/paas/v4/models", mock.takeRequest().path)
         mock.enqueue(openAiOk("智谱"))
-        assertEquals("智谱", ai.request("s", "u", p, image = "AAAA").getOrThrow())
+        assertEquals("智谱", ai.request("s", "u", image = "AAAA").getOrThrow())
         assertTrue(mock.takeRequest().path!!.endsWith("/paas/v4/chat/completions"))
         mock.enqueue(sse("a", "b"))
         val out = StringBuilder()
-        ai.requestStream("s", "u", p) { out.append(it) }
+        ai.requestStream("s", "u") { out.append(it) }
         assertEquals("ab", out.toString())
         mock.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":"1302","message":"限流"}}"""))
-        val e = ai.request("s", "u", p).exceptionOrNull()
+        val e = ai.request("s", "u").exceptionOrNull()
         assertTrue(e is AiFailure && e.code == "http_429" && "1302" !in e.message.orEmpty())
     }
 
@@ -143,7 +142,7 @@ class AiProvidersTest : CoreTestBase() {
 
     @Test fun safeFailuresSeparateParsingNetworkAndTimeout() = runBlocking<Unit> {
         mock.enqueue(MockResponse().setBody("sensitive-body"))
-        val error = ai.request("s", "u", ai.getProvider("ChatGPT")).exceptionOrNull()
+        val error = ai.request("s", "u").exceptionOrNull()
         assertTrue(error is AiFailure && error.code == "response")
         assertFalse("sensitive-body" in error!!.stackTraceToString())
         assertEquals("timeout", AiFailure.from(java.net.SocketTimeoutException("private")).code)

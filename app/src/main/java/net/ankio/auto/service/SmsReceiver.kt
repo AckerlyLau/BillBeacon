@@ -91,6 +91,7 @@ class SmsReceiver : BroadcastReceiver() {
         fun finishBroadcast() {
             if (finished.compareAndSet(false, true)) {
                 runCatching { pendingResult?.finish() }
+                    .onFailure { Logger.w("Finishing SMS receiver failed: ${it.javaClass.simpleName}") }
             }
         }
 

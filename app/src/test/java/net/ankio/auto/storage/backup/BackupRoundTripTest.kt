@@ -18,6 +18,8 @@ import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.db.Db
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AppDataModel
@@ -386,6 +388,133 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(listOf("private-model-key", "private-assistant-key", "private-export", "private-dav", "private-yimu"),
             listOf(PrefManager.apiKey, PrefManager.agentApiKey, PrefManager.billExportToken,
                 PrefManager.webdavPassword, PrefManager.yimuMcpToken))
+    }
+
+    @Test fun normalAndEncryptedPackagesKeepAllProfileMetadataButOnlyOptInTransfersKeys() {
+        val manager = BackupFileManager(app)
+        val chat = AiModelProfile("a", "First", AiProtocol.OPENAI_RESPONSES, license.url("/a/v1").toString(), "m1")
+        val other = AiModelProfile("b", "Second", AiProtocol.ANTHROPIC, license.url("/b").toString(), "m2")
+        val keys = listOf("primary-fixture", "secondary-fixture")
+        PrefManager.saveAiProfile(chat, keys[0])
+        PrefManager.saveAiProfile(other, keys[1])
+        PrefManager.activateAiProfile("b")
+        drive { PrefManager.syncAllToBackend() }
+        val copies = (0..2).map { index ->
+            PrefManager.backupEncrypt = index > 0
+            PrefManager.backupIncludeCredentials = index != 1
+            val file = app.cacheDir.resolve("models-$index.pk")
+            drive { manager.packData(file.path) }
+            val opened = app.cacheDir.resolve("models-$index")
+            val code = if (index == 0) null else BackupKey.current()
+            val encrypted = ZipUtils.unzip(file.path, opened.path, code)
+            val settings = opened.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("settings.xml")
+            assertTrue(Setting.AI_PROFILES in settings.readText())
+            assertFalse(Setting.AI_PROFILE_KEYS in settings.readText())
+            val payload = opened.resolve(RestoreHandoff.CREDENTIALS)
+            assertEquals(index == 2, payload.exists())
+            assertEquals(index == 2, RestoreHandoff.CREDENTIALS in encrypted)
+            for (part in opened.walk().filter { it.isFile && it != payload }) {
+                val text = part.readBytes().toString(Charsets.ISO_8859_1)
+                assertTrue(part.name, keys.none { it in text })
+            }
+            if (index == 2) {
+                val values = JsonParser.parseString(payload.readText()).asJsonObject
+                val map = JsonParser.parseString(values[Setting.AI_PROFILE_KEYS].asString).asJsonObject
+                assertEquals(keys, listOf(map["a"].asString, map["b"].asString))
+            }
+            Triple(file, settings, code)
+        }
+        for ((index, copy) in copies.withIndex()) {
+            val (file, settings, code) = copy
+            // The test process has a JVM preference store in place of native MMKV. Open the
+            // actual settings.xml as the destination store before consuming the .pk handoff.
+            val destination = "restored-models-$index"
+            settings.copyTo(app.dataDir.resolve("shared_prefs/$destination.xml"))
+            val restored = app.getSharedPreferences(destination, 0)
+            PrefManager.useForTest(restored)
+            assertEquals("", PrefManager.apiKey)
+            drive { manager.unpackData(file, code) }
+            PrefManager.useForTest(restored)
+            assertEquals(listOf(chat, other), PrefManager.aiProfiles)
+            assertEquals("b", PrefManager.activeAiProfileId)
+            assertEquals("m2", PrefManager.apiModel)
+            assertEquals(if (index == 2) keys[1] else "", PrefManager.apiKey)
+            assertEquals(if (index == 2) keys[0] else "", PrefManager.aiProfileKey("a"))
+            assertNull(setting(Setting.AI_PROFILE_KEYS))
+            assertNull(setting(Setting.API_KEY))
+        }
+    }
+
+    @Test fun encryptedLegacyArchiveImportsSharedAndFormerAssistantExactlyOnce() {
+        val manager = BackupFileManager(app)
+        val file = app.cacheDir.resolve("legacy-models.pk")
+        with(PrefManager) {
+            apiProvider = "DeepSeek"
+            apiModel = "old-billing"
+            apiKey = "billing-credential"
+            agentUseCustomModel = true
+            agentApiProvider = "Gemini"
+            agentApiUri = license.url("/g/v1beta").toString()
+            agentApiModel = "old-assistant"
+            agentApiKey = "former-credential"
+            backupEncrypt = true
+            backupIncludeCredentials = true
+        }
+        drive { manager.packData(file.path) }
+        val recovery = BackupKey.current()
+        val out = app.cacheDir.resolve("legacy-models")
+        ZipUtils.unzip(file.path, out.path, recovery)
+        val xml = out.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("settings.xml").readText()
+        assertFalse(Setting.AI_PROFILES in xml)
+        assertTrue(Setting.AGENT_API_MODEL in xml)
+        assertFalse("-credential" in xml)
+        val keys = JsonParser.parseString(out.resolve(RestoreHandoff.CREDENTIALS).readText()).asJsonObject
+        assertEquals(setOf(Setting.API_KEY, Setting.AGENT_API_KEY), keys.keySet())
+        PrefManager.agentApiKey = ""
+        PrefManager.apiKey = ""
+        drive { manager.unpackData(file, recovery) }
+        val original = PrefManager.aiProfiles
+        assertEquals(listOf("old-billing", "old-assistant"), original.map { it.model })
+        assertEquals(AiProtocol.GEMINI, original.last().protocol)
+        assertEquals("billing-credential", PrefManager.apiKey)
+        assertEquals("former-credential", PrefManager.aiProfileKey(original.last().id))
+        assertFalse(PrefManager.agentUseCustomModel)
+        assertNull(RestoreHandoff(app).onStartup())
+        assertEquals(original, PrefManager.aiProfiles)
+        assertEquals("old-billing", PrefManager.apiModel)
+    }
+
+    @Test fun plainRestoreKeepsOnlyKeysBelongingToTheSameProfileAndServer() {
+        val row = AiModelProfile("known", "Example", AiProtocol.OPENAI_CHAT, license.url("/a").toString(), "m")
+        PrefManager.saveAiProfile(row, "device-ai-credential")
+        val handoff = RestoreHandoff(app)
+        handoff.install(handoff.prepare(app.cacheDir, null))
+        assertNull(handoff.onStartup())
+        assertEquals("device-ai-credential", PrefManager.apiKey)
+        val prepared = handoff.prepare(app.cacheDir, null)
+        val incoming = row.copy(baseUrl = license.url("/different").toString())
+        app.getSharedPreferences("it", 0).edit().putString(Setting.AI_PROFILES,
+            net.ankio.auto.utils.AiProfiles.encode(listOf(incoming))).commit()
+        handoff.install(prepared)
+        assertNull(handoff.onStartup())
+        assertEquals(incoming, PrefManager.aiProfiles.single())
+        assertEquals("", PrefManager.apiKey)
+        assertEquals("", PrefManager.aiProfileKey(row.id))
+    }
+
+    @Test fun restoringBlankSettingsCannotTurnThePreviousKeyIntoALegacyAccount() {
+        val row = AiModelProfile("old", "Example", AiProtocol.ANTHROPIC, license.url("/old").toString(), "m")
+        PrefManager.saveAiProfile(row, "old-model-credential")
+        val handoff = RestoreHandoff(app)
+        val prepared = handoff.prepare(app.cacheDir, null)
+        app.getSharedPreferences("it", 0).edit().clear().commit()
+        handoff.install(prepared)
+        repeat(2) {
+            assertNull(handoff.onStartup())
+            assertTrue(PrefManager.aiProfiles.isEmpty())
+            assertTrue(PrefManager.apiKey.isEmpty())
+            assertTrue(PrefManager.aiProfileKey(row.id).isEmpty())
+        }
     }
 
     @Test fun typedXmlIgnoresDeadMmkvAndDoesNotScanBillsForPasswordSubstrings() {

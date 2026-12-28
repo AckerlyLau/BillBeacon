@@ -59,21 +59,11 @@ open class TapRT(
     }
 
     private fun addToFeatureVector(vector: ArrayDeque<Float>, size: Int, start: Int) {
-        var startIndex = start
         val iterator = vector.iterator()
         var index = 0
-        while (iterator.hasNext()) {
-            if (index < size) {
-                iterator.next()
-            } else {
-                if (index >= _sizeFeatureWindow + size) {
-                    return
-                }
-                val featureVector = _fv
-                val next = iterator.next()
-                featureVector[startIndex] = next
-                startIndex++
-            }
+        while (index < size + _sizeFeatureWindow && iterator.hasNext()) {
+            val value = iterator.next()
+            if (index >= size) _fv[start + (index - size)] = value
             index++
         }
     }

@@ -24,8 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.ui.screen.sheet.SheetButton
 import net.ankio.auto.ui.screen.sheet.editorInputSpec
@@ -72,7 +70,7 @@ class EditorDialogBuilder internal constructor(context: Context) : BottomSheetDi
             modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("editor_input"),
             label = hint,
             keyboardOptions = spec.keyboard,
-            visualTransformation = if (spec.masked) PasswordVisualTransformation() else VisualTransformation.None,
+            secure = spec.masked,
             singleLine = !multiLine,
             minLines = if (multiLine) minLines else 1,
             maxLines = if (multiLine) maxLines else 1,

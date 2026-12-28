@@ -76,6 +76,7 @@ class RepeatToast(
             RepeatToastContent(message, action) {
                 Logger.d("RepeatToast action clicked")
                 runCatching { onAction.invoke() }
+                    .onFailure { Logger.w("RepeatToast action failed: ${it.javaClass.simpleName}") }
                 dismissInternal()
             }
         }
@@ -138,7 +139,7 @@ class RepeatToast(
                 } else {
                     wm.removeView(view)
                 }
-            }.onFailure { Logger.w("RepeatToast removeView failed: ${it.message}") }
+            }.onFailure { Logger.w("RepeatToast removeView failed: ${it.javaClass.simpleName}") }
         }
         created?.destroy()
     }

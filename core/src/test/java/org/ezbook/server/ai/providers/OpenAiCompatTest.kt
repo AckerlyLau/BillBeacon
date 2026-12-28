@@ -37,8 +37,8 @@ class OpenAiCompatTest : CoreTestBase() {
         set(Setting.API_URI, mock.url("/v1/").toString())
         org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "sk-1" }
         mock.enqueue(ok())
-        val p = ai.getProvider("ChatGPT")
-        assertEquals("ok", ai.request("s", "u", p).getOrThrow())
+        db.settingDao().set(Setting.API_PROVIDER, "ChatGPT")
+        assertEquals("ok", ai.request("s", "u").getOrThrow())
         val req = mock.takeRequest()
         assertTrue(req.path!!, req.path == "/v1/chat/completions")
         assertEquals("Bearer sk-1", req.getHeader("Authorization"))
@@ -49,8 +49,8 @@ class OpenAiCompatTest : CoreTestBase() {
         set(Setting.API_URI, mock.url("/").toString().trimEnd('/'))
         org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "  " }
         mock.enqueue(ok())
-        val p = ai.getProvider("ChatGPT")
-        assertEquals("ok", ai.request("s", "u", p).getOrThrow())
+        db.settingDao().set(Setting.API_PROVIDER, "ChatGPT")
+        assertEquals("ok", ai.request("s", "u").getOrThrow())
         assertNull(mock.takeRequest().getHeader("Authorization"))
     }
 }

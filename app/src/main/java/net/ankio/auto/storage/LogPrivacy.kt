@@ -9,18 +9,27 @@ import java.util.concurrent.ConcurrentHashMap
 internal object LogPrivacy {
     private val secrets = ConcurrentHashMap<String, String>()
 
-    fun clearForTest() = secrets.clear()
+    @Volatile private var profileKeys: Collection<String> = emptyList()
+
+    fun protectProfiles(keys: Collection<String>) {
+        profileKeys = keys.filter(String::isNotBlank)
+    }
+
+    fun clearForTest() {
+        profileKeys = emptyList()
+        secrets.clear()
+    }
 
     fun protect(slot: String, secret: String) {
         if (secret.isBlank()) secrets.remove(slot) else secrets[slot] = secret
     }
 
     fun clean(text: String): String =
-        redactSensitiveFields(text, diagnostics = true, registered = secrets.values)
+        redactSensitiveFields(text, diagnostics = true, registered = secrets.values + profileKeys)
 
     /** 会话要保留用户给出的账户、商户和备注，只遮盖凭据及其常见转义。 */
     fun sessionText(text: String): String =
-        redactSensitiveFields(text, diagnostics = false, registered = secrets.values)
+        redactSensitiveFields(text, diagnostics = false, registered = secrets.values + profileKeys)
 
     fun trace(error: Throwable): String {
         // 遇到敏感异常时只从 Throwable 的结构化字段重建，不把正文中的换行当作栈帧。

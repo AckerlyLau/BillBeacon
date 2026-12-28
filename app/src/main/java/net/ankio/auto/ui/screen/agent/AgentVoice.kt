@@ -1,5 +1,6 @@
 package net.ankio.auto.ui.screen.agent
 
+import net.ankio.auto.storage.Logger
 import androidx.compose.runtime.rememberUpdatedState
 
 import android.Manifest
@@ -43,6 +44,7 @@ internal fun VoiceInput(enabled: Boolean, onResult: (String) -> Unit) {
         val old = recognizer
         recognizer = null
         runCatching { old?.destroy() }
+            .onFailure { Logger.w("Releasing voice input failed: ${it.javaClass.simpleName}") }
     }
     fun failed() {
         release()

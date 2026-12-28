@@ -1,24 +1,13 @@
-
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.androidApplication)
-    alias(libs.plugins.kotlinAndroid)
     alias(libs.plugins.composeCompiler)
-    // alias(libs.plugins.autoresconfig) // AGP 9.x compat
 }
 
-// autoResConfig { // AGP 9.x compat
-// 
-//     generateClass.set(true)
-//     generateRes.set(false)
-//     generatedClassFullName.set("net.ankio.auto.util.LangList")
-//     generatedArrayFirstItem.set("SYSTEM")
-// }
-
-val appVersionCode: Int by rootProject.extra
-val appVersionName: String by rootProject.extra
-val appApplicationId: String by rootProject.extra
+val appVersionCode = rootProject.extra["appVersionCode"] as Int
+val appVersionName = rootProject.extra["appVersionName"] as String
+val appApplicationId = rootProject.extra["appApplicationId"] as String
 
 base {
     archivesName.set("app-$appVersionName($appVersionCode)")
@@ -38,7 +27,6 @@ android {
         }
     }
 
-
     defaultConfig {
         applicationId = appApplicationId
         minSdk = 35
@@ -47,8 +35,6 @@ android {
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         flavorDimensions += "version"
-
-
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -120,11 +106,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        }
-    }
     packaging {
         // 普通资源（非 .so）放这里
         resources {
@@ -137,11 +118,6 @@ android {
             useLegacyPackaging = true
         }
     }
-
-
-
-
-
 
     androidResources {
         additionalParameters.addAll(
@@ -175,6 +151,8 @@ android {
 dependencies {
     // Compose BOM 与依赖（版本由 BOM 统一管理）
     implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.materialkolor.utilities)
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
@@ -184,12 +162,8 @@ dependencies {
     // Activity 与 ViewModel 集成
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    // Miuix UI
-    implementation(libs.miuix)
 
-
-
-    // 打包依赖
+    // Android 运行时
     implementation(libs.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.navigation.compose)
@@ -197,33 +171,21 @@ dependencies {
     implementation(libs.androidx.activity)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.work.runtime.ktx)
-
+    implementation(libs.androidx.lifecycle.service)
 
     // gson
     implementation(libs.gson)
-
-    // toast
-    implementation(libs.toaster)
-    implementation(libs.androidx.lifecycle.service)
-
-
-
 
     // okhttp
     implementation(libs.okhttp)
 
     implementation(project(":core"))
-    implementation(project(":theme"))
     implementation(project(":ocr"))
     implementation(project(":tap"))
 
     // debug依赖
     debugImplementation(libs.leakcanary.android)
 
-
-
-
-    // Miuix 已通过 libs.miuix (0.8.7) 引入，勿重复声明
     implementation(libs.mmkv)
     implementation(libs.zip4j)
     implementation(libs.coil.compose)

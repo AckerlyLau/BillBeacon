@@ -52,6 +52,8 @@ import net.ankio.auto.ui.screen.rule.RuleTags
 import net.ankio.auto.ui.screen.rule.rule
 import net.ankio.auto.ui.screen.setting.SettingTags
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
@@ -84,10 +86,8 @@ class HomeScreenTest : AppServerTestBase() {
 
     private fun openTabs() {
         PrefManager.helpDocumentationOpened = true
-        PrefManager.agentUseCustomModel = true
-        PrefManager.agentApiModel = "tab-model"
-        PrefManager.agentApiUri = license.url("/v1").toString()
-        PrefManager.agentApiKey = "synthetic"
+        PrefManager.saveAiProfile(AiModelProfile("tab", "Tab", AiProtocol.OPENAI_CHAT,
+            license.url("/v1").toString(), "tab-model"), "synthetic")
         compose.setContent {
             TestTheme {
                 view = LocalView.current

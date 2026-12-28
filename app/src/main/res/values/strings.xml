@@ -347,9 +347,9 @@
 
     <string name="setting_title_ai_config">AI Configuration</string>
     <string name="setting_ai_config">AI Configuration</string>
-    <string name="setting_ai_config_summary">Set up the shared AI model and assistant options</string>
-    <string name="ai_config_base">General AI model</string>
-    <string name="ai_config_shared_note">Bill recognition, categorization, monthly summaries and the assistant share this model by default. A successful text or vision test saves the settings.</string>
+    <string name="setting_ai_config_summary">Manage model profiles and assistant settings</string>
+    <string name="ai_config_base">Model profiles</string>
+    <string name="ai_config_shared_note">Tap a profile to use it for recognition, categories, monthly summaries and chat.</string>
     <string name="agent_options">AI ledger assistant</string>
     <string name="setting_ai_feature_available">Enable AI Features</string>
     <string name="setting_ai_feature_available_summary">Master switch for AI recognition and analysis</string>
@@ -358,8 +358,8 @@
     <string name="ai_test_vision">Test Vision</string>
     <string name="ai_test_result">Test Result</string>
     <string name="ai_test_success_message">AI connection successful! The model is working properly.</string>
-    <string name="ai_test_failed_message">Connection failed. Check the provider, address, model and key.</string>
-    <string name="ai_test_no_config">Choose a provider or enter a custom endpoint, then enter a model name.</string>
+    <string name="ai_test_failed_message">Connection failed. Check the protocol, base URL, model and API key.</string>
+    <string name="ai_test_no_config">Enter the base URL and model name before testing.</string>
     <string name="setting_backup_to_local">Backup to local</string>
     <string name="setting_backup_to_local_summary">Export data to local file</string>
     <string name="setting_restore_from_local">Restore from local</string>
@@ -569,18 +569,17 @@
 
     <!-- Page titles & subtitles -->
     <string name="ai_settings_title">AI Settings</string>
-    <string name="ai_settings_subtitle">Configure your preferred AI service, model, and API token</string>
+    <string name="ai_settings_subtitle">Select a protocol and enter your server details. Next saves the profile. Leave the form blank to skip.</string>
 
     <!-- Form hints / labels -->
     <string name="ai_fetch_models">Fetch models</string>
     <string name="ai_choose_model">Choose a model</string>
     <string name="ai_models_unavailable">No models found. Check the address and key or enter a model name manually.</string>
-    <string name="ai_endpoint_required">Enter the base URL for your custom endpoint first.</string>
+    <string name="ai_endpoint_required">Enter a valid base URL without credentials.</string>
     <string name="ai_temperature_invalid">Enter a temperature from 0.0 to 1.5.</string>
-    <string name="ai_provider_hint">AI Provider</string>
+    <string name="ai_provider_hint">Protocol</string>
     <string name="ai_model_hint">AI Model</string>
-    <string name="ai_token_hint">API Token</string>
-    <string name="ai_get_token">Get Token</string>
+    <string name="ai_token_hint">API key</string>
     <string name="ai_local_model_path">Model File</string>
 
     <!-- Usage chip section -->
@@ -617,19 +616,13 @@
 
     <string name="settings_theme">Theme</string>
     <string name="settings_color_mode">Color Mode</string>
-    <string name="color_mode_system_miui">System (MIUI)</string>
-    <string name="color_mode_light_miui">Light (MIUI)</string>
-    <string name="color_mode_dark_miui">Dark (MIUI)</string>
+    <string name="color_mode_system_miui">System</string>
+    <string name="color_mode_light_miui">Light</string>
+    <string name="color_mode_dark_miui">Dark</string>
     <string name="color_mode_system_monet">System (Monet)</string>
     <string name="color_mode_light_monet">Light (Monet)</string>
     <string name="color_mode_dark_monet">Dark (Monet)</string>
     <string name="color_mode_dark_amoled">Dark (AMOLED)</string>
-    <string name="settings_ui_mode">UI Style</string>
-    <string name="settings_ui_mode_summary">Miuix (HyperOS) or Material Design</string>
-    <string name="settings_ui_mode_miuix">Miuix</string>
-    <string name="settings_ui_mode_material">Material</string>
-    <string name="settings_miuix_monet">Miuix Monet</string>
-    <string name="settings_miuix_monet_summary">Enable dynamic color in Miuix mode (MIUI devices may conflict)</string>
     <string name="settings_system_theme_color">System Theme Color</string>
     <string name="settings_theme_color">Theme Color</string>
     <string name="dark_theme">Dark Theme</string>
@@ -1106,7 +1099,7 @@
     <string name="setting_desc_data_management">Auto Backup · Local Backup · WebDAV Backup</string>
 
     <string name="setting_title_appearance">Appearance</string>
-    <string name="setting_desc_appearance">UI Style · Color Mode · Theme Color</string>
+    <string name="setting_desc_appearance">Color mode · Accent · Display scale</string>
 
     <string name="setting_title_system">System Settings</string>
     <string name="setting_desc_system">Rules and upstream services · Advanced features</string>
@@ -1173,7 +1166,6 @@
     <string name="setting_bill_export_test_queued">Bill export started</string>
     <string name="setting_bill_export_test_success">Bill export complete: pulled %1$d, posted %2$d</string>
     <string name="setting_bill_export_test_failed">Bill export failed: %1$s</string>
-    <string name="ai_provider_empty">No providers available</string>
     <string name="perm_optional_missing_hint">%1$d optional permission(s) not granted; some features may be limited</string>
     <string name="success_view_doc">View Documentation</string>
     <string name="success_doc_url" translatable="false">https://github.com/AckerlyLau/BillBeacon#readme</string>
@@ -1414,17 +1406,9 @@
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">Tune with AI</string>
     <string name="agent_privacy">Your model can read masked messages and bill samples, totals, rules, catalog entries and capture settings. Queries are read-only. You confirm changes.</string>
-    <string name="agent_custom">Use a separate model</string>
-    <string name="agent_custom_note">Settings for a separate model are saved as you edit. Turn this off to use the general model. Tool and reasoning settings stay separate.</string>
-    <string name="agent_model">Model</string>
-    <string name="agent_shared">Accounting AI</string>
-    <string name="agent_custom_endpoint">Custom endpoint</string>
-    <string name="agent_endpoint">API endpoint</string>
-    <string name="agent_endpoint_note">Leave blank for the provider default. For a custom service, enter its base URL.</string>
-    <string name="agent_key">Assistant API key</string>
+    <string name="agent_custom">Preview</string>
+    <string name="agent_shared">Active profile</string>
     <string name="agent_key_note">Stored on this device. Only included in encrypted backups when selected.</string>
-    <string name="agent_default_model">Provider default</string>
-    <string name="agent_request">Request parameters</string>
     <string name="agent_advanced">Advanced options</string>
     <string name="agent_advanced_open">Expand advanced options</string>
     <string name="agent_advanced_close">Collapse advanced options</string>
@@ -1449,7 +1433,7 @@
     <string name="agent_auto">Automatic</string>
     <string name="agent_native">Prefer native tools</string>
     <string name="agent_probe">Check tool support</string>
-    <string name="agent_probe_note">Tests the current form without saving changes to the general model. Tool support is cached by endpoint and model.</string>
+    <string name="agent_probe_note">Test these settings without saving the draft. Tool support is cached by endpoint and model.</string>
     <string name="agent_native_ok">Connected. Native tools available.</string>
     <string name="agent_react_ok">Connected. Using JSON ReAct.</string>
     <string name="agent_connection_error">Request failed. Check the model settings and network.</string>
@@ -1482,7 +1466,7 @@
     <string name="agent_reconcile">Reconciling bills and checking categories…</string>
     <string name="agent_samples">Looking up recent samples…</string>
     <string name="agent_dry_run">Testing and previewing changes…</string>
-    <string name="agent_placeholder">Bills or rules</string>
+    <string name="agent_placeholder">Bills and rules</string>
     <string name="agent_stop">Stop</string>
     <string name="agent_send">Send</string>
     <string name="agent_voice">Dictate</string>

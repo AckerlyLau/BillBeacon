@@ -11,7 +11,7 @@
 
 ## 开发与测试
 
-准备 JDK 21、Android SDK 37.1、Build Tools 37.0.0，以及包含 `theme` 和 `ai` 子模块的源码。先看[系统架构](ARCHITECTURE.md)与[工作原理](docs/developer-guide/principles.md)，再根据变更范围选择测试。
+准备 JDK 21、Android SDK 37.1 和 Build Tools 37.0.0，克隆主仓库即可。先看[系统架构](ARCHITECTURE.md)与[工作原理](docs/developer-guide/principles.md)，再根据变更范围选择测试。
 
 ```bash
 ./gradlew :app:testDebugUnitTest --tests '*BillBufferPageTest*'
@@ -19,7 +19,7 @@
 ./gradlew :app:assembleRelease
 ```
 
-- 页面沿用 `AnkioTheme`，不在 `:app` 直接依赖或导入 Material3。同步提供中英文文案和可访问说明，检查窄屏、明暗模式、字号及滚动。截图只用合成数据。
+- 页面复用 `:app` 内的 `AnkioTheme` 封装，底层使用官方 Material 3。同步提供中英文文案和可访问说明，检查窄屏、明暗模式、字号及滚动。截图只用合成数据。
 - 核心逻辑保持进程内调用。新增记账适配器要声明读写能力，覆盖成功、拒绝、离线和取消。通过 Room 测试库和回环模拟服务复现，避免调用真实模型、激活、上报或写账。
 - 数据兼容涉及 Room v25、`.pk` 恢复和旧本地账本标识。不得改写历史 schema。涉及迁移时保留旧样本，验证失败可回滚。日志与异常只输出必要的脱敏诊断。
 - 保留原作者版权头。新文件注明贡献者与 GPL-3.0 许可，第三方资源说明来源和授权。不要夹带密钥、真实样本、构建产物或无关格式改动。

@@ -36,7 +36,7 @@ class PreferencesSnapshotTest {
     fun backup_keepsIndependentXmlButReplacesLegacySettingsAndExcludesMmkv() {
         val dataDir = tmp.newFolder("data")
         dataDir.write("shared_prefs/settings.xml", "<map><string name=\"stale\">old</string></map>")
-        dataDir.write("shared_prefs/theme_prefs.xml", "<map><string name=\"ui_mode\">miuix</string></map>")
+        dataDir.write("shared_prefs/theme_prefs.xml", "<map><string name=\"appearance\">light</string></map>")
         dataDir.write("files/mmkv/settings", "mmkv-bin")
         dataDir.write("files/mmkv/settings.crc", "mmkv-crc")
         dataDir.write("files/other.txt", "skip")
@@ -135,7 +135,7 @@ class PreferencesSnapshotTest {
     @Test
     fun backupThenRestore_roundTrip() {
         val src = tmp.newFolder("src")
-        src.write("shared_prefs/theme_prefs.xml", "<map><string name=\"ui_mode\">material</string></map>")
+        src.write("shared_prefs/theme_prefs.xml", "<map><string name=\"appearance\">dark</string></map>")
         src.write("files/mmkv/settings", "mmkv-roundtrip")
         src.write("files/mmkv/settings.crc", "crc-roundtrip")
         val backupDir = tmp.newFolder("backup")

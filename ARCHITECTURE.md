@@ -13,20 +13,17 @@ v1.0.0 的安装标识为 `com.ackerly.billbeacon`，源码命名空间保留 `n
 ```mermaid
 flowchart LR
     app[":app"] --> core[":core"]
-    app --> theme[":theme"]
     app --> ocr[":ocr"]
     app --> tap[":tap"]
-    core --> ai[":ai"]
     core -. 单元测试样本 .-> fixtures[":test"]
 ```
 
 | 模块 | 职责 |
 | --- | --- |
-| `:app` | Compose 页面、系统权限、通知和短信入口、OCR 调度、前台服务、浮窗、偏好设置、备份封装与 Android Intent |
-| `:core` | Kotlin API 门面、账单分析、记账软件适配、Room、QuickJS、AI 调用及外网请求工具 |
+| `:app` | 基于官方 Material 3 的 `net.ankio.theme` 封装、Compose 页面、系统权限、通知和短信入口、OCR 调度、前台服务、浮窗、偏好设置、备份封装与 Android Intent |
+| `:core` | Kotlin API 门面、账单分析、记账软件适配、Room、QuickJS、AI 协议与模型请求、外网请求工具 |
 | `:ocr` | 通过 PaddleOCR 识别截图中的文字 |
 | `:tap` | 通过 Columbus、LiteRT 和设备手势支持双击背部触发 |
-| `:theme`、`:ai` | 外部子模块，分别提供 UI 组件和模型提供商。宿主在 `gradle/submodules/` 维护构建脚本 |
 | `:test` | JVM 场景样本与并发回放。调用方注入分析函数，正式 APK 不包含样本 |
 
 ## 进程启动与保活
@@ -67,14 +64,14 @@ flowchart TD
 
 `AnalysisParams` 传递来源包、类型、原文或图片、历史数据重放标记和手动触发标记。规则使用原来的 `data` 字符串、`window.rules` 和 `rule.obj.get(data)`，命中后附加 `ruleName` 并输出账单 JSON。分类脚本沿用原有字段和参数次序。规则拉取格式和规则执行格式均与上游保持兼容。
 
-`AiAPI.requestStreamFlow` 收集时调用提供商，按原样传递文本片段和错误。旧回调由同一 Flow 驱动。分析任务按起止时间防重，启动时恢复待处理任务，超过 30 分钟未更新的未完成任务标为失败。报告无法提取 JSON 对象时重试一次。
+`AiManager` 与 `AgentLlmClient` 共用 `AiProtocol`，支持 OpenAI Chat、OpenAI Responses、Gemini 和 Anthropic。`AiAPI.requestStreamFlow` 收集时发起请求，按原样传递文本片段和错误。旧回调由同一 Flow 驱动。分析任务按起止时间防重，启动时恢复待处理任务，超过 30 分钟未更新的未完成任务标为失败。报告无法提取 JSON 对象时重试一次。
 
 云规则激活与下载接入上游作者的 `license.ez-book.org` 服务。系统设置中的 `enableUpstreamRuleReport` 默认关闭。待识别数据页据此决定是否显示按钮，上传方法另行检查开关。用户开启并主动上报时，样本才会进入上游 Pastebin，随后打开上游反馈入口。识别管线与下载规则都不依赖上报。
 
 ## 规则调优和财务助手
 
-- AI 标签页通过 Activity 级 `AgentChatViewModel`（键为 `ai_tab`）跨标签保留会话和正在生成的回复。从映射、缓冲区或设置打开助手时，使用同一份会话列表。首页概览、分析详情和 AI 总结可按月份或自定义时段打开追问会话，预填日期和收支合计。系统语音识别结果先填入输入框。独立助手配置和记账服务商配置分别解析。密钥保存在 noBackupFilesDir 下的独立 MMKV。核心按服务商及本次请求的地址向宿主取密钥，Room 只保存分析所用的非敏感配置。端点与模型的能力缓存只存摘要和布尔值。
-- `AgentSessions` 用 `AtomicFile` 将索引、各会话的问答及压缩摘要写入应用私有的 `filesDir/agent_sessions/`。写入前遮蔽凭据，工具参数与待执行的提案不落盘。切换和冷启动时恢复该会话的上下文，重建 `AgentContextManager`。用量优先按服务端返回值校准。默认上下文长度 128000，输出预留 8192，按可用空间的 85% 得到压缩触发线 101836。配置、探测和上限查询按当前表单选择通用或独立模型。
+- AI 标签页通过 Activity 级 `AgentChatViewModel`（键为 `ai_tab`）跨标签保留会话和正在生成的回复。从映射、缓冲区或设置打开助手时，使用同一份会话列表。首页概览、分析详情和 AI 总结可按月份或自定义时段打开追问会话，预填日期和收支合计。系统语音识别结果先填入输入框。识账和助手共享当前激活档案。Room 仅保存非敏感配置。每个档案的密钥通过 ID 关联，保存在 `noBackupFilesDir` 下的独立 MMKV。正式请求使用同一份档案和凭据快照，避免切换时把密钥发给其他端点。端点与模型的能力缓存只存摘要和布尔值。
+- `AgentSessions` 用 `AtomicFile` 将索引、各会话的问答及压缩摘要写入应用私有的 `filesDir/agent_sessions/`。写入前遮蔽凭据，工具参数与待执行的提案不落盘。切换和冷启动时恢复该会话的上下文，重建 `AgentContextManager`。用量优先按服务端返回值校准。默认上下文长度 128000，输出预留 8192，按可用空间的 85% 得到压缩触发线 101836。临时表单测试、探测和上限查询不会改写活动模型。
 - 自动压缩把早期问答合入摘要，保留最近两轮和当前提问。发送时跳过已归纳的轮次，屏幕仍保留原消息。手动压缩恰好两轮时保留最后一轮。遇到超限至多压缩重试一次。清空会话会清除摘要和用量状态。
 - `AgentLoop` 每轮最多 16 步，单次模型调用超时 180 秒，支持 OpenAI 兼容接口、Gemini、原生工具调用及 JSON ReAct。模型只能查询或提案，无法应用、回滚或调用一木写入工具。
 - `AgentLedger` 经 `McpLedgerAdapter` 路由。一木在线可用 18 项只读工具，其他应用读取已提交的本地账单和目录。实时指标缺失时返回不可用。一木使用 `YiMuConnection` 查询统计、分页明细及完整时段的对账数据。统计、明细与巡检分别限制在 366、180 和 90 个自然日。离线以镜像优先，按账单关联去重并补充本地父单，独有指标返回不可用。只有完整在线查询才报告范围内缺单和差异。误分类巡检复用已启用规则的隔离试跑。账户、对方账户和备注可用于查账，返回前遮蔽凭据和长卡号，按 UTF-8 字节限制到 16 KiB，合计数覆盖完整窗口。
@@ -140,6 +137,6 @@ flowchart TD
 ./gradlew jacocoAggregateReport
 ```
 
-JaCoCo 聚合覆盖 `:app`、`:core`、`:ocr`、`:tap` 和 `:theme`。发布包保留 QuickJS、PaddleOCR 和 MMKV 所需的 JNI 入口。
+JaCoCo 聚合覆盖 `:app`、`:core`、`:ocr` 和 `:tap`。发布包保留 QuickJS、PaddleOCR 和 MMKV 所需的 JNI 入口。
 
 另见[规则执行路径](docs/rule-engine-design.md)、[核心入口](core/src/main/java/org/ezbook/server/README.md)和[安全策略](SECURITY.md)。

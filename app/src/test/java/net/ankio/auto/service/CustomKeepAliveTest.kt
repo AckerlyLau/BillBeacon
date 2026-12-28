@@ -65,6 +65,7 @@ class CustomKeepAliveTest : AppServerTestBase() {
             Setting.LISTENER_APP_LIST, Setting.NOTE_FORMAT, Setting.AI_CATEGORY_RECOGNITION,
             Setting.SETTING_ASSET_MANAGER, Setting.SETTING_CURRENCY_MANAGER, Setting.SETTING_BASE_CURRENCY,
             Setting.AUTO_ASSET_MAPPING, Setting.AI_ASSET_MAPPING, Setting.DEFAULT_BOOK_NAME, Setting.FEATURE_AI_AVAILABLE,
+            Setting.AI_PROFILES, Setting.AI_ACTIVE_PROFILE_ID,
             Setting.API_PROVIDER, Setting.API_URI, Setting.API_MODEL, Setting.AI_BILL_RECOGNITION_PROMPT,
             Setting.AI_ASSET_MAPPING_PROMPT, Setting.AI_CATEGORY_RECOGNITION_PROMPT, Setting.AI_SUMMARY_PROMPT,
             Setting.AI_MONTHLY_SUMMARY, Setting.RULE_MATCH_INCLUDE_DISABLED, Setting.DEBUG_MODE,
@@ -73,7 +74,7 @@ class CustomKeepAliveTest : AppServerTestBase() {
         assertTrue(body.isNotEmpty() && Setting.DEBUG_MODE in body)
         assertFalse("framework" in body)
         assertFalse("key_framework" in body)
-        assertFalse(Setting.BOOK_APP_ID in body || Setting.API_KEY in body)
+        assertFalse(Setting.BOOK_APP_ID in body || Setting.API_KEY in body || Setting.AI_PROFILE_KEYS in body)
     }
 
     @Test

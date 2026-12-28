@@ -105,13 +105,13 @@ open class App : Application() {
         })
         registerBillDispatcher()
         val restoreNotice = RestoreHandoff(this).onStartup()
-        CoreRuntime.setApiKeyProvider { PrefManager.apiKey }
-        CoreRuntime.setBoundApiKeyProvider(PrefManager::boundApiKey)
+        PrefManager.bindAi()
         CurrencyService.setEnabledProvider { PrefManager.featureMultiCurrency }
         CoreRuntime.init(this)
         PrefManager.bindCaptureConfig()
         launchIO {
             net.ankio.auto.http.api.SettingAPI.clearLocalSecrets()
+            PrefManager.syncAiSettings()
             PrefManager.syncCaptureSettings()
         }
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）

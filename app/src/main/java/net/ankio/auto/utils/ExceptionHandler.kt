@@ -29,6 +29,7 @@ class ExceptionHandler private constructor(private val context: Context) :
         fun init(context: Context) {
             ExceptionHandler(context)
             runCatching { prune(context) }
+                .onFailure { android.util.Log.w("BillBeacon", "Pruning crash reports failed: ${it.javaClass.simpleName}") }
         }
 
 

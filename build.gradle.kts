@@ -3,13 +3,10 @@
 
 plugins {
     alias(libs.plugins.androidApplication) apply false
-    alias(libs.plugins.kotlinAndroid) apply false
     alias(libs.plugins.composeCompiler) apply false
     alias(libs.plugins.androidLibrary) apply false
     alias(libs.plugins.ksp) apply false
-    alias(libs.plugins.autoresconfig) apply false
     alias(libs.plugins.kotlinJvm) apply false
-    alias(libs.plugins.kotlinSerialization) apply false
 }
 
 tasks.register<Delete>("clean") {
@@ -17,17 +14,17 @@ tasks.register<Delete>("clean") {
 }
 
 // 版本号：CI 可通过 -PversionName=... / -PversionCode=... 覆盖
-val appVersionName by extra(
-    providers.gradleProperty("versionName").orElse("1.1.0").get()
+extra.set("appVersionName",
+    providers.gradleProperty("versionName").orElse("1.1.1").get()
 )
-val appVersionCode by extra(
+extra.set("appVersionCode",
     providers.gradleProperty("versionCode").map { it.toInt() }.orElse(
         java.util.Calendar.getInstance().let {
             it.get(java.util.Calendar.YEAR) * 10000 + (it.get(java.util.Calendar.MONTH) + 1) * 100 + it.get(java.util.Calendar.DAY_OF_MONTH)
         }
     ).get()
 )
-val appApplicationId by extra("com.ackerly.billbeacon")
+extra.set("appApplicationId", "com.ackerly.billbeacon")
 
 // ===== 构建变体裁剪与单元测试加速 =====
 // 仅在显式请求覆盖率任务（如 `./gradlew jacocoAggregateReport`）或传入 `-Pcoverage` 时启用 JaCoCo，
@@ -37,7 +34,7 @@ val enableCoverage = providers.gradleProperty("coverage").isPresent ||
         it.contains("jacoco", ignoreCase = true) || it.contains("Coverage", ignoreCase = true)
     }
 
-val coverageModules = listOf(":app", ":core", ":ocr", ":tap", ":theme")
+val coverageModules = listOf(":app", ":core", ":ocr", ":tap")
 subprojects {
     tasks.withType<Test>().configureEach {
         systemProperty("java.net.preferIPv4Stack", "true")
@@ -68,7 +65,12 @@ subprojects {
             ext.testOptions.unitTests.all { t ->
                 t.extensions.configure(JacocoTaskExtension::class.java) {
                     isIncludeNoLocationClasses = true
-                    excludes = listOf("jdk.internal.*")
+                    excludes = buildList {
+                        add("jdk.internal.*")
+                        // :app 的 LifecycleGuardTest 用 Robolectric 替身替换原生分类器。
+                        // 不采集替身字节码，:tap 的真实类仍参与插桩和聚合报告。
+                        if (t.project.path == ":app") add("net.ankio.tap.TapTfClassifier")
+                    }
                 }
             }
         }
@@ -111,7 +113,7 @@ tasks.register<JacocoReport>("jacocoAggregateReport") {
     executionData.setFrom(projs.map { p -> p.fileTree(p.layout.buildDirectory) { include("outputs/unit_test_code_coverage/debugUnitTest/*.exec", "jacoco/testDebugUnitTest.exec") } })
     classDirectories.setFrom(projs.map { p ->
         p.fileTree(p.layout.buildDirectory) {
-            include("tmp/kotlin-classes/debug/**", "intermediates/javac/debug/compileDebugJavaWithJavac/classes/**")
+            include("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes/**", "intermediates/javac/debug/compileDebugJavaWithJavac/classes/**")
             exclude(coverageExcludes)
         }
     })

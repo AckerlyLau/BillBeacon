@@ -63,19 +63,21 @@ class AgentLoopTest : CoreTestBase() {
             "function" to obj("name" to name, "arguments" to args))
     private fun next() = JsonParser.parseString(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).asJsonObject
 
-    @Test fun profileUsesAccountingDefaultsOverridesAndIndependentGemini() = runBlocking {
+    @Test fun profileUsesMigratedEndpointAndIsolatesTemporaryGemini() = runBlocking {
         db.settingDao().set(Setting.API_PROVIDER, "DeepSeek")
         org.ezbook.server.runtime.CoreRuntime.setApiKeyProvider { "fast" }
+        db.settingDao().set(Setting.API_URI, server.url("/").toString())
+        db.settingDao().set(Setting.API_MODEL, "fast")
         val default = AgentProfileResolver.resolve()
         assertEquals("fast", default.key)
-        assertEquals("https://api.deepseek.com/v1/chat/completions", default.url().toString())
+        assertEquals(server.url("/v1/chat/completions"), default.url())
         db.settingDao().set(Setting.API_URI, "https://example.invalid/compatible/v1/")
         db.settingDao().set(Setting.API_MODEL, "override")
         val shared = AgentProfileResolver.resolve(AgentOptions(false, "Gemini", "unused", key, "own", thinking = false))
         assertEquals("override", shared.model)
         assertEquals("/compatible/v1/chat/completions", shared.url().encodedPath)
         assertFalse(shared.thinking)
-        val independent = AgentProfileResolver.resolve(AgentOptions(true, "Gemini", key = key))
+        val independent = AgentProfileResolver.resolve(AgentOptions(true, "Gemini", server.url("/").toString(), key, "gemini-2.5-flash"))
         assertTrue(independent.gemini && independent.thinking)
         assertEquals(key, independent.key)
         assertTrue(independent.url().encodedPath.startsWith("/v1beta/models/gemini"))
@@ -132,8 +134,9 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(6, events.filterIsInstance<AgentEvent.ToolRunning>().size)
         val first = next()
         assertEquals(14, first.getAsJsonArray("tools").size())
-        assertEquals("enabled", first["thinking"].asJsonObject["type"].asString)
+        assertFalse(first.has("thinking") || first.has("enable_thinking"))
         val sent = next().getAsJsonArray("messages").toList()
+        assertEquals("核查", sent.first { it.asJsonObject.has("tool_calls") }.asJsonObject["reasoning_content"].asString)
         assertEquals(4, sent.count { it.asJsonObject["role"].asString == "tool" })
         val retry = next().getAsJsonArray("messages").last().asJsonObject
         assertTrue(retry["content"].asString.contains("餐饮 - 饮品"))
@@ -190,7 +193,7 @@ class AgentLoopTest : CoreTestBase() {
 
     @Test fun geminiFunctionResponseAndThoughtSignatureUseNativeProtocol() = runBlocking {
         fun gemini(vararg parts: JsonObject) = obj("candidates" to listOf(obj("content" to obj("parts" to parts))))
-        enqueue(gemini(obj("functionCall" to obj("name" to "list_catalog", "args" to JsonObject()),
+        enqueue(gemini(obj("functionCall" to obj("name" to "list_catalog", "id" to "gem-call", "args" to JsonObject()),
             "thoughtSignature" to "signature")))
         enqueue(gemini(obj("thought" to true, "text" to "核对"), obj("text" to "收到")))
         val events = AgentLoop(client(provider = "Gemini"), registry).run("hi").toList()
@@ -200,8 +203,12 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(key, request.getHeader("x-goog-api-key"))
         assertFalse(request.path!!.contains("mock-credential"))
         assertTrue(request.path!!.endsWith("/models/model-A:streamGenerateContent?alt=sse"))
-        val next = next().toString()
-        assertTrue("functionResponse" in next && "thoughtSignature" in next && "饮品" in next)
+        val second = next()
+        val parts = second["contents"].asJsonArray.map { it.asJsonObject["parts"].asJsonArray.first().asJsonObject }
+        assertEquals("gem-call", parts[1]["functionCall"].asJsonObject["id"].asString)
+        assertEquals("signature", parts[1]["thoughtSignature"].asString)
+        assertEquals("gem-call", parts[2]["functionResponse"].asJsonObject["id"].asString)
+        assertTrue("饮品" in parts[2].toString())
     }
 
     @Test fun probeAndForcedReactHaveNoUnintendedCalls() = runBlocking {
@@ -213,7 +220,7 @@ class AgentLoopTest : CoreTestBase() {
         AgentLoop(client(mode = "react", thought = false), registry).run("test").toList()
         val req = next()
         assertFalse(req.has("tools"))
-        assertEquals("disabled", req["thinking"].asJsonObject["type"].asString)
+        assertFalse(req.has("thinking") || req.has("enable_thinking"))
         assertEquals(2, server.requestCount)
     }
 

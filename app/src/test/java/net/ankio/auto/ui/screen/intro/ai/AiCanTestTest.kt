@@ -1,5 +1,8 @@
 package net.ankio.auto.ui.screen.intro.ai
 
+import net.ankio.auto.utils.AiProfiles
+import org.ezbook.server.ai.AiProtocol
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,24 +17,35 @@ class AiCanTestTest {
 }
 
 class AiResolveFormValuesTest {
-    private val info = mapOf("apiUri" to "https://api.openai.com", "apiModel" to "gpt-3.5-turbo")
-
-    @org.junit.Test
+    @Test
     fun sameProviderKeepsSavedEndpoint() {
-        val saved = AiSavedConfig("ChatGPT", "", "http://10.0.2.2:8000/v1", "qwen")
-        org.junit.Assert.assertEquals(saved, resolveFormValues(saved, "ChatGPT", info))
+        val base = "http://127.0.0.1:8000/v1"
+        assertEquals(base, AiProfiles.legacyBase("ChatGPT", base))
+        assertEquals("https://open.bigmodel.cn/api/paas/v4",
+            AiProfiles.legacyBase("智谱清言", "https://open.bigmodel.cn/api"))
     }
 
-    @org.junit.Test
+    @Test
     fun sameProviderFillsBlanksWithDefaults() {
-        val r = resolveFormValues(AiSavedConfig("ChatGPT", "k", "", ""), "ChatGPT", info)
-        org.junit.Assert.assertEquals(AiSavedConfig("ChatGPT", "k", "https://api.openai.com", "gpt-3.5-turbo"), r)
+        assertEquals("https://api.openai.com", AiProfiles.legacyBase("ChatGPT", ""))
+        assertEquals("https://api.anthropic.com", AiProfiles.legacyBase("Claude", ""))
+        assertEquals("https://generativelanguage.googleapis.com/v1beta", AiProfiles.legacyBase("Gemini", ""))
+        assertEquals("https://api.moonshot.cn", AiProfiles.legacyBase("Kimi", ""))
+        assertEquals("https://dashscope.aliyuncs.com/compatible-mode", AiProfiles.legacyBase("通义千问", ""))
+        assertEquals("https://api.xiaomimimo.com", AiProfiles.legacyBase("小米 MiMo", ""))
+        assertEquals("", AiProfiles.legacyBase("Unknown", ""))
     }
 
-    @org.junit.Test
-    fun otherProviderUsesDefaultsAndKeepsUserKey() {
-        val r = resolveFormValues(AiSavedConfig("DeepSeek", "sk", "https://api.deepseek.com", "deepseek-chat"), "ChatGPT", info)
-        org.junit.Assert.assertEquals(AiSavedConfig("ChatGPT", "sk", "https://api.openai.com", "gpt-3.5-turbo"), r)
+    @Test
+    fun changingProtocolKeepsExplicitGatewayAndKeyWithoutInjectingVendorDefaults() {
+        val draft = AiSavedConfig("openai_chat", "k", "http://127.0.0.1:8080", "model")
+        for (protocol in AiProtocol.entries) {
+            val other = draft.copy(provider = protocol.id)
+            assertEquals(protocol, other.profile().protocol)
+            assertEquals(draft.apiUri, other.profile().baseUrl)
+            assertEquals(draft.apiKey, other.apiKey)
+        }
+        assertFalse(AiSavedConfig().valid)
     }
 }
 

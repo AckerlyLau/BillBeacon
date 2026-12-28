@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -355,7 +355,8 @@ class BillEditorScreenTest {
         compose.setContent { TestTheme { BillEditor(s, host, listOf("张三", "李四")) } }
         compose.field(BillEditorTags.AMOUNT).performTextClearance()
         compose.field(BillEditorTags.AMOUNT).performTextInput("88")
-        assertEquals(88.0, s.bill.money, 0.0)
+        compose.field(BillEditorTags.AMOUNT).assertTextEquals("88")
+        compose.runOnIdle { assertEquals(88.0, s.bill.money, 0.0) }
         compose.onNodeWithTag(BillEditorTags.NOT_COUNT).performSemanticsAction(SemanticsActions.OnClick)
         assertTrue(s.bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
         assertFalse(b.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
@@ -387,7 +388,7 @@ class BillEditorScreenTest {
         val transfer = compose.onNodeWithTag(BillEditorTags.main(BillType.Transfer))
         transfer.assertTextEquals("转账/还款").assertContentDescriptionEquals("转账（信用卡还款）")
         val layouts = mutableListOf<TextLayoutResult>()
-        transfer.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        transfer.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         assertEquals(1, layouts.single().lineCount)
         assertFalse(layouts.single().isLineEllipsized(0))
         val tr = transfer.getUnclippedBoundsInRoot()
@@ -425,7 +426,7 @@ class BillEditorScreenTest {
         for (name in listOf(bank, card)) {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(name, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
             assertEquals(1, layouts.single().lineCount)
             assertFalse(layouts.single().isLineEllipsized(0))
         }

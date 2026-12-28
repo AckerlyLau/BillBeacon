@@ -224,7 +224,6 @@ class RequestsUtils {
                     inputStream?.copyTo(outputStream)
                 }
             }
-            Unit
         }
     }
 
@@ -249,7 +248,6 @@ class RequestsUtils {
             .build()
 
         executeAndGetBody(request)
-        Unit
     }
 
     // 模仿 get：仅在成功时返回 body，失败抛出错误，不返回状态码

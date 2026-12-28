@@ -7,6 +7,7 @@ import com.google.gson.JsonPrimitive
 import org.ezbook.server.log.LONG_NUMBER
 import org.ezbook.server.log.credentialField
 import org.ezbook.server.log.redactSensitiveFields
+import org.ezbook.server.ai.AiRuntime
 
 private val numbers = Regex(LONG_NUMBER)
 private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
@@ -22,9 +23,9 @@ private fun sampleWithoutCredentials(value: String, limit: Int = 80): String {
 }
 
 /** 仅在本次调用内使用凭据做比对。先检查完整字段（包括嵌套 JSON 和百分号转义），再截短。 */
-class AgentPrivacy internal constructor(private val key: String, private val token: String) {
-    private val fragments = fragmentsFor(key) + fragmentsFor(token)
-    private val registered = (fragments + listOf(key, token)).filterNot(String::isBlank).distinct()
+class AgentPrivacy internal constructor(key: String, token: String) {
+    private val registered = (AiRuntime.registeredSecrets() + listOf(key, token))
+        .filterNot(String::isBlank).distinct().flatMap { listOf(it) + fragmentsFor(it) }.toSet()
 
     fun conversation(value: String) = redactSensitiveFields(value, diagnostics = false, registered = registered)
 
@@ -35,7 +36,7 @@ class AgentPrivacy internal constructor(private val key: String, private val tok
     fun redact(value: String): String {
         // 极短的本地占位密钥只做整值匹配，以免把 keyword、expense 等协议字段误判为凭据。
         fun matches(text: String) = conversation(text) != text
-        if (value.isNotEmpty() && (value == token || value == key || value in fragments || matches(value) ||
+        if (value.isNotEmpty() && (value in registered || matches(value) ||
             " - " in value && matches(value.replace(" - ", "-")))) return "***"
         return value
     }

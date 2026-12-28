@@ -25,18 +25,25 @@ import org.ezbook.server.db.model.SettingModel
 
 @Dao
 abstract class SettingDao {
+    private fun checkSetting(row: SettingModel) {
+        require(row.key != Setting.API_KEY && row.key != Setting.AGENT_API_KEY && row.key != Setting.AI_PROFILE_KEYS)
+        if (row.key == Setting.API_URI || row.key == Setting.AGENT_API_URI || row.key == Setting.AI_PROFILES) {
+            require(org.ezbook.server.log.redactSensitiveFields(row.value, diagnostics = false) == row.value)
+        }
+    }
+
     suspend fun insert(setting: SettingModel) {
-        require(setting.key != Setting.API_KEY)
+        checkSetting(setting)
         check(putRow(setting) > 0)
     }
 
     suspend fun insertAll(list: List<SettingModel>) {
-        require(list.none { it.key == Setting.API_KEY })
+        list.forEach(::checkSetting)
         putRows(list)
     }
 
     suspend fun update(setting: SettingModel) {
-        require(setting.key != Setting.API_KEY)
+        checkSetting(setting)
         check(updateRow(setting) == 1)
     }
 
@@ -60,7 +67,6 @@ abstract class SettingDao {
 
 
     suspend fun set(key: String, value: String) {
-        require(key != Setting.API_KEY)
         val setting = query(key)
         if (setting == null) {
             insert(SettingModel().apply {

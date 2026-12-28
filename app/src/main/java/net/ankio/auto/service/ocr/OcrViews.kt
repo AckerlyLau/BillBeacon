@@ -15,6 +15,7 @@
 
 package net.ankio.auto.service.ocr
 
+import net.ankio.auto.storage.Logger
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -266,8 +267,12 @@ class OcrViews {
         timeoutJob?.cancel()
         timeoutJob = null
         // addView 到首次布局之间 isAttachedToWindow 仍为 false。
-        root?.let { view -> runCatching { windowManager?.removeViewImmediate(view) } }
+        root?.let { view ->
+            runCatching { windowManager?.removeViewImmediate(view) }
+                .onFailure { Logger.w("Removing OCR window failed: ${it.javaClass.simpleName}") }
+        }
         runCatching { host?.destroy() }
+            .onFailure { Logger.w("Destroying OCR host failed: ${it.javaClass.simpleName}") }
         host = null
         windowManager = null
         layoutParams = null

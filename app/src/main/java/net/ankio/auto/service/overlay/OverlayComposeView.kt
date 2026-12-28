@@ -16,23 +16,12 @@ package net.ankio.auto.service.overlay
 
 import android.content.Context
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import net.ankio.auto.ui.api.attachComposeOwners
 import net.ankio.auto.utils.toThemeCtx
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.LocalUiMode
-import net.ankio.theme.ThemeSettings
-import net.ankio.theme.UiMode
+import net.ankio.theme.compose.OverlayLifecycleOwner
 
 /**
  * Service 悬浮窗中承载 Compose 的视图。
@@ -42,46 +31,18 @@ import net.ankio.theme.UiMode
  * 需在主线程创建与销毁。
  */
 class OverlayComposeView(context: Context, content: @Composable () -> Unit) {
-    private val owner = OverlayOwner()
+    private val owner = OverlayLifecycleOwner()
 
     val view: ComposeView = ComposeView(context.toThemeCtx()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-        attachComposeOwners(listOf(this), owner, owner, owner)
+        owner.attach(this)
         setContent {
-            CompositionLocalProvider(
-                LocalUiMode provides UiMode.fromValue(ThemeSettings.uiMode),
-            ) {
-                AutoTheme { content() }
-            }
+            AutoTheme(content = content)
         }
     }
 
     val lifecycleState: Lifecycle.State get() = owner.lifecycle.currentState
 
-    init {
-        owner.start()
-    }
-
     /** 窗口移除后调用，释放生命周期与 ViewModel */
     fun destroy() = owner.destroy()
-}
-
-private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
-    private val registry = LifecycleRegistry(this)
-    private val saved = SavedStateRegistryController.create(this)
-    override val lifecycle: Lifecycle get() = registry
-    override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-    override val viewModelStore = ViewModelStore()
-
-    fun start() {
-        saved.performRestore(null)
-        registry.currentState = Lifecycle.State.RESUMED
-    }
-
-    fun destroy() {
-        if (registry.currentState == Lifecycle.State.DESTROYED) return
-        if (registry.currentState == Lifecycle.State.INITIALIZED) registry.currentState = Lifecycle.State.CREATED
-        registry.currentState = Lifecycle.State.DESTROYED
-        viewModelStore.clear()
-    }
 }

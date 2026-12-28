@@ -1,5 +1,6 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.ModelReply
 import androidx.room.withTransaction
 import org.ezbook.server.ai.AiDns
 import com.google.gson.Gson

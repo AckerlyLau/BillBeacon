@@ -141,6 +141,11 @@ class IntakeBoundariesTest : AppServerTestBase() {
             agentApiKey = "agent-origin-marker"
             agentApiUri = license.url("/v1").toString()
             assertEquals("agent-origin-marker", agentApiKey)
+            migrateAiProfiles()
+            assertEquals("billing-origin-marker", apiKey)
+            activateAiProfile(aiProfiles.last().id)
+            assertEquals("agent-origin-marker", apiKey)
+            assertTrue(boundApiKey("provider-b", "https://first.invalid/v2").isEmpty())
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
             AgentSettings.client().probe()
             val request = requireNotNull(license.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS))

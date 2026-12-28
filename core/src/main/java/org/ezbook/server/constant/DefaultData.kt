@@ -126,7 +126,7 @@ object DefaultData {
 
     // -------- AI配置 --------
     val FEATURE_AI_AVAILABLE: Boolean = false                       // AI功能可用性默认关闭（需要配置API后启用）
-    val API_PROVIDER: String = "DeepSeek"                          // API提供商默认值
+    val API_PROVIDER: String = "openai_chat"                      // 默认使用兼容 Chat 的协议
     val API_KEY: String = ""                                       // API密钥默认值
     val API_URI: String = ""                                       // API地址默认值
     val API_MODEL: String = ""                                     // API模型默认值

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="ai_profile_new">New model profile</string>
+    <string name="ai_profile_edit">Edit model profile</string>
+    <string name="ai_profile_active">Active profile</string>
+    <string name="ai_profile_delete">Delete profile</string>
+    <string name="ai_profile_delete_message">Delete “%1$s” and its saved API key? If it is active, the next available profile will take its place.</string>
+    <string name="ai_profile_name">Name</string>
+    <string name="ai_profile_name_hint">Defaults to model name</string>
+    <string name="ai_profile_previous_assistant">Previous assistant model</string>
+    <string name="ai_profile_key_hint">Optional for local servers</string>
+    <string name="ai_profile_invalid">Enter a valid base URL and model name. Keep credentials in the API key field only.</string>
+</resources>

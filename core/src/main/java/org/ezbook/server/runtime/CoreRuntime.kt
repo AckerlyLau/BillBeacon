@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiRuntime
 import org.ezbook.server.analysis.AnalysisTaskService
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.BillCacheCleaner
@@ -22,6 +24,14 @@ object CoreRuntime {
     val debugPackage get() = CoreProcess.debugPackage
 
     @Volatile private var ready = false
+
+    fun setAiSecretProvider(provider: (() -> Collection<String>)?) {
+        AiRuntime.secrets = provider
+    }
+
+    fun setAiProfileProvider(provider: (() -> Pair<AiModelProfile, String>?)?) {
+        AiRuntime.active = provider
+    }
 
     fun setBoundApiKeyProvider(provider: ((String, String) -> String)?) {
         CoreProcess.boundApiKeyProvider = provider

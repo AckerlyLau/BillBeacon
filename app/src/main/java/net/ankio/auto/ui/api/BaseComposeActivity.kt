@@ -27,14 +27,10 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.CompositionLocalProvider
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.RecentsUtils
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.LocalUiMode
-import net.ankio.theme.UiMode
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.ThemeSettings
 
 /**
  * Compose 体系的基础 Activity，完全不依赖 XML 主题。
@@ -58,16 +54,12 @@ abstract class BaseComposeActivity : ComponentActivity() {
         RecentsUtils.apply(this)
 
         setContent {
-            CompositionLocalProvider(
-                LocalUiMode provides UiMode.fromValue(ThemeSettings.uiMode),
-            ) {
-                AutoTheme {
-                    ThemeSurface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = AnkioTheme.colorScheme.surface,
-                    ) {
-                        Content()
-                    }
+            AutoTheme {
+                ThemeSurface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = AnkioTheme.colorScheme.surface,
+                ) {
+                    Content()
                 }
             }
         }

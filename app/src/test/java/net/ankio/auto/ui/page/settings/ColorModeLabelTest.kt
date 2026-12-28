@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-/** 颜色模式选项会作为右侧值显示，过长会在 Miuix 下折行：限制长度 */
+/** 颜色模式选项会作为右侧值显示，窄屏也应保持简短 */
 class ColorModeLabelTest {
     @Test fun colorModeLabelsAreShort() {
         val tooLong = listOf("values", "values-zh").flatMap { dir ->

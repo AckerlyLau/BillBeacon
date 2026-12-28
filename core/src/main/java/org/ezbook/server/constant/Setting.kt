@@ -21,6 +21,10 @@ package org.ezbook.server.constant
  */
 object Setting {
 
+    const val AI_PROFILES = "setting_ai_profiles"
+    const val AI_ACTIVE_PROFILE_ID = "setting_ai_active_profile_id"
+    const val AI_PROFILE_KEYS = "setting_ai_profile_keys"
+
     const val AGENT_USE_CUSTOM_MODEL = "setting_agent_use_custom_model"
     const val AGENT_API_PROVIDER = "setting_agent_api_provider"
     const val AGENT_API_URI = "setting_agent_api_uri"
@@ -266,7 +270,7 @@ object Setting {
 
     // 本机凭据共用清单，同时覆盖旧设置文件中的键名。
     internal val localOnlyKeys = listOf(
-        API_KEY, BILL_EXPORT_TOKEN, YIMU_MCP_TOKEN, "yimu_mcp_token", TOKEN, WEBDAV_PASSWORD, AGENT_API_KEY,
+        AI_PROFILE_KEYS, API_KEY, BILL_EXPORT_TOKEN, YIMU_MCP_TOKEN, "yimu_mcp_token", TOKEN, WEBDAV_PASSWORD, AGENT_API_KEY,
     )
     val credentialKeys = localOnlyKeys
     internal val reservedKeys = localOnlyKeys + MANAGED_CATEGORIES

@@ -4,7 +4,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** App UI must go through the theme module (net.ankio.theme), never Material3 composables directly. */
+/** Business UI uses the in-app theme. Official Compose Material 3 belongs inside net.ankio.theme. */
 class ThemeOnlyUiTest {
     private val src = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
 
@@ -16,7 +16,15 @@ class ThemeOnlyUiTest {
     @Test
     fun noDirectMaterial3Composables() {
         val bad = offenders(Regex("""androidx\.compose\.material3\b"""))
-        assertTrue("direct material3 usage: $bad", bad.isEmpty())
+        assertTrue("missing Material 3 wrappers", bad.isNotEmpty())
+        val outsideTheme = bad.filterNot { it.startsWith("net/ankio/theme/") }
+        assertTrue("direct material3 usage outside the theme: $outsideTheme", outsideTheme.isEmpty())
+    }
+
+    @Test
+    fun noLegacyThemeEngine() {
+        val bad = offenders(Regex("""(?i)\b(miuix|LocalUiMode)\b|^import net\.ankio\.theme\.UiMode\b"""))
+        assertTrue("obsolete theme engine usage: $bad", bad.isEmpty())
     }
 
     @Test

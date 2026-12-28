@@ -58,12 +58,12 @@ class AiSettingsFormScreenTest {
             TestTheme {
                 Box(Modifier.padding(horizontal = 16.dp)) {
                     AiSettingsFormContent(
-                        provider = "DeepSeek", token = "", apiUri = "https://api.deepseek.com", model = "deepseek-chat",
-                        providerList = listOf("DeepSeek"), models = emptyList(),
-                        tokenErrorResId = null, testResult = result,
+                        name = "Demo", provider = "openai_chat", token = "", apiUri = "https://api.deepseek.com", model = "deepseek-chat",
+                        models = emptyList(),
+                        testResult = result,
                         onProviderChange = {}, onTokenChange = {}, onApiUriChange = {}, onModelChange = {},
-                        onProviderDropdownOpen = {}, onFetchModels = {},
-                        onTestTextAi = onText, onTestVisionAi = onVision, onOpenGetTokenUrl = {},
+                        onNameChange = {}, onFetchModels = {},
+                        onTestTextAi = onText, onTestVisionAi = onVision,
                     )
                 }
             }
@@ -108,25 +108,25 @@ class AiSettingsFormScreenTest {
 
     @Test
     fun groupedRowsAndInlineEdit() {
-        var uri = ""
+        val uri = androidx.compose.runtime.mutableStateOf("")
         compose.setContent {
             TestTheme {
                 AiSettingsFormContent(
-                    provider = "DeepSeek", token = "", apiUri = "", model = "",
-                    providerList = listOf("DeepSeek"), models = emptyList(),
-                    tokenErrorResId = null, testResult = null,
-                    onProviderChange = {}, onTokenChange = {}, onApiUriChange = { uri = it }, onModelChange = {},
-                    onProviderDropdownOpen = {}, onFetchModels = {},
-                    onTestTextAi = {}, onTestVisionAi = {}, onOpenGetTokenUrl = {},
+                    name = "Demo", provider = "openai_chat", token = "", apiUri = uri.value, model = "",
+                    models = emptyList(),
+                    testResult = null,
+                    onProviderChange = {}, onTokenChange = {}, onApiUriChange = { uri.value = it }, onModelChange = {},
+                    onNameChange = {}, onFetchModels = {},
+                    onTestTextAi = {}, onTestVisionAi = {},
                 )
             }
         }
-        listOf(AiFormTags.PROVIDER, AiFormTags.URI, AiFormTags.TOKEN, AiFormTags.MODEL).forEach {
+        listOf(AiFormTags.NAME, AiFormTags.PROVIDER, AiFormTags.URI, AiFormTags.TOKEN, AiFormTags.MODEL).forEach {
             compose.onNodeWithTag(it, useUnmergedTree = true).assertExists()
         }
-        compose.onNodeWithText("DeepSeek", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("OpenAI Chat", useUnmergedTree = true).assertExists()
         compose.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(AiFormTags.URI)), useUnmergedTree = true)
             .performTextInput("https://x")
-        assertEquals("https://x", uri)
+        compose.runOnIdle { assertEquals("https://x", uri.value) }
     }
 }

@@ -1,0 +1,173 @@
+/*
+ * Copyright (C) 2026 BillBeacon Contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+package net.ankio.auto.ui.theme
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.test.core.app.ApplicationProvider
+import net.ankio.auto.R
+import net.ankio.auto.testing.field
+import net.ankio.theme.AnkioTheme
+import net.ankio.theme.AutoTheme
+import net.ankio.theme.ColorMode
+import net.ankio.theme.DesignPalette
+import net.ankio.theme.ThemeSettings
+import net.ankio.theme.compat.ThemeTextField
+import net.ankio.theme.currentColorScheme
+import net.ankio.theme.seedColorFromThemeKey
+import net.ankio.theme.settings.UiSettingsScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w320dp-h700dp")
+class MaterialThemeScreenTest {
+    @get:Rule val compose = createComposeRule()
+    private val app: Application get() = ApplicationProvider.getApplicationContext()
+    private val prefs get() = app.getSharedPreferences("theme_prefs", Context.MODE_PRIVATE)
+
+    @Before fun setUp() {
+        prefs.edit().clear().commit()
+        ThemeSettings.init(app)
+    }
+
+    @Test fun legacyEngineKeyIsIgnoredWhileDarkPaletteAndScaleSurvive() {
+        prefs.edit().putString("ui_mode", "miuix").putInt("color_mode", 2)
+            .putInt("display_percentage", 110).putString("theme_color", "MATERIAL_BLUE")
+            .putBoolean("follow_system_accent", false).commit()
+        ThemeSettings.init(app)
+        compose.setContent {
+            AutoTheme {
+                val scheme = MaterialTheme.colorScheme
+                val colors = AnkioTheme.design.colors
+                val density = LocalDensity.current.density
+                SideEffect {
+                    assertEquals(DesignPalette.dark, colors)
+                    assertEquals(colors.accent, scheme.primary)
+                    assertEquals(colors.bg, scheme.surface)
+                    assertEquals(app.resources.displayMetrics.density * 1.1f, density, 0.001f)
+                }
+                UiSettingsScreen(Modifier.verticalScroll(rememberScrollState()))
+            }
+        }
+        compose.onNodeWithTag("appearance:mode").assertExists()
+        compose.onNodeWithText("Miuix", substring = true, ignoreCase = true).assertDoesNotExist()
+        assertEquals("miuix", prefs.getString("ui_mode", null))
+        assertEquals(seedColorFromThemeKey("MATERIAL_BLUE"), ThemeSettings.keyColor)
+    }
+
+    @Test fun switchesBetweenDynamicColorsSeedAndAmoledFromAppearance() {
+        var changed = 0
+        compose.setContent {
+            AutoTheme {
+                UiSettingsScreen(Modifier.verticalScroll(rememberScrollState())) { changed++ }
+            }
+        }
+        compose.onNodeWithTag("appearance:mode").performClick()
+        compose.onNodeWithText(app.getString(R.string.color_mode_light_monet)).performClick()
+        compose.onNodeWithTag("appearance:seed").assertExists()
+        assertEquals(dynamicLightColorScheme(app).primary, currentColorScheme(app).primary)
+        compose.onNodeWithTag("appearance:seed").performClick()
+        compose.onNodeWithText(app.getString(R.string.color_red)).performClick()
+        compose.runOnIdle {
+            assertEquals("MATERIAL_RED", ThemeSettings.themeColor)
+            assertFalse(ThemeSettings.followSystemAccent)
+        }
+        compose.onNodeWithTag("appearance:dynamic").performClick()
+        compose.onNodeWithTag("appearance:scale").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(115f)) }
+        compose.onNodeWithTag("appearance:amoled").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(ThemeSettings.followSystemAccent)
+            assertEquals(115, ThemeSettings.displayPercentage)
+            assertEquals(ColorMode.DARK_AMOLED, ThemeSettings.getAppSettings().colorMode)
+            assertEquals(Color.Black, currentColorScheme(app).surface)
+            assertEquals(Color.Black, currentColorScheme(app).background)
+            assertEquals(5, changed)
+        }
+    }
+
+    @Test fun stateFieldPreservesCursorAndFocusAndAcceptsOnlyModelApprovedText() {
+        var value by mutableStateOf("13")
+        compose.setContent {
+            AutoTheme {
+                ThemeTextField(value, { if (it.all(Char::isDigit)) value = it }, Modifier.testTag("amount"))
+            }
+        }
+        val input = compose.field("amount").performClick()
+        input.performTextInputSelection(TextRange(1))
+        input.performTextInput("2")
+        input.assertTextEquals("123").assertIsFocused()
+        assertEquals(TextRange(2), input.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        input.performTextReplacement("bad")
+        input.assertTextEquals("123")
+        compose.runOnIdle { value = "87" }
+        input.assertTextEquals("87").assertIsFocused()
+        input.performTextInput("9")
+        compose.runOnIdle { assertEquals("879", value) }
+    }
+
+    @Test fun secureFieldMasksInputAndKeepsItSeparateFromPlainText() {
+        var value by mutableStateOf("")
+        compose.setContent {
+            AutoTheme {
+                Column {
+                    ThemeTextField("abc", {}, Modifier.testTag("plain"))
+                    ThemeTextField(value, { value = it }, Modifier.testTag("password"), secure = true)
+                }
+            }
+        }
+        val password = compose.field("password")
+        password.performTextReplacement("example")
+        compose.runOnIdle { assertEquals("example", value) }
+        val config = password.fetchSemanticsNode().config
+        assertTrue(SemanticsProperties.Password in config)
+        assertFalse(SemanticsActions.CopyText in config)
+        assertEquals("•".repeat(value.length), config[SemanticsProperties.EditableText].text)
+        assertEquals("•".repeat(value.length), config[SemanticsProperties.InputText].text)
+        // SecureTextField 在排版阶段逐个替换码点，校验实际渲染的字符。
+        val layouts = mutableListOf<TextLayoutResult>()
+        password.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val rendered = layouts.single().layoutInput.text.text
+        assertEquals(value.length, rendered.length)
+        assertTrue(rendered.none(Char::isLetterOrDigit))
+        compose.field("plain").assertTextEquals("abc")
+    }
+}

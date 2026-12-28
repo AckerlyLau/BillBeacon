@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 BillBeacon Contributors
+    SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="theme_section_appearance">Appearance</string>
+    <string name="theme_section_display">Display</string>
+    <string name="theme_color_mode">Theme Mode</string>
+    <string name="theme_color_mode_summary">Follow system or set manually</string>
+    <string name="theme_theme_color">Theme Color</string>
+    <string name="theme_theme_color_summary">Choose app accent color</string>
+    <string name="theme_follow_system_accent">Dynamic Colors</string>
+    <string name="theme_follow_system_accent_summary">Theme colors based on wallpaper</string>
+    <string name="theme_amoled_black">AMOLED Black</string>
+    <string name="theme_amoled_black_summary">Pure black background in dark mode</string>
+    <string name="theme_display_percentage">Display Scale</string>
+    <string name="theme_display_percentage_summary">Resize text and controls globally</string>
+</resources>

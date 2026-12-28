@@ -48,7 +48,8 @@ class AssetMapScreenTest {
         val vm = AssetMapViewModel(repo)
         val edits = mutableListOf<Long?>()
         compose.setContent { TestTheme { AssetMapScreen(vm, {}) { edits += it?.id } } }
-        compose.onNodeWithTag(AssetMapTags.row(1)).performClick()
+        // 点击名称区域。窄屏行中心可能落在 Material 3 排序按钮的触控范围内。
+        compose.onNodeWithTag(AssetMapTags.row(1)).performTouchInput { click(centerLeft.copy(x = width * 0.15f)) }
         compose.onNodeWithTag(AssetMapTags.ADD).performClick()
         assertEquals(listOf(1L, null), edits)
         compose.onNodeWithTag(AssetMapTags.down(1)).performClick()

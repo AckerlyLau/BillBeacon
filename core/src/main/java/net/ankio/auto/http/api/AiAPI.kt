@@ -1,52 +1,24 @@
 package net.ankio.auto.http.api
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.channels.trySendBlocking
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
-import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.ai.AiFailure
-import net.ankio.ai.AiConfigSource
-import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 object AiAPI {
-    private val manager get() = AiManager.getInstance()
-
-    /** 每次预览独立解析表单。未传密钥时沿用已配置值，显式空串表示不发送密钥。 */
-    private suspend fun preview(provider: String?, key: String?, uri: String?, model: String?): AiManager {
-        if (provider == null && key == null && uri == null && model == null) return manager
-        val current = SettingUtils.apiProvider()
-        val name = provider?.takeIf { it.isNotBlank() } ?: current
-        val sameProvider = name == current
-        val savedUri = if (sameProvider) SettingUtils.apiUri("") else ""
-        val address = uri ?: savedUri
-        val token = key ?: SettingUtils.apiKey("")
-        val selection = model ?: if (sameProvider) SettingUtils.apiModel("") else ""
-        return AiManager(object : AiConfigSource {
-            override suspend fun providerName() = name
-            override suspend fun apiKey() = token
-            override suspend fun apiUri(fallback: String) = address.ifBlank { fallback }
-            override suspend fun apiModel(fallback: String) = selection.ifBlank { fallback }
-            override suspend fun thinkingOff() = true
-        })
-    }
-
-    suspend fun getProviders(): List<String> = coreCall(emptyList()) { manager.getProviderNames() }
-
-    suspend fun getInfo(provider: String): Map<String, String> = coreCall(emptyMap()) {
-        manager.getProviderInfo(provider)
-    }
+    /** 旧入口仅枚举四种协议，不再返回厂商预设。 */
+    fun getProviders(): List<String> = AiProtocol.entries.map { it.id }
 
     suspend fun getModels(provider: String, apiKey: String, apiUri: String? = null): List<String> =
         withContext(Dispatchers.IO) {
-            preview(provider, apiKey, apiUri, null).getAvailableModels(provider)
+            runCatchingExceptCancel { AiManager.preview(provider, apiKey, apiUri, "").models() }
+                .getOrElse { throw AiFailure.from(it) }
         }
 
     suspend fun request(
@@ -59,7 +31,7 @@ object AiAPI {
         image: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
-            preview(provider, apiKey, apiUri, model)
+            AiManager.preview(provider, apiKey, apiUri, model)
                 .request(systemPrompt, userPrompt, image = image.orEmpty()).getOrThrow()
         }.fold({ Result.success(it) }, { Result.failure(AiFailure.from(it)) })
     }
@@ -71,21 +43,9 @@ object AiAPI {
         apiKey: String? = null,
         apiUri: String? = null,
         model: String? = null,
-    ): Flow<String> = callbackFlow {
-        val preview = preview(provider, apiKey, apiUri, model)
-        // SDK 的同步读可能长时间没有回调。单独持有请求任务，使收集者能立即取消，
-        // 同时把取消传给提供商协程，在下一次回调或挂起点停止处理。
-        val request = CoreProcess.scope.async {
-            preview.requestStream(systemPrompt, userPrompt) { chunk ->
-                ensureActive()
-                trySendBlocking(chunk).getOrThrow()
-            }
-        }
-        request.invokeOnCompletion { error ->
-            close(if (error == null || error is kotlinx.coroutines.CancellationException) error else AiFailure.from(error))
-        }
-        awaitClose { request.cancel() }
-    }.flowOn(Dispatchers.IO)
+    ): Flow<String> = flow {
+        AiManager.preview(provider, apiKey, apiUri, model).requestStream(systemPrompt, userPrompt) { emit(it) }
+    }.catch { throw AiFailure.from(it) }.flowOn(Dispatchers.IO)
 
     suspend fun requestStream(
         systemPrompt: String,

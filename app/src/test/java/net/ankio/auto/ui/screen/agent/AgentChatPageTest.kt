@@ -3,7 +3,6 @@ package net.ankio.auto.ui.screen.agent
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -44,8 +43,8 @@ import net.ankio.auto.ui.screen.rule.CLOUD_RULES
 import net.ankio.auto.ui.screen.rule.LOCAL_RULES
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
-import net.ankio.theme.LocalUiMode
-import net.ankio.theme.UiMode
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -88,11 +87,16 @@ class AgentChatPageTest : AppServerTestBase() {
     @Before fun prepare() {
         ToastUtils.init(app)
         PrefManager.bookApp = "com.wangc.bill"
-        PrefManager.agentUseCustomModel = true
-        PrefManager.agentApiModel = "custom-m"
-        PrefManager.agentApiUri = license.url("/v1").toString()
-        PrefManager.agentApiKey = "test-agent-\"credential\\escape=="
+        PrefManager.saveAiProfile(chatProfile(), "test-agent-\"credential\\escape==")
         runBlocking { db.assetsDao().insert(AssetsModel().apply { name = "现金" }) }
+    }
+
+    private fun chatProfile(url: String = license.url("/v1").toString()) =
+        AiModelProfile("chat", "Chat", AiProtocol.OPENAI_CHAT, url, "custom-m")
+
+    private fun addBase(path: String, model: String, key: String = "") {
+        PrefManager.saveAiProfile(AiModelProfile("base", "Base", AiProtocol.OPENAI_CHAT,
+            license.url(path).toString(), model), key)
     }
 
     private fun open(tab: MappingTab? = null, args: Bundle? = tab?.let { AiAssistantChatPage.args(it) }): AiAssistantChatPage {
@@ -431,15 +435,15 @@ class AgentChatPageTest : AppServerTestBase() {
         ask("今天", "今日汇总")
         sentMessages()
         sentMessages()
-        PrefManager.agentApiUri = "http://"
+        PrefManager.deleteAiProfile("chat")
+        drive { PrefManager.syncAllToBackend() }
         compose.onNodeWithTag("agent:compact").performClick()
         val failure = app.getString(R.string.agent_compact_failed)
         waitUntil { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("agent:compact").assertIsEnabled()
         compose.onNodeWithTag("agent:summary").assertDoesNotExist()
         assertEquals(2, license.requestCount)
-        PrefManager.agentApiUri = license.url("/v1").toString()
-        PrefManager.agentApiKey = "synthetic"
+        PrefManager.saveAiProfile(chatProfile(), "synthetic")
         license.enqueue(answer("昨天的结论"))
         compose.onNodeWithTag("agent:compact").performClick()
         waitUntil { license.requestCount == 3 && exists("agent:send") }
@@ -454,7 +458,7 @@ class AgentChatPageTest : AppServerTestBase() {
         vm.updateApiUri("https://")
         vm.updateApiUri(license.url("/v1").toString())
         assertTrue(vm.token == "local-key")
-        vm.updateProvider("DeepSeek")
+        vm.updateProvider(AiProtocol.OPENAI_RESPONSES.id)
         assertTrue(vm.token == "local-key")
         vm.updateToken("")
         assertTrue(vm.token.isEmpty())
@@ -858,8 +862,7 @@ class AgentChatPageTest : AppServerTestBase() {
     private fun cancelAndResend(reverse: Boolean) {
         // The server listens only on 127.0.0.1. Exercise hostname resolution and classify
         // requests by the latest user turn, even when the first call is still in dispatch.
-        PrefManager.agentApiUri = "http://localhost:${license.port}/v1"
-        PrefManager.agentApiKey = "test-agent-key"
+        PrefManager.saveAiProfile(chatProfile("http://localhost:${license.port}/v1"), "test-agent-key")
         val arrived = java.util.concurrent.CountDownLatch(1)
         val second = java.util.concurrent.CountDownLatch(1)
         val completed = java.util.concurrent.CountDownLatch(1)
@@ -901,9 +904,10 @@ class AgentChatPageTest : AppServerTestBase() {
     }
 
     @Test fun ordinaryLinksAndEmailSurviveChatRedactionInCurrentAndPreviousTurns() {
+        addBase("/idle/v1", "offline", "SPARE_UNUSED_FIXTURE")
         open()
         val reference = "https://example.invalid/help?lang=zh 和 support@example.invalid"
-        val question = "请解释 $reference，凭据 api_key=CHAT_SECRET"
+        val question = "请解释 $reference，SPARE_UNUSED_FIXTURE，凭据 api_key=CHAT_SECRET"
         for ((index, prompt) in listOf(question, "继续").withIndex()) {
             val answer = "答复$index"
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"$answer"}}]}"""))
@@ -915,12 +919,15 @@ class AgentChatPageTest : AppServerTestBase() {
             val first = turns.first { it.asJsonObject["role"].asString == "user" }.asJsonObject
             assertTrue(reference in first["content"].asString)
             assertFalse("CHAT_SECRET" in body)
+            assertFalse("SPARE_UNUSED_FIXTURE" in body)
         }
     }
 
     private fun editSetting(tag: String, value: String) {
-        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(PrefsTags.item(tag))), useUnmergedTree = true)
+        val target = if (tag == "agentTemp") PrefsTags.item(tag) else tag
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(target)), useUnmergedTree = true)
             .performScrollTo().performTextReplacement(value)
+        compose.waitForIdle()
     }
 
     private fun chooseSetting(tag: String, option: String) {
@@ -930,41 +937,45 @@ class AgentChatPageTest : AppServerTestBase() {
 
     private fun selectOption(option: String) {
         waitUntil { compose.onAllNodesWithText(option).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(option).performClick()
+        compose.onNode(hasText(option) and !hasSetTextAction()).performClick()
     }
 
     @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
     @Test fun independentCustomEndpointListsSelectsPersistsAndProbesOnlyItsOwnModel() {
-        PrefManager.apiProvider = "ChatGPT"
-        PrefManager.apiUri = license.url("/base/v1").toString()
-        PrefManager.apiModel = "base-model"
-        PrefManager.apiKey = "base-test-key"
+        addBase("/base/v1", "base-model", "base-test-key")
+        PrefManager.activateAiProfile("base")
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
-        val savedIndependent = PrefManager.agentApiKey
-        chooseSetting("agentProvider", "DeepSeek")
-        assertTrue(PrefManager.agentApiKey == savedIndependent)
-        chooseSetting("agentProvider", app.getString(R.string.agent_custom_endpoint))
-        click(PrefsTags.item("agentFetch"))
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())[AiViewModel::class.java] }
+        val savedKey = PrefManager.aiProfileKey("chat")
+        click("ai_profile_edit:chat")
+        click(AiFormTags.PROVIDER)
+        selectOption("OpenAI Responses")
+        assertEquals(savedKey, vm.token)
+        click(AiFormTags.PROVIDER)
+        selectOption("OpenAI Chat")
+        editSetting(AiFormTags.URI, "")
+        click(AiFormTags.FETCH)
         compose.onNodeWithText(app.getString(R.string.ai_endpoint_required)).assertExists()
         assertEquals(0, license.requestCount)
 
         val url = license.url("/assistant/v1").toString()
         val key = "loopback-key-custom"
-        editSetting("agentUri", url)
-        editSetting("agentKey", key)
-        editSetting("agentModel", "manual")
-        assertTrue(PrefManager.agentApiKey == key)
-        assertEquals("manual", PrefManager.agentApiModel)
+        editSetting(AiFormTags.URI, url)
+        editSetting(AiFormTags.TOKEN, key)
+        editSetting(AiFormTags.MODEL, "manual")
+        assertEquals(key, vm.token)
+        assertEquals(savedKey, PrefManager.aiProfileKey("chat"))
+        assertEquals("manual", vm.model)
         compose.onNodeWithText(key, substring = true, useUnmergedTree = true).assertDoesNotExist()
         license.enqueue(MockResponse().setBody("""{"data":[{"id":"small"},{"id":"assistant-2"},{"id":"$key"}]}"""))
-        click(PrefsTags.item("agentFetch"))
+        click(AiFormTags.FETCH)
         selectOption("assistant-2")
-        assertEquals("assistant-2", PrefManager.agentApiModel)
+        assertEquals("assistant-2", vm.model)
         val list = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
         assertEquals("/assistant/v1/models", list.path)
         assertTrue(list.getHeader("Authorization") == "Bearer $key")
-        compose.onNodeWithContentDescription(app.getString(R.string.ai_choose_model)).performClick()
+        compose.onNodeWithContentDescription(app.getString(R.string.ai_choose_model)).performScrollTo().performClick()
         compose.onNodeWithText(key, substring = true, useUnmergedTree = true).assertDoesNotExist()
         selectOption("small")
 
@@ -983,23 +994,31 @@ class AgentChatPageTest : AppServerTestBase() {
         val body = probe.body.readUtf8()
         assertFalse(key in body)
         assertEquals("small", com.google.gson.JsonParser.parseString(body).asJsonObject["model"].asString)
+        click("ai_profile_save")
+        assertEquals("base-model", PrefManager.apiModel)
+        assertEquals("base-test-key", PrefManager.apiKey)
+        click("ai_profile:chat")
         val active = drive { AgentSettings.client().profile }
-        assertTrue(active.custom)
+        assertFalse(active.custom)
         assertEquals(url, active.endpoint)
         assertEquals("small", active.model)
         assertEquals("native", active.mode)
         assertFalse(active.thinking)
         assertEquals(0.7, active.temperature, 0.0)
-        assertEquals("base-model", PrefManager.apiModel)
-        assertEquals(license.url("/base/v1").toString(), PrefManager.apiUri)
-        assertTrue(PrefManager.apiKey == "base-test-key")
-        editSetting("agentUri", "http://127.0.0.1:1/v1")
-        assertTrue(PrefManager.agentApiKey == key)
+        assertEquals("small", PrefManager.apiModel)
+        assertEquals(url, PrefManager.apiUri)
+        assertEquals(key, PrefManager.apiKey)
+        val base = PrefManager.aiProfiles.single { it.id == "base" }
+        assertEquals("base-model", base.model)
+        assertEquals(license.url("/base/v1").toString(), base.baseUrl)
+        assertEquals("base-test-key", PrefManager.aiProfileKey("base"))
+        click("ai_profile_edit:chat")
+        editSetting(AiFormTags.URI, "http://127.0.0.1:1/v1")
+        assertEquals(key, vm.token)
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
     }
 
     @Test fun changingEndpointDropsLateModelsAndAllowsImmediateRefresh() {
-        PrefManager.agentApiProvider = "ChatGPT"
         val release = CountDownLatch(1)
         license.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
             override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
@@ -1011,16 +1030,17 @@ class AgentChatPageTest : AppServerTestBase() {
         }
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
-        click(PrefsTags.item("agentFetch"))
+        click("ai_profile_edit:chat")
+        click(AiFormTags.FETCH)
         waitUntil { license.requestCount == 1 }
         val firstLoad = compose.runOnIdle {
-            ViewModelProvider(page.requireActivity())["assistant", AiViewModel::class.java]
+            ViewModelProvider(page.requireActivity())[AiViewModel::class.java]
                 .viewModelScope.coroutineContext.job.children.single()
         }
         try {
-            compose.onNodeWithTag(PrefsTags.item("agentFetch")).assertIsNotEnabled()
-            editSetting("agentUri", license.url("/new/v1").toString())
-            click(PrefsTags.item("agentFetch"))
+            compose.onNodeWithTag(AiFormTags.FETCH).assertIsNotEnabled()
+            editSetting(AiFormTags.URI, license.url("/new/v1").toString())
+            click(AiFormTags.FETCH)
             selectOption("current-model")
         } finally {
             release.countDown()
@@ -1030,22 +1050,22 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(2, license.requestCount)
         assertEquals("/v1/models", license.takeRequest().path)
         assertEquals("/new/v1/models", license.takeRequest().path)
-        compose.onNodeWithContentDescription(app.getString(R.string.ai_choose_model)).performClick()
+        compose.onNodeWithContentDescription(app.getString(R.string.ai_choose_model)).performScrollTo().performClick()
         compose.onNodeWithText("old-model").assertDoesNotExist()
-        assertEquals("current-model", PrefManager.agentApiModel)
+        selectOption("current-model")
+        click("ai_profile_save")
+        assertEquals("current-model", PrefManager.apiModel)
     }
 
     @Test fun switchingToSharedWhileProbingDropsOldResultAndAllowsReactFallback() {
-        PrefManager.apiProvider = "ChatGPT"
-        PrefManager.apiUri = license.url("/base/v1").toString()
-        PrefManager.apiModel = "shared"
+        addBase("/base/v1", "shared")
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
         license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         click(PrefsTags.item("agentProbe"))
         waitUntil { license.requestCount == 1 }
         compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsNotEnabled()
-        click(PrefsTags.item("agentCustom"))
+        click("ai_profile:base")
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
         license.enqueue(MockResponse().setResponseCode(400).setBody("tools not supported"))
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
@@ -1057,26 +1077,25 @@ class AgentChatPageTest : AppServerTestBase() {
             assertEquals("/base/v1/chat/completions", current.path)
             assertNull(current.getHeader("Authorization"))
         }
-        assertEquals("custom-m", PrefManager.agentApiModel)
+        assertEquals("custom-m", PrefManager.aiProfiles.single { it.id == "chat" }.model)
+        assertEquals("base", PrefManager.activeAiProfileId)
         assertFalse(PrefManager.agentUseCustomModel)
         assertTrue(PrefManager.agentToolsCapabilityCache.contains("false"))
     }
 
     @Test fun sharedProbeUsesUnsavedFormAndSwitchingPreservesBothProfiles() {
-        val independentKey = PrefManager.agentApiKey
-        PrefManager.agentUseCustomModel = false
-        PrefManager.apiProvider = "ChatGPT"
-        PrefManager.apiUri = license.url("/saved/v1").toString()
-        PrefManager.apiModel = "saved-model"
-        PrefManager.apiKey = "saved-test-key"
+        val independentKey = PrefManager.aiProfileKey("chat")
+        addBase("/saved/v1", "saved-model", "saved-test-key")
+        PrefManager.activateAiProfile("base")
         PrefManager.featureAiAvailable = false
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
         val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())[AiViewModel::class.java] }
         waitUntil { !vm.isLoading }
-        val fields = listOf("agentProvider", "agentUri", "agentKey", "agentModel")
+        val fields = listOf(AiFormTags.PROVIDER, AiFormTags.URI, AiFormTags.TOKEN, AiFormTags.MODEL)
         fun checkFields(visible: Boolean) {
-            for (key in fields) assertEquals(key, visible, exists(PrefsTags.item(key)))
+            assertFalse(exists(PrefsTags.item("agentCustom")))
+            for (key in fields) assertEquals(key, visible, exists(key))
             for (key in listOf("agentTemp", "agentThinking", "agentMode", "agentProbe")) {
                 compose.onNodeWithTag(PrefsTags.item(key)).assertIsEnabled()
             }
@@ -1095,23 +1114,27 @@ class AgentChatPageTest : AppServerTestBase() {
         }
         fun field(tag: String) = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
         checkFields(false)
+        click("ai_profile_edit:base")
+        checkFields(true)
         field(AiFormTags.URI).performTextReplacement(license.url("/draft/v1").toString())
         field(AiFormTags.TOKEN).performTextReplacement("draft-test-key")
         field(AiFormTags.MODEL).performTextReplacement("draft-model")
         assertEquals(license.url("/draft/v1").toString(), vm.apiUri)
         probe("/draft/v1/chat/completions", "draft-model", "draft-test-key")
-        click(PrefsTags.item("agentCustom"))
-        checkFields(true)
+        assertEquals("draft-model", vm.model)
+        click("ai_profile_cancel")
+        click("ai_profile:chat")
+        checkFields(false)
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
         probe("/v1/chat/completions", "custom-m", independentKey)
-        click(PrefsTags.item("agentCustom"))
+        click("ai_profile:base")
         checkFields(false)
-        assertEquals("draft-model", vm.model)
+        assertEquals("saved-model", vm.model)
         assertFalse(PrefManager.featureAiAvailable)
         assertEquals("saved-model", PrefManager.apiModel)
         assertTrue(PrefManager.apiKey == "saved-test-key")
-        assertEquals("custom-m", PrefManager.agentApiModel)
-        assertTrue(PrefManager.agentApiKey == independentKey)
+        assertEquals("custom-m", PrefManager.aiProfiles.single { it.id == "chat" }.model)
+        assertTrue(PrefManager.aiProfileKey("chat") == independentKey)
         val active = drive {
             PrefManager.syncAllToBackend()
             AgentSettings.client().profile
@@ -1124,14 +1147,15 @@ class AgentChatPageTest : AppServerTestBase() {
     @Test fun configMasksKeyAndProbeDoesNotCopyCredentialsToDatabaseOrDiagnostics() {
         val page = AiConfigPage()
         compose.setContent { page.Render(nav) }
+        click("ai_profile_edit:chat")
         compose.onNodeWithText("test-agent-", substring = true).assertDoesNotExist()
         license.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"银行敏感标记"}}"""))
-        click(PrefsTags.item("agentFetch"))
+        click(AiFormTags.FETCH)
         val unauthorized = "HTTP 401 · " + app.getString(R.string.ai_failure_auth)
         waitUntil { compose.onAllNodesWithText(unauthorized).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("银行敏感标记", substring = true).assertDoesNotExist()
-        assertEquals("custom-m", PrefManager.agentApiModel)
-        editSetting("agentModel", "manual-after-failure")
+        assertEquals("custom-m", PrefManager.aiProfiles.single { it.id == "chat" }.model)
+        editSetting(AiFormTags.MODEL, "manual-after-failure")
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}}]}"""))
         click(PrefsTags.item("agentProbe"))
         // 探测线程先写缓存，等页面显示结果且按钮恢复可用后才能发起下一次探测。
@@ -1143,7 +1167,9 @@ class AgentChatPageTest : AppServerTestBase() {
         assertFalse(PrefManager.agentToolsCapabilityCache.contains("test-agent"))
         drive { PrefManager.syncAllToBackend() }
         assertNull(runBlocking { db.settingDao().query(Setting.AGENT_API_KEY) })
-        license.enqueue(MockResponse().setResponseCode(500).setBody("Authorization: Bearer ${PrefManager.agentApiKey} 银行敏感标记"))
+        assertNull(runBlocking { db.settingDao().query(Setting.AI_PROFILE_KEYS) })
+        assertFalse(runBlocking { db.settingDao().load().any { "test-agent-" in it.value } })
+        license.enqueue(MockResponse().setResponseCode(500).setBody("Authorization: Bearer ${PrefManager.apiKey} 银行敏感标记"))
         click(PrefsTags.item("agentProbe"))
         val serviceError = "HTTP 500 · " + app.getString(R.string.ai_failure_service)
         waitUntil { ShadowToast.getTextOfLatestToast() == serviceError }
@@ -1258,20 +1284,20 @@ class AgentChatPageTest : AppServerTestBase() {
     }
 
     @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
-    @Test fun compactMiuixTabKeepsDrawerActionsFixedAndProtectsTheDraft() =
-        checkDrawerNavigation(UiMode.Miuix, asTab = true)
+    @Test fun compactMaterialTabKeepsDrawerActionsFixedAndProtectsTheDraft() =
+        checkDrawerNavigation(asTab = true)
 
     @Config(qualifiers = "w480dp-h800dp")
     @Test fun materialSubpageKeepsBackBesideMenuAndOpensAssistantSettings() =
-        checkDrawerNavigation(UiMode.Material, asTab = false)
+        checkDrawerNavigation(asTab = false)
 
-    private fun checkDrawerNavigation(mode: UiMode, asTab: Boolean) {
+    private fun checkDrawerNavigation(asTab: Boolean) {
         val rows = seedSessions(16)
         val page = AiAssistantChatPage(asTab)
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalUiMode provides mode) { page.Render(nav) }
+            page.Render(nav)
         }
         waitUntil { compose.onAllNodesWithText("custom-m", substring = true).fetchSemanticsNodes().isNotEmpty() }
         val title = if (asTab) DesignTags.PAGE_TITLE else BackTopBarTags.TITLE

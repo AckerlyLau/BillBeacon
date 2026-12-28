@@ -16,6 +16,7 @@
 package org.ezbook.server.db
 
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.util.AtomicFile
 import androidx.room.Room.databaseBuilder
@@ -70,7 +71,8 @@ object Db {
             .addMigrations(MIGRATION_25_26)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
-                    db.execSQL("DELETE FROM SettingModel WHERE `key`=?", arrayOf(Setting.API_KEY))
+                    val keys = Setting.credentialKeys + unsafeAiMirrors(db.query(AI_MIRRORS, aiFields))
+                    db.execSQL("DELETE FROM SettingModel WHERE `key` IN (${keys.joinToString { "?" }})", keys.toTypedArray())
                 }
             })
             .build()
@@ -118,12 +120,28 @@ object Db {
         }
     }
 
+    // Older gateways could store authentication in the URL itself. Drop unsafe mirrors on
+    // both sides of a restore, including the detached database before it goes into an archive.
+    private const val AI_MIRRORS = "SELECT `key`, value FROM SettingModel WHERE `key` IN (?, ?, ?)"
+    private val aiFields = arrayOf(Setting.API_URI, Setting.AGENT_API_URI, Setting.AI_PROFILES)
+
+    private fun unsafeAiMirrors(cursor: Cursor) = cursor.use { rows ->
+        buildList {
+            while (rows.moveToNext()) {
+                val value = rows.getString(1) ?: continue
+                if (org.ezbook.server.log.redactSensitiveFields(value, diagnostics = false) != value) {
+                    add(rows.getString(0))
+                }
+            }
+        }
+    }
+
     private fun compact(file: File) {
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { copy ->
             check(copy.version > 0 && copy.isDatabaseIntegrityOk) { "Invalid database" }
             copy.execSQL("DELETE FROM LogModel")
             // Only the detached snapshot is compacted. Never export or import device credentials.
-            val keys = Setting.credentialKeys.toTypedArray()
+            val keys = (Setting.credentialKeys + unsafeAiMirrors(copy.rawQuery(AI_MIRRORS, aiFields))).toTypedArray()
             copy.delete("SettingModel", "`key` IN (${keys.joinToString { "?" }})", keys)
             copy.execSQL("VACUUM")
         }
@@ -222,7 +240,11 @@ object Db {
             init(context)
             throw error
         }
-        if (moved) runCatching { backup.delete() }
+        if (moved) try {
+            backup.delete()
+        } catch (_: SecurityException) {
+            // The replacement is already committed. Stale rollback files are retried on the next restore.
+        }
     }
 
     suspend fun clear(context: Context) = dbMutex.withLock {

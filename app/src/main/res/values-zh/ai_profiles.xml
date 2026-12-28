@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="ai_profile_new">新建模型档案</string>
+    <string name="ai_profile_edit">编辑模型档案</string>
+    <string name="ai_profile_active">正在使用</string>
+    <string name="ai_profile_delete">删除模型档案</string>
+    <string name="ai_profile_delete_message">删除“%1$s”及其保存的密钥？如果当前正在使用该档案，将切换至剩余的首个档案。</string>
+    <string name="ai_profile_name">档案名称</string>
+    <string name="ai_profile_name_hint">默认使用模型名</string>
+    <string name="ai_profile_previous_assistant">原助手模型</string>
+    <string name="ai_profile_key_hint">本地服务可留空</string>
+    <string name="ai_profile_invalid">请填写有效的基础地址和模型名，密钥只能填在 API 密钥栏。</string>
+</resources>

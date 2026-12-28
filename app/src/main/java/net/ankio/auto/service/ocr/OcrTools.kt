@@ -93,6 +93,7 @@ object OcrTools {
         withContext(Dispatchers.Main) {
             Toast.makeText(autoApp, R.string.ocr_error_accessibility_not_ready, Toast.LENGTH_SHORT).show()
             if (AppForegroundTracker.isForeground()) runCatching { openSettings() }
+                .onFailure { Logger.w("Opening accessibility settings failed: ${it.javaClass.simpleName}") }
         }
         return false
     }

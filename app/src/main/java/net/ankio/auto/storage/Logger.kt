@@ -110,7 +110,6 @@ object Logger : BaseLogger() {
             LogLevel.WARN -> "W"
             LogLevel.ERROR -> "E"
             LogLevel.FATAL -> "F"
-            else -> "D"
         }
         return LogPrivacy.clean("[$timestamp] $level/${logModel.app}/${logModel.location}: ${logModel.message}")
     }

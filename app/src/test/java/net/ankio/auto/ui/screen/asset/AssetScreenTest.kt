@@ -19,6 +19,8 @@ import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import net.ankio.auto.testing.MainDispatcherRule
@@ -42,7 +44,8 @@ class AssetScreenTest {
         val vm = AssetViewModel(repo).apply { reload() }
         val edits = mutableListOf<Long>()
         compose.setContent { TestTheme { AssetScreen(vm, {}) { edits += it } } }
-        compose.onNodeWithTag(AssetTags.row(2)).performClick()
+        // 点击名称区域。窄屏行中心可能落在 Material 3 排序按钮的触控范围内。
+        compose.onNodeWithTag(AssetTags.row(2)).performTouchInput { click(centerLeft.copy(x = width * 0.15f)) }
         compose.onNodeWithTag(AssetTags.ADD).performClick()
         assertEquals(listOf(2L, 0L), edits)
         compose.onNodeWithTag(AssetTags.down(1)).performClick()
