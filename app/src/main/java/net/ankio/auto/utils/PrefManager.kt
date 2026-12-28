@@ -209,7 +209,7 @@ object PrefManager {
                 val value = when (key) {
                     in booleanSettings -> store.getBoolean(key, false)
                     in integerSettings -> store.getInt(key, 0)
-                    Setting.LAST_BACKUP_TIME -> store.getLong(key, 0L)
+                    Setting.LAST_BACKUP_TIME, YIMU_ENDPOINT_CHANGED_AT -> store.getLong(key, 0L)
                     else -> store.getString(key, null) ?: continue
                 }
                 put(key, value)
@@ -594,10 +594,20 @@ object PrefManager {
         get() = getBoolean(Setting.YIMU_MCP_ENABLED, false)
         set(value) = putBoolean(Setting.YIMU_MCP_ENABLED, value)
 
+    private const val YIMU_ENDPOINT_CHANGED_AT = "yimu_endpoint_changed_at"
+
     @set:Synchronized
     var yimuMcpUrl: String
         get() = getString(Setting.YIMU_MCP_URL, McpHttpClient.DEFAULT_ENDPOINT)
-        set(value) = putString(Setting.YIMU_MCP_URL, value.trim())
+        set(value) {
+            val endpoint = value.trim()
+            // 镜像按 remoteId 存放，切换服务时只隔离旧汇总，不删原账单。
+            val changed = endpoint != yimuMcpUrl && (pref.contains(Setting.YIMU_MCP_URL) || yimuMcpToken.isNotBlank())
+            pref.edit {
+                if (changed) putLong(YIMU_ENDPOINT_CHANGED_AT, System.currentTimeMillis())
+                putString(Setting.YIMU_MCP_URL, endpoint)
+            }
+        }
 
     // 独立 MMKV 命名空间，随设备保留。禁止写入设置表或 .pk 偏好快照。
     private val mcpSecrets by lazy {
@@ -910,6 +920,7 @@ object PrefManager {
         reviewMode = yimuReviewMode, refundAiEnabled = yimuRefundAiEnabled, refundStrategy = yimuRefundStrategy,
         refundDoneTag = yimuRefundDoneTag, partialRefundTag = yimuPartialRefundTag,
         mergeLevel = yimuAutoMergeLevel,
+        endpointChangedAt = getLong(YIMU_ENDPOINT_CHANGED_AT, 0L),
     )
 
     @Synchronized

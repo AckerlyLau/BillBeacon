@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="tonal_home_local">本地账本</string>
+    <string name="tonal_home_switch">切换记账应用</string>
+    <string name="tonal_home_manage">管理</string>
+    <string name="tonal_home_details">查看详情</string>
+    <string name="tonal_home_collapse">收起详情</string>
+    <string name="tonal_home_yimu">一木 MCP 已启用</string>
+    <string name="tonal_home_spending">支出</string>
+    <string name="tonal_home_share">支出占收支合计</string>
+    <string name="tonal_home_hidden">金额已隐藏</string>
+    <string name="tonal_home_conceal">隐藏金额和最近记录</string>
+    <string name="tonal_home_reveal">显示金额和最近记录</string>
+</resources>

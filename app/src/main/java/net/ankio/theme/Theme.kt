@@ -34,18 +34,31 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsControllerCompat
 
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val AppTypography = Typography()
+private val AppTypography = DesignType().let { type ->
+    Typography(
+        bodyLarge = type.rowTitle.copy(fontWeight = FontWeight.Normal),
+        bodyMedium = type.body,
+        bodySmall = type.rowSub,
+        labelLarge = type.button,
+        labelSmall = type.caption,
+        titleMedium = type.cardTitle,
+        titleSmall = type.rowTitle,
+        headlineMedium = type.subPageTitle,
+        headlineLarge = type.pageTitle,
+    )
+}
 
 /** Compose 侧业务扩展色的 CompositionLocal */
 internal val LocalAppExtraColors = staticCompositionLocalOf<AppExtraColors> {
@@ -67,7 +80,8 @@ internal fun scaledDisplayDensity(scale: Float): Density {
     return remember(metrics.density, fontScale, scale) {
         Density(
             density = metrics.density * scale,
-            fontScale = fontScale * scale,
+            // dp 密度已缩放一次，sp 只叠加系统字体偏好，避免 130% 变成 169%。
+            fontScale = fontScale,
         )
     }
 }
@@ -91,9 +105,7 @@ fun AutoTheme(
             fixedPalette = fixedPalette,
         )
     }
-    val extraColors = remember(darkTheme, fixedPalette) {
-        if (fixedPalette) DesignPalette.extraColors(darkTheme) else appExtraColors(darkTheme)
-    }
+    val extraColors = remember(tokens) { DesignPalette.extraColors(tokens.colors) }
     LaunchedEffect(context, darkTheme) { applyStatusBarStyle(context, darkTheme) }
 
     // 全局缩放：把设备 density 按用户设置的百分比放缩，影响所有子组件的 dp/sp。

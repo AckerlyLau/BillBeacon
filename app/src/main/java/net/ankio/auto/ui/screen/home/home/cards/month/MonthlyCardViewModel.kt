@@ -20,24 +20,43 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.launch
+import java.time.YearMonth
+import java.util.Locale
 import kotlinx.coroutines.Job
-import org.ezbook.server.ledger.yimu.YiMuLedgerReader
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.http.api.BillAPI
-import net.ankio.auto.utils.BillTool
-import net.ankio.auto.utils.PrefManager
-import java.time.YearMonth
 import net.ankio.auto.ui.screen.agent.AnalysisRequest
+import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ledger.yimu.YiMuLedgerReader
 
 class MonthlyCardViewModel : ViewModel() {
-    var incomeAmount by mutableStateOf("0.00")
+    private data class Source(
+        val month: YearMonth,
+        val bookApp: String,
+        val baseCurrency: String,
+        val yiMuEndpoint: String?,
+        val endpointChangedAt: Long?,
+    )
+
+    private var source: Source? = null
+    private data class Totals(val income: Double, val expense: Double, val missingRates: Boolean)
+    private var totals by mutableStateOf<Totals?>(null)
+    var hidden by mutableStateOf(PrefManager.homePrivacyMode)
         private set
-    var expenseAmount by mutableStateOf("0.00")
-        private set
-    /** 结余 = 收入 - 支出 */
-    var balanceAmount by mutableStateOf("0.00")
-        private set
+
+    private fun amount(value: (Totals) -> Double): String = when {
+        hidden -> "****"
+        else -> totals?.let { String.format(Locale.getDefault(), "%,.2f", value(it)) } ?: "—"
+    }
+
+    val incomeAmount get() = amount { it.income }
+    val expenseAmount get() = amount { it.expense }
+    val balanceAmount get() = amount { it.income - it.expense }
+    val missingRates get() = totals?.missingRates == true
+    val spendingShare get() = totals?.takeUnless { hidden || it.missingRates }
+        ?.let { expenseShare(it.income, it.expense) }
 
     var isExpenseRed by mutableStateOf(PrefManager.isExpenseRed)
         private set
@@ -49,17 +68,17 @@ class MonthlyCardViewModel : ViewModel() {
     var showSyncButton by mutableStateOf(PrefManager.bookApp != BuildConfig.APPLICATION_ID)
         private set
 
-    internal var analysis = AnalysisRequest.month()
+    var month by mutableStateOf(YearMonth.now())
         private set
-    private var incomeRaw: Double = 0.0
-    private var expenseRaw: Double = 0.0
+    internal val analysis get() = totals?.let {
+        AnalysisRequest.month(month, it.income, it.expense, it.missingRates)
+    } ?: AnalysisRequest.month(month)
 
     fun togglePrivacy() {
-        PrefManager.homePrivacyMode = !PrefManager.homePrivacyMode
-        applyAmountText()
+        hidden = !hidden
+        PrefManager.homePrivacyMode = hidden
     }
 
-    var missingRates by mutableStateOf(false); private set
     private var loading: Job? = null
 
     fun refresh() {
@@ -68,18 +87,26 @@ class MonthlyCardViewModel : ViewModel() {
         showAiButton = PrefManager.aiMonthlySummary
         showSyncButton = PrefManager.bookApp != BuildConfig.APPLICATION_ID
 
+        hidden = PrefManager.homePrivacyMode
         loading?.cancel()
+        val period = YearMonth.now()
+        val yiMu = if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig() else null
+        val next = Source(period, PrefManager.bookApp, PrefManager.baseCurrency, yiMu?.endpoint, yiMu?.endpointChangedAt)
+        if (source != next) {
+            source = next
+            month = period
+            totals = null
+        }
         loading = viewModelScope.launch {
             try {
-                val month = YearMonth.now()
-                val stats = if (PrefManager.usesYiMuLedger()) {
-                    YiMuLedgerReader(PrefManager.yimuConfig()).monthlyStats(month.year, month.monthValue)
-                } else BillAPI.getMonthlyStats(month.year, month.monthValue) ?: return@launch
-                missingRates = (stats["missingRateCount"] ?: 0.0) > 0
-                incomeRaw = stats["income"] ?: 0.0
-                expenseRaw = stats["expense"] ?: 0.0
-                analysis = AnalysisRequest.month(month, incomeRaw, expenseRaw, missingRates)
-                applyAmountText()
+                val stats = if (yiMu != null) {
+                    YiMuLedgerReader(yiMu).monthlyStatsOrNull(period.year, period.monthValue)
+                } else BillAPI.getMonthlyStats(period.year, period.monthValue)
+                ensureActive()
+                if (stats == null) return@launch
+                val income = stats["income"]?.takeIf { it.isFinite() } ?: return@launch
+                val expense = stats["expense"]?.takeIf { it.isFinite() } ?: return@launch
+                totals = Totals(income, expense, (stats["missingRateCount"] ?: 0.0) > 0)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -87,17 +114,11 @@ class MonthlyCardViewModel : ViewModel() {
             }
         }
     }
-
-    private fun applyAmountText() {
-        if (PrefManager.homePrivacyMode) {
-            incomeAmount = "****"
-            expenseAmount = "****"
-            balanceAmount = "****"
-            return
-        }
-        incomeAmount = BillTool.formatAmount(incomeRaw)
-        expenseAmount = BillTool.formatAmount(expenseRaw)
-        balanceAmount = BillTool.formatAmount(incomeRaw - expenseRaw)
-    }
 }
 
+/** 只比较已折算的本月收支总额。无流水或退款造成负支出时，饼图没有可解释的占比。 */
+internal fun expenseShare(income: Double, expense: Double): Float? {
+    val total = income + expense
+    if (!total.isFinite() || total <= 0.0 || income < 0.0 || expense < 0.0) return null
+    return (expense / total).toFloat()
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="tonal_bill_net">净收支 %1$s</string>
+    <string name="tonal_bill_balance">净收支</string>
+    <string name="tonal_bill_retention">保留 %1$d 天</string>
+    <string name="tonal_bill_suggestion">建议修改</string>
+    <string name="tonal_bill_ai">AI 建议</string>
+    <string name="tonal_bill_match">金额一致，交易时间相差 %1$d 秒</string>
+    <string name="tonal_bill_time_gap">交易时间相差 %1$d 秒</string>
+</resources>

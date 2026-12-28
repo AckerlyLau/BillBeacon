@@ -20,8 +20,11 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SecureTextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldLabelScope
 import androidx.compose.runtime.Composable
@@ -86,12 +89,23 @@ fun ThemeTextField(
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
     textStyle: TextStyle = AnkioTheme.textStyles.main,
+    containerColor: Color = AnkioTheme.design.colors.tonalLow,
 ) {
     val state = rememberBoundTextFieldState(value, onValueChange)
     val title: (@Composable TextFieldLabelScope.() -> Unit)? = if (label.isEmpty()) null else ({ Text(label) })
     val hint: (@Composable () -> Unit)? = if (placeholder.isEmpty()) null else ({ Text(placeholder) })
+    val d = AnkioTheme.design
+    val shape = RoundedCornerShape(d.dimens.fieldRadius)
+    val colors = TextFieldDefaults.colors(
+        focusedContainerColor = d.colors.tonal,
+        unfocusedContainerColor = containerColor,
+        errorContainerColor = d.colors.dangerSoft,
+        focusedIndicatorColor = d.colors.accent,
+        unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent,
+    )
     if (secure) {
-        OutlinedSecureTextField(
+        SecureTextField(
             state = state,
             modifier = modifier.semantics {
                 // SecureTextField 负责视觉遮盖，同时避免辅助语义树回显原始输入。
@@ -99,6 +113,8 @@ fun ThemeTextField(
                 inputText = mask
                 editableText = mask
             },
+            shape = shape,
+            colors = colors,
             label = title,
             placeholder = hint,
             supportingText = supportingText,
@@ -115,9 +131,11 @@ fun ThemeTextField(
             textStyle = textStyle,
         )
     } else {
-        OutlinedTextField(
+        TextField(
             state = state,
             modifier = modifier,
+            shape = shape,
+            colors = colors,
             label = title,
             placeholder = hint,
             supportingText = supportingText,

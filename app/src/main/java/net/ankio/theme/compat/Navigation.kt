@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
@@ -28,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import net.ankio.theme.AnkioTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,9 +49,9 @@ fun ThemeTopAppBar(
 @Composable
 fun ThemeNavigationBar(
     modifier: Modifier = Modifier,
-    containerColor: Color = AnkioTheme.colorScheme.surface,
+    containerColor: Color = AnkioTheme.design.colors.tonalLow,
     contentColor: Color = AnkioTheme.colorScheme.onSurface,
-    showDivider: Boolean = true,
+    showDivider: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     Column(modifier = modifier) {
@@ -61,7 +61,7 @@ fun ThemeNavigationBar(
         NavigationBar(
             containerColor = containerColor,
             contentColor = contentColor,
-            tonalElevation = NavigationBarDefaults.Elevation,
+            tonalElevation = 0.dp,
             content = content,
         )
     }
@@ -75,7 +75,7 @@ fun RowScope.ThemeNavigationBarItem(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    val colors = AnkioTheme.colorScheme
+    val colors = AnkioTheme.design.colors
     NavigationBarItem(
         selected = selected,
         onClick = onClick,
@@ -83,19 +83,19 @@ fun RowScope.ThemeNavigationBarItem(
         icon = {
             ThemeIcon(
                 imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                contentDescription = null,
+                tint = if (selected) colors.accent else colors.muted,
             )
         },
         label = {
             ThemeText(
                 text = label,
-                style = AnkioTheme.textStyles.footnote1,
-                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                style = AnkioTheme.design.type.caption,
+                color = if (selected) colors.accent else colors.muted,
             )
         },
         colors = NavigationBarItemDefaults.colors(
-            indicatorColor = colors.primaryContainer,
+            indicatorColor = colors.accentSoft,
         ),
     )
 }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="tonal_home_local">Local ledger</string>
+    <string name="tonal_home_switch">Change bookkeeping app</string>
+    <string name="tonal_home_manage">Manage</string>
+    <string name="tonal_home_details">Details</string>
+    <string name="tonal_home_collapse">Collapse</string>
+    <string name="tonal_home_yimu">YiMu MCP enabled</string>
+    <string name="tonal_home_spending">Spent</string>
+    <string name="tonal_home_share">Share of income + spending</string>
+    <string name="tonal_home_hidden">Amounts hidden</string>
+    <string name="tonal_home_conceal">Hide amounts and recent records</string>
+    <string name="tonal_home_reveal">Show amounts and recent records</string>
+</resources>

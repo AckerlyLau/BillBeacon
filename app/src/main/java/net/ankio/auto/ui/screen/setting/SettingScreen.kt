@@ -48,7 +48,7 @@ import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
-import net.ankio.theme.settings.SettingCardPosition
+import net.ankio.theme.settings.SettingCard
 import net.ankio.theme.settings.ThemeSettingClick
 import net.ankio.theme.sheet.ThemeBottomSheet
 
@@ -84,28 +84,26 @@ object SettingTags {
 
 @Composable
 fun SettingScreen(viewModel: SettingViewModel, onPurchase: () -> Unit, onOpen: (SettingEntry) -> Unit) {
-    val colors = AnkioTheme.colorScheme
-    val text = AnkioTheme.textStyles
+    val d = AnkioTheme.design
     Column(Modifier.fillMaxSize()) {
         PageHeader(stringResource(R.string.title_setting)) {
             ThemeIconButton(onClick = onPurchase, modifier = Modifier.testTag(SettingTags.PURCHASE)) {
                 ThemeIcon(R.drawable.shopping_cart, stringResource(R.string.item_purchase), tint = AnkioTheme.design.colors.muted)
             }
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = d.dimens.pageMargin).padding(bottom = 16.dp)) {
             val a = viewModel.activation
-            // 规则更新计划：与下方设置项一致的分组行（独立一组），图标用主色点缀，不再使用大面积色块
-            ThemeSettingClick(
+            SettingCard(
                 title = stringResource(R.string.pro_rule_update_plan),
-                summary = stringResource(a.text, *a.args.toTypedArray()),
+                subtitle = stringResource(a.text, *a.args.toTypedArray()),
                 onClick = viewModel::openActivate,
-                startAction = { ThemeIcon(R.drawable.ic_verified, null, Modifier.size(24.dp), tint = colors.primary) },
-                position = SettingCardPosition.Single,
+                icon = { ThemeIcon(R.drawable.ic_verified, null, Modifier.size(23.dp), tint = d.colors.warm) },
+                containerColor = d.colors.tonal,
                 modifier = Modifier.testTag(SettingTags.PRO),
             )
             SettingGroup.entries.forEach { g ->
                 Spacer(Modifier.height(SETTING_GROUP_GAP))
-                Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) { SectionLabel(stringResource(g.title)) }
+                Box(Modifier.padding(bottom = 6.dp)) { SectionLabel(stringResource(g.title)) }
                 val entries = SettingEntry.entries.filter { it.group == g }
                 entries.forEachIndexed { i, e ->
                     ThemeSettingClick(

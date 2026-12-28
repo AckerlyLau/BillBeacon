@@ -15,7 +15,9 @@
 
 package net.ankio.theme.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,13 +28,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -46,21 +47,13 @@ enum class SettingCardPosition {
     First, Middle, Last, Single
 }
 
-internal fun SettingCardPosition.toShape(): Shape = when (this) {
-    SettingCardPosition.First -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    SettingCardPosition.Middle -> RoundedCornerShape(0.dp)
-    SettingCardPosition.Last -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
-    SettingCardPosition.Single -> RoundedCornerShape(20.dp)
+@Composable
+internal fun SettingCardPosition.toShape(): Shape {
+    val dims = AnkioTheme.design.dimens
+    val top = if (this == SettingCardPosition.Middle || this == SettingCardPosition.Last) dims.joinRadius else dims.cardRadius
+    val bottom = if (this == SettingCardPosition.First || this == SettingCardPosition.Middle) dims.joinRadius else dims.cardRadius
+    return RoundedCornerShape(top, top, bottom, bottom)
 }
-
-internal fun Modifier.groupDivider(position: SettingCardPosition, color: Color): Modifier =
-    if (position == SettingCardPosition.Middle || position == SettingCardPosition.Last) {
-        drawWithContent {
-            drawContent()
-            val inset = 16.dp.toPx()
-            drawLine(color, Offset(inset, 0f), Offset(size.width - inset, 0f), strokeWidth = 0.5.dp.toPx())
-        }
-    } else this
 
 /** 设置行是否显示左侧图标（设计稿二级设置页为纯文字行，可通过此开关关闭） */
 val LocalSettingIcons = staticCompositionLocalOf { true }
@@ -69,7 +62,7 @@ val LocalSettingIcons = staticCompositionLocalOf { true }
  * 通用设置项卡片：左侧图标、标题、副标题、右侧 Switch/下拉值。
  * 供主题模式、动态颜色等设置项复用。
  *
- * @param icon 左侧 40dp 图标
+ * @param icon 左侧图标
  * @param title 主标题
  * @param modifier 可传入 menuAnchor 等，用于下拉锚点
  * @param subtitle 副标题（说明文字，标题下方）
@@ -88,35 +81,40 @@ fun SettingCard(
     trailing: @Composable (() -> Unit)? = null,
     trailingValue: String? = null,
     position: SettingCardPosition = SettingCardPosition.Single,
+    containerColor: Color = AnkioTheme.design.colors.card,
 ) {
-    val padding = if (position == SettingCardPosition.Single) 2.dp else 0.dp
+    val d = AnkioTheme.design
     ThemeCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = padding)
-            .groupDivider(position, AnkioTheme.design.colors.line),
+            .padding(vertical = 1.5.dp),
+        containerColor = containerColor,
         shape = position.toShape(),
         onClick = onClick,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val showIcon = LocalSettingIcons.current
             if (showIcon) Box(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(38.dp).background(d.colors.tonalLow, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 icon()
             }
             Column(Modifier
                 .weight(1f)
-                .padding(start = if (showIcon) 8.dp else 0.dp, end = 8.dp)) {
+                .padding(start = if (showIcon) 12.dp else 0.dp, end = 8.dp)) {
                 ThemeText(
                     text = title,
                     style = AnkioTheme.design.type.rowTitle,
                     color = AnkioTheme.design.colors.text,
                 )
+                // 外观页的长模式名称跟随标题换行，避免挤压左栏。
+                if (showIcon && !trailingValue.isNullOrBlank()) {
+                    ThemeText(trailingValue, d.type.rowSub, d.colors.accent, Modifier.padding(top = 2.dp))
+                }
                 if (subtitle != null) {
                     Spacer(Modifier.height(2.dp))
                     ThemeText(
@@ -131,10 +129,10 @@ fun SettingCard(
                 trailingValue != null -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ThemeText(
+                    if (!showIcon && trailingValue.isNotBlank()) ThemeText(
                         text = trailingValue,
                         style = AnkioTheme.textStyles.footnote1,
-                        color = AnkioTheme.colorScheme.onSurfaceVariant,
+                        color = d.colors.accent,
                     )
                     Icon(
                         imageVector = Icons.Filled.ExpandMore,
@@ -148,7 +146,7 @@ fun SettingCard(
     }
 }
 
-/** 分区标题（设计令牌：sectionLabel + muted） */
+/** 分区标题与组首卡片对齐 */
 @Composable
 fun ThemeSectionHeader(
     text: String,
@@ -156,11 +154,9 @@ fun ThemeSectionHeader(
 ) {
     ThemeText(
         text = text,
-        // 设计稿：分区标题为灰色小字
         style = AnkioTheme.design.type.sectionLabel,
-        color = AnkioTheme.design.colors.muted,
-        // 与设置卡片内容起点对齐（原 4dp 贴边）
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+        color = AnkioTheme.design.colors.text,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
     )
 }
 
@@ -181,6 +177,10 @@ fun ThemeSettingClick(
         title = title,
         subtitle = summary,
         onClick = onClick,
+        trailing = {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                modifier = Modifier.size(20.dp), tint = AnkioTheme.design.colors.muted)
+        },
         modifier = modifier,
         position = position,
     )

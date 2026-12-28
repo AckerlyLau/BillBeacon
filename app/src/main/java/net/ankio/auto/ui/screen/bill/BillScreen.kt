@@ -19,21 +19,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.runtime.Composable
@@ -44,9 +50,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionTone
@@ -55,10 +66,8 @@ import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
-import net.ankio.auto.ui.screen.common.DesignChip
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
-import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.auto.ui.screen.common.StatusTag
 import net.ankio.auto.ui.utils.ToastUtils
@@ -93,6 +102,7 @@ fun BillScreen(
     onReview: () -> Unit = onBuffer,
     onEditPending: (BillInfoModel) -> Unit = onEdit,
 ) {
+    val d = AnkioTheme.design
     val colors = AnkioTheme.colorScheme
     ListPage(stringResource(R.string.title_order), onBack, actions = {
         ThemeIconButton(onClick = { if (vm.searching) vm.closeSearch() else vm.openSearch() }, modifier = Modifier.testTag(BillTags.SEARCH)) {
@@ -112,24 +122,24 @@ fun BillScreen(
         if (vm.searching) SearchField(vm.keyword, vm::search)
         // 设计稿：胶囊筛选（月份 / 全部时间 + 同步状态）
         Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = d.dimens.pageMargin),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             val m = vm.month
-            DesignChip(m?.let { monthLabel(it.first, it.second) } ?: stringResource(R.string.filter_time_month), m != null, BillTags.chip("month")) { onPickMonth() }
-            DesignChip(stringResource(R.string.filter_time_all), m == null, BillTags.chip("allTime")) { vm.selectAllTime() }
+            BillFilter(m?.let { monthLabel(it.first, it.second) } ?: stringResource(R.string.filter_time_month), m != null, BillTags.chip("month"), calendar = true) { onPickMonth() }
+            BillFilter(stringResource(R.string.filter_time_all), m == null, BillTags.chip("allTime")) { vm.selectAllTime() }
             val states = listOf(
                 stringResource(R.string.item_synced) to BillState.Synced,
                 stringResource(R.string.item_wait_sync) to BillState.Edited,
                 stringResource(R.string.item_wait_edit) to BillState.Wait2Edit,
             )
             if (!vm.bidirectional) states.forEach { (label, st) ->
-                DesignChip(label, vm.state == st, BillTags.chip(st.name)) { vm.selectState(if (vm.state == st) null else st) }
+                BillFilter(label, vm.state == st, BillTags.chip(st.name)) { vm.selectState(if (vm.state == st) null else st) }
             }
         }
         if (vm.degraded || vm.boundedWindow) {
-            val warning = AnkioTheme.design.colors.warning
-            Row(Modifier.fillMaxWidth().then(if (vm.degraded) Modifier.background(warning.copy(alpha = .16f))
+            val warning = d.colors.warm
+            Row(Modifier.fillMaxWidth().then(if (vm.degraded) Modifier.background(d.colors.warmSoft)
                 else Modifier).padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (vm.degraded) ThemeIcon(Icons.Filled.Warning, null, tint = warning)
@@ -147,45 +157,31 @@ fun BillScreen(
             title = stringResource(R.string.empty_bill_title), hint = stringResource(R.string.empty_bill_hint),
             icon = Icons.AutoMirrored.Outlined.ReceiptLong,
         )
-        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = d.dimens.pageMargin, end = d.dimens.pageMargin, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // 两个查询独立返回。固定首项的 key，避免历史先到时列表锚定日期，把随后加载的摘要推到屏外。
             item("pending") {
                 if (vm.pending.isNotEmpty()) {
-                    DesignCard {
-                        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val toggle = stringResource(if (expanded) R.string.bill_pending_collapse else R.string.bill_pending_expand)
-                            Row(Modifier.weight(1f).testTag("bill.pending.toggle")
-                                .clickable(onClickLabel = toggle, role = Role.Button) { expansion = !expanded }
-                                .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    ThemeText(stringResource(R.string.buffer_count, vm.pending.size),
-                                        AnkioTheme.design.type.rowTitle, colors.onSurface)
-                                    if (!expanded) PendingStatus(vm.pending)
-                                }
-                                ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                    null, tint = colors.onSurface)
-                            }
-                            CompactActionButton(R.string.buffer_all, ActionTone.SECONDARY, "bill.pending.all", onClick = onBuffer)
-                        }
-                    }
+                    PendingSummary(vm.pending, expanded, onBuffer) { expansion = !expanded }
                 }
             }
             if (expanded) items(vm.pending, key = { "pending_${it.bill.id}" }) { row ->
                 DesignCard { PendingBillRow(row, vm.submitting == null, onEditPending, vm::submit, onReview, prefs) }
             }
-            // 设计稿：按日期分组，每天一张卡片，行间细分隔线
-            groups.forEach { g ->
-                item(key = "h_" + g.date) { BillDayHeaderRow(g.date, g.bills) }
-                item(key = "g_" + g.date) {
-                    DesignCard {
-                        g.bills.forEachIndexed { i, b ->
-                            if (i > 0) RowDivider(start = 66.dp)
-                            BillRow(b, onClick = {
-                                if (vm.canEdit(b)) onEdit(b) else ToastUtils.warn(R.string.buffer_read_only)
-                            }, onLongClick = { vm.requestDelete(b) },
-                                onMore = if (!vm.bidirectional && b.id > 0) ({ onMore(b) }) else null,
-                                prefs = prefs, container = false)
+            groups.forEach { group ->
+                item(key = "h_" + group.date) { BillDayHeaderRow(group.date, group.bills) }
+                item(key = "g_" + group.date) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        group.bills.forEachIndexed { index, bill ->
+                            val top = if (index == 0) d.dimens.cardRadius else d.dimens.joinRadius
+                            val bottom = if (index == group.bills.lastIndex) d.dimens.cardRadius else d.dimens.joinRadius
+                            Box(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(d.colors.card)) {
+                                BillRow(bill, onClick = {
+                                    if (vm.canEdit(bill)) onEdit(bill) else ToastUtils.warn(R.string.buffer_read_only)
+                                }, onLongClick = { vm.requestDelete(bill) },
+                                    onMore = if (!vm.bidirectional && bill.id > 0) ({ onMore(bill) }) else null,
+                                    prefs = prefs, container = false)
+                            }
                         }
                     }
                 }
@@ -210,13 +206,56 @@ fun BillScreen(
 }
 
 @Composable
-private fun PendingStatus(rows: List<PendingBill>) {
+private fun BillFilter(label: String, active: Boolean, tag: String, calendar: Boolean = false, click: () -> Unit) {
+    val d = AnkioTheme.design
+    val tint = if (active) d.colors.accent else d.colors.muted
+    Box(Modifier.heightIn(min = 48.dp).testTag(tag).semantics { selected = active }
+        .clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = click),
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.background(if (active) d.colors.accentSoft else d.colors.tonalLow, RoundedCornerShape(12.dp))
+            .heightIn(min = 34.dp).padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (calendar || active) ThemeIcon(if (calendar) Icons.Outlined.CalendarMonth else Icons.Filled.Check,
+                null, Modifier.size(15.dp), tint = tint)
+            ThemeText(label, if (active) d.type.sectionLabel else d.type.pageSubtitle, tint)
+            if (calendar) ThemeIcon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(15.dp), tint = tint)
+        }
+    }
+}
+
+@Composable
+private fun PendingSummary(rows: List<PendingBill>, expanded: Boolean, onBuffer: () -> Unit, onToggle: () -> Unit) {
+    val d = AnkioTheme.design
+    val colors = d.colors
+    val toggle = stringResource(if (expanded) R.string.bill_pending_collapse else R.string.bill_pending_expand)
     val failed = rows.count { !it.duplicate && it.bill.syncError.isNotBlank() }
     val reviews = rows.count { it.duplicate }
-    if (failed == 0 && reviews == 0) return
-    val colors = AnkioTheme.design.colors
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (failed > 0) StatusTag(stringResource(R.string.bill_pending_failed, failed), colors.warning, colors.warningSoft)
-        if (reviews > 0) StatusTag(stringResource(R.string.bill_pending_review, reviews), colors.accent, colors.accentSoft)
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(17.dp)).background(colors.accentSoft),
+        verticalAlignment = Alignment.CenterVertically) {
+        // 图标直达全部记录，文字与箭头只折叠队列；两块点击区不嵌套。
+        Box(Modifier.size(48.dp).testTag("bill.pending.all").clickable(role = Role.Button, onClick = onBuffer),
+            contentAlignment = Alignment.Center) {
+            ThemeIcon(Icons.Outlined.Inbox, stringResource(R.string.buffer_all), Modifier.size(21.dp), tint = colors.accent)
+        }
+        Row(Modifier.weight(1f).testTag("bill.pending.toggle")
+            .clickable(onClickLabel = toggle, role = Role.Button, onClick = onToggle)
+            .heightIn(min = 58.dp).padding(end = 12.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                ThemeText(stringResource(R.string.buffer_count, rows.size),
+                    d.type.body.copy(fontWeight = FontWeight.SemiBold, lineBreak = LineBreak.Heading), colors.text)
+                if (!expanded && (failed > 0 || reviews > 0)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (failed > 0) StatusTag(stringResource(R.string.bill_pending_failed, failed),
+                            colors.danger, colors.card)
+                        if (reviews > 0) StatusTag(stringResource(R.string.bill_pending_review, reviews),
+                            colors.warm, colors.warmSoft)
+                    }
+                }
+            }
+            ThemeIcon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                null, Modifier.size(18.dp), tint = colors.muted)
+        }
     }
 }

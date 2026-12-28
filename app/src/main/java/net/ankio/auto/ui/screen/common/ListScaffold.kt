@@ -27,7 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
@@ -60,7 +60,7 @@ object BackTopBarTags {
     const val TITLE = "topbar:title"
 }
 
-/** 子页面顶栏（设计稿）：强调色返回箭头 + 左对齐粗体标题，右侧操作 */
+/** 子页面顶栏：返回箭头 + 左对齐粗体标题，右侧操作 */
 @Composable
 fun BackTopBar(title: String, onBack: (() -> Unit)?, actions: @Composable () -> Unit = {}) {
     val d = AnkioTheme.design
@@ -70,12 +70,12 @@ fun BackTopBar(title: String, onBack: (() -> Unit)?, actions: @Composable () -> 
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         if (onBack != null) ThemeIconButton(onClick = onBack, modifier = Modifier.testTag(BackTopBarTags.BACK)) {
-            ThemeIcon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.a11y_back), Modifier.size(30.dp), tint = d.colors.accent)
+            ThemeIcon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.a11y_back), Modifier.size(28.dp), tint = d.colors.text)
         }
         net.ankio.theme.compat.ThemeText(
             title, d.type.subPageTitle, d.colors.text,
             Modifier.weight(1f).testTag(BackTopBarTags.TITLE),
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { actions() }
     }
@@ -99,6 +99,7 @@ fun SearchField(value: String, onChange: (String) -> Unit) {
         value = value,
         onValueChange = onChange,
         placeholder = stringResource(R.string.item_search),
+        leadingIcon = { ThemeIcon(Icons.Outlined.Search, null, tint = AnkioTheme.design.colors.muted) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag(ListTags.SEARCH),
     )
 }

@@ -4,6 +4,10 @@
     SPDX-License-Identifier: GPL-3.0-only
 -->
 <resources>
+    <string name="theme_beacon">Beacon Tonal</string>
+    <string name="theme_palette_wallpaper">Wallpaper</string>
+    <string name="theme_palette_custom">Custom color</string>
+    <string name="theme_current_palette">Current palette</string>
     <string name="theme_section_appearance">Appearance</string>
     <string name="theme_section_display">Display</string>
     <string name="theme_color_mode">Theme Mode</string>

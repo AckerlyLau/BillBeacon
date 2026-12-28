@@ -234,6 +234,56 @@ class YiMuMcpDiagnosticsTest : CoreTestBase() {
         }
     }
 
+    @Test fun businessMessagesKeepAccountCategoryAndParameterDetailsOnOneLine() {
+        fun failure(message: String) = runCatching {
+            McpJsonRpc.toolFailure(args("success" to false, "message" to message), writing = true)
+        }.exceptionOrNull() as McpException
+        for (reason in listOf("找不到账户: 工商银行(4344)", "分类不存在: 其他-理财支出", "Invalid account_name: A/B")) {
+            val error = failure(reason)
+            assertEquals(McpException.ToolFailure.OTHER, error.toolFailure)
+            assertEquals(reason, error.message)
+        }
+        assertEquals("Invalid amount: 请修改", failure(" Invalid\r\n\tamount:\u0000请修改 ").message)
+        assertEquals("长".repeat(160), failure("长".repeat(200)).message)
+        for (unsafe in listOf("Authorization: Bearer test-only", "token=sample", "api_key=sample",
+            "password=example", "长".repeat(170) + " Bearer test-only")) {
+            assertEquals(McpException.ToolFailure.OTHER.message, failure(unsafe).message)
+        }
+    }
+
+    @Test fun addAndLinkedUpdateExposeBusinessReasonButKeepRawBillOutOfLogs() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val adapter = YiMuAdapter { fake.config() }
+            suspend fun sync(row: BillInfoModel) = adapter.syncBill(row, LedgerSyncOptions(skipDuplicateCheck = true)) {
+                error("unexpected URI")
+            }
+            fun reject(reason: String) {
+                fake.nextToolResponse = args("success" to false, "message" to reason, "remark" to remark,
+                    "account" to account, "shopName" to merchant).toString()
+            }
+            val accountError = "找不到账户: 工商银行(4344)"
+            reject(accountError)
+            assertEquals(accountError, sync(bill).reason)
+            reject("拒绝 ${FakeYiMuMcpServer.SECRET}")
+            assertEquals(McpException.ToolFailure.OTHER.message, sync(bill).reason)
+            assertTrue(sync(bill).success)
+            val edited = bill.copy(money = 19.0)
+            val categoryError = "分类不存在: 其他-理财支出"
+            reject(categoryError)
+            assertEquals(categoryError, sync(edited).reason)
+            assertTrue(db.mcpWriteAuditDao().activeForBill(bill.id).isNotEmpty())
+            val warnings = logsUntil { rows ->
+                rows.any { "YiMu update " in it.message } && rows.any { "tool=update_bill" in it.message }
+            }.filter { it.level == LogLevel.WARN }.map { it.message }
+            for (prefix in listOf("tool=update_bill", "YiMu update ")) {
+                assertTrue(warnings.any { prefix in it && "detail=$categoryError" in it })
+            }
+            for (prefix in listOf("tool=add_bill", "YiMu syncBill MCP")) {
+                assertTrue(warnings.any { prefix in it && "detail=找不到" in it })
+            }
+        }
+    }
+
     @Test fun explicitBusinessErrorStaysPrivateAndAllowsRetry() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, _ -> if (tool == "add_bill") args(

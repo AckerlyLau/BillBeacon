@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -68,6 +69,25 @@ class MaterialThemeScreenTest {
         ThemeSettings.init(app)
     }
 
+    @Test fun fixedPalettesKeepForegroundsReadableOnTheirOwnSurfaces() {
+        fun verify(foreground: Color, background: Color) {
+            val a = foreground.luminance()
+            val b = background.luminance()
+            val ratio = (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
+            assertTrue("Contrast $ratio for $foreground on $background", ratio >= 4.5f)
+        }
+        for (c in listOf(DesignPalette.light, DesignPalette.dark)) {
+            verify(c.onAccent, c.accent)
+            verify(c.accent, c.accentSoft)
+            verify(c.muted, c.card)
+            verify(c.text, c.tonal)
+            verify(c.warm, c.warmSoft)
+            verify(c.warning, c.warningSoft)
+            verify(c.success, c.successSoft)
+            verify(c.danger, c.dangerSoft)
+        }
+    }
+
     @Test fun legacyEngineKeyIsIgnoredWhileDarkPaletteAndScaleSurvive() {
         prefs.edit().putString("ui_mode", "miuix").putInt("color_mode", 2)
             .putInt("display_percentage", 110).putString("theme_color", "MATERIAL_BLUE")
@@ -77,17 +97,20 @@ class MaterialThemeScreenTest {
             AutoTheme {
                 val scheme = MaterialTheme.colorScheme
                 val colors = AnkioTheme.design.colors
-                val density = LocalDensity.current.density
+                val density = LocalDensity.current
                 SideEffect {
                     assertEquals(DesignPalette.dark, colors)
                     assertEquals(colors.accent, scheme.primary)
                     assertEquals(colors.bg, scheme.surface)
-                    assertEquals(app.resources.displayMetrics.density * 1.1f, density, 0.001f)
+                    assertEquals(app.resources.displayMetrics.density * 1.1f, density.density, 0.001f)
+                    assertEquals(app.resources.configuration.fontScale, density.fontScale, 0.001f)
                 }
                 UiSettingsScreen(Modifier.verticalScroll(rememberScrollState()))
             }
         }
         compose.onNodeWithTag("appearance:mode").assertExists()
+        compose.onNodeWithTag("appearance:preview").assertExists()
+        compose.onNodeWithText("Beacon Tonal").assertExists()
         compose.onNodeWithText("Miuix", substring = true, ignoreCase = true).assertDoesNotExist()
         assertEquals("miuix", prefs.getString("ui_mode", null))
         assertEquals(seedColorFromThemeKey("MATERIAL_BLUE"), ThemeSettings.keyColor)

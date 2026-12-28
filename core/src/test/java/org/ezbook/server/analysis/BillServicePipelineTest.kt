@@ -34,6 +34,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -107,11 +108,12 @@ class BillServicePipelineTest : CoreTestBase() {
             suspend fun analyzeRaw(text: String) =
                 service.analyze(AnalysisParams(pkg, "NOTICE", false, """{"text":"$text"}"""), app)
             val blocked = analyzeRaw("活动提醒 15")
-            assertEquals(404, blocked.code)
-            assertTrue("忽略" in blocked.msg)
+            assertEquals(BillService.CODE_RULE_IGNORED, blocked.code)
+            assertEquals("通知·消息过滤", blocked.msg)
+            assertNull(blocked.data)
             val source = db.dataDao().load(10, 0, "", null, null, null).single()
             assertTrue(source.match)
-            assertTrue("消息过滤" in source.rule)
+            assertEquals(blocked.msg, source.rule)
             assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
 
             ignore.enabled = false
@@ -119,6 +121,39 @@ class BillServicePipelineTest : CoreTestBase() {
             assertEquals(16.0, analyzeRaw("活动提醒 16").data!!.billInfoModel.money, 0.0)
             assertEquals(0, ai.requestCount)
         }
+    }
+
+    @Test fun disabledMatchReturnsItsNameWithoutCreatingABillOrCallingAi() = runBlocking<Unit> {
+        set(Setting.RULE_MATCH_INCLUDE_DISABLED, "true")
+        val spec = LocalRuleSpec(name = "停用的支付规则", regex = "示例付款", money = "8")
+        db.ruleDao().insert(RuleModel().apply {
+            app = "example.disabled"
+            type = spec.type
+            name = spec.name
+            creator = "user"
+            enabled = false
+            systemRuleName = "disabled_1"
+            js = LocalRuleCompiler.compile(spec, systemRuleName)
+        })
+        val result = BillService(db).use {
+            it.analyze(AnalysisParams("example.disabled", "NOTICE", false, """{"text":"示例付款"}"""), app)
+        }
+        assertEquals(BillService.CODE_RULE_DISABLED, result.code)
+        assertEquals("通知·停用的支付规则", result.msg)
+        assertNull(result.data)
+        val source = db.dataDao().load(10, 0, "", null, null, null).single()
+        assertTrue(source.match)
+        assertEquals(result.msg, source.rule)
+        assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
+        assertEquals(0, ai.requestCount)
+    }
+
+    @Test fun noMatchingRuleStillReturnsNotFound() {
+        set(Setting.FEATURE_AI_AVAILABLE, "false")
+        val result = analyze("example.unmatched", """{"text":"ordinary notice"}""")
+        assertEquals(404, result.code)
+        assertNull(result.data)
+        assertFalse(runBlocking { db.dataDao().load(10, 0, "", null, null, null).single().match })
     }
 
     @Test fun ruleMatchSavesBillWithoutCallingAi() {

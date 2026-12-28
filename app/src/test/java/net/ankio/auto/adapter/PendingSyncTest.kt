@@ -643,11 +643,12 @@ class PendingSyncTest : AppServerTestBase() {
     @Test fun rejectedMcpSaveAndBatchRetryUseTheFailureSlotUntilQueueEmpties() {
         val ledger = writableLedger()
         PrefManager.showSuccessPopup = false
-        ledger.reply = """{"success":false,"message":"private mock provider response"}"""
+        val reason = "Invalid category: 其他-理财支出"
+        ledger.reply = """{"success":false,"message":"$reason","remark":"private mock provider response"}"""
         val bill = BillInfoModel(type = BillType.Expend, money = 12.34, auto = true)
         saveAndWait(bill)
         assertEquals(BillState.Edited, bill.state)
-        assertTrue(bill.syncError.isNotBlank())
+        assertEquals(reason, bill.syncError)
         assertEquals(bill.syncError, drive { BillAPI.sync().single().syncError })
         val error = notifications.activeNotifications.single()
         assertEquals(7205, error.id)
@@ -655,8 +656,14 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(bill.syncError, text)
         assertFalse(text.orEmpty().contains("private mock"))
         notifications.cancel(7205)
+        ledger.reply = """{"success":false,"message":"private mock provider response Bearer test-only"}"""
         runBatch()
-        assertEquals(7205, notifications.activeNotifications.single().id)
+        val retry = notifications.activeNotifications.single()
+        assertEquals(7205, retry.id)
+        val retryReason = drive { BillAPI.sync().single().syncError }
+        assertTrue(retryReason.isNotBlank())
+        assertEquals(retryReason, retry.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertFalse("private mock" in retryReason || "test-only" in retryReason)
         BillNotification.showReview(app, duplicate = false)
         BillNotification.showPendingUriSync(app)
         ledger.reply = """{"success":true,"bill_id":"OK72"}"""

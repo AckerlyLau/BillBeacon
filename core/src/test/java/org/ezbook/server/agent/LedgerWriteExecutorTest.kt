@@ -165,6 +165,24 @@ class LedgerWriteExecutorTest : CoreTestBase() {
         }
     }
 
+    @Test fun confirmedWriteShowsTheToolReasonWithoutExposingCredentials() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            useServer(server)
+            val writes = plan(add)
+            suspend fun refuse(message: String): String {
+                server.nextToolResponse = obj("success" to false, "message" to message).toString()
+                val status = executor.execute(writes, setOf(0)).getValue(0)
+                assertFalse(status.done)
+                assertTrue(status.retryable)
+                return status.message
+            }
+            val reason = "找不到账户: 工商银行(4344)"
+            assertEquals(reason, refuse(reason))
+            assertEquals("分类不存在: 其他-理财支出", refuse("分类不存在:\n其他-理财支出"))
+            assertFalse(FakeYiMuMcpServer.SECRET in refuse("Bearer ${FakeYiMuMcpServer.SECRET}"))
+        }
+    }
+
     @Test fun rejectedWritesAreExplicitlyRetryableAndConcurrentConfirmDoesNotReplay() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             useServer(server)

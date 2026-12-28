@@ -32,6 +32,18 @@ class BillDayHeaderTest {
         assertEquals("¥0.00", BillDayHeader.format(BillDayHeader.net(listOf(b(BillType.Transfer, 1.0)))))
     }
 
+    @Test fun separateTotalsRespectExclusionsBudgetFlagsAndMissingRates() {
+        val totals = BillDayHeader.totals(listOf(
+            b(BillType.Expend, 10.0).apply { setFlag(BillInfoModel.FLAG_NOT_BUDGET, true) },
+            b(BillType.Income, 20.0), b(BillType.IncomeRefund, 1.0), b(BillType.Transfer, 500.0),
+            b(BillType.Expend, 99.0, notCount = true), b(BillType.Expend, 7.0).copy(currency = "USD"),
+        ), "CNY")
+        assertEquals(BigDecimal("21.00"), totals.income)
+        assertEquals(BigDecimal("10.00"), totals.expense)
+        assertEquals(BigDecimal("11.00"), totals.net)
+        assertEquals(true, totals.missingRate)
+    }
+
     @Test fun currencyMustMatchCurrentBase() {
         val foreign = b(BillType.Income, 50.0).copy(currency = """{"code":"EUR","baseCurrency":"USD","rate":1.25}""")
         assertEquals(BigDecimal("62.50"), BillDayHeader.net(listOf(foreign), "USD"))

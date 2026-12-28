@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -169,52 +170,75 @@ internal fun AgentMarkdownText(
     style: TextStyle = AnkioTheme.design.type.body,
     color: Color = AnkioTheme.design.colors.text,
     modifier: Modifier = Modifier,
+    assistant: Boolean = false,
 ) {
     val d = AnkioTheme.design
     val blocks = remember(value) { parseMarkdown(value) }
     val plain = blocks.singleOrNull() as? MarkdownBlock.Paragraph
-    if (plain != null) {
+    if (!assistant && plain != null) {
         RichText(plain.value, style, color, modifier)
         return
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (block in blocks) {
+        for ((index, block) in blocks.withIndex()) {
+            if (index == 0 && assistant && (block is MarkdownBlock.Paragraph || block is MarkdownBlock.Heading)) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    AssistantMark()
+                    if (block is MarkdownBlock.Paragraph) {
+                        RichText(block.value, style, color, Modifier.weight(1f).padding(vertical = 5.dp))
+                    } else {
+                        block as MarkdownBlock.Heading
+                        RichText(block.value, headingStyle(block.level), color, Modifier.weight(1f).padding(top = 3.dp))
+                    }
+                }
+                continue
+            }
             when (block) {
                 is MarkdownBlock.Paragraph -> RichText(block.value, style, color)
-                is MarkdownBlock.Heading -> {
-                    val title = when (block.level) {
-                        1 -> d.type.subPageTitle
-                        2 -> d.type.cardTitle
-                        else -> d.type.rowTitle.copy(fontWeight = FontWeight.Bold)
-                    }
-                    RichText(block.value, title, color)
-                }
+                is MarkdownBlock.Heading -> RichText(block.value, headingStyle(block.level), color)
                 is MarkdownBlock.ListItem -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThemeText(block.marker, style, d.colors.accent)
                     RichText(block.value, style, color, Modifier.weight(1f))
                 }
                 is MarkdownBlock.Quote -> RichText(block.value, style, color, Modifier.fillMaxWidth()
-                    .background(d.colors.accentSoft).drawBehind {
+                    .clip(RoundedCornerShape(6.dp)).background(d.colors.tonal).drawBehind {
                         drawLine(d.colors.accent, Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
                     }.padding(horizontal = 12.dp, vertical = 8.dp))
                 MarkdownBlock.Divider -> Box(Modifier.fillMaxWidth().height(1.dp).background(d.colors.line))
                 is MarkdownBlock.Code -> ThemeText(block.value, d.type.body.copy(fontFamily = FontFamily.Monospace),
-                    d.colors.text, Modifier.fillMaxWidth().background(d.colors.bg, RoundedCornerShape(12.dp))
+                    d.colors.text, Modifier.fillMaxWidth().background(d.colors.tonalLow, RoundedCornerShape(14.dp))
                         .testTag("agent:code").horizontalScroll(rememberScrollState()).padding(12.dp))
-                is MarkdownBlock.Table -> MarkdownTable(block)
-                is MarkdownBlock.Chart -> AgentChartCard(block.json, block.complete)
+                is MarkdownBlock.Table -> {
+                    // 同一分析的表与图共用一张卡片，各自保留独立的横向滚动区。
+                    val chart = blocks.getOrNull(index + 1) as? MarkdownBlock.Chart
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(d.dimens.cardRadius)).background(d.colors.card)) {
+                        val data = chart?.let { rememberChart(it.json, it.complete) }
+                        MarkdownTable(block, data)
+                        if (chart != null) ChartContent(data, chart.complete)
+                    }
+                }
+                is MarkdownBlock.Chart -> if (blocks.getOrNull(index - 1) !is MarkdownBlock.Table) {
+                    AgentChartCard(block.json, block.complete)
+                }
             }
         }
     }
 }
 
-private fun isNumericCell(value: String): Boolean =
-    value.filterNot { it.isWhitespace() || it in ",¥￥\$€£元%" }.toDoubleOrNull() != null
+@Composable
+private fun headingStyle(level: Int): TextStyle = when (level) {
+    1 -> AnkioTheme.design.type.subPageTitle
+    2 -> AnkioTheme.design.type.cardTitle
+    else -> AnkioTheme.design.type.rowTitle.copy(fontWeight = FontWeight.Bold)
+}
+
+private fun numericCell(value: String): Double? =
+    value.replace('−', '-').filterNot { it.isWhitespace() || it in ",¥￥\$€£元%" }.toDoubleOrNull()
 
 @Composable
-private fun MarkdownTable(table: MarkdownBlock.Table) {
+private fun MarkdownTable(table: MarkdownBlock.Table, chart: ChartData?) {
     val d = AnkioTheme.design
-    val body = d.type.body.copy(fontWeight = FontWeight.Normal)
+    val body = d.type.pageSubtitle.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Normal)
     val header = body.copy(fontWeight = FontWeight.Bold)
     val rows = remember(table, d.colors) {
         table.rows.map { row -> row.map { markdownInline(it, d.colors.accent, d.colors.accentSoft) } }
@@ -222,16 +246,27 @@ private fun MarkdownTable(table: MarkdownBlock.Table) {
     val alignments = remember(rows, table.alignments) {
         table.alignments.mapIndexed { col, alignment ->
             val values = rows.drop(1).map { it[col].text }.filter { it.isNotBlank() }
-            if (alignment == TextAlign.Start && values.isNotEmpty() && values.all(::isNumericCell)) TextAlign.End
+            if (alignment == TextAlign.Start && values.isNotEmpty() && values.all { numericCell(it) != null || it == "—" }) TextAlign.End
             else alignment
         }
     }
+    // 表图可能并非同一组数据，只有标签与金额都一致时才标记峰值。
+    val peak = remember(chart, rows) {
+        if (chart?.type == "bar" && chart.series.size == 1) {
+            val max = chart.values.max()
+            if (max <= 0.0) return@remember 0
+            val label = chart.labels[chart.values.indexOf(max)]
+            rows.drop(1).indexOfFirst { row ->
+                row.first().text == label && row.drop(1).any { numericCell(it.text) == max }
+            } + 1
+        } else 0
+    }
     val measurer = rememberTextMeasurer()
     // 以实际渲染的富文本而非 Markdown 源码长度分配列宽。过长的正文在单元格内换行。
-    val measured = remember(rows, measurer, body, header) {
+    val measured = remember(rows, measurer, body, header, peak) {
         alignments.indices.map { col ->
             rows.indices.maxOf { i ->
-                measurer.measure(rows[i][col], if (i == 0) header else body, softWrap = false).size.width
+                measurer.measure(rows[i][col], if (i == 0 || i == peak) header else body, softWrap = false).size.width
             }
         }
     }
@@ -248,23 +283,28 @@ private fun MarkdownTable(table: MarkdownBlock.Table) {
         Column {
             if (wide) ThemeText(
                 stringResource(R.string.agent_table_swipe), d.type.caption.copy(textAlign = TextAlign.End),
-                d.colors.muted, Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("agent:table:hint"),
+                d.colors.muted, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).testTag("agent:table:hint"),
             )
             val scroll = if (wide) Modifier.horizontalScroll(rememberScrollState())
                 .width(with(density) { minimum.toDp() }) else Modifier
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("agent:table").then(scroll)) {
+            Column(Modifier.fillMaxWidth().testTag("agent:table").then(scroll)) {
                 rows.forEachIndexed { index, row ->
                     val background = when {
-                        index == 0 -> d.colors.accentSoft
-                        index % 2 == 1 -> d.colors.card
-                        else -> d.colors.bg
+                        index == 0 -> d.colors.tonal
+                        index == peak -> d.colors.accentSoft
+                        index % 2 == 0 -> d.colors.tonalLow.copy(alpha = .6f)
+                        else -> d.colors.card
                     }
-                    if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(d.colors.line))
-                    Row(Modifier.fillMaxWidth().background(background)) {
+                    Row(Modifier.fillMaxWidth().background(background), verticalAlignment = Alignment.CenterVertically) {
                         row.forEachIndexed { col, text ->
-                            val style = if (index == 0) header else body
-                            ThemeText(text, style.copy(textAlign = alignments[col]), d.colors.text,
-                                Modifier.weight(padded[col].toFloat()).padding(horizontal = padding, vertical = 8.dp))
+                            val style = if (index == 0 || index == peak) header else body
+                            val tint = when {
+                                index == 0 -> d.colors.muted
+                                index == peak -> d.colors.accent
+                                else -> d.colors.text
+                            }
+                            ThemeText(text, style.copy(textAlign = alignments[col]), tint,
+                                Modifier.weight(padded[col].toFloat()).padding(horizontal = padding, vertical = 6.dp))
                         }
                     }
                 }

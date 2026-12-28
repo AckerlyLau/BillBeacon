@@ -63,7 +63,8 @@ internal class AnalysisRequest(
             when {
                 income != null && expense != null -> Totals(income, expense, missingRates)
                 fullMonth && PrefManager.usesYiMuLedger() -> {
-                    val stats = YiMuLedgerReader(PrefManager.yimuConfig()).monthlyStats(month.year, month.monthValue)
+                    val stats = YiMuLedgerReader(PrefManager.yimuConfig())
+                        .monthlyStatsOrNull(month.year, month.monthValue) ?: return@runCatchingExceptCancel null
                     Totals(stats["income"], stats["expense"], (stats["missingRateCount"] ?: 0.0) > 0)
                 }
                 else -> {

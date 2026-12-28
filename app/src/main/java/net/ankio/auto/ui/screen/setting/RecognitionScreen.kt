@@ -29,6 +29,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.auto.ui.screen.common.ResIcon
 import net.ankio.auto.ui.screen.common.positionOf
+import net.ankio.theme.AnkioTheme
 import net.ankio.theme.settings.ThemeSettingClick
 
 /** 设置 › 识别与规则 下的入口（原底部导航「数据」「规则」迁入此处） */
@@ -46,7 +47,7 @@ object RecognitionTags {
 fun RecognitionScreen(onBack: (() -> Unit)?, onOpen: (RecognitionEntry) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         BackTopBar(stringResource(R.string.setting_title_recognition), onBack)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = AnkioTheme.design.dimens.pageMargin).padding(bottom = 16.dp)) {
             val entries = RecognitionEntry.entries
             entries.forEachIndexed { i, e ->
                 ThemeSettingClick(

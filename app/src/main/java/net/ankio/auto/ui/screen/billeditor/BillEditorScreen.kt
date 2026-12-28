@@ -16,7 +16,6 @@
 package net.ankio.auto.ui.screen.billeditor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -162,13 +161,15 @@ fun BillEditor(
         // 账本、金额和收支方向
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(99.dp)).testTag(BillEditorTags.BOOK).clickable(onClick = host::pickBook)
+                Modifier.heightIn(min = 44.dp).testTag(BillEditorTags.BOOK)
+                    .clip(RoundedCornerShape(22.dp)).clickable(onClick = host::pickBook)
+                    .padding(vertical = 4.dp).background(d.colors.tonal, RoundedCornerShape(22.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 bookIcon()
                 Spacer(Modifier.width(6.dp))
-                ThemeText(b.bookName, d.type.body, d.colors.text, Modifier.weight(1f, fill = false),
+                ThemeText(b.bookName, d.type.body.copy(fontWeight = FontWeight.Medium), d.colors.accent, Modifier.weight(1f, fill = false),
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Chevron()
             }
@@ -211,6 +212,7 @@ fun BillEditor(
             }
             if (BillEditorLogic.showFee(main, f)) {
                 ThemeTextField(s.feeText, s::onFee, Modifier.fillMaxWidth().testTag(BillEditorTags.FEE),
+                    containerColor = d.colors.card,
                     label = stringResource(R.string.edit_fee), placeholder = stringResource(R.string.hint_fee),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
             }
@@ -230,13 +232,13 @@ fun BillEditor(
             if (s.canMatch) RefundLink(s, host)
             ThemeTextField(b.remark, { r -> s.edit { remark = r } },
                 Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag(BillEditorTags.REMARK),
-                label = stringResource(R.string.float_remark), singleLine = false, maxLines = 8)
+                label = stringResource(R.string.float_remark), singleLine = false, maxLines = 8, containerColor = d.colors.card)
         }
         if (f.remoteInfo != null) {
             RemoteStatus(f.remoteInfo, if (b.currency.isBlank()) PrefManager.baseCurrency else b.currencyCode())
         } else if (!f.remoteEdit && !f.yiMu && (f.flagNotCount || f.flagNotBudget)) {
             EditorCard {
-                ThemeText(stringResource(R.string.editor_bill_flags), d.type.rowTitle, d.colors.text)
+                ThemeText(stringResource(R.string.editor_bill_flags), d.type.rowTitle, d.colors.accent)
                 if (f.flagNotCount) FlagSwitch(R.string.bill_flag_not_count, BillEditorTags.NOT_COUNT,
                     b.hasFlag(BillInfoModel.FLAG_NOT_COUNT)) { s.setFlag(BillInfoModel.FLAG_NOT_COUNT, it) }
                 if (f.flagNotBudget) FlagSwitch(R.string.bill_flag_not_budget, BillEditorTags.NOT_BUDGET,
@@ -267,8 +269,8 @@ fun BillEditor(
 private fun EditorCard(compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val d = AnkioTheme.design
     Column(
-        Modifier.fillMaxWidth().border(1.dp, d.colors.line, RoundedCornerShape(16.dp))
-            .padding(horizontal = if (compact) 4.dp else 12.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(d.colors.tonalLow)
+            .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 8.dp),
         content = content,
     )
 }
@@ -306,7 +308,7 @@ private fun RemoteStatus(info: RemoteBillRef, currency: String) {
     val yes = stringResource(R.string.review_yes)
     val no = stringResource(R.string.review_no)
     EditorCard {
-        ThemeText(stringResource(R.string.editor_yimu_info), d.type.rowTitle, d.colors.text, Modifier.testTag(BillEditorTags.REMOTE_INFO))
+        ThemeText(stringResource(R.string.editor_yimu_info), d.type.rowTitle, d.colors.accent, Modifier.testTag(BillEditorTags.REMOTE_INFO))
         ThemeText(stringResource(R.string.editor_yimu_hint), d.type.caption, d.colors.muted, Modifier.padding(vertical = 4.dp))
         detail(R.string.bill_flag_not_count, if (info.isExcluded) yes else no, BillEditorTags.EXCLUDED, info.isExcluded)
         detail(R.string.bill_flag_not_budget, if (info.isNotBudget) yes else no, BillEditorTags.OUTSIDE_BUDGET, info.isNotBudget)
@@ -355,11 +357,11 @@ private fun MemoryOptions(s: BillEditorState, b: BillInfoModel) {
 @Composable
 private fun Field(label: String, tag: String, text: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     val d = AnkioTheme.design
-    Row(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick).padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        ThemeText(label, d.type.body, d.colors.muted, Modifier.width(62.dp))
+    Row(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick).heightIn(min = 48.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        ThemeText(label, d.type.body, d.colors.muted, Modifier.padding(end = 8.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             icon()
-            ThemeText(text.ifEmpty { "-" }, d.type.body.copy(fontWeight = FontWeight.Medium), d.colors.text,
+            ThemeText(text.ifEmpty { "-" }, d.type.body.copy(fontWeight = FontWeight.Medium, textAlign = TextAlign.End), d.colors.text,
                 Modifier.weight(1f, fill = false), maxLines = if (tag == BillEditorTags.CATEGORY) 3 else 2,
                 overflow = TextOverflow.Ellipsis)
         }
@@ -372,7 +374,7 @@ private fun Field(label: String, tag: String, text: String, onClick: () -> Unit,
 private fun AmountInput(code: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val d = AnkioTheme.design
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        ThemeText(BillTool.currencySymbol(code), d.type.sheetAmount.copy(fontSize = 26.sp), d.colors.text)
+        ThemeText(BillTool.currencySymbol(code), d.type.sheetAmount.copy(fontSize = 26.sp), d.colors.accent)
         Spacer(Modifier.width(4.dp))
         BasicTextField(
             state = rememberBoundTextFieldState(value, onChange),
@@ -388,7 +390,7 @@ private fun AmountInput(code: String, value: String, onChange: (String) -> Unit,
 
 @Composable
 private fun AccountChip(name: String, tag: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.testTag(tag).clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.testTag(tag).clickable(onClick = onClick).heightIn(min = 40.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         AssetIconByName(name, Modifier.size(24.dp)); Spacer(Modifier.width(6.dp))
         ThemeText(name.ifEmpty { "-" }, AnkioTheme.textStyles.body1, AnkioTheme.colorScheme.onSurface)
     }

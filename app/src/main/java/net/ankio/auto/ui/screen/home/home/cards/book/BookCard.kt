@@ -73,7 +73,10 @@ object BookCardTags {
 /** 快捷入口宫格（设计稿 4 列，44dp 强调色底块图标） */
 @Composable
 fun HomeQuickGrid(actions: List<HomeAction>, onAction: (HomeAction) -> Unit) {
-    QuickGrid(actions.map { a -> QuickItem(a.icon, stringResource(a.label), BookCardTags.action(a)) { onAction(a) } })
+    QuickGrid(actions.map { a ->
+        QuickItem(a.icon, stringResource(a.label), BookCardTags.action(a),
+            warm = a == HomeAction.RULES || a == HomeAction.ASSETS) { onAction(a) }
+    })
 }
 
 /** 记账软件行：应用图标 + 名称/包名，右侧同步资产 */

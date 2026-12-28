@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="tonal_agent_followup">继续提问…</string>
+    <string name="tonal_agent_pending">待确认 · %1$d 项</string>
+    <string name="tonal_agent_deselect">取消选择</string>
+</resources>

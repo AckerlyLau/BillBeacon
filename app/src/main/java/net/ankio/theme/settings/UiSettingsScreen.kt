@@ -16,6 +16,8 @@
 package net.ankio.theme.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.DarkMode
@@ -76,7 +79,8 @@ fun UiSettingsScreen(
         onThemeChanged()
     }
 
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().padding(horizontal = AnkioTheme.design.dimens.pageMargin)) {
+        PalettePreview(mode, dynamic)
         ThemeSectionHeader(stringResource(R.string.theme_section_appearance))
         AppearanceChoice(
             modifier = Modifier.testTag("appearance:mode"),
@@ -137,7 +141,38 @@ fun UiSettingsScreen(
             modifier = Modifier.testTag("appearance:amoled"),
             position = SettingCardPosition.Last,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun PalettePreview(mode: ColorMode, dynamic: Boolean) {
+    val d = AnkioTheme.design
+    val c = d.colors
+    val caption = when {
+        !mode.isMonet -> R.string.theme_beacon
+        dynamic -> R.string.theme_palette_wallpaper
+        else -> R.string.theme_palette_custom
+    }
+    ThemeCard(
+        modifier = Modifier.fillMaxWidth().testTag("appearance:preview"),
+        containerColor = c.tonal,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                ThemeText(stringResource(caption), d.type.cardTitle, c.text)
+                ThemeText(stringResource(R.string.theme_current_palette), d.type.rowSub, c.muted)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                listOf(c.accent, c.highlight, c.success, c.card).forEach { color ->
+                    Box(Modifier.size(30.dp).background(color, CircleShape).border(2.dp, c.tonal, CircleShape))
+                }
+            }
+        }
     }
 }
 
@@ -191,17 +226,17 @@ private fun DisplayScale(onThemeChanged: () -> Unit) {
         trackRange = ThemeSettings.displayPercentageValueRange,
     )
     val d = AnkioTheme.design
-    ThemeCard(shape = SettingCardPosition.First.toShape(), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
+    ThemeCard(shape = SettingCardPosition.First.toShape(), modifier = Modifier.fillMaxWidth().padding(vertical = 1.5.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(38.dp).background(d.colors.tonalLow, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Percent, null, tint = AnkioTheme.colorScheme.primary)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     ThemeText(stringResource(R.string.theme_display_percentage), d.type.rowTitle, d.colors.text)
                     ThemeText(stringResource(R.string.theme_display_percentage_summary), d.type.rowSub, d.colors.muted)
                 }
-                ThemeText("$percentage%", AnkioTheme.textStyles.body2, d.colors.muted)
+                ThemeText("$percentage%", d.type.rowTitle, d.colors.accent)
             }
             Spacer(Modifier.height(8.dp))
             Slider(

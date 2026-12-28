@@ -312,6 +312,10 @@
     <string name="add_category_map">Add category mapping: %s</string>
     <string name="delete_category_map">Delete category mapping: %s</string>
     <string name="no_rule_hint">No rule matched</string>
+    <string name="rule_test_ignored">Matched an ignore rule. Entry skipped.</string>
+    <string name="rule_test_ignored_named">Entry skipped by rule “%1$s”.</string>
+    <string name="rule_test_disabled">Matched a disabled rule. No entry created.</string>
+    <string name="rule_test_disabled_named">Matched “%1$s”. This rule is disabled, so no entry was created.</string>
     <string name="expend_reimbursement">Expense reimbursement</string>
     <string name="income_reimbursement">Income reimbursement</string>
     <string name="lend">Lend</string>

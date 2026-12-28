@@ -1,6 +1,7 @@
 package net.ankio.auto.ui.screen.home.home.cards.recent
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -39,5 +40,23 @@ class RecentBillsScreenTest {
     @Test fun emptyHint() {
         compose.setContent { TestTheme { RecentBillsCard(emptyList()) {} } }
         compose.onNodeWithTag(RecentBillsTags.EMPTY, useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun concealedHomeDoesNotExposeRecentRowsUntilReveal() {
+        val hidden = mutableStateOf(true)
+        compose.setContent {
+            TestTheme {
+                RecentBillsCard(
+                    listOf(bill(5, 1)),
+                    net.ankio.auto.ui.screen.common.BillRowPrefs(false, "CNY", false, false, false, false, true),
+                    hidden = hidden.value,
+                    onReveal = { hidden.value = false },
+                ) {}
+            }
+        }
+        compose.onNodeWithTag(RecentBillsTags.row(5), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Shop5", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag(RecentBillsTags.CARD).performClick()
+        compose.onNodeWithTag(RecentBillsTags.row(5), useUnmergedTree = true).assertExists()
     }
 }

@@ -35,6 +35,7 @@ import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
+import org.ezbook.server.analysis.BillService
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
@@ -90,6 +91,14 @@ internal class DataDialogs(private val host: ComposePage) {
                         .setBillInfo(bill)
                         .setOnConfirm { }.setOnCancel { _ -> }.show()
                 } ?: when {
+                    result.code == BillService.CODE_RULE_IGNORED -> ToastUtils.info(
+                        if (result.msg.isBlank()) getString(R.string.rule_test_ignored)
+                        else getString(R.string.rule_test_ignored_named, result.msg)
+                    )
+                    result.code == BillService.CODE_RULE_DISABLED -> ToastUtils.info(
+                        if (result.msg.isBlank()) getString(R.string.rule_test_disabled)
+                        else getString(R.string.rule_test_disabled_named, result.msg)
+                    )
                     result.msg.startsWith("AI ") -> ToastUtils.error(result.msg)
                     result.code >= 500 -> ToastUtils.error(R.string.rule_test_failed)
                     else -> ToastUtils.error(R.string.no_rule_hint)

@@ -15,7 +15,6 @@
 
 package net.ankio.auto.ui.screen.common
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,15 +45,14 @@ fun TagChip(
     closeModifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
-    // 设计稿胶囊：选中为强调色底 + 白字，未选中为页面底色
     val d = AnkioTheme.design
     val shape = RoundedCornerShape(99.dp)
     Row(
         modifier
             .clip(shape)
-            .background(if (selected) d.colors.accent else d.colors.bg)
+            .background(if (selected) d.colors.accentSoft else d.colors.tonalLow)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
@@ -62,12 +60,12 @@ fun TagChip(
             Spacer(Modifier.width(4.dp))
         }
         ThemeText(
-            text, d.type.rowSub, if (selected) d.colors.onAccent else d.colors.text,
+            text, d.type.rowSub, if (selected) d.colors.accent else d.colors.text,
             modifier = if (leadingIcon != null && onClose != null) Modifier.weight(1f, fill = false) else Modifier,
         )
         if (onClose != null) {
             Spacer(Modifier.width(4.dp))
-            ThemeIcon(Icons.Filled.Close, null, tint = if (selected) d.colors.onAccent else d.colors.muted,
+            ThemeIcon(Icons.Filled.Close, null, tint = if (selected) d.colors.accent else d.colors.muted,
                 modifier = closeModifier.size(16.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClose))
         }
     }

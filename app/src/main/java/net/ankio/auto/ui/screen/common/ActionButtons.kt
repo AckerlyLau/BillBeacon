@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -69,9 +69,9 @@ internal fun CompactActionButton(
     }
     Box(
         Modifier.testTag(tag).alpha(if (enabled) 1f else .5f)
-            .clip(RoundedCornerShape(8.dp)).background(background)
+            .clip(CircleShape).background(background)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .sizeIn(minWidth = 0.dp, minHeight = 28.dp).padding(horizontal = horizontalPadding, vertical = 4.dp),
+            .sizeIn(minWidth = 0.dp, minHeight = 32.dp).padding(horizontal = horizontalPadding, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         // 使用主题字号与配色，让无障碍服务读取实际的单行文字布局。

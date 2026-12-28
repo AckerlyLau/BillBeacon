@@ -2,24 +2,28 @@ package net.ankio.auto.ui.screen.home.home.cards.status
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import net.ankio.auto.ui.screen.common.ledgerAmount
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardContent
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
+import net.ankio.auto.ui.screen.home.home.cards.month.expenseShare
+import net.ankio.auto.ui.screen.home.home.cards.month.monthlyMoney
 import net.ankio.theme.AppSettings
 import net.ankio.theme.AutoTheme
 import net.ankio.theme.ColorMode
 import net.ankio.theme.DesignPalette
+import org.ezbook.server.constant.BillType
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.onAllNodesWithTag
 
 /** 首页状态卡 + 本月卡（设计稿样式） */
 @RunWith(RobolectricTestRunner::class)
@@ -60,11 +64,15 @@ class StatusCardColorsScreenTest {
                     onCheckAppUpdate = { events += "app" }, onCheckRuleUpdate = { events += "rule" })
             }
         }
+        compose.onNodeWithTag(StatusCardTags.APP).assertDoesNotExist()
+        compose.onNodeWithTag(StatusCardTags.DETAILS).performClick()
         compose.onNodeWithText("Rules v2026.03").assertExists()
         compose.onNodeWithText("2026-03-16").assertExists()
         compose.onNodeWithTag(StatusCardTags.APP).performClick()
         compose.onNodeWithTag(StatusCardTags.RULE).performClick()
         assertEquals(listOf("app", "rule"), events)
+        compose.onNodeWithTag(StatusCardTags.DETAILS).performClick()
+        compose.onNodeWithTag(StatusCardTags.RULE).assertDoesNotExist()
     }
 
     @Config(qualifiers = "zh-rCN-w320dp-h680dp")
@@ -77,6 +85,7 @@ class StatusCardColorsScreenTest {
                     onCheckAppUpdate = {}, onCheckRuleUpdate = { checked++ })
             }
         }
+        compose.onNodeWithTag(StatusCardTags.DETAILS).performClick()
         for (value in listOf("none", "")) {
             compose.runOnIdle { version.value = value }
             compose.onNodeWithText("none", substring = true).assertDoesNotExist()
@@ -103,5 +112,58 @@ class StatusCardColorsScreenTest {
         compose.onNodeWithTag(MonthlyCardTags.SYNC).performClick()
         compose.onNodeWithTag(MonthlyCardTags.CARD).performClick()
         assertEquals(listOf("stats", "sync", "privacy"), events)
+    }
+
+    @Test fun expenseRedKeepsIncomeConsistentAcrossOverviewAndLedger() {
+        for (palette in listOf(DesignPalette.light, DesignPalette.dark)) {
+            assertEquals(palette.success, palette.ledgerAmount(BillType.Income, false))
+            assertEquals(palette.success, palette.ledgerAmount(BillType.Income, true))
+            assertEquals(palette.text, palette.ledgerAmount(BillType.Expend, false))
+            assertEquals(palette.danger, palette.ledgerAmount(BillType.Expend, true))
+        }
+    }
+
+    @Test fun expenseShareUsesMonthTotalsAndOmitsUndefinedRatios() {
+        assertEquals(0.25f, expenseShare(75.0, 25.0)!!, 0f)
+        assertEquals(1f, expenseShare(0.0, 10.0)!!, 0f)
+        assertEquals(0f, expenseShare(10.0, 0.0)!!, 0f)
+        assertEquals(null, expenseShare(0.0, 0.0))
+        assertEquals(null, expenseShare(10.0, -5.0))
+        assertEquals(null, expenseShare(Double.NaN, 2.0))
+        assertEquals("—", monthlyMoney("—"))
+        assertEquals("****", monthlyMoney("****"))
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    fun monthlyShareRespectsPrivacyAndIncompleteCurrencyTotals() {
+        val hidden = mutableStateOf(false)
+        val incomplete = mutableStateOf(false)
+        var summaryOpened = false
+        compose.setContent {
+            AutoTheme(AppSettings(ColorMode.DARK, 0)) {
+                MonthlyCardContent(
+                    if (hidden.value) "****" else "75.00",
+                    if (hidden.value) "****" else "25.00",
+                    if (hidden.value) "****" else "50.00",
+                    showAiButton = true, showSyncButton = true,
+                    onTogglePrivacy = { hidden.value = !hidden.value },
+                    onNavigateToAiSummary = { summaryOpened = true },
+                    onNavigateToStatistics = {}, onSyncBills = {},
+                    missingRates = incomplete.value,
+                    spendingShare = 0.25f,
+                )
+            }
+        }
+        compose.onNodeWithText("25%").assertExists()
+        compose.onNodeWithTag(MonthlyCardTags.AI).performClick()
+        assertEquals(true, summaryOpened)
+        compose.onNodeWithTag(MonthlyCardTags.CARD).performClick()
+        compose.onNodeWithText("25%").assertDoesNotExist()
+        compose.onNodeWithText("¥25.00").assertDoesNotExist()
+        compose.onNodeWithText("金额已隐藏").assertExists()
+        compose.runOnIdle { incomplete.value = true }
+        compose.onNodeWithTag(MonthlyCardTags.CARD).performClick()
+        compose.onNodeWithText("¥25.00").assertExists()
+        compose.onNodeWithTag(MonthlyCardTags.SHARE, useUnmergedTree = true).assertDoesNotExist()
     }
 }

@@ -25,6 +25,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.page.settings.AgentSettings
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.adapter.AppAdapterManager
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.agent.LedgerWriteExecutor
 import org.ezbook.server.agent.LedgerWritePlan
 import org.ezbook.server.agent.LedgerWriteStatus
@@ -98,6 +99,8 @@ internal class AgentChatViewModel : ViewModel() {
         private set
     var model by mutableStateOf("")
         private set
+    var modelProtocol by mutableStateOf<AiProtocol?>(null)
+        private set
     var custom by mutableStateOf(false)
         private set
     var audits by mutableStateOf<List<RuleChangeAuditModel>?>(null)
@@ -143,6 +146,7 @@ internal class AgentChatViewModel : ViewModel() {
         }
         custom = profile.custom
         model = profile.model
+        modelProtocol = profile.protocol.takeIf { model.isNotBlank() }
         contextLength = profile.contextLength
     }
 

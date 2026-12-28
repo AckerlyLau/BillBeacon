@@ -52,7 +52,7 @@ object AboutTags { fun entry(key: String) = "about_$key" }
 fun AboutScreen(controller: AboutController, onBack: () -> Unit) {
     ListPage(stringResource(R.string.setting_title_about), onBack) {
         CompositionLocalProvider(LocalSettingIcons provides false) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = AnkioTheme.design.dimens.pageMargin).padding(bottom = 16.dp)) {
                 AboutHero()
                 AboutController.sections.forEach { section ->
                     SettingsGroup(stringResource(section.title), section.entries) { entry, pos ->
@@ -80,7 +80,7 @@ object AboutHeroTags {
 private fun AboutHero() {
     val d = AnkioTheme.design
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp).testTag(AboutHeroTags.HERO),
+        Modifier.fillMaxWidth().padding(vertical = 20.dp).testTag(AboutHeroTags.HERO),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(

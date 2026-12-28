@@ -40,9 +40,13 @@ data class LedgerBillView(
 )
 
 /** 双向模式只展示一木账本。账单缓冲区由宿主独立查询，不覆盖或混入远端记录。 */
-class YiMuLedgerReader private constructor(private val enabled: Boolean, private val connection: () -> YiMuMcpClient) {
-    constructor(client: YiMuMcpClient) : this(true, { client })
-    constructor(config: YiMuMcpConfig) : this(config.enabled, { YiMuConnection.client(config) })
+class YiMuLedgerReader private constructor(
+    private val enabled: Boolean,
+    private val endpointChangedAt: Long,
+    private val connection: () -> YiMuMcpClient,
+) {
+    constructor(client: YiMuMcpClient) : this(true, 0L, { client })
+    constructor(config: YiMuMcpConfig) : this(config.enabled, config.endpointChangedAt, { YiMuConnection.client(config) })
 
     suspend fun listGrouped(
         states: List<String> = emptyList(), year: Int? = null, month: Int? = null, keyword: String = "",
@@ -140,7 +144,11 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
         return LedgerBillView(groups, links, fromRemote = !degraded, degraded = degraded)
     }
 
-    suspend fun monthlyStats(year: Int, month: Int): Map<String, Double> = withContext(Dispatchers.IO) {
+    suspend fun monthlyStats(year: Int, month: Int): Map<String, Double> =
+        monthlyStatsOrNull(year, month) ?: mapOf("income" to 0.0, "expense" to 0.0)
+
+    /** 区分远端确认的零收支与请求失败且没有任何本月镜像。 */
+    suspend fun monthlyStatsOrNull(year: Int, month: Int): Map<String, Double>? = withContext(Dispatchers.IO) {
         if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month).orEmpty()
         val period = YearMonth.of(year, month)
         runCatchingExceptCancel {
@@ -152,7 +160,8 @@ class YiMuLedgerReader private constructor(private val enabled: Boolean, private
         }.getOrElse {
             warn("overview", it)
             val rows = Db.get().remoteRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)
-            CacheTotals(rows, SettingUtils.baseCurrency()).monthly()
+                .filter { endpointChangedAt == 0L || it.row.syncedAt > endpointChangedAt }
+            if (rows.isEmpty()) null else CacheTotals(rows, SettingUtils.baseCurrency()).monthly()
         }
     }
 

@@ -31,7 +31,7 @@ enum class ThemeSheetShape {
 }
 
 /** BottomSheet 圆角半径（顶圆角 / 全圆角共用）。 */
-val ThemeSheetTopCorner = 40.dp
+val ThemeSheetTopCorner = 28.dp
 
 /** 全圆角浮层卡片相对屏幕左右的留白。 */
 val ThemeSheetFullyRoundedHorizontalMargin = 16.dp
@@ -63,7 +63,7 @@ internal fun SheetContainer(
         modifier = modifier.fillMaxWidth()
             .then(if (shape == ThemeSheetShape.FullyRounded) Modifier.fullyRoundedSheetInsets() else Modifier),
         shape = sheetShape(shape),
-        color = AnkioTheme.colorScheme.surfaceContainerHigh,
+        color = AnkioTheme.design.colors.card,
     ) {
         SheetContent(shape, content)
     }
@@ -89,7 +89,7 @@ fun ThemeBottomSheet(
         sheetState = sheetState,
         modifier = sheetModifier,
         shape = sheetShape(shape),
-        containerColor = AnkioTheme.colorScheme.surfaceContainerHigh,
+        containerColor = AnkioTheme.design.colors.card,
     ) {
         SheetContent(shape) { content(onDismissRequest) }
     }
@@ -99,7 +99,7 @@ fun ThemeBottomSheet(
 private fun SheetContent(shape: ThemeSheetShape, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+            .padding(horizontal = AnkioTheme.design.dimens.cardPadding, vertical = 16.dp)
             .then(if (shape == ThemeSheetShape.TopRounded) Modifier.navigationBarsPadding() else Modifier),
         content = content,
     )

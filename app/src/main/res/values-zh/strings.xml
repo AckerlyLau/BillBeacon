@@ -300,6 +300,10 @@
     <string name="add_category_map">添加分类映射：%s</string>
     <string name="delete_category_map">删除分类映射：%s</string>
     <string name="no_rule_hint">没有匹配的规则</string>
+    <string name="rule_test_ignored">命中忽略规则，已按规则忽略</string>
+    <string name="rule_test_ignored_named">命中「%1$s」，已按规则忽略</string>
+    <string name="rule_test_disabled">命中已禁用的规则，不记账</string>
+    <string name="rule_test_disabled_named">命中「%1$s」，规则已禁用，不记账</string>
     <string name="lend">借出</string>
     <string name="borrow">借入</string>
     <string name="float_choose_bill">请选择账单</string>

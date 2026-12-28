@@ -15,30 +15,50 @@
 
 package net.ankio.auto.ui.screen.home.home
 
-import net.ankio.theme.compat.ThemeText
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ConfirmSheet
+import net.ankio.auto.ui.screen.common.DesignTags
+import net.ankio.auto.ui.screen.common.SectionLabel
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
-import net.ankio.auto.ui.screen.common.PageHeader
-import net.ankio.auto.ui.screen.common.SectionLabel
-import androidx.compose.foundation.background
+import net.ankio.theme.compat.ThemeText
 
 object HomeTags {
     const val EXPLORE = "home:explore"
+    const val BOOK_APP = "home:book_app"
     const val LOG = "home:log"
     fun section(title: String) = "home:section:$title"
 }
@@ -67,18 +87,13 @@ fun HomePage(
     onExplore: () -> Unit,
     onLog: () -> Unit,
     onOpenHelpDoc: () -> Unit,
+    bookAppName: String = "",
+    onBookAppClick: (() -> Unit)? = null,
     cards: @Composable () -> Unit,
 ) {
     val d = AnkioTheme.design
     Column(Modifier.fillMaxSize().background(d.colors.bg)) {
-        PageHeader(stringResource(R.string.app_name)) {
-            ThemeIconButton(onClick = onExplore, modifier = Modifier.testTag(HomeTags.EXPLORE)) {
-                ThemeIcon(R.drawable.ic_explore, stringResource(R.string.title_home), tint = d.colors.text)
-            }
-            ThemeIconButton(onClick = onLog, modifier = Modifier.testTag(HomeTags.LOG)) {
-                ThemeIcon(R.drawable.menu_item_log, stringResource(R.string.title_log), tint = d.colors.text)
-            }
-        }
+        HomeHeader(bookAppName, onBookAppClick, onExplore, onLog)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = d.dimens.pageMargin, end = d.dimens.pageMargin, top = 4.dp, bottom = 24.dp),
@@ -99,5 +114,59 @@ fun HomePage(
             cancelText = stringResource(R.string.help_doc_reminder_negative),
         )
         null -> Unit
+    }
+}
+
+/** 品牌图标保留原来的引导入口。右侧显示实际记账应用，避免暗示月报只统计某一账本。 */
+@Composable
+private fun HomeHeader(
+    bookAppName: String,
+    onBookAppClick: (() -> Unit)?,
+    onExplore: () -> Unit,
+    onLog: () -> Unit,
+) {
+    val d = AnkioTheme.design
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
+        val compact = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.25f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ThemeIconButton(onExplore, Modifier.testTag(HomeTags.EXPLORE)) {
+                Box(Modifier.size(32.dp).background(d.colors.accentSoft, CircleShape)) {
+                    ThemeIcon(
+                        R.drawable.ic_launcher_monochrome, stringResource(R.string.title_home),
+                        Modifier.size(32.dp).scale(1.7f), tint = d.colors.accent,
+                    )
+                }
+            }
+            BasicText(
+                stringResource(R.string.app_name), Modifier.weight(1f).testTag(DesignTags.PAGE_TITLE),
+                style = d.type.pageTitle.copy(color = d.colors.text), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = d.type.pageTitle.fontSize, stepSize = 1.sp),
+            )
+            if (onBookAppClick != null && bookAppName.isNotBlank()) {
+                Box(
+                    Modifier.clip(CircleShape).testTag(HomeTags.BOOK_APP)
+                        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.tonal_home_switch),
+                            onClick = onBookAppClick)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        Modifier.background(d.colors.tonalLow, CircleShape).padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ThemeIcon(R.drawable.ic_book, bookAppName.takeIf { compact }, Modifier.size(16.dp), tint = d.colors.text)
+                        if (!compact) {
+                            ThemeText(bookAppName, d.type.rowSub, d.colors.text, Modifier.widthIn(max = 96.dp),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ThemeIcon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(14.dp), tint = d.colors.text)
+                        }
+                    }
+                }
+            }
+            ThemeIconButton(onLog, Modifier.testTag(HomeTags.LOG)) {
+                ThemeIcon(R.drawable.menu_item_log, stringResource(R.string.title_log), Modifier.size(22.dp), tint = d.colors.text)
+            }
+        }
     }
 }

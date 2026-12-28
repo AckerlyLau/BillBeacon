@@ -21,20 +21,35 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Merge
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,18 +59,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.withSaveLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionRow
 import net.ankio.auto.ui.screen.common.ActionTone
@@ -65,11 +82,12 @@ import net.ankio.auto.ui.screen.common.BillRowTags
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignCard
-import net.ankio.auto.ui.screen.common.DesignChip
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.RowDivider
-import net.ankio.auto.ui.screen.common.StatusTag
+import net.ankio.auto.ui.screen.common.Segmented
+import net.ankio.auto.ui.screen.common.displayCurrencyCode
+import net.ankio.auto.utils.DateUtils
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
@@ -78,22 +96,54 @@ import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.DuplicateResolution
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
 
 @Composable
-private fun EntryStatus(entry: BufferEntry, duplicate: Boolean = false) {
+private fun EntryStatus(entry: BufferEntry, duplicate: Boolean) {
     val colors = AnkioTheme.design.colors
-    val failed = entry is BufferEntry.Local && entry.actionable && entry.bill.syncError.isNotBlank()
+    val merged = entry as? BufferEntry.Merged
+    val failed = !duplicate && entry is BufferEntry.Local && entry.actionable && entry.bill.syncError.isNotBlank()
     val label = when {
         duplicate -> R.string.buffer_duplicate
         failed -> R.string.buffer_failed
         else -> entry.status.label
     }
-    val tint = when {
-        failed && !duplicate -> colors.warning
+    val color = when {
+        failed -> colors.danger
+        entry.filter == BufferFilter.PENDING_REVIEW || duplicate -> colors.warm
         entry.actionable -> colors.accent
-        else -> colors.muted
+        entry.status == BufferStatus.IGNORED -> colors.muted
+        else -> colors.success
     }
-    StatusTag(stringResource(label), tint, tint.copy(alpha = .12f), Modifier.testTag("buffer:status:${entry.key}"))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        if (merged != null) {
+            val title = if (merged.audit.mergeMode == "auto") R.string.buffer_auto_merged else R.string.buffer_resolved
+            StatusBadge(title, colors.success, "buffer:merge:${entry.key}", merge = true)
+        }
+        if (merged == null || merged.actionable) StatusBadge(label, color, "buffer:status:${entry.key}")
+    }
+}
+
+@Composable
+private fun StatusBadge(@StringRes label: Int, color: Color, tag: String, merge: Boolean = false) {
+    val d = AnkioTheme.design
+    val fill = when (color) {
+        d.colors.warm -> d.colors.warmSoft
+        d.colors.success -> d.colors.successSoft
+        d.colors.danger -> d.colors.dangerSoft
+        else -> d.colors.tonalLow
+    }
+    Row(Modifier.background(fill, RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (merge || color == d.colors.warm) {
+            ThemeIcon(if (merge) Icons.Outlined.Merge else Icons.Outlined.Schedule, null, Modifier.size(15.dp), color)
+        }
+        ThemeText(stringResource(label), d.type.rowSub.copy(fontWeight = FontWeight.SemiBold), color, Modifier.testTag(tag))
+    }
 }
 
 @Composable
@@ -106,53 +156,122 @@ private fun EntryBody(
     selection: (@Composable () -> Unit)? = null,
 ) {
     val d = AnkioTheme.design
-    Row(
-        Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         selection?.invoke()
-        if (entry is BufferEntry.Merged) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val label = if (entry.audit.mergeMode == "auto") R.string.buffer_auto_merged else R.string.buffer_resolved
-                StatusTag(stringResource(label), d.colors.accent, d.colors.accentSoft, Modifier.testTag("buffer:merge:${entry.key}"))
-                if (entry.actionable) EntryStatus(entry)
-            }
-        } else {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             EntryStatus(entry, duplicate)
-            if (onDetail != null) ActionRow(Modifier.weight(1f)) {
+            val day = Instant.ofEpochMilli(entry.time).atZone(ZoneId.systemDefault()).toLocalDate()
+            val relative = when (day) {
+                LocalDate.now() -> stringResource(R.string.bill_day_today)
+                LocalDate.now().minusDays(1) -> stringResource(R.string.bill_day_yesterday)
+                else -> DateUtils.stampToDate(entry.time, "yyyy-MM-dd")
+            }
+            ThemeText(relative + " " + DateUtils.stampToDate(entry.time, "HH:mm"),
+                d.type.rowSub.copy(fontFeatureSettings = "tnum"), d.colors.muted, Modifier.padding(start = 4.dp))
+        }
+    }
+    when (entry) {
+        is BufferEntry.Merged -> MergedPair(entry, prefs, onDetail)
+        is BufferEntry.DuplicateReview -> {
+            BillRow(entry.displayBill, prefs = prefs, container = false, detailed = true, rowTag = rowTag)
+            if (onDetail != null) ActionRow(Modifier.padding(horizontal = 12.dp)) {
                 val key = "buffer:detail:${entry.key}"
-                val pair = entry as? BufferEntry.DuplicateReview
-                CompactActionButton(if (pair == null) R.string.buffer_detail else R.string.buffer_detail_remote,
-                    ActionTone.SECONDARY, key) { onDetail(entry.decisionBill()) }
-                pair?.local?.let { local ->
+                CompactActionButton(R.string.buffer_detail_remote, ActionTone.SECONDARY, key) {
+                    onDetail(entry.decisionBill())
+                }
+                entry.local?.let { local ->
                     CompactActionButton(R.string.buffer_detail_local, ActionTone.SECONDARY, "$key:local") {
                         onDetail(DecisionBill(local))
                     }
                 }
             }
         }
+        else -> BillRow(entry.displayBill, prefs = prefs, container = false, detailed = true, rowTag = rowTag,
+            detail = if (onDetail == null) null else {
+                { DetailButton("buffer:detail:${entry.key}") { onDetail(entry.decisionBill()) } }
+            })
     }
-    RowDivider(0.dp)
-    if (entry is BufferEntry.Merged) {
-        MergedSide(entry, prefs, winner = true, onDetail = onDetail)
-        RowDivider(0.dp)
-        MergedSide(entry, prefs, winner = false, onDetail = onDetail)
-    } else BillRow(entry.displayBill, prefs = prefs, container = false, detailed = true, rowTag = rowTag)
     if (!entry.actionable) return
-    val error = entry is BufferEntry.Local && entry.bill.syncError.isNotBlank()
-    val message = when {
-        error -> entry.displayBill.syncError
-        entry is BufferEntry.CategoryReview && entry.suggestedPatch.changes.isNotEmpty() ->
-            stringResource(if (entry is BufferEntry.Merged) R.string.merged_suggestion else R.string.yimu_patch,
-                entry.suggestedPatch.changes.joinToString(" · "))
-        else -> return
+    if (entry is BufferEntry.Local && entry.bill.syncError.isNotBlank()) {
+        ThemeText(entry.bill.syncError, d.type.rowSub.copy(lineBreak = LineBreak.Heading), d.colors.danger,
+            Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 5.dp)
+                .background(d.colors.dangerSoft, RoundedCornerShape(12.dp))
+                .testTag("buffer:notice:${entry.key}").padding(horizontal = 12.dp, vertical = 8.dp))
+    } else if (entry is BufferEntry.CategoryReview && entry.suggestedPatch.changes.isNotEmpty()) {
+        Suggestion(entry)
     }
-    RowDivider(0.dp)
-    ThemeText(message, d.type.rowSub.copy(lineBreak = LineBreak.Heading), if (error) d.colors.warning else d.colors.accent,
-        Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 8.dp)
-            .background(if (error) d.colors.warningSoft else d.colors.accentSoft, RoundedCornerShape(10.dp))
-            .testTag("buffer:notice:${entry.key}").padding(horizontal = 12.dp, vertical = 8.dp))
+}
+
+@Composable
+private fun DetailButton(tag: String, click: () -> Unit) {
+    val d = AnkioTheme.design
+    Row(Modifier.clip(RoundedCornerShape(10.dp)).testTag(tag).clickable(role = Role.Button, onClick = click)
+        .widthIn(min = 48.dp).heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+        ThemeText(stringResource(R.string.buffer_detail), d.type.rowSub.copy(fontWeight = FontWeight.SemiBold), d.colors.accent)
+        ThemeIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), d.colors.accent)
+    }
+}
+
+@Composable
+private fun Suggestion(entry: BufferEntry.CategoryReview) {
+    val d = AnkioTheme.design
+    val patch = entry.suggestedPatch
+    val ai = patch.categoryTrace?.method == "ai"
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+        .background(d.colors.warmSoft, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(5.dp),
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (ai) ThemeIcon(Icons.Outlined.AutoAwesome, null, Modifier.size(17.dp), d.colors.warm)
+            ThemeText(stringResource(if (ai) R.string.tonal_bill_ai else R.string.tonal_bill_suggestion),
+                d.type.sectionLabel, d.colors.warm)
+        }
+        val diff = buildAnnotatedString {
+            patch.changes.forEachIndexed { index, change ->
+                if (index != 0) append(" · ")
+                if (" → " in change) append(change.substringBefore(" → ") + " → ")
+                withStyle(SpanStyle(color = d.colors.warm, fontWeight = FontWeight.SemiBold)) {
+                    append(change.substringAfter(" → "))
+                }
+            }
+        }
+        ThemeText(diff, d.type.pageSubtitle.copy(lineBreak = LineBreak.Heading), d.colors.text,
+            Modifier.testTag("buffer:notice:${entry.key}"))
+    }
+}
+
+@Composable
+private fun MergedPair(entry: BufferEntry.Merged, prefs: BillRowPrefs, onDetail: ((DecisionBill) -> Unit)?) {
+    val d = AnkioTheme.design
+    val audit = entry.audit
+    val keptBoth = audit.kind == "kept_both"
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+        MergedSide(entry, prefs, winner = true, onDetail = onDetail)
+        Box(Modifier.zIndex(1f).height(8.dp).padding(start = 18.dp), contentAlignment = Alignment.Center) {
+            if (!keptBoth) Box(Modifier.requiredSize(28.dp).background(d.colors.card, CircleShape)
+                .padding(3.dp).background(d.colors.accent, CircleShape), contentAlignment = Alignment.Center) {
+                ThemeIcon(Icons.Filled.ArrowUpward, null, Modifier.size(16.dp), d.colors.onAccent)
+            }
+        }
+        MergedSide(entry, prefs, winner = false, onDetail = onDetail)
+        val retained = audit.winnerSnapshot
+        val other = audit.loserSnapshot
+        if (!keptBoth && retained.time > 0 && other.time > 0) {
+            val same = retained.money == other.money && retained.displayCurrencyCode().isNotBlank() &&
+                retained.displayCurrencyCode() == other.displayCurrencyCode()
+            val seconds = abs(retained.time - other.time) / 1000
+            Row(Modifier.padding(start = 10.dp, end = 10.dp, top = 11.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                ThemeIcon(Icons.Outlined.Link, null, Modifier.size(16.dp), d.colors.success)
+                ThemeText(stringResource(if (same) R.string.tonal_bill_match else R.string.tonal_bill_time_gap, seconds),
+                    d.type.rowSub, d.colors.muted, Modifier.testTag("buffer:match:${entry.key}"))
+            }
+        }
+    }
 }
 
 @Composable
@@ -171,31 +290,22 @@ private fun MergedSide(
     }
     val side = entry.mergedSide(winner)
     val key = entry.key + if (winner) ":winner" else ":loser"
-    Row(Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            StatusTag(stringResource(badge), if (muted) d.colors.muted else d.colors.accent,
-                if (muted) d.colors.bg else d.colors.accentSoft, Modifier.testTag("buffer:badge:$key"))
-            ThemeText(stringResource(if (side.remote != null) R.string.buffer_yimu else R.string.buffer_recognition),
-                d.type.caption, d.colors.muted, Modifier.align(Alignment.CenterVertically))
-        }
-        if (onDetail != null) CompactActionButton(R.string.buffer_detail, ActionTone.SECONDARY, "buffer:detail:$key") {
-            onDetail(side)
-        }
-    }
-    // 仅灰显被吸收的账单内容（包括彩绘图标），保留详情入口的可读性与触控反馈。
-    val tone = if (!muted) Modifier else Modifier.testTag("buffer:muted:$key").drawWithCache {
-        val paint = Paint().apply {
-            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-            alpha = .92f
-        }
-        onDrawWithContent {
-            drawContext.canvas.withSaveLayer(Rect(Offset.Zero, size), paint) { this@onDrawWithContent.drawContent() }
-        }
-    }
-    Box(tone) {
-        BillRow(side.bill, prefs = prefs, container = false, detailed = true, rowTag = "buffer:$key")
+    val top = if (winner) 16.dp else d.dimens.joinRadius
+    val bottom = if (winner) d.dimens.joinRadius else 16.dp
+    Box(Modifier.fillMaxWidth().background(if (muted) d.colors.tonalLow else d.colors.tonal,
+        RoundedCornerShape(top, top, bottom, bottom)).then(if (muted) Modifier.testTag("buffer:muted:$key") else Modifier)) {
+        BillRow(side.bill, prefs = prefs, container = false, detailed = true, rowTag = "buffer:$key", muted = muted,
+            source = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ThemeText(stringResource(if (side.remote != null) R.string.buffer_yimu else R.string.buffer_recognition),
+                        d.type.rowSub, d.colors.muted)
+                    ThemeText(stringResource(badge), d.type.rowSub, if (muted) d.colors.muted else d.colors.accent,
+                        Modifier.testTag("buffer:badge:$key"))
+                }
+            },
+            detail = if (onDetail == null) null else {
+                { DetailButton("buffer:detail:$key") { onDetail(side) } }
+            })
     }
 }
 
@@ -233,6 +343,41 @@ interface BufferActions {
 }
 
 @Composable
+private fun BufferFilters(vm: BillBufferViewModel, onTriage: (() -> Unit)?) {
+    val d = AnkioTheme.design
+    val context = stringResource(R.string.buffer_retention)
+    val days = stringResource(R.string.yimu_days, vm.days)
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = d.dimens.pageMargin, vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clip(CircleShape).testTag("buffer:days").semantics { contentDescription = "$context $days" }
+            .clickable(enabled = !vm.busy, role = Role.Button) { vm.setRetention(if (vm.days == 7) 30 else 7) }
+            .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ThemeIcon(Icons.Outlined.Schedule, null, Modifier.size(15.dp), d.colors.muted)
+            ThemeText(stringResource(R.string.tonal_bill_retention, vm.days), d.type.pageSubtitle, d.colors.muted)
+            ThemeIcon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(16.dp), d.colors.muted)
+        }
+        if (!vm.multi && onTriage != null) {
+            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).testTag("buffer:ai")
+                .clickable(enabled = !vm.busy, role = Role.Button, onClick = onTriage), contentAlignment = Alignment.Center) {
+                Row(Modifier.background(d.colors.accentSoft, CircleShape).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val tint = if (vm.busy) d.colors.muted else d.colors.accent
+                    ThemeIcon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp), tint)
+                    ThemeText(stringResource(R.string.skill_ai_triage), d.type.sectionLabel, tint)
+                }
+            }
+        }
+    }
+    // 普通宽度下等分铺满；窄屏或大字下保留每段可读宽度，并支持滚动到屏外选项。
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = d.dimens.pageMargin)) {
+        val width = maxOf(maxWidth, 72.dp * BufferFilter.entries.size * LocalDensity.current.fontScale)
+        Segmented(BufferFilter.entries, vm.filter, vm::show, { stringResource(it.label) },
+            { "buffer:filter:$it" }, Modifier.horizontalScroll(rememberScrollState()).width(width))
+    }
+}
+
+@Composable
 fun BillBufferScreen(
     vm: BillBufferViewModel,
     actions: BufferActions,
@@ -253,31 +398,14 @@ fun BillBufferScreen(
     val d = AnkioTheme.design
     val prefs = BillRowPrefs()
     ListPage(stringResource(R.string.buffer_title), onBack, actions = {
+        CompactActionButton(if (vm.multi) R.string.cancel else R.string.buffer_select,
+            ActionTone.SECONDARY, "buffer:multi", !vm.busy, vm::toggleMulti)
         ThemeIconButton(onClick = actions::data, modifier = Modifier.testTag("buffer:data")) {
-            ThemeIcon(Icons.Outlined.Description, stringResource(R.string.buffer_data), tint = AnkioTheme.colorScheme.onSurface)
-        }
-        Box(Modifier.padding(end = 8.dp)) {
-            CompactActionButton(if (vm.multi) R.string.cancel else R.string.buffer_select,
-                ActionTone.SECONDARY, "buffer:multi", !vm.busy, vm::toggleMulti)
+            ThemeIcon(Icons.Outlined.Description, stringResource(R.string.buffer_data), tint = d.colors.text)
         }
     }) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeText(stringResource(R.string.buffer_retention), d.type.rowSub, d.colors.muted, Modifier.weight(1f))
-                DesignChip(stringResource(R.string.yimu_days, vm.days), true, "buffer:days") {
-                    vm.setRetention(if (vm.days == 7) 30 else 7)
-                }
-                if (!vm.multi && onTriage != null) {
-                    CompactActionButton(R.string.skill_ai_triage, ActionTone.SECONDARY, "buffer:ai", !vm.busy, onTriage)
-                }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (value in BufferFilter.entries) {
-                    DesignChip(stringResource(value.label), vm.filter == value, "buffer:filter:$value") { vm.show(value) }
-                }
-            }
+            BufferFilters(vm, onTriage)
             val rows = vm.visible
             if (vm.failed) ActionRow(Modifier.padding(horizontal = 16.dp)) {
                 CompactActionButton(R.string.yimu_ledger_retry, ActionTone.PRIMARY, "buffer:retry", onClick = vm::reload)
@@ -299,8 +427,8 @@ fun BillBufferScreen(
                         if (vm.filter == BufferFilter.PENDING_REVIEW) R.string.buffer_empty_reviews else R.string.buffer_empty_records
                     ))
                 }
-            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = d.dimens.pageMargin, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(rows, key = { it.key }) { row ->
                     val clickable = when {
                         vm.busy -> null
@@ -423,18 +551,21 @@ private fun EntryActions(
 @Composable
 private fun ReviewDecisions(key: String, accept: () -> Unit, reject: () -> Unit) {
     val d = AnkioTheme.design
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         @Composable fun decision(@StringRes label: Int, primary: Boolean, tag: String, action: () -> Unit) {
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .background(if (primary) d.colors.accent else d.colors.dangerSoft)
+            val tint = if (primary) d.colors.onAccent else d.colors.accent
+            Row(
+                Modifier.weight(1f).clip(CircleShape)
+                    .background(if (primary) d.colors.accent else d.colors.tonalLow)
                     .testTag("buffer:$tag:$key").clickable(role = Role.Button, onClick = action)
-                    .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                ThemeText(stringResource(label), d.type.body.copy(textAlign = TextAlign.Center),
-                    if (primary) d.colors.onAccent else d.colors.danger)
+                if (primary) ThemeIcon(Icons.Filled.Check, null, Modifier.size(18.dp), tint)
+                ThemeText(stringResource(label), d.type.body.copy(textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.SemiBold), tint)
             }
         }
         decision(R.string.yimu_ignore, false, "ignore", reject)

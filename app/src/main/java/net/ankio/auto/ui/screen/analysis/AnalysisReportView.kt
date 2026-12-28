@@ -29,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,12 +62,6 @@ object ReportTags {
     const val MERCHANTS = "report:merchants"
     const val INSIGHT = "report:insight"
 }
-
-/** 图表色板（与设计令牌的强调/成功/警告/危险色搭配，固定以保证分享图一致） */
-private val PALETTE = listOf(
-    Color(0xFF3B82F6), Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFFEF4444),
-    Color(0xFF8B5CF6), Color(0xFF06B6D4), Color(0xFFEC4899), Color(0xFF94A3B8),
-)
 
 fun money(v: Double, privacy: Boolean): String =
     if (privacy) "¥****" else (if (v < 0) "-¥" else "¥") + String.format(Locale.US, "%,.2f", kotlin.math.abs(v))
@@ -104,10 +97,10 @@ fun AnalysisReportContent(r: AnalysisReport, range: String, privacy: Boolean, fo
 @Composable
 private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
     val d = AnkioTheme.design
-    val on = d.colors.onAccent
+    val on = d.colors.text
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(d.dimens.cardRadius))
-            .background(Brush.linearGradient(listOf(d.colors.accent, d.colors.accent.copy(alpha = 0.78f))))
+            .background(d.colors.tonal)
             .padding(d.dimens.cardPadding + 4.dp).testTag(ReportTags.HERO),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -115,7 +108,7 @@ private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
                 ThemeText(r.period, d.type.cardTitle, on)
                 ThemeText(range, d.type.rowSub, on.copy(alpha = 0.8f))
             }
-            r.healthScore?.let { ScoreRing(it, on) }
+            r.healthScore?.let { ScoreRing(it, d.colors.accent) }
         }
         Spacer(Modifier.height(16.dp))
         val expense = money(r.expense, privacy)
@@ -164,7 +157,7 @@ private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
         if (r.tags.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                r.tags.forEach { StatusTag(it.text, on, on.copy(alpha = 0.18f)) }
+                r.tags.forEach { StatusTag(it.text, d.colors.accent, d.colors.accentSoft) }
             }
         }
     }
@@ -222,7 +215,7 @@ private fun Donut(slices: List<ReportSlice>, total: Double, privacy: Boolean) {
                     slices.forEachIndexed { i, s ->
                         if (s.amount <= 0) return@forEachIndexed
                         val sweep = (s.amount / sum * 360).toFloat()
-                        drawArc(PALETTE[i % PALETTE.size], start, (sweep - 1.5f).coerceAtLeast(0.5f), false,
+                        drawArc(d.colors.chartColor(i), start, (sweep - 1.5f).coerceAtLeast(0.5f), false,
                             topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), style = Stroke(w))
                         start += sweep
                     }
@@ -238,7 +231,7 @@ private fun Donut(slices: List<ReportSlice>, total: Double, privacy: Boolean) {
         Column(Modifier.weight(1f).align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             slices.take(6).forEachIndexed { i, s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(PALETTE[i % PALETTE.size]))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(d.colors.chartColor(i)))
                     Spacer(Modifier.width(8.dp))
                     ThemeText(s.name, d.type.body, d.colors.text, Modifier.weight(1f), maxLines = 1)
                     val percent = s.percent.roundToInt()
@@ -309,7 +302,7 @@ private fun Merchants(list: List<ReportMerchant>, privacy: Boolean) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(d.colors.line)) {
                             Box(Modifier.fillMaxWidth((m.amount / max).toFloat().coerceIn(0.02f, 1f)).height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)).background(PALETTE[i % PALETTE.size]))
+                                .clip(RoundedCornerShape(2.dp)).background(d.colors.chartColor(i)))
                         }
                         Spacer(Modifier.width(8.dp))
                         ThemeText("${m.count} 笔", d.type.caption, d.colors.muted)

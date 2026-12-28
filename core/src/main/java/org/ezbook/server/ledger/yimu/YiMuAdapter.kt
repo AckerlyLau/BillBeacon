@@ -187,7 +187,8 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                 }
             } catch (e: McpException) {
                 val fallback = e.safeToFallback && settings.fallbackUri
-                ServerLog.w("YiMu syncBill MCP localBillId=${bill.id} fallback=${if (fallback) "URI" else "none"} ${e.diagnostic()}")
+                ServerLog.w("YiMu syncBill MCP localBillId=${bill.id} fallback=${if (fallback) "URI" else "none"} " +
+                    "${e.diagnostic()}${e.logDetail(settings.token)}")
                 if (!fallback) return LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
             } catch (_: SecurityException) {
                 return LedgerSyncResult.failed("请检查一木 MCP 地址及回环限制", LedgerChannel.MCP)
@@ -222,7 +223,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         client.updateLinkedBill(remoteId, bill.id, bill.asInput(splitIncome = true), options.featureAssetManage)
         LedgerSyncResult(true, LedgerChannel.MCP, remoteId)
     } catch (e: McpException) {
-        ServerLog.w("YiMu update localBillId=${bill.id} ${e.diagnostic()} failure=${e.toolFailure}")
+        ServerLog.w("YiMu update localBillId=${bill.id} ${e.diagnostic()} failure=${e.toolFailure}${e.logDetail(settings.token)}")
         if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) {
             withContext(NonCancellable) { removeRemote(remoteId) }
             LedgerSyncResult(false, LedgerChannel.MCP, remoteMissing = true,

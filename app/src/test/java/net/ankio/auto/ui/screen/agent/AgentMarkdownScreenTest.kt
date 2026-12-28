@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 package net.ankio.auto.ui.screen.agent
+import androidx.compose.ui.unit.height
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
@@ -16,7 +17,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,7 +42,7 @@ class AgentMarkdownScreenTest {
 
     private fun layout(text: String): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
         return results.single()
     }
 
@@ -76,6 +77,17 @@ class AgentMarkdownScreenTest {
         assertEquals(TextAlign.End, layout("-20%").layoutInput.style.textAlign)
     }
 
+    @Test fun zeroBarsKeepGridInsideThePlotBelowTheLegend() {
+        val data = """{"type":"bar","title":"本周零食","labels":["周一","周二","周三"],"values":[0,0,0],"unit":"元"}"""
+        compose.setContent { TestTheme { AgentChartCard(data, true) } }
+        val plot = compose.onNodeWithTag("agent:chart:plot").getUnclippedBoundsInRoot()
+        for (i in 0..2) {
+            val bar = compose.onNodeWithTag("agent:chart:bar:$i").getUnclippedBoundsInRoot()
+            assertEquals(0.dp, bar.height)
+            assertTrue(bar.bottom - plot.top >= 76.dp)
+        }
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w320dp-h680dp-mdpi")
     fun fourWeeklyBarsFitTheCardAndLongerSeriesStillScroll() {
         val data = mutableStateOf(
@@ -97,6 +109,31 @@ class AgentMarkdownScreenTest {
         compose.waitForIdle()
         assertTrue(range.value() > 0)
         compose.onNodeWithText("99元").assertIsDisplayed()
+    }
+
+    @Test fun adjacentTableAndChartShareTheirSurfaceAndFollowTheActualPeak() {
+        val report = """
+            | 周次 | 金额 |
+            | --- | ---: |
+            | 周一 | 49.00 |
+            | 周二 | 13.00 |
+            | 周三 | 72.00 |
+
+            ```chart
+            {"type":"bar","labels":["周一","周二","周三"],"values":[49,13,72],"unit":"元"}
+            ```
+        """.trimIndent()
+        compose.setContent { TestTheme { AgentMarkdownText(report) } }
+        val table = compose.onNodeWithTag("agent:table").getUnclippedBoundsInRoot()
+        val chart = compose.onNodeWithTag("agent:chart:bar").getUnclippedBoundsInRoot()
+        assertEquals(table.bottom, chart.top)
+        assertEquals(table.left, chart.left)
+        assertEquals(table.right, chart.right)
+        assertEquals(FontWeight.Bold, layout("72.00").layoutInput.style.fontWeight)
+        assertEquals(FontWeight.Normal, layout("49.00").layoutInput.style.fontWeight)
+        fun height(index: Int) = compose.onNodeWithTag("agent:chart:bar:$index").getUnclippedBoundsInRoot().height
+        assertTrue(height(2) > height(0) && height(0) > height(1))
+        compose.onNodeWithText("72元").assertIsDisplayed()
     }
 
     @Test fun nativeLinkOpensOnlyTheWebTargetAndWideBlocksScrollTogether() {

@@ -24,10 +24,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.CompletableDeferred
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.models.OrderGroup
+import net.ankio.auto.ui.screen.common.BillRow
 import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.BillRowTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
@@ -56,12 +58,36 @@ class BillScreenTest {
         }
         val vm = BillViewModel(repo).apply { reload() }
         val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
-        compose.setContent { TestTheme { BillScreen(vm, null, {}, {}, {}, {}, prefs) } }
+        var opened = false
+        compose.setContent { TestTheme { BillScreen(vm, null, {}, {}, {}, {}, prefs, onBuffer = { opened = true }) } }
         compose.onNodeWithTag(BillRowTags.row(1)).assertIsDisplayed()
         compose.runOnIdle { pending.complete(listOf(PendingBill(bill(13), false))) }
         compose.onNodeWithTag("bill.pending.toggle").assertIsDisplayed()
+        compose.onNodeWithTag("bill.pending.all").assertIsDisplayed().performClick()
+        assertTrue(opened)
         compose.onNodeWithTag(BillRowTags.row(1)).assertIsDisplayed()
         compose.onNodeWithTag("bill.submit:13").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w320dp-h640dp-xxhdpi")
+    fun longForeignAmountRemainsReadableAlongsideMoreAction() {
+        val row = bill(4, money = 123456789.01).apply {
+            currency = "USD"
+            remark = "A long merchant description on a narrow screen"
+        }
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
+        var action = ""
+        compose.setContent {
+            TestTheme { BillRow(row, onClick = { action = "edit" }, onMore = { action = "more" }, prefs = prefs) }
+        }
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("amount:${BillRowTags.row(row.id)}", useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val text = results.single()
+        assertEquals("-123456789.01 USD", text.layoutInput.text.text)
+        assertFalse(text.hasVisualOverflow || text.isLineEllipsized(0))
+        compose.onNodeWithTag(BillRowTags.more(row.id)).assertIsDisplayed().performClick()
+        assertEquals("more", action)
     }
 
     @Test fun editMoreDeleteSearchClear() {

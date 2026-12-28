@@ -183,7 +183,7 @@ class BillService(
             // 4) 分析：保持“先规则，后AI”的顺序
             val start = System.currentTimeMillis()
             val ruleMatchResult = analyzeWithRule(analysisParams.app, analysisParams.data, dataType)
-            if (ruleMatchResult.discardReason != null) {
+            if (ruleMatchResult.discardCode != null) {
                 // 前置忽略与禁用规则都留存命中依据，且不再请求 AI 或创建账单。
                 appDataModel?.let { model ->
                     model.match = true
@@ -193,8 +193,8 @@ class BillService(
                     ServerLog.d("Rule matched, discarded: id=${model.id}")
                 }
                 return@withContext ResultModel<BillResultModel>(
-                    404,
-                    ruleMatchResult.discardReason,
+                    ruleMatchResult.discardCode,
+                    ruleMatchResult.ruleName,
                     null
                 )
             }
@@ -337,8 +337,8 @@ class BillService(
                     if (ignore && (creator != "user" || scope != RuleGenerator.RuleScope.Enabled)) continue
                     if (ignore || scope == RuleGenerator.RuleScope.Disabled) {
                         return RuleMatchResult(
-                            ruleName = formatRuleName(json.safeGetString("ruleName"), dataType),
-                            discardReason = if (ignore) "命中忽略规则，已忽略。" else "命中禁用规则，已忽略。",
+                            ruleName = formatRuleName(json.safeGetString("ruleName").trim(), dataType),
+                            discardCode = if (ignore) CODE_RULE_IGNORED else CODE_RULE_DISABLED,
                         )
                     }
                     return RuleMatchResult(billInfo = parseBillInfo(json, app, dataType, creator))
@@ -356,7 +356,7 @@ class BillService(
     private data class RuleMatchResult(
         val billInfo: BillInfoModel? = null,
         val ruleName: String = "",
-        val discardReason: String? = null,
+        val discardCode: Int? = null,
     )
 
     /**
@@ -594,6 +594,10 @@ class BillService(
     // endregion
 
     companion object {
+        /** 已命中但不建单。msg 为命中的规则名（可为空），data 保持 null。 */
+        const val CODE_RULE_IGNORED = 210
+        const val CODE_RULE_DISABLED = 211
+
         private val hash = MD5HashTable(300_000)
 
         /**

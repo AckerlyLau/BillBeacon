@@ -16,7 +16,13 @@
 package net.ankio.auto.ui.screen.common
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +30,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -66,7 +73,7 @@ object DesignTags {
     fun sectionAction(title: String) = "design:sectionAction:$title"
 }
 
-/** 页面大标题（30sp 粗体）+ 可选副标题，右侧放图标按钮 */
+/** 页面大标题+ 可选副标题，右侧放图标按钮 */
 @Composable
 fun PageHeader(
     title: String,
@@ -74,27 +81,32 @@ fun PageHeader(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val d = AnkioTheme.design
-    Row(
-        Modifier.fillMaxWidth().padding(start = d.dimens.pageMargin + 4.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            ThemeText(title, d.type.pageTitle, d.colors.text, modifier = Modifier.testTag(DesignTags.PAGE_TITLE), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrEmpty()) ThemeText(subtitle, d.type.pageSubtitle, d.colors.muted)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 278.dp
+        FlowRow(
+            Modifier.fillMaxWidth().padding(start = d.dimens.pageMargin, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                ThemeText(title, if (compact) d.type.subPageTitle else d.type.pageTitle, d.colors.text, Modifier.testTag(DesignTags.PAGE_TITLE))
+                if (!subtitle.isNullOrEmpty()) ThemeText(subtitle, d.type.pageSubtitle, d.colors.muted)
+            }
+            // 不拆开标题或压缩触控区，极窄屏下整组操作换行。
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
-        actions()
     }
 }
 
-/** 分区标签（13sp 次要色）+ 右侧可选强调色文字操作 */
+/** 分区标题+ 右侧可选强调色文字操作 */
 @Composable
 fun SectionLabel(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
     val d = AnkioTheme.design
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ThemeText(title, d.type.sectionLabel, d.colors.muted, modifier = Modifier.weight(1f))
+        ThemeText(title, d.type.sectionLabel, d.colors.text, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
             ThemeText(
-                action, d.type.sectionLabel, d.colors.accent,
+                action, d.type.rowSub, d.colors.accent,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).testTag(DesignTags.sectionAction(title))
                     .clickable(onClick = onAction).padding(horizontal = 4.dp, vertical = 2.dp),
             )
@@ -102,7 +114,7 @@ fun SectionLabel(title: String, action: String? = null, onAction: (() -> Unit)? 
     }
 }
 
-/** 设计稿卡片：20dp 圆角、卡片色 */
+/** 全宽基础卡片 */
 @Composable
 fun DesignCard(
     modifier: Modifier = Modifier,
@@ -120,7 +132,7 @@ fun DesignCard(
     )
 }
 
-/** 强调色 12% 底块中的图标（快捷入口 44dp / 列表头像 38dp / 空状态 56dp） */
+/** 低阶表面中的图标（快捷入口 44dp / 列表头像 38dp / 空状态 56dp） */
 @Composable
 fun IconTile(
     @DrawableRes icon: Int,
@@ -166,31 +178,46 @@ fun StatusTag(text: String, color: Color, background: Color, modifier: Modifier 
 }
 
 /** 宫格快捷入口项 */
-data class QuickItem(@param:DrawableRes val icon: Int, val label: String, val tag: String, val onClick: () -> Unit)
+data class QuickItem(
+    @param:DrawableRes val icon: Int,
+    val label: String,
+    val tag: String,
+    val warm: Boolean = false,
+    val onClick: () -> Unit,
+)
 
-/** 4 列宫格（卡片内），图标 44dp/14dp 圆角 */
+/** 每列预留四个中文字符的宽度，窄屏与大字号下自动减少列数。 */
 @Composable
 fun QuickGrid(items: List<QuickItem>, columns: Int = 4) {
     val d = AnkioTheme.design
     DesignCard {
-        Column(Modifier.padding(vertical = 10.dp, horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { item ->
-                        Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).testTag(item.tag)
-                                .clickable(onClick = item.onClick).padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            IconTile(item.icon)
-                            Spacer(Modifier.height(6.dp))
-                            ThemeText(
-                                item.label, d.type.rowSub.copy(textAlign = TextAlign.Center), d.colors.text, Modifier.fillMaxWidth(),
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
+        BoxWithConstraints(Modifier.padding(horizontal = 6.dp)) {
+            val minCell = with(LocalDensity.current) { 56.sp.toDp() }
+            val count = (maxWidth / minCell).toInt().coerceIn(1, columns)
+            Column(Modifier.padding(vertical = 6.dp)) {
+                items.chunked(count).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { item ->
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).testTag(item.tag)
+                                    .clickable(onClick = item.onClick).padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                IconTile(
+                                    item.icon,
+                                    tint = if (item.warm) d.colors.warm else d.colors.accent,
+                                    background = if (item.warm) d.colors.warmSoft else d.colors.tonal,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                ThemeText(
+                                    item.label, d.type.rowSub.copy(textAlign = TextAlign.Center),
+                                    d.colors.text, Modifier.fillMaxWidth(),
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
+                        repeat(count - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -234,20 +261,20 @@ fun Chevron() {
     ThemeIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = AnkioTheme.design.colors.muted)
 }
 
-/** 筛选胶囊（设计稿：选中为强调色底 + 白字，未选中为卡片底） */
+/** 筛选胶囊用浅色选中底，与主操作区分 */
 @Composable
 fun DesignChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
     val d = AnkioTheme.design
     ThemeText(
         label, d.type.rowSub.copy(fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else null),
-        if (selected) d.colors.onAccent else d.colors.text,
-        Modifier.clip(RoundedCornerShape(99.dp)).background(if (selected) d.colors.accent else d.colors.card)
-            .testTag(tag).semantics { this.selected = selected }.clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+        if (selected) d.colors.accent else d.colors.text,
+        Modifier.clip(RoundedCornerShape(99.dp)).background(if (selected) d.colors.accentSoft else d.colors.card)
+            .testTag(tag).semantics { this.selected = selected }.clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         maxLines = 1,
     )
 }
 
-/** 分段控件：底色轨道 + 卡片色选中段（设计稿） */
+/** 相邻分段收小内角，外侧沿用胶囊轮廓。空间不足时先让出对勾的位置。 */
 @Composable
 fun <T> Segmented(
     items: List<T>,
@@ -259,25 +286,40 @@ fun <T> Segmented(
     describe: @Composable (T) -> String? = { null },
 ) {
     val d = AnkioTheme.design
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(d.colors.bg).padding(3.dp)) {
-        items.forEach { item ->
+    Row(
+        modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        items.forEachIndexed { index, item ->
             val on = item == selected
+            val text = label(item)
             val description = describe(item)
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) d.colors.card else Color.Transparent)
-                    .testTag(tag(item)).semantics {
-                        this.selected = on
-                        if (description != null) contentDescription = description
-                    }.clickable { onSelect(item) }.padding(vertical = 8.dp),
+            val start = if (index == 0) 24.dp else d.dimens.joinRadius
+            val end = if (index == items.lastIndex) 24.dp else d.dimens.joinRadius
+            BoxWithConstraints(
+                Modifier.weight(1f).clip(RoundedCornerShape(start, end, end, start))
+                    .background(if (on) d.colors.accentSoft else d.colors.tonalLow)
+                    .testTag(tag(item))
+                    .semantics { if (description != null) contentDescription = description }
+                    .selectable(on, role = Role.Tab, onClick = { onSelect(item) })
+                    .heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                ThemeText(label(item), d.type.rowSub.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
-                    if (on) d.colors.text else d.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val fitCheck = maxWidth >= with(LocalDensity.current) { (text.length * 13).sp.toDp() } + 24.dp
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (on && fitCheck) {
+                        ThemeIcon(Icons.Filled.Check, null, Modifier.size(16.dp), d.colors.accent)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    ThemeText(text, d.type.rowSub.copy(
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                    ), if (on) d.colors.accent else d.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 }
-
 
 /** 选择器 sheet 标题（设计稿：18sp 粗体，左对齐） */
 @Composable

@@ -15,7 +15,11 @@
 
 package net.ankio.theme.compat
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -24,6 +28,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -31,7 +36,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import net.ankio.theme.AnkioTheme
 
-private val buttonShape = RoundedCornerShape(24.dp)
+private val buttonShape
+    @Composable get() = RoundedCornerShape(AnkioTheme.design.dimens.buttonRadius)
+
+private val buttonPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
 
 @Composable
 fun ThemePrimaryButton(
@@ -39,7 +47,7 @@ fun ThemePrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
-) = Button(onClick, modifier, enabled = enabled, shape = buttonShape, content = content)
+) = Button(onClick, modifier, enabled = enabled, shape = buttonShape, contentPadding = buttonPadding, content = content)
 
 @Composable
 fun ThemePrimaryButton(
@@ -57,7 +65,15 @@ fun ThemeSecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
-) = FilledTonalButton(onClick, modifier, enabled = enabled, shape = buttonShape, content = content)
+) {
+    val c = AnkioTheme.design.colors
+    FilledTonalButton(
+        onClick, modifier, enabled = enabled, shape = buttonShape,
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.accentSoft, contentColor = c.accent),
+        contentPadding = buttonPadding,
+        content = content,
+    )
+}
 
 @Composable
 fun ThemeSecondaryButton(
@@ -83,6 +99,7 @@ fun ThemeCustomButton(
         modifier = modifier,
         enabled = enabled,
         shape = buttonShape,
+        contentPadding = buttonPadding,
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
@@ -135,6 +152,9 @@ fun ThemeSwitch(
 ) {
     Switch(
         checked = checked,
+        thumbContent = if (checked) {
+            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+        } else null,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
         enabled = enabled

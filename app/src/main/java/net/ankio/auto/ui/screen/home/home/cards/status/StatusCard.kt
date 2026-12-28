@@ -15,40 +15,63 @@
 
 package net.ankio.auto.ui.screen.home.home.cards.status
 
-import net.ankio.auto.storage.Logger
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import net.ankio.auto.R
+import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.screen.common.Chevron
-import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignRow
 import net.ankio.auto.ui.screen.common.RowDivider
-import net.ankio.auto.ui.screen.common.StatusDot
 import net.ankio.auto.ui.screen.common.StatusTag
+import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.DesignColors
 import net.ankio.theme.PreviewAll
 import net.ankio.theme.PreviewAllThemes
 import net.ankio.theme.ThemePreviewConfig
 import net.ankio.theme.ThemePreviewParameterProvider
+import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeText
 
 object StatusCardTags {
     const val STATUS = "status:row"
+    const val DETAILS = "status:details"
     const val APP = "status:app"
     const val RULE = "status:rule"
 }
@@ -56,6 +79,7 @@ object StatusCardTags {
 @Composable
 fun StatusCardContent(
     vm: StatusCardViewModel = viewModel(),
+    mcpEnabled: Boolean = PrefManager.usesYiMuLedger(),
     onCheckAppUpdate: () -> Unit,
     onCheckRuleUpdate: () -> Unit,
 ) {
@@ -78,6 +102,7 @@ fun StatusCardContent(
         onCheckAppUpdate = onCheckAppUpdate,
         onCheckRuleUpdate = onCheckRuleUpdate,
         missingOverlay = missingOverlay,
+        mcpEnabled = mcpEnabled,
         onFix = {
             runCatching {
                 ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -100,7 +125,7 @@ internal fun homeStatus(isActive: Boolean, missingOverlay: Boolean): HomeStatus 
 
 /**
  * 首页状态卡（设计稿：状态点 + 「服务运行中」+ 模式说明），
- * 下方两行保留应用版本 / 规则版本，点击分别检查更新。
+ * 展开详情后可分别检查应用与规则版本，缺少权限时点状态区直接修复。
  */
 @Composable
 internal fun StatusCardContent(
@@ -113,45 +138,75 @@ internal fun StatusCardContent(
     onCheckAppUpdate: () -> Unit,
     onCheckRuleUpdate: () -> Unit,
     missingOverlay: Boolean = false,
+    mcpEnabled: Boolean = false,
     onFix: () -> Unit = {},
 ) {
     val d = AnkioTheme.design
     val status = homeStatus(isActive, missingOverlay)
-    DesignCard {
-        Row(
-            Modifier.fillMaxWidth().testTag(StatusCardTags.STATUS)
-                .then(if (status == HomeStatus.MISSING_PERMISSION) Modifier.clickable(onClick = onFix) else Modifier)
-                .padding(horizontal = d.dimens.cardPadding, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusDot(statusDotColor(status == HomeStatus.RUNNING, d.colors))
-            Spacer(Modifier.width(10.dp))
-            androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                ThemeText(
-                    stringResource(when (status) {
-                        HomeStatus.RUNNING -> R.string.home_status_running
-                        HomeStatus.MISSING_PERMISSION -> R.string.home_status_missing
-                        HomeStatus.INACTIVE -> R.string.home_status_inactive
-                    }),
-                    d.type.rowTitle, d.colors.text,
-                )
-                ThemeText(
-                    when (status) {
-                        HomeStatus.RUNNING -> stringResource(R.string.home_status_running_desc)
-                        HomeStatus.MISSING_PERMISSION -> stringResource(R.string.home_status_missing_overlay_desc)
-                        HomeStatus.INACTIVE -> stringResource(R.string.home_status_inactive_desc)
-                    },
-                    d.type.rowSub, d.colors.muted,
-                )
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val toggle = { expanded = !expanded }
+    val details = stringResource(if (expanded) R.string.tonal_home_collapse else R.string.tonal_home_details)
+    val title = stringResource(when (status) {
+        HomeStatus.RUNNING -> R.string.home_status_running
+        HomeStatus.MISSING_PERMISSION -> R.string.home_status_missing
+        HomeStatus.INACTIVE -> R.string.home_status_inactive
+    })
+    val subtitle = stringResource(when (status) {
+        HomeStatus.RUNNING -> if (mcpEnabled) R.string.tonal_home_yimu else R.string.home_status_running_desc
+        HomeStatus.MISSING_PERMISSION -> R.string.home_status_missing_overlay_desc
+        HomeStatus.INACTIVE -> R.string.home_status_inactive_desc
+    })
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(d.dimens.cardRadius)).background(d.colors.tonalLow)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 306.dp || LocalDensity.current.fontScale > 1.2f
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).testTag(StatusCardTags.STATUS)
+                        .clickable(role = Role.Button, onClick = if (status == HomeStatus.MISSING_PERMISSION) onFix else toggle)
+                        .heightIn(min = 70.dp).padding(start = 14.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(42.dp).background(d.colors.accentSoft, RoundedCornerShape(15.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ThemeIcon(Icons.Outlined.TrackChanges, null, Modifier.size(22.dp), d.colors.accent)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ThemeText(title, d.type.body.copy(fontWeight = FontWeight.SemiBold),
+                                d.colors.text, Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(7.dp))
+                            Box(Modifier.size(6.dp).background(statusDotColor(status == HomeStatus.RUNNING, d.colors), CircleShape))
+                        }
+                        ThemeText(subtitle, d.type.rowSub.copy(lineBreak = LineBreak.Heading), d.colors.muted)
+                    }
+                }
+                Row(
+                    Modifier.testTag(StatusCardTags.DETAILS).clickable(role = Role.Button, onClick = toggle)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    if (!compact) ThemeText(details, d.type.rowSub.copy(fontWeight = FontWeight.SemiBold), d.colors.accent)
+                    ThemeIcon(
+                        if (expanded) Icons.Filled.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        details.takeIf { compact }, Modifier.size(if (compact) 20.dp else 16.dp), d.colors.accent,
+                    )
+                }
             }
-            if (debugMode) StatusTag(stringResource(R.string.debug_tag), d.colors.warning, d.colors.warningSoft)
         }
+        if (!expanded) return@Column
         RowDivider()
         DesignRow(
             title = stringResource(R.string.home_status_app_version, versionName),
             subtitle = channelText,
             modifier = Modifier.testTag(StatusCardTags.APP),
-            trailing = { Chevron() },
+            trailing = {
+                if (debugMode) StatusTag(stringResource(R.string.debug_tag), d.colors.warning, d.colors.warningSoft)
+                else Chevron()
+            },
             onClick = onCheckAppUpdate,
         )
         RowDivider()

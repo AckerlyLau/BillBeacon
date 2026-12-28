@@ -732,6 +732,29 @@ class AgentChatPageTest : AppServerTestBase() {
         }
     }
 
+    @Config(qualifiers = "en-rUS-w320dp-h640dp-night")
+    @Test fun narrowDeleteCardDeselectsWithoutWritingOrDiscardingTheProposal() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val before = existingBill()
+        open()
+        compose.onNodeWithTag("agent:model").assertContentDescriptionContains("OpenAI Chat", substring = true)
+        compose.onNodeWithTag("agent:send").assertContentDescriptionEquals(app.getString(R.string.agent_send))
+        proposeWrites(addBill, """{"action":"delete_bill","id":"${before.id}"}""")
+        click("agent:write:select:1")
+        val cancel = compose.onNodeWithTag("agent:write:cancel").performScrollTo().assertIsEnabled()
+        val execute = compose.onNodeWithTag("agent:write:execute").assertIsEnabled()
+        assertTrue(cancel.getUnclippedBoundsInRoot().bottom <= execute.getUnclippedBoundsInRoot().top)
+        cancel.performClick()
+        execute.assertIsNotEnabled()
+        compose.onNodeWithTag("agent:write:select:0").assertIsOff()
+        compose.onNodeWithTag("agent:write:select:1").assertIsOff()
+        compose.onNodeWithTag("agent:write:danger:1").assertTextContains(app.getString(R.string.agent_write_delete_warning))
+        assertEquals(listOf(before), drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) })
+        click("agent:write:select:1")
+        execute.assertTextContains(app.getString(R.string.agent_write_deletes, 1, 1))
+        assertEquals(1, license.requestCount)
+    }
+
     @Test fun writeRowTogglesOnceAndExecutesJustTheCheckedTarget() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
         val keep = existingBill()

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="tonal_agent_followup">Ask a follow-up…</string>
+    <string name="tonal_agent_pending">Pending · %1$d</string>
+    <string name="tonal_agent_deselect">Deselect</string>
+</resources>

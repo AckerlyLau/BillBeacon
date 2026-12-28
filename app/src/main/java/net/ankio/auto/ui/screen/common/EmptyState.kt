@@ -58,7 +58,7 @@ fun EmptyState(
     onAction: (() -> Unit)? = null,
     compact: Boolean = false,
 ) {
-    val c = AnkioTheme.colorScheme
+    val c = AnkioTheme.design.colors
     val t = AnkioTheme.textStyles
     Column(
         modifier.fillMaxWidth().testTag(EmptyStateTags.ROOT)
@@ -66,12 +66,12 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(if (compact) 48.dp else 64.dp).clip(CircleShape).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-            ThemeIcon(icon, null, tint = c.onSurfaceVariant, modifier = Modifier.size(if (compact) 24.dp else 30.dp))
+        Box(Modifier.size(if (compact) 48.dp else 64.dp).clip(CircleShape).background(c.accentSoft), contentAlignment = Alignment.Center) {
+            ThemeIcon(icon, null, tint = c.accent, modifier = Modifier.size(if (compact) 24.dp else 30.dp))
         }
-        ThemeText(title, t.body1, c.onSurface, Modifier.padding(top = 4.dp).testTag(ListTags.EMPTY))
+        ThemeText(title, t.body1, c.text, Modifier.padding(top = 4.dp).testTag(ListTags.EMPTY))
         if (!hint.isNullOrBlank()) {
-            ThemeText(hint, t.footnote1.copy(textAlign = TextAlign.Center), c.onSurfaceVariant, Modifier.testTag(EmptyStateTags.HINT))
+            ThemeText(hint, t.footnote1.copy(textAlign = TextAlign.Center), c.muted, Modifier.testTag(EmptyStateTags.HINT))
         }
         if (actionLabel != null && onAction != null) {
             ThemeSecondaryButton(onAction, actionLabel, Modifier.padding(top = 8.dp).testTag(EmptyStateTags.ACTION))

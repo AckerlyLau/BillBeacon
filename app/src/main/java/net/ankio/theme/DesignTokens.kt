@@ -19,6 +19,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -27,18 +28,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * 设计令牌（对应 aa-redesign 设计稿）：单一强调色 + 中性底色 + 卡片白。
- *
- * 非 Monet 颜色模式下，使用这套固定调色板；
- * Monet 模式仍按用户种子色/系统动态色生成，此时 [DesignColors] 从当前配色派生。
- */
+/** Beacon Tonal 的表面与语义色。强调色用于文字、选中态和主操作，暖色用于辅助信息。 */
 @Immutable
 data class DesignColors(
     val accent: Color,
     val onAccent: Color,
-    /** 强调色 12% 透明度：图标底块、空状态底块 */
     val accentSoft: Color,
+    /** 一级概览、二级分组和输入底色，保持不透明，嵌套时不叠色。 */
+    val tonal: Color,
+    val tonalLow: Color,
+    val warm: Color,
+    val warmSoft: Color,
+    /** 环图、装饰图形的亮色，文字请用 warm。 */
+    val highlight: Color,
     val bg: Color,
     val card: Color,
     val text: Color,
@@ -50,15 +52,28 @@ data class DesignColors(
     val warningSoft: Color,
     val danger: Color,
     val dangerSoft: Color,
-)
+) {
+    /** 同一分类在图形和图例中的颜色由下标确定。 */
+    fun chartColor(index: Int): Color = when (index % 8) {
+        0 -> accent
+        1 -> highlight
+        2 -> success
+        3 -> danger
+        4 -> Color(0xFF9B81C9)
+        5 -> Color(0xFF488FA9)
+        6 -> Color(0xFFBA7194)
+        else -> Color(0xFF8492A8)
+    }
+}
 
 /** 尺寸令牌 */
 @Immutable
 data class DesignDimens(
     val pageMargin: Dp = 16.dp,
-    val cardRadius: Dp = 20.dp,
+    val cardRadius: Dp = 22.dp,
+    val joinRadius: Dp = 5.dp,
     val cardPadding: Dp = 16.dp,
-    val sectionGap: Dp = 20.dp,
+    val sectionGap: Dp = 18.dp,
     val itemGap: Dp = 12.dp,
     val rowAvatar: Dp = 38.dp,
     val rowAvatarRadius: Dp = 12.dp,
@@ -66,8 +81,8 @@ data class DesignDimens(
     val quickIconRadius: Dp = 14.dp,
     val emptyIcon: Dp = 56.dp,
     val emptyIconRadius: Dp = 18.dp,
-    val buttonRadius: Dp = 14.dp,
-    val fieldRadius: Dp = 14.dp,
+    val buttonRadius: Dp = 24.dp,
+    val fieldRadius: Dp = 16.dp,
     val sheetRadius: Dp = 28.dp,
     val tabBarHeight: Dp = 64.dp,
 )
@@ -75,12 +90,12 @@ data class DesignDimens(
 /** 排版令牌 */
 @Immutable
 data class DesignType(
-    val pageTitle: TextStyle = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
-    val subPageTitle: TextStyle = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+    val pageTitle: TextStyle = TextStyle(fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
+    val subPageTitle: TextStyle = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
     val pageSubtitle: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-    val sectionLabel: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+    val sectionLabel: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
     val bigNumber: TextStyle = TextStyle(
-        fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+        fontSize = 36.sp, lineHeight = 43.sp, fontWeight = FontWeight.Bold,
         fontFeatureSettings = "tnum",
     ),
     val sheetAmount: TextStyle = TextStyle(
@@ -93,7 +108,7 @@ data class DesignType(
     val body: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
     val caption: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp),
     val amount: TextStyle = TextStyle(
-        fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
         fontFeatureSettings = "tnum",
     ),
     val button: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
@@ -109,110 +124,115 @@ data class DesignTokens(
 )
 
 object DesignPalette {
-    val Accent = Color(0xFF3A7BFF)
-    val AccentDark = Color(0xFF5B92FF)
+    val Accent = Color(0xFF50559E)
+    val AccentDark = Color(0xFFC1C5FF)
 
     val light = DesignColors(
         accent = Accent,
         onAccent = Color.White,
-        accentSoft = Accent.copy(alpha = 0.12f),
-        bg = Color(0xFFF5F6F8),
-        card = Color(0xFFFFFFFF),
-        text = Color(0xFF111111),
-        muted = Color(0xFF8A8F99),
-        line = Color(0xFFEEF0F3),
-        success = Color(0xFF16A34A),
-        successSoft = Color(0x2222C55E),
-        warning = Color(0xFFEA580C),
-        warningSoft = Color(0x22F97316),
-        danger = Color(0xFFEF4444),
-        dangerSoft = Color(0x1FEF4444),
+        accentSoft = Color(0xFFE1E3FF),
+        tonal = Color(0xFFE9EAFB),
+        tonalLow = Color(0xFFF1F1FB),
+        warm = Color(0xFF884E10),
+        warmSoft = Color(0xFFFFEFD6),
+        highlight = Color(0xFFF1B75A),
+        bg = Color(0xFFF8F8FE),
+        card = Color.White,
+        text = Color(0xFF23243B),
+        muted = Color(0xFF666983),
+        line = Color(0xFFDEDFF0),
+        success = Color(0xFF166E60),
+        successSoft = Color(0xFFE0F3EC),
+        warning = Color(0xFF97510C),
+        warningSoft = Color(0xFFFFEBD4),
+        danger = Color(0xFFB73246),
+        dangerSoft = Color(0xFFFDE8EC),
     )
 
     val dark = DesignColors(
         accent = AccentDark,
-        onAccent = Color.White,
-        accentSoft = AccentDark.copy(alpha = 0.16f),
-        bg = Color(0xFF0E0F12),
-        card = Color(0xFF1C1D21),
-        text = Color(0xFFF2F3F5),
-        muted = Color(0xFF8C9099),
-        line = Color(0xFF2A2B30),
-        success = Color(0xFF22C55E),
-        successSoft = Color(0x3322C55E),
-        warning = Color(0xFFF97316),
-        warningSoft = Color(0x33F97316),
-        danger = Color(0xFFF87171),
-        dangerSoft = Color(0x33EF4444),
+        onAccent = Color(0xFF1D2355),
+        accentSoft = Color(0xFF383F73),
+        tonal = Color(0xFF2C2F4B),
+        tonalLow = Color(0xFF252739),
+        warm = Color(0xFFF3C379),
+        warmSoft = Color(0xFF503A20),
+        highlight = Color(0xFFF1B75A),
+        bg = Color(0xFF11121D),
+        card = Color(0xFF212333),
+        text = Color(0xFFEEEDFF),
+        muted = Color(0xFFB5B5CD),
+        line = Color(0xFF3A3C52),
+        success = Color(0xFF83DBBF),
+        successSoft = Color(0xFF183D39),
+        warning = Color(0xFFFFBE79),
+        warningSoft = Color(0xFF4A3325),
+        danger = Color(0xFFFFA7B2),
+        dangerSoft = Color(0xFF502932),
     )
 
     fun of(dark: Boolean): DesignColors = if (dark) this.dark else light
 
-    /** Monet 模式：从 Material 配色派生，保证令牌始终可用 */
+    /** 动态色/种子色沿用用户的主色和系统前景色。低阶表面取自同一张色板。 */
     fun fromScheme(s: ColorScheme, dark: Boolean): DesignColors {
-        val base = of(dark)
-        return base.copy(
+        val card = if (dark) s.surfaceContainerLow else s.surfaceContainerLowest
+        return of(dark).copy(
             accent = s.primary,
             onAccent = s.onPrimary,
-            accentSoft = s.primary.copy(alpha = if (dark) 0.16f else 0.12f),
+            // 厂商动态色的 primaryContainer 可能接近 primary 本身。
+            // 在真实卡片表面上仅叠加少量主色，区分选中、总览和输入三级表面。
+            accentSoft = lerp(card, s.primary, if (dark) .21f else .15f),
+            tonal = lerp(card, s.primary, if (dark) .12f else .085f),
+            tonalLow = lerp(card, s.primary, .055f),
             bg = s.background,
-            card = s.surfaceContainerLow,
+            card = card,
             text = s.onSurface,
             muted = s.onSurfaceVariant,
             line = s.outlineVariant,
         )
     }
 
-    /** 固定调色板覆盖 Material 配色 */
+    /** 固定配色与 Material 组件共用角色，弹层始终使用可承载表单的卡片底。 */
     fun materialScheme(dark: Boolean): ColorScheme {
         val c = of(dark)
-        val seeded = colorSchemeFromSeed(c.accent.toArgb(), dark)
-        return seeded.copy(
+        return colorSchemeFromSeed(c.accent.toArgb(), dark).copy(
             primary = c.accent,
             onPrimary = c.onAccent,
-            primaryContainer = c.accentSoft.compositeOn(c.card),
+            primaryContainer = c.accentSoft,
             onPrimaryContainer = c.accent,
-            secondaryContainer = c.bg,
-            onSecondaryContainer = c.text,
+            secondary = c.accent,
+            onSecondary = c.onAccent,
+            secondaryContainer = c.tonal,
+            onSecondaryContainer = c.accent,
+            tertiary = c.warm,
+            tertiaryContainer = c.warmSoft,
+            onTertiaryContainer = c.warm,
             background = c.bg,
             onBackground = c.text,
             surface = c.bg,
             onSurface = c.text,
-            surfaceVariant = c.bg,
+            surfaceVariant = c.tonalLow,
             onSurfaceVariant = c.muted,
             surfaceContainerLowest = c.card,
             surfaceContainerLow = c.card,
-            surfaceContainer = c.card,
+            surfaceContainer = c.tonalLow,
             surfaceContainerHigh = c.card,
-            surfaceContainerHighest = c.card,
+            surfaceContainerHighest = c.tonal,
+            surfaceTint = c.accent,
             outline = c.muted,
             outlineVariant = c.line,
             error = c.danger,
+            errorContainer = c.dangerSoft,
+            onErrorContainer = c.danger,
         )
     }
 
-    /** 语义色（info/warning/error/success）与设计稿状态胶囊对齐 */
-    fun extraColors(dark: Boolean): AppExtraColors {
-        val c = of(dark)
-        val base = appExtraColors(dark)
-        return base.copy(
-            info = SemanticColorPair(text = c.accent, bg = c.accentSoft),
-            warning = SemanticColorPair(text = c.warning, bg = c.warningSoft),
-            error = SemanticColorPair(text = c.danger, bg = c.dangerSoft),
-            success = SemanticColorPair(text = c.success, bg = c.successSoft),
-        )
-    }
+    fun extraColors(c: DesignColors) = AppExtraColors(
+        info = SemanticColorPair(c.accent, c.accentSoft),
+        warning = SemanticColorPair(c.warning, c.warningSoft),
+        error = SemanticColorPair(c.danger, c.dangerSoft),
+        success = SemanticColorPair(c.success, c.successSoft),
+    )
 }
 
 internal val LocalDesignTokens = staticCompositionLocalOf { DesignTokens(DesignPalette.light) }
-
-/** 半透明色叠在底色上得到不透明色（容器色需不透明） */
-private fun Color.compositeOn(under: Color): Color {
-    val a = alpha
-    return Color(
-        red = red * a + under.red * (1 - a),
-        green = green * a + under.green * (1 - a),
-        blue = blue * a + under.blue * (1 - a),
-        alpha = 1f,
-    )
-}

@@ -87,7 +87,9 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
                 e.safeToFallback -> throw WriteFailure("一木 MCP 未连接，请检查服务后重试")
                 e.toolFailure == McpException.ToolFailure.TARGET_MISMATCH ->
                     throw WriteFailure("一木回执与目标不一致，请先核对账本", false)
-                e.kind == McpException.Kind.TOOL -> throw WriteFailure("一木拒绝操作，请检查「允许 AI 记账」及账单参数")
+                e.kind == McpException.Kind.TOOL -> throw WriteFailure(
+                    e.message?.takeIf { it.isNotBlank() } ?: "一木拒绝操作，请检查「允许 AI 记账」及账单参数"
+                )
                 else -> throw WriteFailure("一木未确认写入结果，请先核对账本，避免重复记账", false)
             }
         } catch (_: SecurityException) {

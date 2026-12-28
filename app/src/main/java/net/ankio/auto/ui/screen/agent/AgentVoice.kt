@@ -12,6 +12,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -104,8 +106,12 @@ internal fun VoiceInput(enabled: Boolean, onResult: (String) -> Unit) {
                 else -> permission.launch(Manifest.permission.RECORD_AUDIO)
             }
         } catch (_: Exception) { failed() }
-    }, Modifier.testTag("agent:voice"), enabled) {
+    }, Modifier.size(48.dp).testTag("agent:voice"), enabled) {
         ThemeIcon(R.drawable.ic_agent_mic, stringResource(if (recognizer == null) R.string.agent_voice else R.string.agent_listening),
-            tint = if (recognizer == null) AnkioTheme.colorScheme.primary else AnkioTheme.colorScheme.error)
+            Modifier.size(22.dp), tint = when {
+                !enabled -> AnkioTheme.design.colors.muted
+                recognizer == null -> AnkioTheme.design.colors.accent
+                else -> AnkioTheme.design.colors.danger
+            })
     }
 }

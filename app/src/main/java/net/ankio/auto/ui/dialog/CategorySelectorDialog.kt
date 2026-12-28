@@ -69,7 +69,8 @@ class CategorySelectorDialog internal constructor(context: Context) : ComposeShe
         LaunchedEffect(state) { state.refresh() }
         var confirmed by remember { mutableStateOf(false) }
         CategorySelector(
-            state, title = title ?: stringResource(R.string.title_category), type = cur,
+            state, title = title ?: stringResource(R.string.selector_title), type = cur,
+            onDismiss = { dismiss() },
             onTypeChange = if (canSwitchType || typeCallback != null) ({ cur = it }) else null,
         ) { p, c ->
             if (confirmed || p == null) return@CategorySelector

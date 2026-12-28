@@ -234,7 +234,8 @@ class McpHttpClient private constructor(
             throw e
         } catch (e: Exception) {
             val failure = e as? McpException ?: McpException(McpException.Kind.PROTOCOL, "MCP 响应格式无效")
-            ServerLog.w(redact("${summary()} reason=${failure.reason}"))
+            val detail = if (method == "tools/call") failure.logDetail(token) else ""
+            ServerLog.w(redact("${summary()} reason=${failure.reason}$detail"))
             // 初始化、会话和工具目录的错误不能作为账单已删除的凭据。
             if (method != "tools/call" && failure.kind == McpException.Kind.TOOL) {
                 throw McpException(McpException.Kind.PROTOCOL, "一木 MCP 协议请求失败", failure.code)

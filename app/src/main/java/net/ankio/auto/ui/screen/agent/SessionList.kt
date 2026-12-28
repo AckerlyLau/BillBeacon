@@ -29,12 +29,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -66,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ConfirmSheet
-import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
@@ -95,8 +96,8 @@ internal fun AgentDrawer(vm: AgentChatViewModel, visible: Boolean, settings: () 
             val title = stringResource(R.string.agent_sessions)
             Column(Modifier.width(width).fillMaxHeight().testTag("agent:drawer-panel")
                 .semantics { paneTitle = title }
-                .clip(RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
-                .background(AnkioTheme.colorScheme.surface)
+                .clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp))
+                .background(AnkioTheme.design.colors.bg)
                 // 拦下面板空白处的点击。系统栏只补齐宿主尚未消费的部分。
                 .pointerInput(Unit) { detectTapGestures {} }
                 .statusBarsPadding().navigationBarsPadding().imePadding()
@@ -115,7 +116,7 @@ private fun ColumnScope.SessionList(
     skills: () -> Unit,
     close: () -> Unit,
 ) {
-    val colors = AnkioTheme.colorScheme
+    val colors = AnkioTheme.design.colors
     val text = AnkioTheme.textStyles
     val untitled = stringResource(R.string.agent_session_untitled)
     val ready = visible && vm.canManageSessions
@@ -138,7 +139,7 @@ private fun ColumnScope.SessionList(
         var name by remember(target.id) { mutableStateOf(target.title) }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ThemeText(stringResource(R.string.agent_session_rename), text.title4, colors.onSurface)
+            ThemeText(stringResource(R.string.agent_session_rename), text.title4, colors.text)
             ThemeTextField(name, { name = it }, Modifier.fillMaxWidth().testTag("agent:session-name"),
                 placeholder = untitled, enabled = ready, singleLine = true)
             ThemePrimaryButton({ perform { vm.renameSession(target, name) } }, stringResource(R.string.ok),
@@ -151,49 +152,54 @@ private fun ColumnScope.SessionList(
     ThemePrimaryButton({ perform(vm::newSession) }, stringResource(R.string.agent_session_new),
         Modifier.fillMaxWidth().testTag("agent:new"), ready)
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("agent:session-list"), state = scroll,
-        contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (rows == null) item { ThemeLinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (rows?.isFailure == true) item {
-            ThemeText(stringResource(R.string.agent_session_error), text.body2, colors.error)
+            ThemeText(stringResource(R.string.agent_session_error), text.body2, colors.danger)
         }
         items(rows?.getOrNull().orEmpty(), key = { it.id }) { row ->
             val current = vm.active.id == row.id
             Row(
-                Modifier.fillMaxWidth().alpha(if (ready) 1f else .6f).clip(RoundedCornerShape(16.dp))
-                    .background(if (current) colors.primaryContainer else colors.surfaceContainer)
+                Modifier.fillMaxWidth().alpha(if (ready) 1f else .6f).clip(RoundedCornerShape(18.dp))
+                    .background(if (current) colors.accentSoft else colors.card)
                     .testTag("agent:session:${row.id}").semantics { selected = current }
                     .clickable(enabled = ready, role = Role.Button) { perform { vm.selectSession(row) } }
                     .heightIn(min = 64.dp).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    ThemeText(row.title.ifBlank { untitled }, text.body1,
-                        if (current) colors.onPrimaryContainer else colors.onSurface,
+                    ThemeText(row.title.ifBlank { untitled }, AnkioTheme.design.type.rowTitle,
+                        if (current) colors.accent else colors.text,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (current) ThemeText(stringResource(R.string.agent_session_current), text.footnote1, colors.primary)
+                    if (current) Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).background(colors.accent, CircleShape))
+                        ThemeText(stringResource(R.string.agent_session_current), text.footnote1, colors.accent)
+                    }
                 }
                 ThemeIconButton({ rename = row }, Modifier.testTag("agent:rename:${row.id}"), ready) {
-                    ThemeIcon(R.drawable.icon_edit, stringResource(R.string.agent_session_rename), tint = colors.onSurfaceVariant)
+                    ThemeIcon(R.drawable.icon_edit, stringResource(R.string.agent_session_rename), tint = colors.muted)
                 }
                 ThemeIconButton({ delete = row }, Modifier.testTag("agent:delete:${row.id}"), ready) {
-                    ThemeIcon(R.drawable.icon_delete, stringResource(R.string.delete), tint = colors.error)
+                    ThemeIcon(R.drawable.icon_delete, stringResource(R.string.delete), tint = colors.danger)
                 }
             }
         }
-        item { ThemeText(stringResource(R.string.agent_session_note), text.footnote1, colors.onSurfaceVariant) }
+        item { ThemeText(stringResource(R.string.agent_session_note), text.footnote1, colors.muted,
+            Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
     }
-    RowDivider(0.dp)
-    // 技能只填草稿，不切换会话，回复期间也可以准备下一条提问。
-    DrawerAction("agent:skills", Icons.Outlined.AutoAwesome, stringResource(R.string.agent_skills),
-        visible && !vm.loadingSession) {
-        close()
-        skills()
-    }
-    DrawerAction("agent:history", Icons.Outlined.History, stringResource(R.string.agent_drawer_history), ready) {
-        perform { vm.history() }
-    }
-    DrawerAction("agent:settings", Icons.Outlined.Settings, stringResource(R.string.agent_drawer_settings), ready) {
-        perform(settings)
+    Column(Modifier.fillMaxWidth().background(colors.card, RoundedCornerShape(22.dp)).padding(4.dp)) {
+        // 技能只填草稿，不切换会话，回复期间也可以准备下一条提问。
+        DrawerAction("agent:skills", Icons.Outlined.AutoAwesome, stringResource(R.string.agent_skills),
+            visible && !vm.loadingSession) {
+            close()
+            skills()
+        }
+        DrawerAction("agent:history", Icons.Outlined.History, stringResource(R.string.agent_drawer_history), ready) {
+            perform { vm.history() }
+        }
+        DrawerAction("agent:settings", Icons.Outlined.Settings, stringResource(R.string.agent_drawer_settings), ready) {
+            perform(settings)
+        }
     }
     delete?.let { row ->
         ConfirmSheet(stringResource(R.string.agent_session_delete),
@@ -205,12 +211,20 @@ private fun ColumnScope.SessionList(
 
 @Composable
 private fun DrawerAction(tag: String, icon: ImageVector, label: String, enabled: Boolean, action: () -> Unit) {
-    val colors = AnkioTheme.colorScheme
+    val colors = AnkioTheme.design.colors
     Row(Modifier.fillMaxWidth().testTag(tag).clip(RoundedCornerShape(12.dp))
         .clickable(enabled = enabled, role = Role.Button, onClick = action)
         .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ThemeIcon(icon, null, tint = if (enabled) colors.primary else colors.onSurfaceVariant)
-        ThemeText(label, AnkioTheme.textStyles.body1, if (enabled) colors.onSurface else colors.onSurfaceVariant)
+        val skills = icon == Icons.Outlined.AutoAwesome
+        Box(Modifier.size(30.dp).background(if (skills) colors.warmSoft else colors.tonal, CircleShape),
+            contentAlignment = Alignment.Center) {
+            ThemeIcon(icon, null, Modifier.size(18.dp), tint = when {
+                !enabled -> colors.muted
+                skills -> colors.warm
+                else -> colors.accent
+            })
+        }
+        ThemeText(label, AnkioTheme.design.type.rowTitle, if (enabled) colors.text else colors.muted)
     }
 }

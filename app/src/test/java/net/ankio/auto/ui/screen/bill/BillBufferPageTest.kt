@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -123,6 +124,17 @@ class BillBufferPageTest : AppServerTestBase() {
     private val buttonRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
     private fun node(tag: String) = compose.onNodeWithTag(tag)
     private fun detail(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true)
+
+    private fun assertMergedAmounts(key: String, both: Boolean) {
+        for (side in listOf("winner", "loser")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            detail("amount:buffer:$key:$side").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val line = layouts.single()
+            assertEquals(!both && side == "loser", line.layoutInput.style.textDecoration == TextDecoration.LineThrough)
+            assertFalse(line.isLineEllipsized(0))
+            node("buffer:detail:$key:$side").assertHeightIsAtLeast(48.dp).assertHasClickAction()
+        }
+    }
     private fun visible(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
     private fun await(test: () -> Boolean) = compose.waitUntil(6000) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -231,6 +243,7 @@ class BillBufferPageTest : AppServerTestBase() {
         detail("buffer:badge:$key:winner").assertTextEquals(app.getString(R.string.buffer_winner))
         detail("buffer:badge:$key:loser").assertTextEquals(app.getString(R.string.buffer_absorbed))
         detail("buffer:muted:$key:loser").assertExists()
+        assertMergedAmounts(key, both = false)
         detail("buffer:notice:$key").assertTextContains("Other → Food", substring = true)
         click("buffer:detail:$key:winner")
         node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_ai))
@@ -318,7 +331,7 @@ class BillBufferPageTest : AppServerTestBase() {
         val body = detail(BillRowTags.row(row.id))
         body.assertHasNoClickAction().performTouchInput { click(center) }
         node("buffer:select:$key").assertIsOn()
-        node("buffer:recommend").assertIsEnabled().assertIsDisplayed().assertHeightIsEqualTo(28.dp)
+        node("buffer:recommend").assertIsEnabled().assertIsDisplayed().assertHeightIsEqualTo(32.dp)
             .assertTextEquals(app.getString(R.string.buffer_process_selected, 1))
         node("buffer:select:$key").performClick()
         node("buffer:select:$key").assertIsOff()
@@ -384,8 +397,9 @@ class BillBufferPageTest : AppServerTestBase() {
             button.assert(buttonRole).assertIsEnabled().assertIsDisplayed().assertHasClickAction().assertTextEquals(label)
             val r = button.getUnclippedBoundsInRoot()
             assertTrue("$action $r outside $card", r.left >= card.left + 12.dp && r.right <= card.right - 12.dp)
-            assertTrue("$action $r", r.top >= card.top && r.bottom <= card.bottom && r.height >= 28.dp)
-            if (fontScale == 1f) assertTrue("$action $r", r.height <= 30.dp)
+            assertTrue("$action $r", r.top >= card.top && r.bottom <= card.bottom)
+            button.assertHeightIsAtLeast(32.dp)
+            if (fontScale == 1f) button.assertHeightIsEqualTo(32.dp)
             val layouts = mutableListOf<TextLayoutResult>()
             button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single()
@@ -400,7 +414,7 @@ class BillBufferPageTest : AppServerTestBase() {
         else assertTrue("$bounds", bounds.last().top > bounds.first().top)
         // xxhdpi 下 1 像素是 1/3 dp，间距按实际像素精确比较。
         with(compose.density) {
-            bounds.zipWithNext { a, b ->
+            bounds.zipWithNext().forEach { (a, b) ->
                 val gap = if (b.top == a.top) b.left - a.right else b.top - a.bottom
                 assertEquals("$a vs $b", 6.dp.roundToPx(), gap.roundToPx())
             }
@@ -1181,6 +1195,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:local:${local.id}").assertDoesNotExist()
         node("buffer:detail:$key:loser").assertExists()
         detail("buffer:muted:$key:winner").assertDoesNotExist()
+        assertMergedAmounts(key, both = choice == DuplicateResolution.KEEP_BOTH)
         compose.onNodeWithText(app.getString(R.string.buffer_resolved)).assertExists()
         if (choice == DuplicateResolution.KEEP_BOTH) {
             compose.onAllNodesWithText(app.getString(R.string.buffer_kept_both), useUnmergedTree = true).assertCountEquals(2)

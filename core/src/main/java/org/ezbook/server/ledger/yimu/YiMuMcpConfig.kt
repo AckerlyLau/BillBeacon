@@ -27,6 +27,7 @@ data class YiMuMcpConfig(
     val refundDoneTag: String = "已退款",
     val partialRefundTag: String = "部分退款",
     val mergeLevel: String = "standard",
+    val endpointChangedAt: Long = 0L,
 ) {
     override fun toString() = "YiMuMcpConfig(***)"
 

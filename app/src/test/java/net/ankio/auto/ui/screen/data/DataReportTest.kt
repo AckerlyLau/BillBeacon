@@ -25,6 +25,10 @@ import net.ankio.auto.ui.screen.prefs.SystemPrefs
 import net.ankio.auto.ui.screen.sheet.SheetTags
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
+import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
+import org.ezbook.server.rule.LocalRuleSpec
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,6 +64,45 @@ class DataReportTest : AppServerTestBase() {
         assertEquals(app.getString(R.string.upstream_rule_report_disabled), ShadowToast.getTextOfLatestToast())
         assertEquals(0, license.requestCount)
         assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun ruleTestExplainsSkippedMatchesAndReservesNoMatchForUnmatchedData() {
+        val page = open()
+        drive {
+            SettingUtils.setRuleMatchIncludeDisabled(true)
+            val specs = listOf(
+                LocalRuleSpec(name = "活动通知", action = "ignore", regex = "活动提醒"),
+                LocalRuleSpec(name = "暂停识别", regex = "示例付款", money = "8"),
+                LocalRuleSpec(name = "", action = "ignore", regex = "匿名过滤"),
+            )
+            specs.forEachIndexed { i, spec ->
+                db.ruleDao().insert(RuleModel().apply {
+                    app = "com.a"
+                    creator = "user"
+                    name = spec.name
+                    enabled = spec.action == "ignore"
+                    type = spec.type
+                    systemRuleName = "local_$i"
+                    struct = LocalRuleCompiler.toStruct(spec, systemRuleName)
+                    js = LocalRuleCompiler.compile(spec, systemRuleName)
+                })
+            }
+        }
+        fun check(text: String, expected: String) {
+            val before = ShadowToast.shownToastCount()
+            compose.runOnIdle { page.test(data(1).apply { data = """{"text":"$text"}""" }) }
+            compose.waitUntil(5000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowToast.shownToastCount() > before
+            }
+            assertEquals(expected, ShadowToast.getTextOfLatestToast())
+        }
+        check("活动提醒", app.getString(R.string.rule_test_ignored_named, "通知·活动通知"))
+        check("示例付款", app.getString(R.string.rule_test_disabled_named, "通知·暂停识别"))
+        check("匿名过滤", app.getString(R.string.rule_test_ignored))
+        check("普通消息", app.getString(R.string.no_rule_hint))
+        assertEquals(0, license.requestCount)
+        assertTrue(drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty() })
     }
 
     @Test fun offHidesEntryAndDirectUploadCannotOpenAnEditorOrSend() {

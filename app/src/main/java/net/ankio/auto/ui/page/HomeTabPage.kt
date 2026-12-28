@@ -15,39 +15,28 @@
 
 package net.ankio.auto.ui.page
 
-import net.ankio.auto.utils.BillTool
-
-import net.ankio.auto.ui.screen.home.home.HomeSection
-import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.produceState
-import net.ankio.auto.ui.dialog.BillEditorDialog
-import net.ankio.auto.ui.screen.bill.BillRepository
-import net.ankio.auto.ui.screen.home.home.cards.recent.recentBills
-import net.ankio.auto.ui.screen.home.home.cards.recent.RecentBillsCard
-import org.ezbook.server.ledger.yimu.LedgerBillView
-import org.ezbook.server.tools.runCatchingExceptCancel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import net.ankio.auto.ui.screen.common.ConfirmSheet
-import net.ankio.auto.ui.utils.ToastUtils
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.gson.Gson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
@@ -55,20 +44,31 @@ import net.ankio.auto.ui.activity.MainActivity
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.AppDialog
+import net.ankio.auto.ui.dialog.BillEditorDialog
 import net.ankio.auto.ui.dialog.BookSelectorDialog
+import net.ankio.auto.ui.screen.bill.BillRepository
+import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.home.home.HomeEnv
 import net.ankio.auto.ui.screen.home.home.HomePage
+import net.ankio.auto.ui.screen.home.home.HomeSection
 import net.ankio.auto.ui.screen.home.home.HomeViewModel
 import net.ankio.auto.ui.screen.home.home.cards.book.BookAppCard
-import net.ankio.auto.ui.screen.home.home.cards.book.HomeQuickGrid
 import net.ankio.auto.ui.screen.home.home.cards.book.HomeAction
+import net.ankio.auto.ui.screen.home.home.cards.book.HomeQuickGrid
 import net.ankio.auto.ui.screen.home.home.cards.book.homeActions
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardContent
+import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardViewModel
+import net.ankio.auto.ui.screen.home.home.cards.recent.RecentBillsCard
+import net.ankio.auto.ui.screen.home.home.cards.recent.recentBills
 import net.ankio.auto.ui.screen.home.home.cards.status.StatusCardContent
 import net.ankio.auto.ui.screen.home.home.cards.status.StatusCardViewModel
 import net.ankio.auto.ui.utils.AppUtils
+import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.CustomTabsHelper
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ledger.yimu.LedgerBillView
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 /** 首页 —— nav_graph 宿主 */
 class HomeTabPage : ComposePage() {
@@ -96,6 +96,11 @@ class HomeTabPage : ComposePage() {
         val viewModel = viewModel<HomeViewModel>(viewModelStoreOwner = requireActivity(), factory = viewModelFactory { initializer { HomeViewModel(Env) } })
             .also { if (vm == null) { vm = it; it.onResume() } }
         val nav = appNav()
+        val tick = resumeTick
+        val adapter = remember(tick) { AppAdapterManager.adapter() }
+        val openApp: () -> Unit = {
+            BaseSheetDialog.create<AppDialog>(requireContext()).setOnClose { resumeTick++ }.show()
+        }
         HomePage(
             viewModel,
             onExplore = {
@@ -103,6 +108,8 @@ class HomeTabPage : ComposePage() {
                 startActivity(Intent(requireContext(), MainActivity::class.java))
                 requireActivity().finish()
             },
+            bookAppName = if (adapter.pkg == BuildConfig.APPLICATION_ID) stringResource(R.string.tonal_home_local) else adapter.name,
+            onBookAppClick = openApp,
             onLog = { nav.navigate(R.id.logPage) },
             onOpenHelpDoc = { CustomTabsHelper.launchUrl(requireActivity(), getString(R.string.setting_official_website_url).toUri()) },
         ) {
@@ -110,28 +117,31 @@ class HomeTabPage : ComposePage() {
             val statusVm = viewModel<StatusCardViewModel>()
             LaunchedEffect(resumeTick) { statusVm.refresh(ctx) }
             StatusCardContent(statusVm,
+                mcpEnabled = adapter.capabilities.isBidirectionalMcp,
                 onCheckAppUpdate = { statusVm.checkAppUpdate(ctx, true) },
                 onCheckRuleUpdate = { statusVm.checkRuleUpdate(ctx, true) })
-            HomeSection(stringResource(R.string.home_section_month)) {
-                MonthlyCardContent(
-                    refreshTick = resumeTick,
-                    onSyncBills = { BillTool.syncBills { resumeTick++ } },
-                    onNavigateToAiSummary = { nav.navigate(R.id.aiSummaryPage) },
-                    onNavigateToStatistics = { nav.navigate(R.id.statisticPage) },
-                )
-            }
-            val tick = resumeTick
+            val monthly = viewModel<MonthlyCardViewModel>()
+            MonthlyCardContent(
+                vm = monthly,
+                refreshTick = tick,
+                onSyncBills = { BillTool.syncBills { resumeTick++ } },
+                onNavigateToAiSummary = { nav.navigate(R.id.aiSummaryPage) },
+                onNavigateToStatistics = { nav.navigate(R.id.statisticPage) },
+            )
             val recent by produceState<LedgerBillView?>(null, tick) {
                 if (tick > 0) value = runCatchingExceptCancel { BillRepository.Default.recent() }
                     .getOrDefault(LedgerBillView(emptyList()))
             }
-            val adapter = remember(tick) { AppAdapterManager.adapter() }
             val canSync by produceState(false, adapter, tick) {
                 value = withContext(Dispatchers.IO) { adapter.supportSyncAssets() }
             }
             val icon = remember(tick, adapter.pkg) { AppUtils.get(adapter.pkg)?.icon?.toBitmap()?.asImageBitmap() }
             val actions = remember(tick) { homeActions(PrefManager.featureMultiBook, PrefManager.featureAssetManage, PrefManager.featureTag) }
-            HomeSection(stringResource(R.string.home_section_shortcuts)) {
+            HomeSection(
+                stringResource(R.string.home_section_shortcuts),
+                action = stringResource(R.string.tonal_home_manage),
+                onAction = { nav.navigate(R.id.recordingPreferencePage) },
+            ) {
                 HomeQuickGrid(actions) { a -> onAction(a) }
             }
             val switchTab = net.ankio.auto.ui.screen.home.LocalTabSwitcher.current
@@ -140,7 +150,11 @@ class HomeTabPage : ComposePage() {
                 action = stringResource(R.string.home_section_all),
                 onAction = { switchTab(net.ankio.auto.ui.screen.home.HomeTabs.ORDER) },
             ) {
-                RecentBillsCard(recent?.let { recentBills(it.groups) }) { bill ->
+                RecentBillsCard(
+                    recent?.let { recentBills(it.groups) },
+                    hidden = monthly.hidden,
+                    onReveal = monthly::togglePrivacy,
+                ) { bill ->
                     val link = recent?.remoteLinks?.get(bill.id)
                     if (recent?.degraded == true || BillRepository.Default.capabilities.isBidirectionalMcp != (link != null)) {
                         ToastUtils.warn(R.string.buffer_read_only)
@@ -172,7 +186,7 @@ class HomeTabPage : ComposePage() {
             HomeSection(stringResource(R.string.home_section_book_app)) {
                 BookAppCard(
                     adapter.name, adapter.pkg, icon, canSync,
-                    onAppClick = { BaseSheetDialog.create<AppDialog>(requireContext()).setOnClose { resumeTick++ }.show() },
+                    onAppClick = openApp,
                     onSync = { if (!syncing) confirmSync = true },
                 )
             }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="tonal_bill_net">Net %1$s</string>
+    <string name="tonal_bill_balance">Net</string>
+    <string name="tonal_bill_retention">Keep for %1$d days</string>
+    <string name="tonal_bill_suggestion">Suggestion</string>
+    <string name="tonal_bill_ai">AI suggestion</string>
+    <string name="tonal_bill_match">Same amount · %1$d s apart</string>
+    <string name="tonal_bill_time_gap">%1$d s apart</string>
+</resources>

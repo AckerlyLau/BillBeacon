@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import org.ezbook.server.log.redactSensitiveFields
 
 data class McpToolInfo(
     val name: String,
@@ -40,6 +41,14 @@ class McpException(
     }
     internal fun diagnostic() = "kind=$kind reason=$reason" +
         (code?.let { " code=$it" } ?: "") + (httpCode?.let { " httpCode=$it" } ?: "")
+
+    /** 只记录工具拒绝原因。即使服务端在原因中回显了账单字段，也不写入日志。 */
+    internal fun logDetail(token: String): String {
+        if (kind != Kind.TOOL) return ""
+        val detail = McpHttpClient.redactCredential(message.orEmpty(), token)
+        val safe = if ('{' in detail) "***" else redactSensitiveFields(detail, diagnostics = true)
+        return " detail=$safe"
+    }
 
     val unavailable get() = kind == Kind.CONNECTION || kind == Kind.AUTH
 }
@@ -163,15 +172,17 @@ object McpJsonRpc {
             throw McpException(McpException.Kind.PROTOCOL, "$message，请核对一木账单")
         }
         if (code == 401 || code == 403) throw McpException(McpException.Kind.AUTH, "MCP 授权失败", code)
-        val detail = raw.firstOrNull { kind == McpException.ToolFailure.OTHER && safeMessage(it) }
+        val detail = if (kind == McpException.ToolFailure.OTHER) raw.firstOrNull()?.let(::businessMessage) else null
         throw McpException(McpException.Kind.TOOL, detail ?: kind.message, code, toolFailure = kind)
     }
 
-    // 只向用户展示简短的中文业务说明，不转发请求、长编号、账号、凭据或账单正文。
-    private val businessText = Regex("""(?:[\u3400-\u9fff0-9「」“”（），。！？、：, .]|AI|MCP|API){2,64}""")
-    private val privateText = Regex("""\d{5}|令牌|密钥|密码|凭据|口令|商户|备注|账号|卡号|短信|通知内容""")
-    private fun safeMessage(text: String) = text.length <= 64 && text.any { it in '一'..'龥' } &&
-        businessText.matches(text) && !privateText.containsMatchIn(text)
+    private val breaks = Regex("""[\s\p{Cc}\p{Zl}\p{Zp}]+""")
+    private fun businessMessage(text: String): String? {
+        val cleaned = text.replace(breaks, " ").trim()
+        if (cleaned.isEmpty() || McpHttpClient.redactCredential(cleaned, "") == "***" ||
+            redactSensitiveFields(cleaned, diagnostics = false) != cleaned) return null
+        return cleaned.take(160)
+    }
 
     private fun missingBill(reason: String, targets: Set<String>): Boolean {
         val match = missingChinese.matchEntire(reason) ?: missingEnglish.matchEntire(reason) ?: return false

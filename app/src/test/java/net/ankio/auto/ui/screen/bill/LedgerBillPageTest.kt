@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
@@ -26,9 +28,11 @@ import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardViewModel
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
+import okhttp3.mockwebserver.MockWebServer
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.yimu.YiMuLedgerReader
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -161,6 +165,102 @@ class LedgerBillPageTest : AppServerTestBase() {
         compose.onNodeWithTag("bill.retry").assertDoesNotExist()
         compose.onNodeWithTag("bill_row_$cached").assertDoesNotExist()
         assertNotNull(runBlocking { BillAPI.get(cached) })
+    }
+
+    @Test fun monthlyRefreshKeepsTotalsAndAnalysisUntilSameSourceReturnsValidData() {
+        val monthly = MonthlyCardViewModel()
+        fun finish() = await { monthly.viewModelScope.coroutineContext.job.children.none() }
+        monthly.refresh()
+        finish()
+        val analysis = drive { monthly.analysis.context() }
+        fun assertRetained() {
+            assertEquals(BillTool.formatAmount(35.0), monthly.incomeAmount)
+            assertEquals(BillTool.formatAmount(14.0), monthly.expenseAmount)
+            assertEquals(14f / 49f, monthly.spendingShare!!, 0.001f)
+        }
+        ledger.unavailable = true
+        monthly.refresh()
+        assertRetained()
+        finish()
+        assertRetained()
+        assertEquals(analysis, drive { monthly.analysis.context() })
+
+        ledger.unavailable = false
+        ledger.overview = """{"this_month":{"income":0,"expense":0}}"""
+        monthly.refresh()
+        finish()
+        assertEquals(BillTool.formatAmount(0.0), monthly.expenseAmount)
+        assertNull(monthly.spendingShare)
+    }
+
+    @Test fun changedMonthlySourceDoesNotReusePreviousTotals() {
+        val monthly = MonthlyCardViewModel()
+        fun load() {
+            monthly.refresh()
+            await { monthly.expenseAmount == BillTool.formatAmount(14.0) }
+        }
+        load()
+        PrefManager.baseCurrency = "USD"
+        monthly.refresh()
+        assertEquals("—", monthly.incomeAmount)
+        load()
+        PrefManager.yimuMcpUrl = license.url("/different").toString()
+        monthly.refresh()
+        assertEquals("—", monthly.expenseAmount)
+        load()
+        PrefManager.yimuMcpEnabled = false
+        monthly.refresh()
+        assertNull(monthly.spendingShare)
+        await { monthly.viewModelScope.coroutineContext.job.children.none() }
+    }
+
+    private fun unavailableAnalysis(month: YearMonth) =
+        app.getString(R.string.agent_period_unavailable, "${month.atDay(1)} — ${month.atEndOfMonth()}")
+
+    @Test fun monthlyAnalysisDistinguishesUnavailableFromConfirmedZero() {
+        val monthly = MonthlyCardViewModel()
+        ledger.unavailable = true
+        monthly.refresh()
+        await { monthly.viewModelScope.coroutineContext.job.children.none() }
+        assertEquals("—", monthly.expenseAmount)
+        assertEquals(unavailableAnalysis(monthly.month), drive { monthly.analysis.context() })
+        ledger.unavailable = false
+        ledger.overview = """{"this_month":{"income":0,"expense":0}}"""
+        monthly.refresh()
+        await { monthly.expenseAmount == BillTool.formatAmount(0.0) }
+        assertTrue(BillTool.formatAmount(0.0) in drive { monthly.analysis.context() })
+    }
+
+    @Test fun monthlyFallbackOnlyUsesMirrorsFromTheCurrentEndpoint() {
+        fun load() = MonthlyCardViewModel().also { vm ->
+            vm.refresh()
+            await { vm.viewModelScope.coroutineContext.job.children.none() }
+        }
+        drive { YiMuLedgerReader(PrefManager.yimuConfig()).recent() }
+        ledger.unavailable = true
+        assertEquals(BillTool.formatAmount(19.25), load().expenseAmount)
+        MockWebServer().use { second ->
+            second.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val replacement = LedgerTestServer(second)
+            replacement.unavailable = true
+            val boundary = PrefManager.yimuConfig().endpointChangedAt
+            assertTrue(boundary > 0L)
+            assertTrue(boundary in PrefManager.settingsForBackup().values)
+            val vm = load()
+            assertEquals("—", vm.expenseAmount)
+            assertNull(vm.spendingShare)
+            assertEquals(unavailableAnalysis(vm.month), drive { vm.analysis.context() })
+
+            replacement.unavailable = false
+            replacement.rows = """[{"id":"second","time":${System.currentTimeMillis()},"type":"expense","amount":7.5}]"""
+            drive { YiMuLedgerReader(PrefManager.yimuConfig()).recent() }
+            assertEquals(2, drive { db.externalBillDao().count() })
+            replacement.unavailable = true
+            PrefManager.yimuMcpUrl = " ${PrefManager.yimuMcpUrl} "
+            val fresh = load()
+            assertEquals(BillTool.formatAmount(7.5), fresh.expenseAmount)
+            assertTrue(BillTool.formatAmount(7.5) in drive { fresh.analysis.context() })
+        }
     }
 
     @Test fun nonFiniteTotalsAndListAmountsFallBackTogetherAndRetryCleanly() {

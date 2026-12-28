@@ -41,5 +41,5 @@ fun <T> SettingsGroup(title: String?, items: List<T>, item: @Composable (T, Sett
 
 @Composable
 fun ResIcon(res: Int) {
-    ThemeIcon(res, null, modifier = Modifier.size(24.dp), tint = AnkioTheme.colorScheme.onSurfaceVariant)
+    ThemeIcon(res, null, modifier = Modifier.size(22.dp), tint = AnkioTheme.design.colors.accent)
 }

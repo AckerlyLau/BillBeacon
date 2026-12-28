@@ -2,7 +2,8 @@
 <!-- Copyright (C) 2026 BillBeacon Contributors
      SPDX-License-Identifier: GPL-3.0-only -->
 <resources>
-    <string name="selector_search_category">Search categories and subcategories</string>
+    <string name="selector_title">Select category</string>
+    <string name="selector_search_category">Search categories</string>
     <string name="selector_clear_search">Clear search</string>
     <string name="selector_use_parent">Use “%1$s”</string>
     <string name="selector_no_matches">No matching categories</string>

@@ -134,6 +134,8 @@ class HomePageScreenTest {
                         onExplore = { events += "explore" },
                         onLog = { events += "log" },
                         onOpenHelpDoc = {},
+                        bookAppName = "Local ledger",
+                        onBookAppClick = { events += "select" },
                     ) {
                         // 模拟首页状态与月度卡片占满首屏，快捷宫格需向下滚动。
                         Spacer(Modifier.height(500.dp))
@@ -150,6 +152,9 @@ class HomePageScreenTest {
         explore.assertIsDisplayed().assertContentDescriptionEquals(context.getString(R.string.title_home))
             .performTouchInput { click() }
         log.assertIsDisplayed().performTouchInput { click() }
+        val selector = compose.onNodeWithTag(HomeTags.BOOK_APP)
+        assertTrue(selector.getUnclippedBoundsInRoot().right <= log.getUnclippedBoundsInRoot().left)
+        selector.assertIsDisplayed().performTouchInput { click() }
 
         val data = compose.onNodeWithTag(BookCardTags.action(HomeAction.DATA))
         data.performScrollTo().assertIsDisplayed().assertTextEquals(context.getString(R.string.home_quick_data))
@@ -159,7 +164,7 @@ class HomePageScreenTest {
         assertTrue(data.getUnclippedBoundsInRoot().right <= rules.getUnclippedBoundsInRoot().left)
         data.performTouchInput { click() }
         rules.performTouchInput { click() }
-        assertEquals(listOf("explore", "log", "DATA", "RULES"), events)
+        assertEquals(listOf("explore", "log", "select", "DATA", "RULES"), events)
     }
 
     /** 分区：小标题位于卡片上方，分区之间留 16dp 间距 */

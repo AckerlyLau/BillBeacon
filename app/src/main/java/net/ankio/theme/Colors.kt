@@ -164,22 +164,3 @@ fun colorSchemeFromSeed(seedColor: Int, darkTheme: Boolean): ColorScheme {
         onTertiaryFixedVariant = scheme.onTertiaryFixedVariant.toComposeColor(),
     )
 }
-
-/** 返回业务扩展色，根据深浅模式提供适配的 text/bg 配色 */
-fun appExtraColors(darkTheme: Boolean): AppExtraColors {
-    return if (darkTheme) {
-        AppExtraColors(
-            info = SemanticColorPair(text = Color(0xFF64B5F6), bg = Color(0x3364B5F6)),
-            warning = SemanticColorPair(text = Color(0xFFFFB74D), bg = Color(0x33FFB74D)),
-            error = SemanticColorPair(text = Color(0xFFEF5350), bg = Color(0x33EF5350)),
-            success = SemanticColorPair(text = Color(0xFF66BB6A), bg = Color(0x3366BB6A)),
-        )
-    } else {
-        AppExtraColors(
-            info = SemanticColorPair(text = Color(0xFF1976D2), bg = Color(0x1F1976D2)),
-            warning = SemanticColorPair(text = Color(0xFFF57C00), bg = Color(0x1FF57C00)),
-            error = SemanticColorPair(text = Color(0xFFC62828), bg = Color(0x1FC62828)),
-            success = SemanticColorPair(text = Color(0xFF2E7D32), bg = Color(0x1F2E7D32)),
-        )
-    }
-}

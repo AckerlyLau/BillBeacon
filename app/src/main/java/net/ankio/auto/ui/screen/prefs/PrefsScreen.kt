@@ -71,14 +71,16 @@ object PrefsTags {
 @Composable
 fun PrefsScreen(title: String, controller: PrefsController, onBack: () -> Unit, header: @Composable () -> Unit = {}) {
     ListPage(title, onBack) {
-        // 设计稿：二级设置页为纯文字分组卡片，灰色分区标题
+        // 二级页面隐藏重复图标，长说明留给正文。
         androidx.compose.runtime.CompositionLocalProvider(net.ankio.theme.settings.LocalSettingIcons provides false) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 header()
                 controller.version // 读取以订阅变化
-                controller.sections.forEach { s ->
-                    ThemeSectionHeader(stringResource(s.title), Modifier.padding(top = 12.dp))
-                    s.items.forEachIndexed { i, p -> PrefItem(p, controller, positionOf(i, s.items.size)) }
+                Column(Modifier.padding(horizontal = AnkioTheme.design.dimens.pageMargin)) {
+                    controller.sections.forEach { s ->
+                        ThemeSectionHeader(stringResource(s.title))
+                        s.items.forEachIndexed { i, p -> PrefItem(p, controller, positionOf(i, s.items.size)) }
+                    }
                 }
             }
         }
