@@ -44,7 +44,6 @@ import net.ankio.auto.ui.screen.billeditor.BillEditorHost
 import net.ankio.auto.ui.screen.billeditor.BillEditorLogic
 import net.ankio.auto.ui.screen.billeditor.BillEditorState
 import net.ankio.auto.ui.screen.billeditor.canRememberRemote
-import net.ankio.auto.ui.screen.billeditor.linkedParents
 import net.ankio.auto.ui.screen.billeditor.rememberBillSettings
 import net.ankio.auto.ui.screen.billeditor.withRecognition
 import net.ankio.auto.ui.screen.common.UrlIcon
@@ -75,7 +74,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     fun setBillInfo(billInfo: BillInfoModel) = apply {
         val editor = state
         if (editor != null && editor.bill.id != billInfo.id) return@apply
-        original = billInfo
+        original = if (remote == null) billInfo else billInfo.copy()
         editor?.reload(billInfo)
     }
     fun setOnCancel(callback: (BillInfoModel) -> Unit) = apply { onCancelClick = callback }
@@ -87,7 +86,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
             yiMu = remote == null && PrefManager.refundConfig() != null,
             remoteEdit = remote != null, remoteInfo = remote,
             assetManage = PrefManager.featureAssetManage, debt = PrefManager.featureDebt,
-            reimbursement = PrefManager.featureReimbursement, tag = PrefManager.featureTag,
+            reimbursement = PrefManager.featureAssetManage && PrefManager.featureReimbursement, tag = PrefManager.featureTag,
             fee = remote == null && PrefManager.featureFee,
             multiCurrency = remote == null && PrefManager.featureMultiCurrency,
             flagNotCount = writableFlags, flagNotBudget = writableFlags, showRuleName = PrefManager.showRuleName,
@@ -111,7 +110,9 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         }
         val sources by produceState(emptyList<BillInfoModel>(), remote) {
             val link = remote ?: return@produceState
-            val linked = linkedParents(link.remoteId)
+            val linked = runCatchingExceptCancel {
+                YiMuMcpAPI.linkedLocalBills(link.remoteId, link.endpointChangedAt).distinctBy { it.id }
+            }.getOrDefault(emptyList())
             value = linked
             parents = linked
         }
@@ -265,8 +266,10 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         bill: BillInfoModel, rememberCategory: Boolean, rememberAsset: Boolean, createRule: Boolean, rememberTime: Boolean,
     ) {
         PrefManager.rememberCategory = rememberCategory
-        PrefManager.autoAssetMapping = rememberAsset
-        if (createRule || rememberAsset) App.launchIO { rememberBillSettings(bill, createRule, rememberAsset, rememberTime) }
+        val assetEnabled = PrefManager.featureAssetManage
+        if (assetEnabled) PrefManager.autoAssetMapping = rememberAsset
+        val createMapping = assetEnabled && rememberAsset
+        if (createRule || createMapping) App.launchIO { rememberBillSettings(bill, createRule, createMapping, rememberTime) }
     }
 
     private fun validAmount(bill: BillInfoModel): Boolean {
@@ -276,7 +279,10 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
     }
 
     private fun saveRemote(bill: BillInfoModel, link: RemoteBillRef) {
-        if (!AppAdapterManager.adapter().capabilities.supportsDirectRemoteEdit) {
+        val config = PrefManager.yimuConfig()
+        if (!AppAdapterManager.adapter().capabilities.supportsDirectRemoteEdit ||
+            config.endpointChangedAt != link.endpointChangedAt
+        ) {
             ToastUtils.warn(R.string.yimu_edit_changed)
             return
         }
@@ -292,12 +298,13 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val category = editor.rememberCategory
         val rememberTime = editor.rememberTime
         val asset = editor.rememberAsset
-        val config = PrefManager.yimuConfig()
+        val assetEnabled = editor.features.assetManage && PrefManager.featureAssetManage
         updating = true
         App.launch {
             try {
                 val result = runCatchingExceptCancel {
-                    YiMuMcpAPI.updateRemoteBill(config, link.remoteId, snapshot, link.initialTags, link.localBillId)
+                    YiMuMcpAPI.updateRemoteBill(config, link.remoteId, snapshot, link.initialTags, link.localBillId,
+                        initialBill = originalBill, assetEnabled = assetEnabled)
                 }
                 val failure = result.exceptionOrNull()
                 when {

@@ -158,11 +158,6 @@ object BillTool {
         }
     }
 
-    // 退款保留原单选择与重试入口，不将失败伪报为已提交。
-    private fun LedgerSyncResult.checkRefundSelection(bill: BillInfoModel): Boolean =
-        !success && bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank() &&
-            PrefManager.usesYiMuLedger()
-
     private suspend fun syncPendingBills() {
         ToastUtils.info(R.string.sync_starting)
         val billsToSync = BillAPI.syncResult().getOrElse {
@@ -178,7 +173,7 @@ object BillTool {
 
         var syncedCount = 0
         var duplicate = false
-        var checkRefund = false
+        var failure: String? = null
         billsToSync.forEachIndexed { index, bill ->
             try {
                 val result = AppAdapterManager.adapter().syncBill(bill, ::prepareBillForSync)
@@ -187,12 +182,13 @@ object BillTool {
                     if (result.channel == LedgerChannel.URI && index < billsToSync.lastIndex) delay(3000L)
                 } else if (result.duplicateSuspected) {
                     duplicate = true
-                } else if (result.checkRefundSelection(bill)) {
-                    checkRefund = true
+                } else if (failure == null) {
+                    failure = result.reason.ifBlank { autoApp.getString(R.string.buffer_submit_failed) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                failure = failure ?: autoApp.getString(R.string.buffer_submit_failed)
                 Logger.w("Bill submission failed")
             }
         }
@@ -202,14 +198,15 @@ object BillTool {
             return
         }.size
         if (pendingCount == 0) BillNotification.cancelPendingSync(autoApp)
-        if (duplicate) {
+        val reason = failure
+        if (reason != null) {
+            ToastUtils.warn("$reason · " + autoApp.getString(R.string.sync_partial, syncedCount, pendingCount))
+        } else if (duplicate) {
             ToastUtils.info(R.string.buffer_duplicate_hint)
         } else if (pendingCount == 0) {
             ToastUtils.info(autoApp.resources.getQuantityString(R.plurals.sync_completed, syncedCount, syncedCount))
         } else {
-            val summary = autoApp.getString(R.string.sync_partial, syncedCount, pendingCount)
-            if (checkRefund) ToastUtils.warn("$summary ${autoApp.getString(R.string.yimu_refund_pending_check)}")
-            else ToastUtils.info(summary)
+            ToastUtils.info(autoApp.getString(R.string.sync_partial, syncedCount, pendingCount))
         }
     }
 
@@ -282,6 +279,7 @@ object BillTool {
             var outcome = SaveResult.Failed
             var notificationCategory: String? = null
             var messageId = R.string.pending_sync_saved
+            var syncFailure: String? = null
             try {
                 // 编辑器打开期间，延迟队列可能已经成功提交该草稿。
                 if (bill.id > 0 && original.state != BillState.Synced && BillAPI.get(bill.id)?.state == BillState.Synced) {
@@ -324,13 +322,8 @@ object BillTool {
                     if (threshold == 0) {
                         // 阈值为0表示实时同步，立即同步当前账单
                         val result = syncBill(bill)
-                        messageId = when {
-                            result.success -> R.string.auto_success
-                            result.duplicateSuspected -> R.string.buffer_duplicate_hint
-                            result.channel == LedgerChannel.URI -> R.string.pending_sync_saved
-                            result.checkRefundSelection(bill) -> R.string.yimu_refund_pending_check
-                            else -> R.string.yimu_pending_sync
-                        }
+                        if (result.success) messageId = R.string.auto_success
+                        else syncFailure = result.reason.ifBlank { autoApp.getString(R.string.buffer_submit_failed) }
                     } else {
                         // 阈值大于0，检查未同步账单数量
                         val unsyncedBills = BillAPI.syncResult().getOrThrow()
@@ -351,6 +344,7 @@ object BillTool {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (outcome == SaveResult.Saved) syncFailure = autoApp.getString(R.string.buffer_submit_failed)
                 Logger.w("Bill save or sync failed kind=${e.javaClass.simpleName}")
             } finally {
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -361,14 +355,14 @@ object BillTool {
                                 original.auto = bill.auto
                                 original.state = bill.state
                                 original.syncError = bill.syncError
-                                when (messageId) {
-                                    R.string.auto_success -> {
+                                when {
+                                    syncFailure != null -> ToastUtils.warn(syncFailure)
+                                    messageId == R.string.auto_success -> {
                                         BillNotification.showResult(autoApp, bill.copy(cateName = notificationCategory ?: bill.cateName))
                                         if (PrefManager.showSuccessPopup) {
                                             ToastUtils.success(autoApp.getString(messageId, bill.money.toString()))
                                         }
                                     }
-                                    R.string.yimu_refund_pending_check, R.string.buffer_duplicate_hint -> ToastUtils.warn(messageId)
                                     else -> if (PrefManager.showSuccessPopup) {
                                         ToastUtils.info(autoApp.getString(messageId, bill.money.toString()))
                                     }

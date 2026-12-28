@@ -82,7 +82,7 @@ data class BillInput(
     init { require(type == "income" || type == "expense") }
 
     internal fun params() = args(
-        "type" to type, "amount" to amount, "time" to minute(time), "category" to category,
+        "type" to type, "amount" to amount, "time" to minute(time), "category" to category.ifBlank { null },
         "sub_category" to subCategory.takeIf { type == "expense" && it.isNotBlank() },
         "account" to account.ifBlank { null }, "book" to book.ifBlank { null }, "remark" to remark,
         "tags" to tags, "create_tags" to true,

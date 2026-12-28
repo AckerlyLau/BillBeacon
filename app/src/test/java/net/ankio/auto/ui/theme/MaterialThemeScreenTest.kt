@@ -4,6 +4,7 @@
  */
 package net.ankio.auto.ui.theme
 
+import net.ankio.theme.toast.toastForeground
 import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Column
@@ -192,5 +193,27 @@ class MaterialThemeScreenTest {
         assertEquals(value.length, rendered.length)
         assertTrue(rendered.none(Char::isLetterOrDigit))
         compose.field("plain").assertTextEquals("abc")
+    }
+
+    @Test fun toastTextAlwaysContrastsWithItsActualSemanticBackground() {
+        var mode by mutableStateOf(ColorMode.LIGHT)
+        var backgrounds = emptyList<Color>()
+        compose.setContent {
+            AutoTheme(appSettings = ThemeSettings.getAppSettings().copy(colorMode = mode)) {
+                val c = AnkioTheme.semantic
+                SideEffect { backgrounds = listOf(c.info.text, c.warning.text, c.error.text, c.success.text) }
+            }
+        }
+        for (candidate in listOf(ColorMode.LIGHT, ColorMode.DARK, ColorMode.MONET_DARK, ColorMode.DARK_AMOLED)) {
+            compose.runOnIdle { mode = candidate }
+            compose.runOnIdle {
+                assertEquals(4, backgrounds.size)
+                backgrounds.forEach { bg ->
+                    val y = bg.luminance()
+                    val fg = toastForeground(bg).luminance()
+                    assertTrue((maxOf(y, fg) + .05f) / (minOf(y, fg) + .05f) >= 4.5f)
+                }
+            }
+        }
     }
 }

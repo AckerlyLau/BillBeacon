@@ -15,6 +15,13 @@
 
 package net.ankio.auto.ui.screen.bill
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import net.ankio.auto.ui.page.RecentBillsViewModel
+import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.yimu.LedgerBillView
 import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.ui.models.OrderGroup
@@ -157,5 +164,108 @@ class BillViewModelTest {
         vm.updated(row)
         assertTrue(vm.groups.isEmpty())
         assertEquals(3, repo.calls.size)
+    }
+
+    @Test fun deleteInvalidatesLatePendingAndListSnapshots() {
+        val wait = CompletableDeferred<Unit>()
+        var stale = false
+        val row = bill(9)
+        val repo = object : BillRepository by FakeBillRepository() {
+            override suspend fun uncommitted(): List<PendingBill> {
+                if (stale) withContext(NonCancellable) { wait.await() }
+                return listOf(PendingBill(row, false))
+            }
+            override suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String): LedgerBillView {
+                if (stale) withContext(NonCancellable) { wait.await() }
+                return LedgerBillView(listOf(OrderGroup("d", listOf(row))))
+            }
+        }
+        val vm = BillViewModel(repo)
+        vm.reload()
+        assertEquals(1, vm.pending.size)
+        stale = true
+        vm.reload()
+        vm.requestDelete(row)
+        vm.confirmDeletePending()
+        wait.complete(Unit)
+        assertTrue(vm.groups.isEmpty())
+        assertTrue(vm.pending.isEmpty())
+    }
+
+    @Test fun refreshRetainsSameQueryOnFailureButNeverCarriesOverToNewEndpoint() {
+        var active = BillSource("ledger", true, "http://localhost:8067", 10)
+        var fail = false
+        val repo = object : BillRepository by FakeBillRepository() {
+            override val source get() = active
+            override suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String): LedgerBillView {
+                if (fail) error("offline")
+                return LedgerBillView(listOf(OrderGroup("d", listOf(bill(7)))))
+            }
+        }
+        val vm = BillViewModel(repo, searchDebounceMs = 0)
+        vm.reload()
+        fail = true
+        vm.reload()
+        assertTrue(vm.degraded)
+        assertEquals(7L, vm.groups.single().bills.single().id)
+        active = active.copy(endpointChangedAt = 20)
+        vm.reload()
+        assertTrue(vm.groups.isEmpty())
+        fail = false
+        vm.reload()
+        fail = true
+        vm.search("changed")
+        assertTrue(vm.groups.isEmpty())
+    }
+
+    @Test fun submitSurfacesBusinessRejectionAndKeepsOriginalDraft() {
+        val errors = mutableListOf<String>()
+        val repo = object : BillRepository by FakeBillRepository() {
+            override suspend fun submit(bill: BillInfoModel) = LedgerSyncResult.failed("分类不存在")
+        }
+        val vm = BillViewModel(repo, onError = errors::add)
+        val draft = bill(3).copy(state = BillState.Edited)
+        vm.submit(draft)
+        assertEquals(listOf("分类不存在"), errors)
+        assertEquals(BillState.Edited, draft.state)
+        assertNull(vm.submitting)
+    }
+
+    @Test fun recentRetainsContentForTheSameLedgerOnly() = runBlocking {
+        val vm = RecentBillsViewModel()
+        val source = BillSource("a", true, "local", 15)
+        vm.refresh(source) { LedgerBillView(listOf(OrderGroup("d", listOf(bill(1))))) }
+        vm.refresh(source) { error("offline") }
+        assertTrue(vm.forSource(source)!!.degraded)
+        assertEquals(1, vm.forSource(source)!!.groups.size)
+        assertNull(vm.forSource(source.copy(endpointChangedAt = 16)))
+        assertNull(vm.forSource(BillSource("b")))
+    }
+
+    @Test fun changingFiltersDuringDeletionStillLoadsTheNewSelection() {
+        val deleting = CompletableDeferred<Unit>()
+        val stale = CompletableDeferred<Unit>()
+        var removed = false
+        val repo = object : BillRepository by FakeBillRepository() {
+            override suspend fun remove(id: Long) {
+                deleting.await()
+                removed = true
+            }
+            override suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String): LedgerBillView {
+                val requestBeforeDelete = !removed
+                if (keyword.isNotEmpty() && requestBeforeDelete) withContext(NonCancellable) { stale.await() }
+                val row = if (requestBeforeDelete) bill(3) else bill(4)
+                return LedgerBillView(listOf(OrderGroup("d", listOf(row))))
+            }
+        }
+        val vm = BillViewModel(repo, searchDebounceMs = 0)
+        vm.reload()
+        vm.requestDelete(vm.groups.single().bills.single())
+        vm.confirmDeletePending()
+        vm.search("coffee")
+        deleting.complete(Unit)
+        stale.complete(Unit)
+        assertTrue(vm.loaded)
+        assertEquals(4L, vm.groups.single().bills.single().id)
     }
 }

@@ -30,6 +30,7 @@ data class RemoteBillRef(
     val isReimburse: Boolean = false,
     val refundedAmount: Double = 0.0,
     val location: String = "",
+    val endpointChangedAt: Long = 0L,
 )
 
 data class LedgerBillView(
@@ -43,10 +44,35 @@ data class LedgerBillView(
 class YiMuLedgerReader private constructor(
     private val enabled: Boolean,
     private val endpointChangedAt: Long,
+    private val source: Any,
     private val connection: () -> YiMuMcpClient,
 ) {
-    constructor(client: YiMuMcpClient) : this(true, 0L, { client })
-    constructor(config: YiMuMcpConfig) : this(config.enabled, config.endpointChangedAt, { YiMuConnection.client(config) })
+    constructor(client: YiMuMcpClient) : this(true, client.endpointChangedAt, Any(), { client })
+    constructor(config: YiMuMcpConfig) : this(
+        config.enabled, config.endpointChangedAt, fingerprint(config.endpoint, config.endpointChangedAt),
+        { YiMuConnection.client(config) },
+    )
+
+    // 仅在内存保留确认过的总额。来源键不保存令牌和地址，地址切回时由变更时间隔离。
+    private data class Key(val source: Any, val period: YearMonth, val base: String)
+    private data class Report(val totals: Map<String, Double>, val started: Long, val overview: Boolean)
+
+    internal companion object {
+        private val reports = linkedMapOf<Key, Report>()
+
+        @Synchronized fun resetReports() = reports.clear()
+
+        @Synchronized private fun remember(key: Key, report: Report) {
+            val old = reports[key]
+            if (old != null && (old.overview && !report.overview ||
+                    old.overview == report.overview && old.started > report.started)) return
+            reports.remove(key)
+            reports[key] = report
+            if (reports.size > 24) reports.remove(reports.keys.first())
+        }
+
+        @Synchronized private fun cached(key: Key) = reports[key]?.totals
+    }
 
     suspend fun listGrouped(
         states: List<String> = emptyList(), year: Int? = null, month: Int? = null, keyword: String = "",
@@ -85,11 +111,16 @@ class YiMuLedgerReader private constructor(
                 if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
                 val rows = incoming.filter { it.time in from..until }.distinctBy { it.remoteId }
                 val display = refresh(rows, from, until, complete = window.complete, started)
+                if (period != null && window.complete) {
+                    val base = SettingUtils.baseCurrency()
+                    val totals = CacheTotals(display.map { CachedBill(it, null) }, base).monthly()
+                    remember(Key(source, period, base), Report(totals, started, overview = false))
+                }
                 project(display, keyword, recent, degraded = false)
             }
         }.getOrElse {
             warn("list", it)
-            project(Db.get().remoteRows(from, until).map { it.row }, keyword, recent, degraded = true)
+            project(Db.get().remoteRows(from, until, endpointChangedAt).map { it.row }, keyword, recent, degraded = true)
         }
     }
 
@@ -105,15 +136,15 @@ class YiMuLedgerReader private constructor(
             val display = rows.map { row ->
                 if (YiMuSyncBatch.stale(row.remoteId)) invalidResponse()
                 val cached = old[row.remoteId]
-                row.mergeRemote(cached, started)?.let { dao.upsert(it) }
+                row.mergeRemote(cached, started, endpointChangedAt)?.let { dao.upsert(it) }
                 // 展示沿用远端净额与最新远端属性，不直接展示镜像的退款前原额。
                 row
             }
             if (!complete) return@withTransaction display
             for (cached in dao.ledgerRange(start, end)) {
-                if (cached.remoteId in ids || cached.reviewState in setOf("pending", "duplicate_suspected") ||
+                if (!cached.belongsToEndpoint(endpointChangedAt) || cached.remoteId in ids || cached.reviewState in setOf("pending", "duplicate_suspected") ||
                     cached.syncedAt > started || YiMuSyncBatch.stale(cached.remoteId) ||
-                    db.refundMatchDao().hasUnfinishedRefund(cached.remoteId)) continue
+                    db.refundMatchDao().hasUnfinishedRefund(cached.remoteId, endpointChangedAt)) continue
                 dao.delete(cached.source, cached.remoteId)
             }
             display
@@ -126,7 +157,7 @@ class YiMuLedgerReader private constructor(
         val links = mutableMapOf<Long, RemoteBillRef>()
         val visible = rows.sortedByDescending { it.time }.let { if (recent) it.take(5) else it }
         val contexts = visible.map { it.remoteId }.chunked(400)
-            .flatMap { Db.get().mcpWriteAuditDao().contexts(it) }.distinctBy { it.remoteBillId }
+            .flatMap { Db.get().mcpWriteAuditDao().contexts(it, endpointChangedAt) }.distinctBy { it.remoteBillId }
             .associate { it.remoteBillId to it.local }
         val bills = visible.mapNotNull { row ->
             val local = contexts[row.remoteId]
@@ -136,7 +167,7 @@ class YiMuLedgerReader private constructor(
             links[display.id] = RemoteBillRef(
                 row.remoteId, tags, local?.id ?: 0L, row.type,
                 isExcluded = row.isExcluded, isNotBudget = row.isNotBudget, isReimburse = row.isReimburse,
-                refundedAmount = row.refundedAmount, location = row.location,
+                refundedAmount = row.refundedAmount, location = row.location, endpointChangedAt = endpointChangedAt,
             )
             display
         }
@@ -144,24 +175,33 @@ class YiMuLedgerReader private constructor(
         return LedgerBillView(groups, links, fromRemote = !degraded, degraded = degraded)
     }
 
-    suspend fun monthlyStats(year: Int, month: Int): Map<String, Double> =
-        monthlyStatsOrNull(year, month) ?: mapOf("income" to 0.0, "expense" to 0.0)
-
-    /** 区分远端确认的零收支与请求失败且没有任何本月镜像。 */
-    suspend fun monthlyStatsOrNull(year: Int, month: Int): Map<String, Double>? = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month).orEmpty()
+    /** 兼容离线镜像合计调用。首页和分析仅用 monthlyStatsOrNull，绝不把局部合计当作完整月报。 */
+    suspend fun monthlyStats(year: Int, month: Int): Map<String, Double> {
+        monthlyStatsOrNull(year, month)?.let { return it }
+        if (!enabled) return emptyMap()
         val period = YearMonth.of(year, month)
+        val rows = Db.get().remoteRows(period.atDay(1).startMillis(),
+            period.plusMonths(1).atDay(1).startMillis() - 1, endpointChangedAt)
+        return CacheTotals(rows, SettingUtils.baseCurrency()).monthly()
+    }
+
+    /** 明确区分真实零收支、完整月报与局部镜像。最近五笔和增量拉取都不构成月报。 */
+    suspend fun monthlyStatsOrNull(year: Int, month: Int, base: String? = null): Map<String, Double>? = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month)
+        val period = YearMonth.of(year, month)
+        val key = Key(source, period, base ?: SettingUtils.baseCurrency())
+        val started = System.currentTimeMillis()
         runCatchingExceptCancel {
             val summary = connection().getPeriodOverview(Period(period.atDay(1), period.atEndOfMonth()))
             if (!summary.hasIncome || !summary.hasExpense || !summary.income.isFinite() || !summary.expense.isFinite()) {
                 invalidResponse()
             }
-            mapOf("income" to summary.income, "expense" to summary.expense)
+            mapOf("income" to summary.income, "expense" to summary.expense).also {
+                remember(key, Report(it, started, overview = true))
+            }
         }.getOrElse {
             warn("overview", it)
-            val rows = Db.get().remoteRows(period.atDay(1).startMillis(), period.plusMonths(1).atDay(1).startMillis() - 1)
-                .filter { endpointChangedAt == 0L || it.row.syncedAt > endpointChangedAt }
-            if (rows.isEmpty()) null else CacheTotals(rows, SettingUtils.baseCurrency()).monthly()
+            cached(key)
         }
     }
 

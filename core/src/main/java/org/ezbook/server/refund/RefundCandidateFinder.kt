@@ -1,5 +1,6 @@
 package org.ezbook.server.refund
 
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import androidx.room.withTransaction
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -19,7 +20,10 @@ internal fun ExternalBillModel.eligible(bill: BillInfoModel) =
         bill.money.isFinite() && bill.money > 0 && money.isFinite() && refundedAmount >= 0 &&
         money - refundedAmount + 0.005 >= bill.money
 
-class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
+class RefundCandidateFinder(
+    private val client: YiMuMcpClient? = null,
+    private val endpointChangedAt: Long = client?.endpointChangedAt ?: 0L,
+) {
     suspend fun find(bill: BillInfoModel, manual: Boolean = false) = YiMuSyncBatch.run { findCandidates(bill, manual) }
 
     private suspend fun findCandidates(bill: BillInfoModel, manual: Boolean): List<ExternalBillModel> {
@@ -44,7 +48,7 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                 val knownIds = authoritative.mapTo(hashSetOf()) { it.remoteId }
                 val rows = if (remote != null) remote else {
                     val cache = dao.ledgerRange(start, coveredStart?.minus(1) ?: bill.time)
-                    authoritative + cache.filterNot { it.remoteId in knownIds }
+                    authoritative + cache.filter { it.belongsToEndpoint(endpointChangedAt) && it.remoteId !in knownIds }
                 }
                 // 远端金额可能已净扣 A，而已退额同时包含 A。先还原口径，再判断余额。
                 val valid = rows.filter {
@@ -54,8 +58,8 @@ class RefundCandidateFinder(private val client: YiMuMcpClient? = null) {
                     .chunked(500).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
                 val ranked = valid.mapNotNull { row ->
                     if (row.remoteId !in knownIds) return@mapNotNull row
-                    val previous = mirrors[row.remoteId]
-                    if (YiMuSyncBatch.stale(row.remoteId)) previous else row.mergeRemote(previous, queryStarted)
+                    val previous = mirrors[row.remoteId]?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
+                    if (YiMuSyncBatch.stale(row.remoteId)) previous else row.mergeRemote(previous, queryStarted, endpointChangedAt)
                 }.filter { it.eligible(bill) }
                     .sortedWith(compareByDescending<ExternalBillModel> { score(it, bill, keywords) }.thenByDescending { it.time })
                 val selected = if (manual) ranked else ranked.take(12)

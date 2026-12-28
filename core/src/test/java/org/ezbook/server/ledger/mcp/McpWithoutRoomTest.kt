@@ -32,6 +32,27 @@ class McpWithoutRoomTest {
         }
     }
 
+    @Test fun serverNotificationsWithNoRequestIdAreSkippedAndAuthErrorsStaySpecific() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val endpoint = server.url("/mcp").toString()
+            server.enqueue(MockResponse().setResponseCode(401))
+            val error = runCatching { McpHttpClient(endpoint, "test-only").ping() }.exceptionOrNull() as McpException
+            assertEquals(McpException.Kind.AUTH, error.kind)
+            assertEquals("MCP HTTP 401", error.message)
+            assertTrue(error.safeToFallback)
+            server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
+            server.enqueue(MockResponse().setResponseCode(202))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                """data: {"jsonrpc":"2.0","id":null,"method":"notifications/progress"}
+
+data: {"jsonrpc":"2.0","id":2,"result":{}}
+
+"""))
+            McpHttpClient(endpoint, "test-only").ping()
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun loggingDoesNotRequireAndroidOrAnInitializedDatabase() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))

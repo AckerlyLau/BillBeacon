@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import org.ezbook.server.constant.BillType
@@ -76,9 +77,9 @@ class CategoryEditViewModel(
 
     init {
         viewModelScope.launch {
-            icons = runCatching { repo.icons() }.getOrDefault(emptyList())
+            icons = runCatchingExceptCancel { repo.icons() }.getOrDefault(emptyList())
             if (isEditing) {
-                val m = runCatching { repo.get(args.categoryId) }
+                val m = runCatchingExceptCancel { repo.get(args.categoryId) }
                 when {
                     m.isFailure -> { fail(R.string.category_load_failed); return@launch }
                     m.getOrNull() == null -> { fail(R.string.category_not_found); return@launch }
@@ -105,7 +106,10 @@ class CategoryEditViewModel(
         selected = icon
     }
 
+    private var saving = false
+
     fun save() {
+        if (saving) return
         val n = name.trim()
         if (n.isEmpty()) { onEvent(CategoryEditEvent.Toast(R.string.category_name_empty, true)); return }
         val icon = selected ?: run { onEvent(CategoryEditEvent.Toast(R.string.category_icon_empty, true)); return }
@@ -118,8 +122,10 @@ class CategoryEditViewModel(
             }
             this.icon = icon.icon
         }
+        saving = true
         viewModelScope.launch {
-            val id = runCatching { repo.save(model) }.getOrDefault(0L)
+            val id = runCatchingExceptCancel { repo.save(model) }.getOrDefault(0L)
+            if (id <= 0) saving = false
             if (id > 0) {
                 onEvent(CategoryEditEvent.Toast(R.string.save_category_success, false)); onEvent(CategoryEditEvent.Close)
             } else onEvent(CategoryEditEvent.Toast(R.string.save_failed, true))

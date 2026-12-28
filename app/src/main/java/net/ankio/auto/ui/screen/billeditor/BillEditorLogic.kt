@@ -56,11 +56,11 @@ object BillEditorLogic {
         val debt = f.assetManage && f.debt
         return when (main) {
             BillType.Expend -> buildList {
-                if (f.reimbursement) add(BillType.ExpendReimbursement)
+                if (f.assetManage && f.reimbursement) add(BillType.ExpendReimbursement)
                 if (debt) { add(BillType.ExpendLending); add(BillType.ExpendRepayment) }
             }
             BillType.Income -> buildList {
-                if (f.reimbursement) add(BillType.IncomeReimbursement)
+                if (f.assetManage && f.reimbursement) add(BillType.IncomeReimbursement)
                 if (debt) { add(BillType.IncomeLending); add(BillType.IncomeRepayment) }
                 add(BillType.IncomeRefund)
             }

@@ -14,27 +14,25 @@
  */
 package net.ankio.auto.ui.screen.currencyselect
 
-import androidx.compose.foundation.clickable
 import net.ankio.auto.ui.screen.common.SelectRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.UrlIcon
@@ -46,10 +44,12 @@ import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.constant.Currency
 import org.ezbook.server.db.model.CurrencyModel
+import org.ezbook.server.tools.runCatchingExceptCancel
 import java.util.Locale
 
 object CurrencySelectorTags {
     const val OK = "cursel_ok"
+    const val RETRY = "cursel_retry"
     const val SEARCH = "cursel_search"
     fun row(code: String) = "cursel:$code"
 }
@@ -82,12 +82,12 @@ class CurrencySelectorState(
 
     suspend fun refresh() {
         loading = true
-        val all = runCatching { load() }.getOrNull()
+        val all = runCatchingExceptCancel { load() }.getOrNull()
         error = all.isNullOrEmpty()
-        models = when {
-            all.isNullOrEmpty() -> emptyList()
-            filterCodes.isNullOrEmpty() -> all.values.toList()
-            else -> filterCodes.map { all[it] ?: CurrencyModel(it, base, if (it == base) 1.0 else 0.0) }
+        models = if (all.isNullOrEmpty()) emptyList() else {
+            // A partial rate table must not silently remove a saved favorite.
+            val codes = filterCodes?.takeIf { it.isNotEmpty() } ?: if (single) all.keys else all.keys + selected
+            codes.map { all[it] ?: CurrencyModel(it, base, if (it == base) 1.0 else 0.0) }
         }
         loading = false
     }
@@ -102,6 +102,7 @@ class CurrencySelectorState(
             return f.sortedByDescending { it.code in selected }
         }
 
+    val canConfirm get() = !loading && !error && models.isNotEmpty()
     fun toggle(code: String) { selected = if (code in selected) selected - code else selected + code }
     fun result(): List<CurrencyModel> = models.filter { it.code in selected }
     fun showRate(m: CurrencyModel) = base.isNotEmpty() && m.code != base && m.rate > 0
@@ -109,7 +110,7 @@ class CurrencySelectorState(
 
 @Composable
 fun CurrencySelector(state: CurrencySelectorState, onResult: (List<CurrencyModel>) -> Unit) {
-    val c = AnkioTheme.colorScheme
+    val scope = rememberCoroutineScope()
     val t = AnkioTheme.textStyles
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,6 +120,11 @@ fun CurrencySelector(state: CurrencySelectorState, onResult: (List<CurrencyModel
         val list = state.visible
         when {
             state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            state.error -> ThemePrimaryButton(
+                onClick = { scope.launch { state.refresh() } },
+                text = stringResource(R.string.currency_load_retry),
+                modifier = Modifier.fillMaxWidth().testTag(CurrencySelectorTags.RETRY),
+            )
             list.isEmpty() -> EmptyHint()
             else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
                 items(list, key = { it.code }) { m ->
@@ -137,7 +143,11 @@ fun CurrencySelector(state: CurrencySelectorState, onResult: (List<CurrencyModel
                 }
             }
         }
-        if (!state.single) ThemePrimaryButton({ onResult(state.result()) }, stringResource(R.string.btn_confirm),
-            Modifier.fillMaxWidth().testTag(CurrencySelectorTags.OK))
+        if (!state.single) ThemePrimaryButton(
+            onClick = { if (state.canConfirm) onResult(state.result()) },
+            text = stringResource(R.string.btn_confirm),
+            modifier = Modifier.fillMaxWidth().testTag(CurrencySelectorTags.OK),
+            enabled = state.canConfirm,
+        )
     }
 }

@@ -206,9 +206,31 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertEquals(mapOf("income" to 18.0, "expense" to 7.5), reader.monthlyStats(2024, 2))
         assertEquals(listOf("get_overview", "get_time_stats"), calls.map { it.first })
         respond = { _, _ -> "{}" }
-        assertEquals(mapOf("income" to 0.0, "expense" to 9.5), reader.monthlyStats(now.year, now.monthValue))
-        assertEquals(mapOf("income" to 0.0, "expense" to 21.5), reader.monthlyStats(2024, 2))
+        assertEquals(mapOf("income" to 42.0, "expense" to 31.5), reader.monthlyStatsOrNull(now.year, now.monthValue))
+        assertEquals(mapOf("income" to 18.0, "expense" to 7.5), reader.monthlyStatsOrNull(2024, 2))
         assertEquals(2, dao.count())
+    }
+
+    @Test fun recentSliceIsNeverAMonthlyReportAndVerifiedZeroCanReplaceTheLastOverview() = scenario { reader ->
+        val month = YearMonth.now()
+        suspend fun report(source: YiMuLedgerReader, base: String = "CNY") =
+            source.monthlyStatsOrNull(month.year, month.monthValue, base)
+        val recent = (1..5).map { remote("recent$it", 15.0, System.currentTimeMillis()).apply { remove("is_excluded") } }
+        nextToolResponse = args("bills" to recent, "total" to 12, "truncated" to true, "next_offset" to 5).toString()
+        assertEquals(5, reader.recent().rows.size)
+        redirect = true
+        assertNull(report(reader))
+        redirect = false
+        nextToolResponse = """{"this_month":{"income":900,"expense":245}}"""
+        val confirmed = report(reader)
+        assertEquals(mapOf("income" to 900.0, "expense" to 245.0), confirmed)
+        redirect = true
+        assertEquals(confirmed, report(YiMuLedgerReader(config())))
+        assertNull(report(reader, "EUR"))
+        assertNull(report(YiMuLedgerReader(config().copy(endpointChangedAt = System.currentTimeMillis()))))
+        redirect = false
+        nextToolResponse = """{"this_month":{"income":0,"expense":0}}"""
+        assertEquals(mapOf("income" to 0.0, "expense" to 0.0), report(reader))
     }
 
     @Test fun pendingQueueDoesNotOverlayRemoteAndLocalModeRetainsFilters() = scenario { reader ->

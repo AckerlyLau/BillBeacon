@@ -76,11 +76,12 @@ internal fun JsonElement.reimbursements(): List<Reimbursement> = items("reimburs
 
 internal fun JsonElement.investments(): List<Investment> = items("investments").map {
     val marketValue = it.optionalMoney("market_value", "marketValue", "current_value")
+    val cost = it.optionalMoney("cost", "total_cost", "cost_price")
     Investment(
         it.str("id", "investment_id"), it.str("name", "investment", "investment_name"),
-        it.optionalMoney("balance", "amount") ?: marketValue ?: invalidResponse(),
+        it.optionalMoney("balance", "amount") ?: marketValue ?: cost ?: invalidResponse(),
         it.optionalMoney("profit", "profit_loss", "profit_and_loss", "gain"),
-        it.optionalMoney("shares", "units", "quantity"), it.optionalMoney("cost", "total_cost", "cost_price"),
+        it.optionalMoney("shares", "units", "quantity"), cost,
         it.optionalMoney("current_price", "price", "latest_price"), it.str("price_time", "priceTime"),
         marketValue, it.str("currency", "currency_code"),
     )

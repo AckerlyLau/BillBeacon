@@ -409,7 +409,7 @@ private fun CategoryRulesTab(
             }
         }
         if (!vm.selecting) ThemeFloatingActionButton(onClick = { onEdit(null) }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag(RuleTags.ADD)) {
-            ThemeIcon(Icons.Filled.Add, stringResource(R.string.add), tint = c.onPrimary)
+            ThemeIcon(Icons.Filled.Add, stringResource(R.string.add), tint = c.onPrimaryContainer)
         }
     }
     vm.pendingDelete?.let { ConfirmSheet(stringResource(R.string.delete_data), stringResource(R.string.delete_msg), vm::confirmDelete, vm::cancelDelete) }

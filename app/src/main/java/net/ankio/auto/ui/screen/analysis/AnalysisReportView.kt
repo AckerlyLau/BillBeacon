@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.ankio.auto.R
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.IconTile
 import net.ankio.auto.ui.screen.common.SectionLabel
@@ -63,8 +64,11 @@ object ReportTags {
     const val INSIGHT = "report:insight"
 }
 
-fun money(v: Double, privacy: Boolean): String =
-    if (privacy) "¥****" else (if (v < 0) "-¥" else "¥") + String.format(Locale.US, "%,.2f", kotlin.math.abs(v))
+fun money(v: Double, privacy: Boolean, currency: String = "CNY"): String {
+    val symbol = BillTool.currencySymbol(currency)
+    if (privacy) return "$symbol****"
+    return (if (v < 0) "-" else "") + symbol + String.format(Locale.US, "%,.2f", kotlin.math.abs(v))
+}
 
 /** 原生报告主体（放在可滚动容器内） */
 @Composable
@@ -74,17 +78,17 @@ fun AnalysisReportContent(r: AnalysisReport, range: String, privacy: Boolean, fo
         Hero(r, range, privacy)
         if (r.categories.isNotEmpty()) {
             SectionLabel("支出构成")
-            DesignCard(Modifier.testTag(ReportTags.DONUT)) { Donut(r.categories, r.expense, privacy) }
+            DesignCard(Modifier.testTag(ReportTags.DONUT)) { Donut(r.categories, r.expense, privacy, r.baseCurrency) }
         }
         if (r.daily.count { it.amount > 0 } > 0) {
             SectionLabel("每日支出")
-            DesignCard(Modifier.testTag(ReportTags.TREND)) { Trend(r.daily, privacy) }
+            DesignCard(Modifier.testTag(ReportTags.TREND)) { Trend(r.daily, privacy, r.baseCurrency) }
         }
         if (r.merchants.isNotEmpty()) {
             SectionLabel("商户排行")
-            DesignCard(Modifier.testTag(ReportTags.MERCHANTS)) { Merchants(r.merchants, privacy) }
+            DesignCard(Modifier.testTag(ReportTags.MERCHANTS)) { Merchants(r.merchants, privacy, r.baseCurrency) }
         }
-        if (r.insights.isNotEmpty()) {
+        if (!privacy && r.insights.isNotEmpty()) {
             SectionLabel("AI 洞察")
             r.insights.forEach { InsightCard(it) }
         }
@@ -105,16 +109,16 @@ private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                ThemeText(r.period, d.type.cardTitle, on)
+                if (!privacy) ThemeText(r.period, d.type.cardTitle, on)
                 ThemeText(range, d.type.rowSub, on.copy(alpha = 0.8f))
             }
             r.healthScore?.let { ScoreRing(it, d.colors.accent) }
         }
         Spacer(Modifier.height(16.dp))
-        val expense = money(r.expense, privacy)
-        val income = money(r.income, privacy)
-        val balance = money(r.balance, privacy)
-        val identity = r.identity.ifBlank { "—" }
+        val expense = money(r.expense, privacy, r.baseCurrency)
+        val income = money(r.income, privacy, r.baseCurrency)
+        val balance = money(r.balance, privacy, r.baseCurrency)
+        val identity = if (privacy) "****" else r.identity.ifBlank { "—" }
         val measurer = rememberTextMeasurer()
         ThemeText(stringResource(R.string.report_total_expense), d.type.rowSub, on.copy(alpha = 0.8f))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -150,11 +154,11 @@ private fun Hero(r: AnalysisReport, range: String, privacy: Boolean) {
                 }
             }
         }
-        if (r.headline.isNotBlank()) {
+        if (!privacy && r.headline.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             ThemeText(r.headline, d.type.body, on.copy(alpha = 0.92f))
         }
-        if (r.tags.isNotEmpty()) {
+        if (!privacy && r.tags.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.tags.forEach { StatusTag(it.text, d.colors.accent, d.colors.accentSoft) }
@@ -190,9 +194,9 @@ private fun ScoreRing(score: Int, on: Color) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Donut(slices: List<ReportSlice>, total: Double, privacy: Boolean) {
+private fun Donut(slices: List<ReportSlice>, total: Double, privacy: Boolean, currency: String) {
     val d = AnkioTheme.design
-    val amount = money(total, privacy)
+    val amount = money(total, privacy, currency)
     val amountStyle = d.type.amount.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
     val textSize = rememberTextMeasurer().measure(amount, amountStyle, softWrap = false).size
     // 内圈直径 88dp。放不下时移到环下，超过环宽时图例另起一行。
@@ -248,7 +252,7 @@ private fun Donut(slices: List<ReportSlice>, total: Double, privacy: Boolean) {
 }
 
 @Composable
-private fun Trend(days: List<ReportDay>, privacy: Boolean) {
+private fun Trend(days: List<ReportDay>, privacy: Boolean, currency: String) {
     val d = AnkioTheme.design
     val max = days.maxOf { it.amount }.takeIf { it > 0 } ?: 1.0
     val peak = days.maxBy { it.amount }
@@ -257,7 +261,7 @@ private fun Trend(days: List<ReportDay>, privacy: Boolean) {
     Column(Modifier.padding(d.dimens.cardPadding)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ThemeText("峰值 ${peak.label.takeLast(5)}", d.type.rowSub, d.colors.muted, Modifier.weight(1f))
-            ThemeText(money(peak.amount, privacy), d.type.rowTitle, d.colors.text)
+            ThemeText(money(peak.amount, privacy, currency), d.type.rowTitle, d.colors.text)
         }
         Spacer(Modifier.height(10.dp))
         Canvas(Modifier.fillMaxWidth().height(96.dp)) {
@@ -282,7 +286,7 @@ private fun Trend(days: List<ReportDay>, privacy: Boolean) {
 }
 
 @Composable
-private fun Merchants(list: List<ReportMerchant>, privacy: Boolean) {
+private fun Merchants(list: List<ReportMerchant>, privacy: Boolean, currency: String) {
     val d = AnkioTheme.design
     val max = list.maxOf { it.amount }.takeIf { it > 0 } ?: 1.0
     Column(Modifier.padding(d.dimens.cardPadding), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -296,7 +300,7 @@ private fun Merchants(list: List<ReportMerchant>, privacy: Boolean) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ThemeText(m.name, d.type.rowTitle, d.colors.text, Modifier.weight(1f), maxLines = 1)
-                        ThemeText(money(m.amount, privacy), d.type.rowTitle, d.colors.text)
+                        ThemeText(money(m.amount, privacy, currency), d.type.rowTitle, d.colors.text)
                     }
                     Spacer(Modifier.height(5.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {

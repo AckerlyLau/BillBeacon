@@ -9,16 +9,18 @@ internal object YiMuConnection {
 
     @Synchronized fun resetForTest() {
         current = null
+        YiMuLedgerReader.resetReports()
         YiMuSelfWrites.reset()
         YiMuReviewPipeline.onPending = null
     }
 
     private fun YiMuMcpConfig.sameConnection(other: YiMuMcpConfig) =
-        endpoint == other.endpoint && token == other.token && loopbackOnly == other.loopbackOnly
+        endpoint == other.endpoint && token == other.token && loopbackOnly == other.loopbackOnly &&
+            endpointChangedAt == other.endpointChangedAt
 
     @Synchronized
     fun client(config: YiMuMcpConfig): YiMuMcpClient {
-        if (!config.enabled) throw McpException(McpException.Kind.CONNECTION, "一木 MCP 未启用")
+        if (!config.enabled) throw McpException(McpException.Kind.CONNECTION, "一木 MCP 未启用", safeToFallback = true)
         current?.takeIf { it.first.sameConnection(config) }?.let { return it.second }
         return YiMuMcpClient(config).also { current = config to it }
     }

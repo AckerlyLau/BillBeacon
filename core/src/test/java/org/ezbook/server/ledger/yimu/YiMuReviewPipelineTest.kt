@@ -16,6 +16,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
@@ -160,7 +161,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
                 assertEquals("pending", notify.process(remote.copy(remoteId = "popup"))?.reviewState)
                 assertEquals(listOf("popup" to 0), notices)
                 val auto = YiMuReviewPipeline(client, "auto_apply") {
-                    ReviewSuggestion(tags = listOf("新"), confidence = if (it.remoteId == "low") 0.8 else 1.0)
+                    ReviewSuggestion(tags = listOf("新"), fromRule = true, confidence = if (it.remoteId == "low") 0.8 else 1.0)
                 }
                 assertEquals("pending", auto.process(remote.copy(remoteId = "low"))?.reviewState)
                 assertEquals("applied", auto.process(remote.copy(remoteId = "high"))?.reviewState)
@@ -173,10 +174,49 @@ class YiMuReviewPipelineTest : CoreTestBase() {
         }
     }
 
+    @Test fun singleSidedReviewRequiresBothExplicitAuthorizationAndHighConfidenceRule() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            val client = YiMuMcpClient(fake.config())
+            val rule = ReviewSuggestion(category = "早餐", confidence = 0.85, fromRule = true)
+            suspend fun check(id: String, mode: String, suggestion: ReviewSuggestion, write: Boolean = true) =
+                YiMuReviewPipeline(client, mode, "aggressive", write) { suggestion }.process(remote.copy(remoteId = id))!!
+            assertEquals("pending", check("suggest", "suggest", rule).reviewState)
+            assertEquals("pending", check("weak", "auto_apply", rule.copy(confidence = 0.8)).reviewState)
+            assertEquals("pending", check("ai", "auto_apply", rule.copy(fromRule = false, fromAi = true)).reviewState)
+            assertEquals("pending", check("disabled", "auto_apply", rule, write = false).reviewState)
+            assertTrue(fake.calls.isEmpty())
+            assertEquals("applied", check("approved", "auto_apply", rule).reviewState)
+            assertEquals("approved", fake.last("update_bill").str("id"))
+            assertEquals(1, fake.calls.size)
+        }
+    }
+
+    @Test fun partialManualApprovalReportsRemainingTagsAndRetriesWithoutRepeatingCategory() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { fake ->
+            fake.respond = { name, _ -> if (name == "set_bill_tags") """{"success":false}""" else null }
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config())) {
+                ReviewSuggestion(category = "早餐", tags = listOf("新"), fromRule = true)
+            }
+            val pending = pipe.process(remote)!!
+            val error = runCatching { pipe.applyReviewSuggestion(pending.id) }.exceptionOrNull() as McpException
+            assertTrue(error.message.orEmpty().contains("分类已更新"))
+            assertTrue(error.message.orEmpty().contains("标签未完成"))
+            assertFalse(error.safeToFallback)
+            val row = db.externalBillDao().byId(pending.id)!!
+            assertEquals("pending", row.reviewState)
+            assertEquals("早餐", row.category)
+            assertFalse(row.reviewData().has("category"))
+            fake.respond = null
+            pipe.applyReviewSuggestion(row.id)
+            assertEquals("applied", db.externalBillDao().byId(row.id)!!.reviewState)
+            assertEquals(listOf("update_bill", "set_bill_tags", "set_bill_tags"), fake.calls.map { it.first })
+        }
+    }
+
     @Test fun singleSidedAutoApplyNeverChangesARefundedOrLinkedOriginal() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             val pipeline = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") {
-                ReviewSuggestion(category = "交通")
+                ReviewSuggestion(category = "交通", fromRule = true)
             }
             val refunded = remote.copy(refundedAmount = 2.0)
             val linked = remote.copy(remoteId = "linked")
@@ -191,7 +231,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, _ -> if (tool == "set_bill_tags") """{"success":false}""" else null }
             val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") {
-                ReviewSuggestion(category = "早餐", tags = listOf("新"))
+                ReviewSuggestion(category = "早餐", tags = listOf("新"), fromRule = true)
             }
             val notices = mutableListOf<ExternalBillModel>()
             YiMuReviewPipeline.onPending = { notices += it }
@@ -214,7 +254,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
                 ready.complete(Unit)
                 awaitCancellation()
             }
-            val pipe = YiMuReviewPipeline(client, "auto_apply") { ReviewSuggestion(category = "早餐") }
+            val pipe = YiMuReviewPipeline(client, "auto_apply") { ReviewSuggestion(category = "早餐", fromRule = true) }
             val notices = mutableListOf<ExternalBillModel>()
             YiMuReviewPipeline.onPending = { notices += it }
             try {
@@ -254,7 +294,8 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             fake.respond = { name, _ -> if (name == "query_bills")
                 """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","category":"餐饮"}]}"""
                 else null }
-            val puller = YiMuBillPuller(YiMuMcpClient(fake.config()), now = { time })
+            val client = YiMuMcpClient(fake.config())
+            val puller = YiMuBillPuller(client, YiMuReviewPipeline(client, "auto_apply"), now = { time })
             val results = listOf(async { puller.pullAndReview(7) }, async { puller.pullAndReview() }).awaitAll()
             assertEquals(1, results.sumOf { it.newBills.size })
             assertEquals(1, db.externalBillDao().count())

@@ -37,12 +37,14 @@ object StatisticsService {
     suspend fun buildSummaryForWebView(
         startTime: Long,
         endTime: Long,
-        period: String
+        period: String,
+        config: AnalysisLedger? = AnalysisLedger.provider(),
+        base: String? = null,
     ): Map<String, Any?> {
         val window = SummaryPeriod(startTime, endTime)
         val periodDays = window.days
-        val current = PeriodFigures.load(startTime, endTime)
-        val previous = PeriodFigures.load(window.previousStart, window.previousEnd, current.base)
+        val current = PeriodFigures.load(startTime, endTime, base, config)
+        val previous = PeriodFigures.load(window.previousStart, window.previousEnd, current.base, config)
         val totalIncome = current.income
         val totalExpense = current.expense
         val netIncome = totalIncome - totalExpense

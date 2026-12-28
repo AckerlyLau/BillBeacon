@@ -40,6 +40,7 @@ internal class RestoreHandoff(context: Context) {
     // An empty map prevents legacy settings.xml or MMKV secrets from being migrated as device keys.
     fun prepare(workspace: File, credentials: File?): File {
         val values = credentials?.let(::read).orEmpty()
+        PrefManager.pinTransferDestinations()
         // Comparing the former server prevents a plain archive from redirecting an existing
         // device key, even if it reuses a profile ID. This snapshot never enters the archive.
         val before = PrefManager.aiProfiles.ifEmpty {
@@ -71,6 +72,8 @@ internal class RestoreHandoff(context: Context) {
             val before = JsonParser.parseString(pending.readText()).asJsonObject["previous"]?.asString ?: "[]"
             PrefManager.migrateCredentials(restored)
             PrefManager.migrateAiProfiles(restored, AiProfiles.decode(before))
+            if (PrefManager.requiresRebind(Setting.WEBDAV_PASSWORD) ||
+                PrefManager.requiresRebind(Setting.BILL_EXPORT_TOKEN)) return R.string.restore_destination_changed
         } catch (e: Exception) {
             Logger.w("Restore credentials failed: ${e.javaClass.simpleName}")
             return R.string.restore_credentials_failed

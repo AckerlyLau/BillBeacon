@@ -37,6 +37,7 @@ internal class ModelReply(private val thinking: Boolean) {
         private set
     val body = StringBuilder()
     val thought = StringBuilder()
+    private var truncated = false
     private var thinkingTag = false
     private var pending = ""
 
@@ -73,6 +74,7 @@ internal class ModelReply(private val thinking: Boolean) {
 
     private fun chat(frame: JsonObject, emit: (ModelDelta) -> Unit) {
         frame.list("choices").firstOrNull().objectOrNull()?.let { choice ->
+            if (choice.str("finish_reason") == "length") truncated = true
             val row = choice["delta"].objectOrNull() ?: choice["message"].objectOrNull() ?: return@let
             reasoning(row.str("reasoning_content").ifBlank { row.str("reasoning") }, emit)
             accept(row.str("content"), emit)
@@ -91,7 +93,9 @@ internal class ModelReply(private val thinking: Boolean) {
     }
 
     private fun gemini(frame: JsonObject, emit: (ModelDelta) -> Unit) {
-        frame.list("candidates").firstOrNull().objectOrNull()?.get("content").objectOrNull()?.list("parts")?.forEach {
+        val candidate = frame.list("candidates").firstOrNull().objectOrNull() ?: return
+        if (candidate.str("finishReason") == "MAX_TOKENS") truncated = true
+        candidate["content"].objectOrNull()?.list("parts")?.forEach {
             val part = it.objectOrNull() ?: return@forEach
             if (part.str("thought") == "true") reasoning(part.str("text"), emit) else accept(part.str("text"), emit)
             part["functionCall"].objectOrNull()?.let { call ->
@@ -127,12 +131,19 @@ internal class ModelReply(private val thinking: Boolean) {
             "response.function_call_arguments.done" ->
                 functions.getOrPut(index) { Function() }.replaceArgs(frame.str("arguments"))
             "response.completed" -> frame["response"].objectOrNull()?.let { response(it, emit) }
-            "response.failed", "response.incomplete" -> throw AiFailure("response")
+            "response.failed" -> throw AiFailure("response")
+            "response.incomplete" -> incomplete(frame["response"].objectOrNull())
         }
     }
 
+    private fun incomplete(row: JsonObject?): Nothing {
+        val reason = row?.get("incomplete_details").objectOrNull()?.str("reason")
+        throw AiFailure(if (reason == "max_output_tokens") "output_truncated" else "response")
+    }
+
     private fun response(row: JsonObject, emit: (ModelDelta) -> Unit) {
-        if (row.str("status") in listOf("failed", "incomplete") || row["error"]?.isJsonNull == false) {
+        if (row.str("status") == "incomplete") incomplete(row)
+        if (row.str("status") == "failed" || row["error"]?.isJsonNull == false) {
             throw AiFailure("response")
         }
         usage(row["usage"].objectOrNull())
@@ -181,6 +192,8 @@ internal class ModelReply(private val thinking: Boolean) {
     }
 
     private fun anthropic(frame: JsonObject, type: String, emit: (ModelDelta) -> Unit) {
+        val stop = if (type == "message_delta") frame["delta"].objectOrNull() else frame
+        if (stop?.str("stop_reason") == "max_tokens") truncated = true
         val index = frame.str("index").toIntOrNull() ?: 0
         when (type) {
             "message_start" -> usage(frame["message"].objectOrNull()?.get("usage").objectOrNull())
@@ -200,8 +213,6 @@ internal class ModelReply(private val thinking: Boolean) {
                     "input_json_delta" -> functions[index]?.args?.append(delta.str("partial_json"))
                 }
             }
-            "message_delta" -> if (frame["delta"].objectOrNull()?.str("stop_reason") == "max_tokens" &&
-                functions.isNotEmpty()) throw AiFailure("response")
             else -> frame.list("content").forEachIndexed { i, element ->
                 element.objectOrNull()?.let { block(it, i, emit) }
             }
@@ -256,6 +267,8 @@ internal class ModelReply(private val thinking: Boolean) {
 
     fun finish(emit: (ModelDelta) -> Unit) {
         accept("", emit, end = true)
+        // 文本可流式展示，但截断的正文、工具和摘要都不得作为完整结果交付。
+        if (truncated) throw AiFailure("output_truncated")
         if (body.isBlank() && functions.isEmpty()) throw AiFailure("empty")
         emit(ModelDelta.Finished)
     }

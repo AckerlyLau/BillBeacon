@@ -29,8 +29,8 @@ internal fun ExternalBillModel.reviewSourceId(): Long? = runCatching {
     JsonParser.parseString(suggestedPatchJson).asJsonObject["appDataId"]?.asLong
 }.getOrNull()
 
-internal suspend fun pendingDuplicate(localId: Long) = Db.get().externalBillDao().pending().any {
-    it.reviewState == "duplicate_suspected" && it.duplicateLocalId() == localId
+internal suspend fun pendingDuplicate(localId: Long, endpointChangedAt: Long) = Db.get().externalBillDao().pending().any {
+    it.belongsToEndpoint(endpointChangedAt) && it.reviewState == "duplicate_suspected" && it.duplicateLocalId() == localId
 }
 
 internal suspend fun duplicateWindow() = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
@@ -50,6 +50,14 @@ private fun DedupCandidate.matchesYiMu(other: DedupCandidate, span: Long, base: 
     direction.sameYiMuDirection(other.direction) && currencyCode.ifBlank { base }.equals(other.currencyCode.ifBlank { base }, true) &&
         inPaymentWindow(other, span)
 
+// 保留单可能只剩远端关联而没有镜像，删掉另一笔之前仍须确认它匹配展示的本地单。
+internal suspend fun ExternalBillModel.matchesLinkedBill(local: BillInfoModel): Boolean {
+    val base = SettingUtils.baseCurrency()
+    val expected = local.toDedupCandidate(base) ?: return false
+    val span = DuplicateDetector.matchWindow(duplicateWindow(), local)
+    return toDedupCandidate()?.matchesYiMu(expected, span, base) == true
+}
+
 // 延长的短信时间窗用于跨渠道互补。远端已有同渠道来源时，沿用本地的同笔交易判断，
 // 不能仅凭卡号和金额相同把独立的下一笔消费也标为已同步。
 private fun List<BillContext>.acceptsSource(bill: BillInfoModel, base: String, span: Long) = none { (_, prior) ->
@@ -57,13 +65,15 @@ private fun List<BillContext>.acceptsSource(bill: BillInfoModel, base: String, s
         !DuplicateDetector.isDuplicate(prior, bill, base, span)
 }
 
-internal suspend fun findDuplicateLocal(remote: ExternalBillModel, linked: Set<Long> = emptySet()): BillInfoModel? {
+internal suspend fun findDuplicateLocal(
+    remote: ExternalBillModel, linked: Set<Long> = emptySet(), endpointChangedAt: Long = 0L,
+): BillInfoModel? {
     val candidate = remote.toDedupCandidate() ?: return null
     val span = duplicateWindow()
     val base = SettingUtils.baseCurrency()
     val search = maxOf(span, DuplicateDetector.SMS_WINDOW)
     val db = Db.get()
-    val sources = if (linked.isEmpty()) emptyList() else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId))
+    val sources = if (linked.isEmpty()) emptyList() else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId), endpointChangedAt)
     // 已有关联能确定交易身份。方向发生变化时优先核对这对，避免再认领一笔同额反向交易。
     if (remote.reviewState !in setOf("applied", "ignored")) {
         for ((_, prior) in sources) {
@@ -78,6 +88,9 @@ internal suspend fun findDuplicateLocal(remote: ExternalBillModel, linked: Set<L
         val local = bill.toDedupCandidate(base) ?: continue
         val limit = DuplicateDetector.matchWindow(span, bill)
         if (!candidate.matchesYiMu(local, limit, base) || !sources.acceptsSource(bill, base, limit)) continue
+        if (endpointChangedAt > 0 && db.mcpWriteAuditDao().activeForBill(bill.id).let { links ->
+                links.isNotEmpty() && links.none { it.createdAt > endpointChangedAt }
+            }) continue
         if (bill.type != BillType.IncomeRefund && DuplicateDetector.samePayment(candidate, local)) return bill
         if (conflict == null) conflict = bill
     }
@@ -103,17 +116,20 @@ internal suspend fun checkBeforeInsert(
     val start = bill.time - span
     val end = bill.time + span
     val started = System.currentTimeMillis()
-    val live = runCatchingExceptCancel {
-        client.queryAllBills(BillQuery(startDate = localDate(start), endDate = localDate(end), includeExcluded = true))
-    }.getOrNull()
+    // 查询失败或窗口不完整不能证明远端没有该单，也不能用旧镜像认领本地父单。
+    val live = client.queryAllBills(
+        BillQuery(startDate = localDate(start), endDate = localDate(end), includeExcluded = true),
+        requireComplete = true,
+    )
     if (isCurrent?.invoke() == false) changedBill()
     // 只对时间窗内的同向候选恢复退款前原额，不能把退款后的净额当成另一笔消费。
-    val candidates = (live ?: dao.ledgerRange(start, end))
+    val candidates = live
         .filter { it.time in start..end && it.type.sameYiMuDirection(local.direction) && it.remoteId.isNotBlank() }
         .sortedBy { abs(it.time - bill.time) }
     var matched: ExternalBillModel? = null
     for (item in candidates) {
-        val row = if (live == null) item else item.mergeRemote(dao.find(item.source, item.remoteId), started)
+        val old = dao.find(item.source, item.remoteId)?.takeIf { it.belongsToEndpoint(config.endpointChangedAt) }
+        val row = item.mergeRemote(old, started, config.endpointChangedAt)
         if (row == null) {
             val raw = item.toDedupCandidate() ?: continue
             if (raw.matchesYiMu(local, span, base)) changedBill()
@@ -121,7 +137,7 @@ internal suspend fun checkBeforeInsert(
         }
         val remote = row.toDedupCandidate() ?: continue
         if (!remote.matchesYiMu(local, span, base)) continue
-        if (!db.mcpWriteAuditDao().contexts(listOf(row.remoteId)).acceptsSource(source ?: bill, base, span)) continue
+        if (!db.mcpWriteAuditDao().contexts(listOf(row.remoteId), config.endpointChangedAt).acceptsSource(source ?: bill, base, span)) continue
         if (DuplicateDetector.samePayment(remote, local)) {
             matched = row
             break
@@ -129,14 +145,14 @@ internal suspend fun checkBeforeInsert(
         if (matched == null) matched = row
     }
     val row = matched ?: return null
-    if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().activeForBill(bill.id).isNotEmpty()) changedBill()
+    if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().activeForBill(bill.id, config.endpointChangedAt).isNotEmpty()) changedBill()
     if (row.reviewState == "duplicate_suspected") {
         if (row.duplicateLocalId() == bill.id) return duplicateResult()
         throw McpException(McpException.Kind.TOOL, "一木账单已有其他待复核项，请先在账单缓冲区处理")
     }
     if (source == null || source.groupId != -1L || source != db.billInfoDao().queryId(bill.id)) changedBill()
     val saved = reconcilePair(client, row, source, "pre_insert", config.mergeLevel,
-        allowWrite = config.silentWrite && live != null, mode = config.reviewMode).row
+        allowWrite = config.silentWrite, mode = config.reviewMode).row
     return if (saved.reviewState == "duplicate_suspected") duplicateResult()
         else LedgerSyncResult(true, LedgerChannel.MCP, saved.remoteId)
 }

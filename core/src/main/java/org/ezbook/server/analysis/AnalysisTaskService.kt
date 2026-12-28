@@ -97,7 +97,12 @@ object AnalysisTaskService {
             ServerLog.d("AI分析任务进入处理中，ID: $taskId")
 
             // 获取账单摘要、样本与结构化数据，减少AI解析歧义
-            val dataSummary = SummaryService.generateSummary(task.startTime, task.endTime, task.title)
+            val source = AnalysisLedger.provider()
+            val dataSummary = SummaryService.generateSummary(task.startTime, task.endTime, task.title, source)
+            if (AnalysisLedger.provider() != source) {
+                finish(db, taskId, error = "账本已切换，请重新发起分析")
+                return
+            }
             ServerLog.d("AI分析摘要已生成，ID: $taskId")
 
             if (dataSummary.isEmpty()) {
@@ -133,6 +138,11 @@ object AnalysisTaskService {
             dao.updateProgress(taskId, 90)
             finish(db, taskId, content)
         }.onFailure {
+            if (it is AnalysisLedger.Unavailable) {
+                ServerLog.w("AI analysis ledger unavailable ${it.diagnostic}")
+                finish(db, taskId, error = "未取得一木完整账单，请检查连接和权限后重试")
+                return@onFailure
+            }
             val failure = AiFailure.from(it)
             ServerLog.e("AI analysis task $taskId: ${failure.message}")
             finish(db, taskId, error = "AI分析失败：${failure.message}")

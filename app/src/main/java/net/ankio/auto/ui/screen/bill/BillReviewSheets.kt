@@ -54,6 +54,7 @@ import net.ankio.auto.ui.screen.common.displayCurrencyCode
 import net.ankio.auto.ui.screen.sheet.FormSheetLayout
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
+import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
@@ -75,7 +76,7 @@ private class ReviewDraft(val original: BillInfoModel) {
     var assetMap by mutableStateOf(false)
 
     fun edits(parents: List<BillInfoModel>) =
-        ReviewEdits(bill.withRecognition(original, parents), categoryRule, assetMap)
+        ReviewEdits(bill.withRecognition(original, parents), categoryRule, assetMap && PrefManager.featureAssetManage)
 }
 
 /** 摘要和确认键共用固定操作栏，选择项滚出屏幕后仍能核对写入结果。 */
@@ -273,11 +274,13 @@ private fun ReviewFields(draft: ReviewDraft, parents: List<BillInfoModel>, categ
                 draft.bill = draft.bill.copy(cateName = BillTool.getCateName(parent?.name.orEmpty(), child?.name))
             }.show()
     }
-    if (!categoryOnly) {
+    if (!categoryOnly && PrefManager.featureAssetManage) {
         field("account", R.string.be_label_account, bill.accountNameFrom, { draft.bill = draft.bill.copy(accountNameFrom = it) }) {
             BaseSheetDialog.create<AssetsSelectorDialog>(context).setFilter(listOf(AssetsType.NORMAL, AssetsType.CREDIT))
                 .setCurrent(bill.accountNameFrom).setCallback { draft.bill = draft.bill.copy(accountNameFrom = it.name) }.show()
         }
+    }
+    if (!categoryOnly) {
         ThemeTextField(bill.remark, { draft.bill = draft.bill.copy(remark = it) },
             Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("buffer:edit:remark"), label = stringResource(R.string.float_remark),
             singleLine = false, maxLines = 5)
@@ -289,7 +292,7 @@ private fun ReviewFields(draft: ReviewDraft, parents: List<BillInfoModel>, categ
             ThemeText(stringResource(R.string.setting_auto_create_category), d.type.body, d.colors.text)
         }
     }
-    if (!categoryOnly && source.rawAccountNameFrom.isNotBlank()) {
+    if (!categoryOnly && PrefManager.featureAssetManage && source.rawAccountNameFrom.isNotBlank()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ThemeCheckbox(draft.assetMap, { draft.assetMap = it }, Modifier.testTag("buffer:remember:asset"))
             ThemeText(stringResource(R.string.setting_auto_asset_mapping), d.type.body, d.colors.text)

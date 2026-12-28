@@ -15,10 +15,13 @@
 
 package net.ankio.auto.ui.screen.bill
 
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performScrollTo
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -82,7 +85,7 @@ class BillScreenTest {
         }
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithTag("amount:${BillRowTags.row(row.id)}", useUnmergedTree = true).assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
         val text = results.single()
         assertEquals("-123456789.01 USD", text.layoutInput.text.text)
         assertFalse(text.hasVisualOverflow || text.isLineEllipsized(0))
@@ -117,5 +120,21 @@ class BillScreenTest {
         assertEquals(org.ezbook.server.constant.BillState.Synced, vm.state)
         compose.onNodeWithTag(BillTags.chip(org.ezbook.server.constant.BillState.Synced.name)).performClick()
         assertEquals(null, vm.state)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    fun openLedgerButtonStaysVisibleBesideScrollingFilters() {
+        val vm = BillViewModel(FakeBillRepository()).apply { reload() }
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
+        var opened = 0
+        compose.setContent { TestTheme {
+            BillScreen(vm, null, {}, {}, {}, {}, prefs, onOpenLedger = { opened++ })
+        } }
+        val button = compose.onNodeWithTag(BillTags.OPEN_LEDGER)
+        button.assertIsDisplayed().assertContentDescriptionEquals("打开记账软件")
+        compose.onNodeWithTag(BillTags.chip("month")).assertIsDisplayed()
+        compose.onNodeWithTag(BillTags.chip(BillState.Wait2Edit.name)).performScrollTo()
+        button.performTouchInput { click() }
+        assertEquals(1, opened)
     }
 }

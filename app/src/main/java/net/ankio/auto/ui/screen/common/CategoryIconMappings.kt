@@ -1,5 +1,6 @@
 package net.ankio.auto.ui.screen.common
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -50,7 +51,6 @@ internal fun sharedIconMappings(
     CategoryIconMappings.from(emptyList()),
 )
 
-internal val categoryIconMappings = sharedIconMappings(
-    CoroutineScope(Dispatchers.IO),
-    CategoryMapAPI.observeAll(),
-)
+internal val LocalCategoryIconMappings = staticCompositionLocalOf {
+    sharedIconMappings(CoroutineScope(Dispatchers.IO), CategoryMapAPI.observeAll())
+}

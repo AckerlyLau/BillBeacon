@@ -105,15 +105,15 @@ fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
                     val shape = RoundedCornerShape(12.dp)
                     Column(
                         Modifier.clip(shape)
-                            .background(if (sel) colors.primaryContainer else colors.surfaceContainer)
-                            .then(if (sel) Modifier.border(1.5.dp, colors.primary, shape) else Modifier)
+                            .background(if (sel) AnkioTheme.design.colors.accentSoft else AnkioTheme.design.colors.card)
+                            .then(if (sel) Modifier.border(1.5.dp, AnkioTheme.design.colors.accent, shape) else Modifier)
                             .testTag(CategoryEditTags.icon(i))
                             .selectable(sel, role = Role.RadioButton) { vm.selectIcon(icon) }
                             .padding(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         CategoryUrlIcon(icon.icon, Modifier.size(34.dp), name = icon.name.orEmpty())
-                        ThemeText(icon.name.orEmpty(), AnkioTheme.design.type.caption, colors.onSurface,
+                        ThemeText(icon.name.orEmpty(), AnkioTheme.design.type.caption, AnkioTheme.design.colors.text,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

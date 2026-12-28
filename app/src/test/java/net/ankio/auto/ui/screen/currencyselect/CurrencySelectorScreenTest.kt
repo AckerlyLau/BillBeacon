@@ -16,6 +16,9 @@ package net.ankio.auto.ui.screen.currencyselect
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
@@ -55,6 +58,36 @@ class CurrencySelectorScreenTest {
         val s = CurrencySelectorState(true, "", emptySet(), null, { null }) { null }
         runBlocking { s.refresh() }
         assertTrue(s.error); assertTrue(s.models.isEmpty())
+    }
+
+    @Test fun loadingAndEmptyRatesCannotOverwriteFavoritesAndRetryPreservesMissingCodes() {
+        var attempts = 0
+        val state = CurrencySelectorState(false, "CNY", rates.keys, null, { names[it] }) {
+            when (++attempts) {
+                1 -> error("offline")
+                2 -> emptyMap()
+                else -> rates - "JPY"
+            }
+        }
+        val saved = mutableListOf<Set<String>>()
+        compose.setContent { TestTheme {
+            CurrencySelector(state) { saved += it.map { model -> model.code }.toSet() }
+        } }
+        val confirm = compose.onNodeWithTag(CurrencySelectorTags.OK)
+        confirm.assertIsNotEnabled().performClick()
+        compose.runOnIdle { runBlocking { state.refresh() } }
+        repeat(2) {
+            confirm.assertIsNotEnabled().performClick()
+            assertTrue(saved.isEmpty())
+            compose.onNodeWithTag(CurrencySelectorTags.RETRY).performClick()
+            compose.waitForIdle()
+        }
+        confirm.assertIsEnabled().performClick()
+        assertEquals(rates.keys, saved.single())
+        assertEquals(0.0, state.result().single { it.code == "JPY" }.rate, 0.0)
+        for (code in rates.keys) compose.onNodeWithTag(CurrencySelectorTags.row(code)).performClick()
+        confirm.performClick()
+        assertTrue(saved.last().isEmpty())
     }
 
     @Test fun singleClickReturns() {

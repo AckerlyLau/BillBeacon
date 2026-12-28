@@ -189,6 +189,8 @@
             });
             t.strEditor.setValue(formData.testData || '');
             t.regexEditor.setValue(formData.regex || '');
+            t.strEditor.refresh();
+            t.regexEditor.refresh();
 
             // 更新账户显示和正则匹配
             updateAccountDisplay();

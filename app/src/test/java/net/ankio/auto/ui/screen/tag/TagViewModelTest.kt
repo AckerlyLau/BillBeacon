@@ -15,6 +15,9 @@
 
 package net.ankio.auto.ui.screen.tag
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import org.ezbook.server.db.model.TagModel
@@ -65,5 +68,35 @@ class TagViewModelTest {
         assertEquals(false, vm.confirmRestore)
         assertEquals(TagMessage.Res(R.string.restore_default_tags_success), msgs.last())
         assertEquals(1, vm.groups.size)
+    }
+
+    @Test fun staleOrFailedRefreshKeepsNewerGroupsAndWritesNeverOverlap() {
+        val old = CompletableDeferred<Unit>()
+        val writing = CompletableDeferred<Unit>()
+        val changes = mutableListOf<Long>()
+        var calls = 0
+        val repo = object : TagRepository by FakeTagRepository() {
+            override suspend fun all() = when (++calls) {
+                1 -> withContext(NonCancellable) { old.await(); listOf(tag(1, "old")) }
+                2 -> listOf(tag(2, "new"))
+                else -> error("offline")
+            }
+            override suspend fun remove(id: Long) {
+                changes += id
+                writing.await()
+            }
+        }
+        val vm = TagViewModel(repo)
+        vm.refresh()
+        old.complete(Unit)
+        vm.refresh()
+        assertEquals("new", vm.groups.single().second.single().name)
+        for (id in 1L..2L) {
+            vm.requestDelete(tag(id, "row"))
+            vm.confirmDelete()
+        }
+        assertEquals(listOf(1L), changes)
+        writing.complete(Unit)
+        assertEquals(listOf(1L, 2L), changes)
     }
 }

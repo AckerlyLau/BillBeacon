@@ -111,6 +111,7 @@ fun AiSettingsForm(vm: AiViewModel) {
         onTestVisionAi = vm::testVisionAi,
         loading = vm.isLoading,
         fetchError = vm.fetchError,
+        keyCleared = vm.keyCleared,
     )
 }
 
@@ -133,6 +134,7 @@ internal fun AiSettingsFormContent(
     onTestVisionAi: () -> Unit,
     loading: Boolean = false,
     fetchError: AiNotice? = null,
+    keyCleared: Boolean = false,
 ) {
     val d = AnkioTheme.design
     val protocol = AiProtocol.from(provider)
@@ -161,6 +163,8 @@ internal fun AiSettingsFormContent(
                     InlineField(token, onTokenChange, stringResource(R.string.ai_profile_key_hint),
                         password = true, label = R.string.ai_token_hint)
                 }
+                if (keyCleared) ThemeText(stringResource(R.string.ai_key_cleared),
+                    d.type.caption, d.colors.muted, Modifier.padding(bottom = 10.dp))
                 RowDivider(0.dp)
                 FormRow(stringResource(R.string.ai_model_hint), AiFormTags.MODEL, longValue = true) {
                     InlineField(model, onModelChange, "model", modifier = Modifier.weight(1f), label = R.string.ai_model_hint)

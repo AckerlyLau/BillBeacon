@@ -27,13 +27,14 @@ import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.utils.DateUtils
+import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 internal suspend fun linkedParents(remoteId: String) = runCatchingExceptCancel {
-    YiMuMcpAPI.linkedLocalBills(remoteId).distinctBy { it.id }
+    YiMuMcpAPI.linkedLocalBills(remoteId, PrefManager.yimuConfig().endpointChangedAt).distinctBy { it.id }
 }.getOrDefault(emptyList())
 
 private class Source(val id: Long, val header: String, val rule: String, val text: String)

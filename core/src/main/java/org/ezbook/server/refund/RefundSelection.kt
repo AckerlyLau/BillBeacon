@@ -1,5 +1,7 @@
 package org.ezbook.server.refund
 
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import com.google.gson.JsonParser
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.Db
@@ -45,8 +47,9 @@ internal suspend fun saveSelection(
     val matches = db.refundMatchDao()
     val audit = db.mcpWriteAuditDao()
     val target = checkNotNull(db.externalBillDao().find("yimu_mcp", bill.extendData))
-    check(target.eligible(bill))
-    check(!matches.hasUnfinishedRefund(target.remoteId) && audit.activeForBill(bill.id).isEmpty())
+    val boundary = YiMuEndpoint.lastChange()
+    check(target.belongsToEndpoint(boundary) && target.eligible(bill))
+    check(!matches.hasUnfinishedRefund(target.remoteId, boundary) && audit.activeForBill(bill.id).isEmpty())
     val previous = matches.byLocalBill(bill.id)
     check(previous.all { it.canReplace() })
     val currentVersion = target.selectionFingerprint()
@@ -56,19 +59,22 @@ internal suspend fun saveSelection(
     } else {
         // 重新打开草稿微调退款金额时，只能复用同一笔原单原有的有效选择。
         check(matchId == 0L && version.isEmpty() && previous.any {
-            it.status in setOf("suggested", "failed") && it.targetRemoteId == target.remoteId &&
+            (boundary == 0L || it.createdAt > boundary) && it.status in setOf("suggested", "failed") && it.targetRemoteId == target.remoteId &&
                 it.refundAmount == previousAmount && it.matchesProof(target)
         })
     }
     val now = System.currentTimeMillis()
     val selected = if (matchId > 0) {
         checkNotNull(matches.byId(matchId)).also {
+            check(boundary == 0L || it.createdAt > boundary)
             check(it.status == "suggested" && it.writeLogIdsJson == "[]" && (it.localBillId == 0L || it.localBillId == bill.id))
             check(it.targetRemoteId == target.remoteId && it.refundAmount == bill.money && it.reason.startsWith(proof))
         }
     } else {
         // 手选可改选同号或另一目标。复用当前已确认来源的草稿，其余建议作废。
-        val current = previous.firstOrNull { it.status == "suggested" && it.hasSelection }
+        val current = previous.firstOrNull {
+            it.status == "suggested" && it.hasSelection && (boundary == 0L || it.createdAt > boundary)
+        }
         RefundMatchModel(id = current?.id ?: 0, targetRemoteId = target.remoteId, refundAmount = bill.money,
             reason = proof, createdAt = current?.createdAt ?: now, status = "suggested")
     }

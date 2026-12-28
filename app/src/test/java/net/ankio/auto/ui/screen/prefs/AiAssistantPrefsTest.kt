@@ -38,6 +38,24 @@ class AiAssistantPrefsTest {
         assertTrue(store.bool("aiBillRecognition"))
     }
 
+    @Test fun visionFollowsBothSwitchesWithoutForgettingThePreference() {
+        val vision = c.find("aiVisionRecognition") as SwitchPref
+        val ai = c.find("featureAiAvailable") as SwitchPref
+        val bill = c.find("aiBillRecognition") as SwitchPref
+        c.toggle(ai, true)
+        assertFalse(vision.enabled())
+        c.toggle(bill, true)
+        assertTrue(vision.enabled())
+        c.toggle(vision, true)
+        c.toggle(bill, false)
+        assertFalse(vision.enabled())
+        c.toggle(vision, false)
+        assertTrue(vision.get())
+        c.toggle(bill, true)
+        c.toggle(ai, false)
+        assertFalse(vision.enabled())
+    }
+
     @Test fun configAlwaysClickable() {
         val links = c.sections.flatMap { it.items }.filterIsInstance<ClickPref>()
         assertEquals(listOf("aiConfig", "agentOpen"), links.map { it.key })

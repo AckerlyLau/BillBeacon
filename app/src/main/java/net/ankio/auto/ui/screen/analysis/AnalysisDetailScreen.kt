@@ -57,10 +57,11 @@ fun AnalysisDetailScreen(
     val c = AnkioTheme.colorScheme
     val task = vm.task
     val content = vm.content
-    val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    // 隐私切换后不再持有上一帧未遮盖的分享长图。
+    val layer = androidx.compose.runtime.key(vm.privacy) { androidx.compose.ui.graphics.rememberGraphicsLayer() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        BackTopBar(task?.title ?: stringResource(R.string.analysis_detail_title), onBack) {
+        BackTopBar(task?.title?.takeUnless { vm.privacy } ?: stringResource(R.string.analysis_detail_title), onBack) {
             ThemeIconButton(onClick = vm::togglePrivacy, modifier = Modifier.testTag(AnalysisTags.PRIVACY)) {
                 ThemeIcon(if (vm.privacy) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
                     stringResource(R.string.setting_privacy), tint = c.onSurface)
@@ -68,7 +69,7 @@ fun AnalysisDetailScreen(
             if (content != null) {
                 ThemeIconButton(onClick = {
                     if (content is AnalysisContent.Native) {
-                        scope.launch { onShareImage(layer.toImageBitmap()) }
+                        scope.launch { if (layer.size.width > 0) onShareImage(layer.toImageBitmap()) }
                     } else onShare()
                 }, modifier = Modifier.testTag(AnalysisTags.SHARE)) {
                     ThemeIcon(R.drawable.menu_icon_share, stringResource(R.string.analysis_share_title), tint = c.onSurface)

@@ -24,7 +24,13 @@ import androidx.room.withTransaction
 import coil3.imageLoader
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.junit.After
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -201,6 +207,16 @@ class CategoryIconResolverTest {
 class CategoryIconIntegrationTest : AppServerTestBase() {
     @get:Rule val compose = createComposeRule()
 
+    // 每个测试使用独立 Room 实例，不能在上个实例 500ms 的订阅保留期内复用其观察流。
+    private val mappingScope = CoroutineScope(Dispatchers.IO)
+    private val mappings by lazy { sharedIconMappings(mappingScope, CategoryMapAPI.observeAll()) }
+
+    @After fun releaseMappings() = mappingScope.cancel()
+
+    private fun showIcons(content: @Composable () -> Unit) = compose.setContent {
+        CompositionLocalProvider(LocalCategoryIconMappings provides mappings, content = content)
+    }
+
     @Test fun bothLanguageLabelsAndCompiledResourcesMatchTheGrid() {
         for (locale in listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
             val context = app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocale(locale) })
@@ -326,7 +342,7 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
         assertTrue(id > 0)
         val explicit = mutableStateOf("builtin:cate_icon_coffee")
         val target = mutableStateOf("日用")
-        compose.setContent {
+        showIcons {
             Row {
                 CategoryIconByName(target.value, Modifier.size(48.dp).testTag("lookup"))
                 CategoryUrlIcon(explicit.value, Modifier.size(48.dp).testTag("icon"), name = target.value)
@@ -344,7 +360,7 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
         fun awaitMap(key: String, vararg expected: String) {
             compose.waitUntil(6000) {
                 ShadowLooper.idleMainLooper()
-                categoryIconMappings.value.sources(key) == expected.toList()
+                mappings.value.sources(key) == expected.toList()
             }
             compose.waitForIdle()
         }
@@ -391,14 +407,14 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
                 restored.categoryMapDao().insert(mapping("早餐", "杂项"))
             }
             val visible = mutableStateOf(true)
-            compose.setContent {
+            showIcons {
                 if (visible.value) Column {
                     repeat(20) { CategoryUrlIcon(null, Modifier.size(18.dp), name = "杂项") }
                 }
             }
             fun awaitSources(vararg names: String) = compose.waitUntil(6000) {
                 ShadowLooper.idleMainLooper()
-                categoryIconMappings.value.sources("杂项") == names.toList()
+                mappings.value.sources("杂项") == names.toList()
             }
             awaitSources("宠物")
             compose.runOnIdle { visible.value = false }
@@ -408,7 +424,7 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
             awaitSources("早餐", "外卖")
             assertEquals(1, reads.get())
             assertEquals(R.drawable.cate_icon_meal, CategoryIconResolver.resolveWithMappings(
-                "杂项", categoryIconMappings.value.sources("杂项")))
+                "杂项", mappings.value.sources("杂项")))
 
             // AI 批量操作可直接在 Room 事务里改表，不能只观察 CategoryMapAPI.put/remove。
             drive {

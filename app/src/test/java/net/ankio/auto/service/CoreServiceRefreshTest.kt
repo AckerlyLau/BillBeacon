@@ -9,6 +9,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
 import net.ankio.auto.R
 import net.ankio.auto.http.api.JsAPI
+import net.ankio.auto.ui.page.ruleTestInput
+import org.ezbook.server.analysis.BillService
+import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.models.BillResultModel
 import org.ezbook.server.models.ResultModel
@@ -296,6 +299,40 @@ class CoreServiceRefreshTest : AppServerTestBase() {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test fun manualOcrExplainsDiscardedRulesButAutomaticCaptureStaysSilent() {
+        val service = OcrService()
+        PrefManager.ocrShowAnimation = false
+        for ((code, label) in listOf(
+            BillService.CODE_RULE_IGNORED to R.string.rule_test_ignored_named,
+            BillService.CODE_RULE_DISABLED to R.string.rule_test_disabled_named,
+        )) {
+            val result = ResultModel<BillResultModel>(code, "示例规则")
+            val before = ShadowToast.shownToastCount()
+            service.showNoBillResult(app, result, manual = false)
+            assertEquals(before, ShadowToast.shownToastCount())
+            service.showNoBillResult(app, result, manual = true)
+            assertEquals(app.getString(label, result.msg), ShadowToast.getTextOfLatestToast())
+        }
+        service.showNoBillResult(app, ResultModel.error(404, "arbitrary body"), manual = true)
+        assertEquals(app.getString(R.string.ocr_no_bill), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test fun ruleTrialUsesPlainDataWhenTheApplicableVisionSwitchIsOff() {
+        val item = AppDataModel().apply { type = DataType.OCR; data = "test text"; image = "test image" }
+        PrefManager.aiBillRecognition = true
+        PrefManager.aiVisionRecognition = true
+        PrefManager.featureAiAvailable = false
+        assertEquals(item.data, item.ruleTestInput())
+        PrefManager.featureAiAvailable = true
+        assertEquals(item.image, item.ruleTestInput())
+        PrefManager.aiBillRecognition = false
+        assertEquals(item.data, item.ruleTestInput())
+        item.type = DataType.NOTICE
+        assertEquals(item.image, item.ruleTestInput())
+        PrefManager.aiVisionRecognition = false
+        assertEquals(item.data, item.ruleTestInput())
     }
 
     @Test fun disabledAiCannotSwitchOcrToVision() {

@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.page
 
+import org.ezbook.server.ledger.yimu.analysisLedger
 import androidx.compose.runtime.DisposableEffect
 
 import android.content.ClipData
@@ -48,6 +49,7 @@ import net.ankio.auto.ui.screen.analysis.AnalysisDetailViewModel
 import net.ankio.auto.ui.screen.analysis.ReportBranding
 import net.ankio.auto.ui.utils.LoadingUtils
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.PrefManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -71,7 +73,8 @@ class AnalysisDetailPage : ComposePage() {
         val model = viewModel<AnalysisDetailViewModel>(factory = viewModelFactory {
             initializer {
                 AnalysisDetailViewModel(taskId, { AnalysisTaskAPI.getTaskById(it) }, { st, en, p ->
-                    BillAPI.summary(st, en, p)?.let { com.google.gson.Gson().toJsonTree(it).asJsonObject }
+                    val config = if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig().analysisLedger() else null
+                    BillAPI.summary(st, en, p, config, PrefManager.baseCurrency)?.let { com.google.gson.Gson().toJsonTree(it).asJsonObject }
                 }) {
                     ReportBranding(appLogoBase64(), getString(R.string.app_name),
                         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date()))

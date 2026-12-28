@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.ankio.auto.utils.AiProfiles
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.nio.file.Files
@@ -38,7 +39,7 @@ internal val backupOrder = compareBy<String>(::backupTime).thenBy { it }
 internal fun configuredHttpUrl(raw: String): okhttp3.HttpUrl? {
     val value = raw.trim()
     if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return null
-    return value.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
+    return value.toHttpUrlOrNull()?.takeIf { AiProfiles.cleanEndpoint(value) == value }
 }
 
 internal fun validWebDAVUrl(raw: String) = configuredHttpUrl(raw) != null

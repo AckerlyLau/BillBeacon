@@ -35,6 +35,7 @@ data class AiNotice(val message: Int, val status: Int? = null) {
                 "empty", "response" -> R.string.ai_failure_parse
                 "redirect" -> R.string.ai_failure_redirect
                 "configuration" -> R.string.ai_failure_config
+                "output_truncated" -> R.string.agent_output_truncated
                 "context_overflow" -> R.string.agent_context_overflow
                 "limit" -> R.string.agent_limit
                 else -> if (http != null) R.string.ai_failure_service else fallback

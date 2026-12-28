@@ -67,8 +67,6 @@ object RecordingPrefs {
             "showRuleName" to b({ PrefManager.showRuleName }, { PrefManager.showRuleName = it }),
             "featureFee" to b({ PrefManager.featureFee }, { PrefManager.featureFee = it }),
             "featureTag" to b({ PrefManager.featureTag }, { PrefManager.featureTag = it }),
-            "billFlagNotCount" to b({ PrefManager.billFlagNotCount }, { PrefManager.billFlagNotCount = it }),
-            "billFlagNotBudget" to b({ PrefManager.billFlagNotBudget }, { PrefManager.billFlagNotBudget = it }),
             "autoCreateCategory" to b({ PrefManager.rememberCategory }, { PrefManager.rememberCategory = it }),
             "featureAssetManage" to b({ PrefManager.featureAssetManage }, { PrefManager.featureAssetManage = it }),
             "featureMultiCurrency" to b({ PrefManager.featureMultiCurrency }, { PrefManager.featureMultiCurrency = it }),
@@ -143,10 +141,6 @@ object RecordingPrefs {
                 sw("featureTag", R.drawable.ic_label, R.string.setting_tag, R.string.setting_tag_summary),
                 ClickPref("remarkFormat", R.drawable.icon_edit, R.string.setting_bill_remark,
                     { store.str("noteFormat") }, fx::openRemarkFormat),
-            )),
-            PrefSection(R.string.setting_category_bill_mark, listOf(
-                sw("billFlagNotCount", R.drawable.ic_bill_flag_not_count, R.string.bill_flag_not_count, null),
-                sw("billFlagNotBudget", R.drawable.ic_bill_flag_not_budget, R.string.bill_flag_not_budget, null),
             )),
             PrefSection(R.string.setting_category_category_management, listOf(
                 sw("autoCreateCategory", R.drawable.ic_category, R.string.setting_auto_create_category, R.string.setting_auto_create_category_summary),

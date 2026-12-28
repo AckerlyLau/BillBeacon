@@ -15,6 +15,7 @@
 
 package net.ankio.auto
 
+import org.ezbook.server.ledger.yimu.analysisLedger
 import net.ankio.auto.http.ClientConfig
 import net.ankio.auto.http.ClientLogger
 import android.app.Activity
@@ -107,6 +108,10 @@ open class App : Application() {
         val restoreNotice = RestoreHandoff(this).onStartup()
         PrefManager.bindAi()
         CurrencyService.setEnabledProvider { PrefManager.featureMultiCurrency }
+        org.ezbook.server.ledger.yimu.YiMuEndpoint.lastChange = { PrefManager.yimuEndpointChangedAt }
+        org.ezbook.server.analysis.AnalysisLedger.provider = {
+            if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig().analysisLedger() else null
+        }
         CoreRuntime.init(this)
         PrefManager.bindCaptureConfig()
         launchIO {

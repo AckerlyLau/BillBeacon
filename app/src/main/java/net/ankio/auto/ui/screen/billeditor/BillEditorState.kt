@@ -57,7 +57,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     var rememberCategory by mutableStateOf(rememberCategory)
     private val rememberedByDefault = rememberCategory
     var rememberTime by mutableStateOf(false)
-    var rememberAsset by mutableStateOf(rememberAsset)
+    var rememberAsset by mutableStateOf(features.assetManage && rememberAsset)
     /** 金额/手续费输入框文本（允许中间态如 "12."） */
     var amountText by mutableStateOf(fmt(bill.money)); private set
     var feeText by mutableStateOf(if (bill.fee == 0.0) "" else fmt(bill.fee)); private set

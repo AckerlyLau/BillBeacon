@@ -29,15 +29,15 @@ interface RefundMatchDao {
     suspend fun byTarget(remoteId: String): List<RefundMatchModel>
 
     @Query("""
-        SELECT EXISTS(SELECT 1 FROM refund_match WHERE
+        SELECT EXISTS(SELECT 1 FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND
             ((:localId>0 AND localBillId=:localId) OR (:remoteId!='' AND
                (targetRemoteId=:remoteId OR localBillId IN (
                    SELECT a.localBillId FROM mcp_write_audit a
-                   WHERE a.remoteBillId=:remoteId AND $ACTIVE_LINK
+                   WHERE a.remoteBillId=:remoteId AND $ACTIVE_LINK AND (:endpointChangedAt=0 OR a.createdAt>:endpointChangedAt)
                ))))
             AND $ACTIVE_REFUND)
     """)
-    suspend fun hasActiveLink(localId: Long, remoteId: String): Boolean
+    suspend fun hasActiveLink(localId: Long, remoteId: String, endpointChangedAt: Long = 0L): Boolean
 
     @Query("""
         DELETE FROM refund_match WHERE status='suggested' AND writeLogIdsJson='[]'
@@ -62,17 +62,17 @@ interface RefundMatchDao {
     suspend fun attachSuggestion(matchId: Long, billId: Long, target: String, amount: Double): Int
 
     @Query("""
-        SELECT EXISTS(SELECT 1 FROM refund_match WHERE targetRemoteId=:id AND
+        SELECT EXISTS(SELECT 1 FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND
             (status='confirmed' OR (status='failed' AND writeLogIdsJson!='[]')))
     """)
-    suspend fun hasUnfinishedRefund(id: String): Boolean
+    suspend fun hasUnfinishedRefund(id: String, endpointChangedAt: Long = 0L): Boolean
 
     @Query("""
-        SELECT EXISTS(SELECT 1 FROM refund_match WHERE targetRemoteId=:id AND
+        SELECT EXISTS(SELECT 1 FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND
             $ACTIVE_REFUND AND (updatedAt>=:since OR status IN ('failed','confirmed')))
     """)
-    suspend fun preserveSnapshot(id: String, since: Long): Boolean
+    suspend fun preserveSnapshot(id: String, since: Long, endpointChangedAt: Long = 0L): Boolean
 
-    @Query("SELECT * FROM refund_match WHERE targetRemoteId=:id AND status='applied' AND strategy='strategy_a_adjust_origin' AND matchType='partial'")
-    suspend fun adjustments(id: String): List<RefundMatchModel>
+    @Query("SELECT * FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND status='applied' AND strategy='strategy_a_adjust_origin' AND matchType='partial'")
+    suspend fun adjustments(id: String, endpointChangedAt: Long = 0L): List<RefundMatchModel>
 }

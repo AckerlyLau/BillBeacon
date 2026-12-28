@@ -24,6 +24,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import net.ankio.auto.R
+import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.http.api.BookNameAPI
 
@@ -77,7 +79,11 @@ class SyncViewModel : ViewModel() {
         if (!syncSupported.value) return
         viewModelScope.launch {
             stopPolling()
-            syncState.value = if (AppAdapterManager.adapter().syncAssets().success) SyncState.SYNCED else SyncState.NOT_SYNCED
+            val result = AppAdapterManager.adapter().syncAssets()
+            syncState.value = if (result.success) SyncState.SYNCED else SyncState.NOT_SYNCED
+            if (!result.success) {
+                if (result.reason.isBlank()) ToastUtils.warn(R.string.yimu_error) else ToastUtils.warn(result.reason)
+            }
         }
     }
 

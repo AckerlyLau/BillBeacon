@@ -7,7 +7,9 @@ import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpJsonRpc
+import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class YiMuReviewPipeline(
@@ -17,6 +19,8 @@ class YiMuReviewPipeline(
     private val allowWrite: Boolean = true,
     private val analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
 ) {
+    private val endpointChangedAt get() = client.endpointChangedAt
+
     companion object {
         @Volatile var onPending: ((ExternalBillModel) -> Unit)? = null
 
@@ -38,13 +42,13 @@ class YiMuReviewPipeline(
     internal suspend fun cacheHistory(remote: ExternalBillModel, started: Long, overlapping: Boolean): Unit = reviewGate.withLock {
         val db = Db.get()
         db.withTransaction<Unit> {
-            if (YiMuSyncBatch.stale(remote.remoteId)) return@withTransaction
+            if (!remote.belongsToEndpoint(endpointChangedAt) || YiMuSyncBatch.stale(remote.remoteId)) return@withTransaction
             val dao = db.externalBillDao()
-            val old = dao.find(remote.source, remote.remoteId)
-            val row = remote.mergeRemote(old, started) ?: return@withTransaction
+            val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
+            val row = remote.mergeRemote(old, started, endpointChangedAt) ?: return@withTransaction
             dao.upsert(when {
                 row.origin != "history" || row.reviewState != "none" -> row
-                db.mcpWriteAuditDao().activeForRemote(row.remoteId).any { it.action != "link" } ||
+                db.mcpWriteAuditDao().activeForRemote(row.remoteId, endpointChangedAt).any { it.action != "link" } ||
                     YiMuSelfWrites.consume(row) -> row.copy(origin = "self_written")
                 overlapping -> row.copy(suggestedPatchJson = BASELINE)
                 else -> row
@@ -57,12 +61,13 @@ class YiMuReviewPipeline(
         remote: ExternalBillModel, queryStarted: Long = Long.MAX_VALUE, incremental: Boolean = false,
     ): ExternalBillModel? {
         require(remote.source == "yimu_mcp" && remote.remoteId.isNotBlank())
+        if (!remote.belongsToEndpoint(endpointChangedAt)) return null
         val db = Db.get()
         val dao = db.externalBillDao()
         val row = reviewGate.withLock {
             if (YiMuSyncBatch.stale(remote.remoteId)) return null
-            val old = dao.find(remote.source, remote.remoteId)
-            val merged = remote.mergeRemote(old, queryStarted) ?: return null
+            val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
+            val merged = remote.mergeRemote(old, queryStarted, endpointChangedAt) ?: return null
             // 自动增量的五分钟回看只补漏单，不重新分析已见 ID 或认领同金额的新来源。
             if (old?.reviewState == "duplicate_suspected" ||
                 incremental && old != null && (old.reviewState != "none" || old.suggestedPatchJson == BASELINE)
@@ -71,12 +76,12 @@ class YiMuReviewPipeline(
                 return null
             }
             // 自动认领不等于本机新增。后续独立的微信/短信父单仍能提供互补信息。
-            val links = db.mcpWriteAuditDao().activeForRemote(remote.remoteId)
+            val links = db.mcpWriteAuditDao().activeForRemote(remote.remoteId, endpointChangedAt)
             if (links.any { it.action != "link" } || old?.origin == "self_written" || YiMuSelfWrites.consume(remote)) {
                 dao.upsert(merged.copy(origin = "self_written"))
                 return null
             }
-            val duplicate = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId })
+            val duplicate = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId }, endpointChangedAt)
             if (duplicate != null) {
                 val saved = reconcilePair(client, merged, duplicate, "sentinel", mergeLevel, allowWrite, analyze, mode).row
                 return if (old?.reviewState in setOf("applied", "ignored")) null else saved
@@ -91,26 +96,24 @@ class YiMuReviewPipeline(
         // 单独分类可能需要 AI。释放查重互斥，完成后再核对分析期间新来的本地来源。
         val suggestion = analyze?.invoke(row) ?: reviewRules(row)
         return reviewGate.withLock {
-            if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().wasAdded(row.remoteId)) return null
-            val latest = dao.find(row.source, row.remoteId)
+            if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().wasAdded(row.remoteId, endpointChangedAt)) return null
+            val latest = dao.find(row.source, row.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             if (latest != null && (latest.origin != "history" || latest.reviewState != "none" ||
                     latest.refundedAmount != row.refundedAmount)) return null
-            val duplicate = findDuplicateLocal(row)
+            val duplicate = findDuplicateLocal(row, endpointChangedAt = endpointChangedAt)
             if (duplicate != null) return reconcilePair(client, row, duplicate, "sentinel", mergeLevel, allowWrite, analyze, mode).row
             val patch = suggestion.changes(row)
             val state = if (patch.size() == 0) "reviewed" else "pending"
-            val categoryChange = patch.has("category") || patch.has("sub_category")
             patch.add("categoryTrace", McpJsonRpc.gson.toJsonTree(suggestion.decision(row)))
             val saved = db.withTransaction { saveReview(row, state, patch) }
-            val auto = if (categoryChange && (suggestion.fromRule || suggestion.fromAi))
-                suggestion.autoCategory(YiMuMergeLevel.parse(mergeLevel), mode)
-            else mode == "auto_apply" && suggestion.confidence >= 0.85
-            if (allowWrite && auto && saved.reviewState == "pending" && saved.refundedAmount <= 0 &&
-                !db.refundMatchDao().hasActiveLink(0, saved.remoteId)
+            if (allowWrite && suggestion.canApplySingle(mode) && saved.reviewState == "pending" && saved.refundedAmount <= 0 &&
+                !db.refundMatchDao().hasActiveLink(0, saved.remoteId, endpointChangedAt)
             ) {
                 val current: ExternalBillModel?
                 try {
-                    runCatchingExceptCancel { applySuggestion(saved.id, null) }
+                    runCatchingExceptCancel { applySuggestion(saved.id, null) }.onFailure {
+                        ServerLog.w("YiMu auto review failed " + ((it as? McpException)?.diagnostic() ?: "local"))
+                    }
                 } finally {
                     current = withContext(NonCancellable) { dao.byId(saved.id)?.also { notifyReview(it) } }
                 }
@@ -121,7 +124,7 @@ class YiMuReviewPipeline(
 
     /** 新的子来源只能补全已有匹配。绝不重新提交先前失败的新增，也不改动用户已裁决的账单。 */
     internal suspend fun afterMerge(id: Long) =
-        reviewMergedSources(id, mergeLevel, client.takeIf { allowWrite }, analyze, mode)
+        reviewMergedSources(id, mergeLevel, client.takeIf { allowWrite }, analyze, mode, endpointChangedAt)
 
     suspend fun applyReviewSuggestion(externalBillId: Long, categoryOverride: String? = null) =
         reviewGate.withLock { applySuggestion(externalBillId, categoryOverride) }
@@ -129,6 +132,7 @@ class YiMuReviewPipeline(
     private suspend fun applySuggestion(externalBillId: Long, categoryOverride: String?) {
         val dao = Db.get().externalBillDao()
         var row = requireNotNull(dao.byId(externalBillId))
+        if (!row.belongsToEndpoint(endpointChangedAt)) changedBill()
         require(row.reviewState == "pending" && row.origin == "external_auto" && row.source == "yimu_mcp")
         val data = row.reviewData()
         val metadata = data.evidence()
@@ -175,7 +179,14 @@ class YiMuReviewPipeline(
         if (tags.isNotEmpty()) {
             val after = row.copy(tagsJson = McpJsonRpc.gson.toJson((row.tagNames() + tags).distinct()))
                 .withFingerprint().withReviewData(metadata, "applied")
-            client.setBillTags(listOf(row.remoteId), tags, emptyList(), true, 0, after)
+            try {
+                client.setBillTags(listOf(row.remoteId), tags, emptyList(), true, 0, after)
+            } catch (e: McpException) {
+                if (changes.size() == 0) throw e
+                val completed = if (changes.has("category") || changes.has("sub_category")) "分类已更新" else "账单已更新"
+                throw McpException(e.kind, "$completed，标签未完成，请重试标签：${e.message}",
+                    e.code, e.httpCode, e.ioFailure, e.toolFailure, safeToFallback = false)
+            }
         }
     }
 }

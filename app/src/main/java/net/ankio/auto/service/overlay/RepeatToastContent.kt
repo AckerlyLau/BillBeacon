@@ -42,23 +42,23 @@ object RepeatToastTags {
 /** 重复账单悬浮提示：胶囊底 + 信息图标 + 文案 + 可选动作（空字符串隐藏） */
 @Composable
 fun RepeatToastContent(message: String, action: String, onAction: () -> Unit) {
-    val c = AnkioTheme.colorScheme
+    val c = AnkioTheme.design.colors
     val t = AnkioTheme.textStyles
     Row(
-        Modifier.background(c.secondaryContainer, RoundedCornerShape(999.dp))
+        Modifier.background(c.accentSoft, RoundedCornerShape(999.dp))
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
             painterResource(R.drawable.ic_info), null, Modifier.size(24.dp),
-            colorFilter = ColorFilter.tint(c.onPrimaryContainer),
+            colorFilter = ColorFilter.tint(c.accent),
         )
         Spacer(Modifier.width(8.dp))
-        ThemeText(message, t.body1, c.onPrimaryContainer, Modifier.weight(1f, fill = false).testTag(RepeatToastTags.MESSAGE))
+        ThemeText(message, t.body1, c.text, Modifier.weight(1f, fill = false).testTag(RepeatToastTags.MESSAGE))
         if (action.isNotEmpty()) {
             Spacer(Modifier.width(12.dp))
             ThemeText(
-                action, t.body2, c.primary,
+                action, t.body2, c.accent,
                 Modifier.testTag(RepeatToastTags.ACTION).clickable(onClick = onAction)
                     .padding(start = 8.dp, end = 6.dp),
             )

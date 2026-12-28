@@ -41,6 +41,7 @@ class AiFailure internal constructor(val code: String) : IOException(description
                 "network" -> "网络连接失败"
                 "empty", "response" -> "模型响应解析失败"
                 "redirect" -> "已阻止向其他地址转发模型请求"
+                "output_truncated" -> "模型回复达到输出上限，内容未完成"
                 "context_overflow" -> "对话超过模型上下文上限"
                 "limit" -> "已达到调用或内容上限"
                 else -> if (code.matches(Regex("""http_[345]\d{2}"""))) "服务端请求失败"

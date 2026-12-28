@@ -26,6 +26,10 @@ data class ReviewSuggestion(
     val fromRule: Boolean = false, val fromAi: Boolean = false,
     val trace: CategoryTrace? = null,
 ) {
+    /** 单边新单必须明确授权且命中高置信规则；多来源融合另按合并档位裁决。 */
+    internal fun canApplySingle(mode: String) =
+        mode == "auto_apply" && fromRule && !fromAi && confidence >= 0.85
+
     internal fun autoCategory(level: YiMuMergeLevel, mode: String) = mode == "auto_apply" ||
         fromRule && (level == YiMuMergeLevel.STANDARD || level == YiMuMergeLevel.AGGRESSIVE)
 

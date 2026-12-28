@@ -36,6 +36,72 @@ class WriteReceiptTest : CoreTestBase() {
         }
     }
 
+    @Test fun operationSnapshotsVerifyBillIdsButUndoTargetsTheWriteLog() {
+        fun verify(action: String, key: String, snapshot: Any) =
+            YiMuWriteTarget(args("id" to 41), action).apply { check(args(key to snapshot)) }
+        val bill = args("id" to 41)
+        assertEquals(listOf("41"), verify("delete_bill", "deleted", bill).remoteIds)
+        assertEquals(listOf("41"), verify("update_bill", "updated", args("bill_id" to "41")).remoteIds)
+        assertTrue(verify("undo_write", "undone", args("id" to 99)).remoteIds.isEmpty())
+        val added = YiMuWriteTarget(input.params(), "add_bill")
+        added.check(args("added" to bill))
+        assertEquals(listOf("41"), added.remoteIds)
+        for ((action, key) in listOf("delete_bill" to "deleted", "update_bill" to "updated")) {
+            for (other in listOf(args("id" to 42), args("bill_id" to "42"), listOf(args("id" to 42)))) {
+                val failure = runCatching { verify(action, key, other) }.exceptionOrNull() as McpException
+                assertEquals(McpException.ToolFailure.TARGET_MISMATCH, failure.toolFailure)
+            }
+            assertTrue(runCatching { verify(action, key, args()) }.isFailure)
+        }
+    }
+
+    @Test fun operationArraysRequireTheRequestedCountAndPreserveAddedIds() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            val inputs = listOf(input, input.copy(amount = 25.0))
+            server.nextToolResponse = """{"success":true,"added":[{"id":51}],"write_log_id":12}"""
+            assertTrue(runCatching { client.addBills(inputs) }.isFailure)
+            assertEquals(0, mirrors.count())
+            server.nextToolResponse = """{"success":true,"added":[{"id":51,"location":"示例地点"},{"bill_id":"52"}],"write_log_id":13}"""
+            assertEquals(listOf("51", "52"), client.addBills(inputs).remoteIds)
+            assertEquals("示例地点", mirrors.find("yimu_mcp", "51")!!.location)
+            assertEquals(25.0, mirrors.find("yimu_mcp", "52")!!.money, 0.0)
+        }
+    }
+
+    @Test fun updatedFieldsTransferSnapshotAndNestedUndoRespectDifferentIds() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            server.nextToolResponse = """{"updated":["category","remark"],"bill_id":18}"""
+            assertEquals("18", client.updateBill("18", BillPatch(category = "午餐", remark = "调整",
+                account = " ", book = "")).remoteId)
+            assertEquals(setOf("id", "category", "remark"), server.last("update_bill").keySet())
+            server.nextToolResponse = """{"transfer":{"id":21,"book_name":"家庭"}}"""
+            assertEquals("21", client.addTransfer("甲", "乙", 3.0, 0.0, input.time, "").remoteId)
+            assertEquals("家庭", mirrors.find("yimu_mcp", "21")!!.bookName)
+            server.nextToolResponse = """{"undone":{"write_log_id":23,"bill_id":21},"write_log_id":24}"""
+            assertEquals(listOf("21"), client.undoWrite("23").remoteIds)
+            server.nextToolResponse = """{"undone":"update_bill","write_log_id":25}"""
+            assertTrue(client.undoWrite("24").remoteIds.isEmpty())
+        }
+    }
+
+    @Test fun addedMirrorsUseDefaultBookAndAccountReportedByYiMu() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            val item = input.copy(account = "", book = "")
+            server.nextToolResponse = """{"bill_id":31,"book_name":"家庭","account":"现金"}"""
+            client.addBill(item)
+            server.nextToolResponse = """{"book_name":"家庭","added":[{"id":32,"account":"现金"}]}"""
+            client.addBills(listOf(item))
+            for (id in listOf("31", "32")) {
+                val saved = mirrors.find("yimu_mcp", id)!!
+                assertEquals("家庭", saved.bookName)
+                assertEquals("现金", saved.account)
+            }
+        }
+    }
+
     @Test fun onlyTheSpecifiedBillCanBeMissingAndBusinessHintsExcludeCredentials() {
         fun denied(text: String) = runCatching {
             YiMuWriteTarget(args("id" to "12345"), "delete_bill").check(args("success" to false, "message" to text))

@@ -193,7 +193,7 @@ class BillNotificationTest : AppServerTestBase() {
 
     @Test fun autoAppliedCategoryLeavesNoReviewNotification() = checkCategoryReview("auto_apply", "applied")
 
-    @Test fun deterministicMappingAppliesEvenInSuggestionMode() = checkCategoryReview("suggest", "applied")
+    @Test fun deterministicMappingInSuggestionModeNotifiesWithoutWriting() = checkCategoryReview("suggest", "pending")
 
     @Test fun failedAutoApplyStillNeedsReview() = checkCategoryReview("auto_apply", "pending", refused = true)
 
@@ -211,7 +211,8 @@ class BillNotificationTest : AppServerTestBase() {
             YiMuMcpAPI.pullAndReview(PrefManager.yimuConfig(), days = 7)
         }
         val row = result.newBills.single()
-        assertEquals(listOf("query_bills", "update_bill"), server.tools)
+        val expectedCalls = if (mode == "suggest") listOf("query_bills") else listOf("query_bills", "update_bill")
+        assertEquals(expectedCalls, server.tools)
         assertEquals(expectedState, row.reviewState)
         val pending = if (expectedState == "pending") 1 else 0
         assertEquals(if (pending == 1) "餐饮" else "早餐", row.category)

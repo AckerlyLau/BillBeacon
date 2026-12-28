@@ -36,7 +36,10 @@ class AiSummaryPage : ComposePage() {
     @Composable
     override fun Content() {
         // 功能关闭时直接返回
-        LaunchedEffect(Unit) { if (!PrefManager.aiMonthlySummary) navigateUp() }
+        if (!PrefManager.featureAiAvailable || !PrefManager.aiMonthlySummary) {
+            LaunchedEffect(Unit) { navigateUp() }
+            return
+        }
         val vm = viewModel<AiSummaryViewModel>(factory = viewModelFactory {
             initializer {
                 AiSummaryViewModel(AnalysisTaskRepository.Default, { m ->

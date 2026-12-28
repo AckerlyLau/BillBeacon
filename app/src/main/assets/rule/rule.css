@@ -461,19 +461,16 @@ div.CodeMirror span.CodeMirror-nonmatchingbracket {
 }
 
 .CodeMirror-scroll {
-    overflow: scroll !important;
-    margin-bottom: -30px;
-    margin-right: -30px;
-    padding-bottom: 30px;
+    overflow: auto;
     height: auto;
-    max-height: min(40vh, 22em);
+    max-height: 22em;
+    padding: 4px 0;
     outline: 0;
     position: relative
 }
 
 .CodeMirror-sizer {
     position: relative;
-    border-right: 30px solid transparent
 }
 
 .CodeMirror-gutter-filler, .CodeMirror-hscrollbar, .CodeMirror-scrollbar-filler, .CodeMirror-vscrollbar {

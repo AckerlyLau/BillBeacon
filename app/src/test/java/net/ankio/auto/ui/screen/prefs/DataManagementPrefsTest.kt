@@ -122,4 +122,16 @@ class DataManagementPrefsTest {
         val p = c.find("setting_webdav_password") as TextPref
         assertTrue(p.password)
     }
+
+    @Test fun changedTargetsPromptForCredentialsAndRejectTokensInTheUrl() {
+        store.setBool("webdavRebind", true)
+        store.setBool("exportRebind", true)
+        assertTrue((c.find("setting_webdav_user") as TextPref).set("other"))
+        val export = c.find("bill_export_url") as TextPref
+        assertTrue(export.set("https://example.invalid/post"))
+        assertFalse(export.set("https://example.invalid/post?token=sample"))
+        assertEquals("https://example.invalid/post", export.get())
+        assertEquals(listOf(R.string.webdav_rebind_required, R.string.export_rebind_required,
+            R.string.backup_invalid_url).map { "notice:$it" }, log)
+    }
 }

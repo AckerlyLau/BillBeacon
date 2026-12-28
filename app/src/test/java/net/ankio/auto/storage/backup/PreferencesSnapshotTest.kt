@@ -53,6 +53,19 @@ class PreferencesSnapshotTest {
     }
 
     @Test
+    fun transferUrlsInOldSettingsDoNotCopyCredentialsIntoPlainBackups() {
+        val backup = tmp.newFolder("backup")
+        PreferencesSnapshot.backup(tmp.newFolder("data"), backup, mapOf(
+            "bill_export_url" to "https://nas.invalid/export?token=sample-token&format=json",
+            "setting_webdav_url" to "https://sample-user:sample-pass@dav.invalid/files",
+        ))
+        val settings = backup.resolve("data_dir/shared_prefs/settings.xml").readText()
+        assertFalse("sample-" in settings)
+        assertTrue("https://nas.invalid/export?format=json" in settings)
+        assertTrue("https://dav.invalid/files" in settings)
+    }
+
+    @Test
     fun backup_withOnlyMmkvUsesTypedSnapshot() {
         val dataDir = tmp.newFolder("data")
         dataDir.write("files/mmkv/settings", "mmkv-only")

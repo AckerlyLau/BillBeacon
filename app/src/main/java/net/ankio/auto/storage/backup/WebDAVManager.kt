@@ -24,6 +24,7 @@ import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
 import okhttp3.Credentials
 import okhttp3.HttpUrl
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.io.File
 
@@ -35,6 +36,9 @@ class WebDAVManager {
 
     init {
         val (url, user, password) = synchronized(PrefManager) {
+            autoApp.backupStep(R.string.webdav_rebind_required) {
+                check(!PrefManager.requiresRebind(Setting.WEBDAV_PASSWORD))
+            }
             Triple(PrefManager.webdavUrl.trim(), PrefManager.webdavUser, PrefManager.webdavPassword)
         }
         directory = autoApp.backupStep(R.string.setting_webdav_config_incomplete) {

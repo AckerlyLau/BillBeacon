@@ -12,6 +12,7 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.RuleChangeAuditModel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.BillQuery
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.settings.CaptureConfigMirror
@@ -131,9 +132,9 @@ class RuleChangeExecutor(
                         val remote = bills.singleOrNull { it.remoteId == target.remoteId } ?: return@run
                         val now = System.currentTimeMillis()
                         if (target.time !in (now - 7 * DAY)..now || mirror.source != "yimu_mcp" ||
-                            !target.matches(mirror) || !target.matches(remote)) return@run
+                            !mirror.belongsToEndpoint(config.endpointChangedAt) || !target.matches(mirror) || !target.matches(remote)) return@run
                         suspend fun contextCurrent(): Boolean {
-                            val context = db.mcpWriteAuditDao().contexts(listOf(target.remoteId)).firstOrNull()?.local
+                            val context = db.mcpWriteAuditDao().contexts(listOf(target.remoteId), config.endpointChangedAt).firstOrNull()?.local
                             return target.matchesContext(context)
                         }
                         var stale = false

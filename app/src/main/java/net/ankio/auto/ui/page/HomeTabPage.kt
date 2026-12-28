@@ -30,11 +30,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.BuildConfig
@@ -46,6 +49,7 @@ import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.AppDialog
 import net.ankio.auto.ui.dialog.BillEditorDialog
 import net.ankio.auto.ui.dialog.BookSelectorDialog
+import net.ankio.auto.ui.screen.bill.BillSource
 import net.ankio.auto.ui.screen.bill.BillRepository
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.home.home.HomeEnv
@@ -69,6 +73,25 @@ import net.ankio.auto.utils.CustomTabsHelper
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ledger.yimu.LedgerBillView
 import org.ezbook.server.tools.runCatchingExceptCancel
+
+/** 由 TABS 的 ViewModelStore 持有，切回首页先显示同源数据。 */
+internal class RecentBillsViewModel : ViewModel() {
+    private var cached by mutableStateOf<Pair<BillSource, LedgerBillView>?>(null)
+
+    fun forSource(source: BillSource) = cached?.takeIf { it.first == source }?.second
+
+    suspend fun refresh(source: BillSource, load: suspend () -> LedgerBillView) {
+        val previous = forSource(source)
+        if (previous == null) cached = null
+        val result = runCatchingExceptCancel { load() }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        cached = source to when {
+            result == null -> (previous ?: LedgerBillView(emptyList())).copy(degraded = source.bidirectional)
+            result.degraded && result.groups.isEmpty() && previous != null -> previous.copy(degraded = true)
+            else -> result
+        }
+    }
+}
 
 /** 首页 —— nav_graph 宿主 */
 class HomeTabPage : ComposePage() {
@@ -128,9 +151,11 @@ class HomeTabPage : ComposePage() {
                 onNavigateToAiSummary = { nav.navigate(R.id.aiSummaryPage) },
                 onNavigateToStatistics = { nav.navigate(R.id.statisticPage) },
             )
-            val recent by produceState<LedgerBillView?>(null, tick) {
-                if (tick > 0) value = runCatchingExceptCancel { BillRepository.Default.recent() }
-                    .getOrDefault(LedgerBillView(emptyList()))
+            val recentVm = viewModel<RecentBillsViewModel>()
+            val source = remember(tick) { BillRepository.Default.source }
+            val recent = recentVm.forSource(source)
+            LaunchedEffect(tick, source) {
+                if (tick > 0) recentVm.refresh(source) { BillRepository.Default.recent() }
             }
             val canSync by produceState(false, adapter, tick) {
                 value = withContext(Dispatchers.IO) { adapter.supportSyncAssets() }
@@ -156,7 +181,7 @@ class HomeTabPage : ComposePage() {
                     onReveal = monthly::togglePrivacy,
                 ) { bill ->
                     val link = recent?.remoteLinks?.get(bill.id)
-                    if (recent?.degraded == true || BillRepository.Default.capabilities.isBidirectionalMcp != (link != null)) {
+                    if (recent?.degraded == true || source != BillRepository.Default.source || source.bidirectional != (link != null)) {
                         ToastUtils.warn(R.string.buffer_read_only)
                     } else BillEditorDialog.showLedgerBill(requireContext(), bill, link) {
                         resumeTick++
@@ -175,7 +200,7 @@ class HomeTabPage : ComposePage() {
                                 if (result.success) {
                                     resumeTick++
                                     ToastUtils.info(R.string.sync_state_success)
-                                } else ToastUtils.error(R.string.yimu_error)
+                                } else ToastUtils.error(result.reason.ifBlank { getString(R.string.yimu_error) })
                             } finally {
                                 syncing = false
                             }

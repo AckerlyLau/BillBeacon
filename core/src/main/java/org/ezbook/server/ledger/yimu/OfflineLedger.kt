@@ -57,21 +57,23 @@ internal data class CachedBill(
 }
 
 /** 批量读取关联，避免逐笔查询。过滤掉 0 号本地 ID，纯远端编辑不生成自动记账关联。 */
-internal suspend fun AppDatabase.links(local: List<BillInfoModel>, remote: List<ExternalBillModel>): Set<LedgerLink> {
+internal suspend fun AppDatabase.links(local: List<BillInfoModel>, remote: List<ExternalBillModel>, endpointChangedAt: Long = 0L): Set<LedgerLink> {
     val left = local.map { it.id }.chunked(400)
     val right = remote.map { it.remoteId }.filter { it.isNotBlank() }.distinct().chunked(400)
     return buildSet {
         repeat(maxOf(left.size, right.size)) { i ->
-            addAll(mcpWriteAuditDao().ledgerLinks(left.getOrNull(i).orEmpty(), right.getOrNull(i).orEmpty()))
+            addAll(mcpWriteAuditDao().ledgerLinks(left.getOrNull(i).orEmpty(), right.getOrNull(i).orEmpty(), endpointChangedAt))
         }
     }
 }
 
 /** 双向账本离线投影仅用一木镜像。策略 A 的镜像保留原值供退款校验，展示时还原净额。 */
-internal suspend fun AppDatabase.remoteRows(start: Long, end: Long): List<CachedBill> = withTransaction {
-    val adjustments = refundMatchDao().byStatus("applied").filter { it.strategy == ADJUST_ORIGIN }
+internal suspend fun AppDatabase.remoteRows(start: Long, end: Long, endpointChangedAt: Long = 0L): List<CachedBill> = withTransaction {
+    val adjustments = refundMatchDao().byStatus("applied").filter {
+        it.strategy == ADJUST_ORIGIN && (endpointChangedAt == 0L || it.createdAt > endpointChangedAt)
+    }
         .groupBy { it.targetRemoteId }
-    externalBillDao().ledgerRange(start, end).mapNotNull { row ->
+    externalBillDao().ledgerRange(start, end).filter { it.belongsToEndpoint(endpointChangedAt) }.mapNotNull { row ->
         val refunds = adjustments[row.remoteId].orEmpty()
         if (refunds.any { it.matchType == "full" }) return@mapNotNull null
         val net = if (refunds.isEmpty()) row else row.copy(money = (row.money - refunds.sumOf { it.refundAmount }).roundAmount())
@@ -80,23 +82,23 @@ internal suspend fun AppDatabase.remoteRows(start: Long, end: Long): List<Cached
 }
 
 /** 本地仅补充镜像未覆盖的记录。先去重再按账本和检索条件过滤，避免旧版重新出现。 */
-internal suspend fun AppDatabase.offlineRows(start: Long, end: Long): List<CachedBill> = withTransaction {
+internal suspend fun AppDatabase.offlineRows(start: Long, end: Long, endpointChangedAt: Long = 0L): List<CachedBill> = withTransaction {
     val local = billInfoDao().getBillsByTimeRange(start, end)
-    val mirrors = externalBillDao().ledgerRange(start, end)
+    val mirrors = externalBillDao().ledgerRange(start, end).filter { it.belongsToEndpoint(endpointChangedAt) }
     val byId = local.associateBy { it.id }
-    val applied = refundMatchDao().byStatus("applied")
+    val applied = refundMatchDao().byStatus("applied").filter { endpointChangedAt == 0L || it.createdAt > endpointChangedAt }
     val origins = buildMap {
         for (match in applied) match.originDigest?.let { put(match.targetRemoteId, it) }
     }
     val visible = mirrors.mapTo(hashSetOf()) { it.remoteId }
     val missing = origins.keys - visible
-    val active = (links(local, mirrors) + missing.chunked(400).flatMap {
-        mcpWriteAuditDao().ledgerLinks(emptyList(), it)
+    val active = (links(local, mirrors, endpointChangedAt) + missing.chunked(400).flatMap {
+        mcpWriteAuditDao().ledgerLinks(emptyList(), it, endpointChangedAt)
     }).filter { it.remoteBillId.isNotBlank() }
     val linked = active.associate { it.remoteBillId to it.localBillId }
     // 一木账单改到窗口外后也不能重复使用本地旧日期。
     val moved = (active.map { it.remoteBillId } + missing).distinct().filterNot { it in visible }.chunked(400)
-        .flatMap { externalBillDao().cachedIds(it) }.toSet()
+        .flatMap { externalBillDao().cachedIds(it, endpointChangedAt) }.toSet()
     val covered = active.filter { it.remoteBillId in visible || it.remoteBillId in moved }.map { it.localBillId }.toSet()
     val adjusted = applied.filter { it.strategy == ADJUST_ORIGIN }
     val adjustments = adjusted.groupBy { it.targetRemoteId }

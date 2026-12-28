@@ -53,6 +53,7 @@ class AssetEditViewModelTest {
         vm.updateName("零钱"); vm.selectIcon(repo.iconList[2]); assertEquals("零钱", vm.name)
         vm.updateType(AssetsType.CREDIT); vm.updateCurrency(Currency.USD)
         vm.save()
+        vm.save()
         val m = repo.saved.single()
         assertEquals(listOf("零钱", "u/招商银行"), listOf(m.name, m.icon))
         assertEquals(AssetsType.CREDIT, m.type); assertEquals(Currency.USD, m.currency)

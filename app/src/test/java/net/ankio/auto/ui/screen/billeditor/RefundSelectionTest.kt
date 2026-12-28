@@ -479,7 +479,7 @@ class RefundSelectionTest : AppServerTestBase() {
         assertTrue("batch sync must not replace the chosen version", selection(saved) == chosen)
         val notice = ShadowToast.getTextOfLatestToast().orEmpty()
         assertTrue(app.getString(R.string.sync_partial, 0, 1) in notice)
-        assertTrue(app.getString(R.string.yimu_refund_pending_check) in notice)
+        assertTrue("原单已变更，请核对后重新选择" in notice)
 
         // 重新打开后明确选取同号原单，更新金额应使用 80 - 15，而非旧镜像的 50 - 15。
         val selected = queueInDialog(saved)
@@ -546,7 +546,7 @@ class RefundSelectionTest : AppServerTestBase() {
         val pending = immediateRefund { revision++ }
         assertFailureNotice()
         assertPreserved(pending)
-        assertEquals(app.getString(R.string.yimu_refund_pending_check), ShadowToast.getTextOfLatestToast())
+        assertEquals("原单已变更，请核对后重新选择", ShadowToast.getTextOfLatestToast())
     }
 
     @Test fun realEditorCanReselectTheNewVersionOfAnExpenseOnTheSameConnection() {

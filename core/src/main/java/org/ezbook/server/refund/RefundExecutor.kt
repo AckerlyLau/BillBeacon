@@ -1,5 +1,6 @@
 package org.ezbook.server.refund
 
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -57,7 +58,9 @@ class RefundExecutor(
     ): LedgerSyncResult {
         if (YiMuSyncBatch.detached(bill.id)) return failed("关联已变更，请核对后重新保存")
         val previous = if (bill.id > 0) matches.byLocalBill(bill.id) else emptyList()
+        val boundary = config.endpointChangedAt
         previous.firstOrNull { it.status == "applied" }?.let {
+            if (boundary > 0 && it.createdAt <= boundary) return failed("一木连接已更换，请核对已完成的退款")
             return if (it.targetRemoteId == bill.extendData && it.refundAmount == bill.money)
                 LedgerSyncResult(true, LedgerChannel.MCP, it.targetRemoteId)
             else failed("该退款已经完成，请核对原单")
@@ -72,17 +75,22 @@ class RefundExecutor(
             return failed("请先按本币确认退款金额")
         }
         if (!config.enabled || !config.silentWrite) return failed("原单退款需要一木 MCP 静默写入，请开启后重试")
-        val target = db.externalBillDao().find("yimu_mcp", bill.extendData)
+        val target = db.externalBillDao().find("yimu_mcp", bill.extendData)?.takeIf { it.belongsToEndpoint(boundary) }
             ?: return failed("未找到原消费，请刷新后重新选择")
         val choice = ongoing ?: previous.firstOrNull { it.status in setOf("suggested", "failed") }
+        if (choice != null && boundary > 0 && choice.createdAt <= boundary) {
+            return failed("一木连接已更换，请重新选择原消费")
+        }
         if (choice != null && (choice.targetRemoteId != target.remoteId || choice.refundAmount != bill.money ||
                 choice.hasSelection && !choice.matchesProof(target))) {
             return failed("原单已变更，请核对后重新选择")
         }
         if (!RefundDetector.isRefundSignal(bill) || !target.eligible(bill)) return failed("原单不可退款或可退余额不足，请重新选择")
-        val linkedIncome = db.mcpWriteAuditDao().activeForBill(bill.id).firstOrNull()
+        val linkedIncome = db.mcpWriteAuditDao().activeForBill(bill.id, boundary).firstOrNull()
         if (linkedIncome != null && ongoing == null) return failed("已有退款收入，请核对原单")
-        val applied = matches.byTarget(target.remoteId).filter { it.status == "applied" }
+        val applied = matches.byTarget(target.remoteId).filter {
+            it.status == "applied" && (boundary == 0L || it.createdAt > boundary)
+        }
         val partial = bill.money + 0.005 < target.money - target.refundedAmount
         val adjusted = applied.filter { it.strategy == A }.sumOf { it.refundAmount }
         val expectedNet = (target.money - adjusted).roundAmount()
@@ -99,7 +107,7 @@ class RefundExecutor(
             (choice?.hasSelection != true || db.billInfoDao().queryId(bill.id)?.let {
                 it.extendData == bill.extendData && it.money == bill.money && it.type == bill.type
             } == true) && db.externalBillDao().find("yimu_mcp", bill.extendData)?.let {
-                it.sameVersion(target) && it.eligible(bill)
+                it.belongsToEndpoint(boundary) && it.sameVersion(target) && it.eligible(bill)
             } == true
 
         suspend fun save(state: String, error: String = "") {

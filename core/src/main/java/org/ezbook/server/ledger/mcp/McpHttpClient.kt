@@ -242,7 +242,7 @@ class McpHttpClient private constructor(
             }
             // 即使握手自身已发包，这时还没有发出任何业务工具请求。
             if ((method == "initialize" || method == "notifications/initialized") && failure.unavailable) {
-                throw McpException(failure.kind, "一木 MCP 握手失败", failure.code,
+                throw McpException(failure.kind, failure.message ?: "一木 MCP 握手失败", failure.code,
                     failure.httpCode, failure.ioFailure, safeToFallback = true)
             }
             if (failure.kind == McpException.Kind.TOOL && redact(failure.message.orEmpty()) != failure.message) {
@@ -324,7 +324,7 @@ class McpHttpClient private constructor(
                 val data = line.substring(5).trim()
                 if (data.isEmpty() || data == "[DONE]") continue
                 val message = McpJsonRpc.parse(data)
-                if (message["id"]?.asString == id.toString()) return message
+                if (message["id"]?.takeIf { it.isJsonPrimitive }?.asString == id.toString()) return message
             }
             invalidResponse()
         }

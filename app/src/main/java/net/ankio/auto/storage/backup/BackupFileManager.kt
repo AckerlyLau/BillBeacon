@@ -66,11 +66,14 @@ class BackupFileManager(private val context: Context) {
             context.backupStep(R.string.backup_key_damaged) { BackupKey.current() }
         } else null
         context.backupStep(R.string.backup_preferences_failed) {
-            PrefManager.migrateCredentials()
-            PreferencesSnapshot.backup(context.dataDir, data, PrefManager.settingsForBackup())
-            val credentials = if (password != null && PrefManager.backupIncludeCredentials) {
-                PrefManager.credentialsForBackup()
-            } else emptyMap()
+            val (settings, credentials) = synchronized(PrefManager) {
+                PrefManager.migrateCredentials()
+                val keys = if (password != null && PrefManager.backupIncludeCredentials) {
+                    PrefManager.credentialsForBackup()
+                } else emptyMap()
+                PrefManager.settingsForBackup() to keys
+            }
+            PreferencesSnapshot.backup(context.dataDir, data, settings)
             if (credentials.isNotEmpty()) {
                 data.resolve(RestoreHandoff.CREDENTIALS).writeText(Gson().toJson(credentials))
             }

@@ -54,6 +54,7 @@ class CategoryEditViewModelTest {
         vm.selectIcon(repo.iconList[2])
         assertEquals("通勤", vm.name)
         vm.save()
+        vm.save()
         val m = repo.saved.single()
         assertEquals(listOf("通勤", "u/购物", "b1", "p"), listOf(m.name, m.icon, m.remoteBookId, m.remoteParentId))
         assertEquals(BillType.Income, m.type)

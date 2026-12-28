@@ -48,7 +48,10 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerSyncResult
+import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.yimu.DuplicateSnapshot
 import org.ezbook.server.ledger.yimu.MergeAudit
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.toDisplayBill
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.util.concurrent.TimeUnit
@@ -150,6 +153,7 @@ sealed class BufferEntry(
         val external: ExternalBillModel, val local: BillInfoModel?, val recommendedSide: String, sourceId: Long,
         val categoryTrace: CategoryTrace? = null,
     ) : BufferEntry("review:${external.id}", external.toDisplayBill(), sourceId, BufferStatus.DUPLICATE) {
+        val snapshot = DuplicateSnapshot(external, local)
         val recommendation get() = if (local != null && recommendedSide == "local")
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL else DuplicateResolution.KEEP_REMOTE
     }
@@ -159,7 +163,7 @@ internal suspend fun loadBuffer(since: Long): List<BufferEntry> {
     val locals = BillAPI.bufferBills(since).associateBy { it.id }
     val folded = mutableSetOf<Long>()
     val entries = mutableListOf<BufferEntry>()
-    for (row in YiMuMcpAPI.bufferReviews(since)) {
+    for (row in YiMuMcpAPI.bufferReviews(since, PrefManager.yimuConfig().endpointChangedAt)) {
         val patch = row.reviewPatch() ?: ReviewPatch()
         if (row.reviewState == "duplicate_suspected") {
             val id = patch.localBillId
@@ -281,18 +285,26 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         if (busy) return
         val current = entries.toHashSet()
         val targets = rows.filter { it.actionable && it in current }.distinctBy { it.key }
+        if (rows.any { it.actionable && it !in current }) {
+            ToastUtils.warn(R.string.sync_changed)
+            reload()
+            return
+        }
         if (targets.isEmpty() || edits != null && (reject || targets.size != 1)) return
         processAndRefresh {
-            var failedResult: LedgerSyncResult? = null
+            val failures = mutableListOf<String>()
             for (entry in targets) {
                 val result = runCatchingExceptCancel { apply(entry, reject, resolution, edits) }
-                    .getOrElse { LedgerSyncResult(false) }
-                if (!result.success) failedResult = result
-                else if (edits != null) rememberBillSettings(edits.bill, edits.rememberCategory, edits.rememberAsset)
+                    .getOrElse {
+                        LedgerSyncResult.failed((it as? McpException)?.message ?: autoApp.getString(R.string.buffer_unavailable))
+                    }
+                if (!result.success) failures += result.reason.ifBlank { autoApp.getString(R.string.buffer_action_failed) }
+                else if (edits != null) rememberBillSettings(edits.bill, edits.rememberCategory,
+                    edits.rememberAsset && PrefManager.featureAssetManage)
             }
-            failedResult?.let {
-                if (targets.size == 1 && it.reason.isNotBlank()) ToastUtils.warn(it.reason)
-                else ToastUtils.warn(R.string.buffer_action_failed)
+            failures.firstOrNull()?.let { reason ->
+                ToastUtils.warn(if (targets.size == 1) reason else
+                    autoApp.getString(R.string.buffer_batch_failure_reason, failures.size, reason))
             }
             selected = emptySet()
             multi = false
@@ -320,17 +332,21 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
             is BufferEntry.Local -> if (reject) LedgerSyncResult(BillAPI.removeIfCurrent(entry.bill))
                 else BillTool.syncBill(entry.bill.copy())
             is BufferEntry.CategoryReview -> {
+                val config = PrefManager.yimuConfig()
+                if (!entry.external.belongsToEndpoint(config.endpointChangedAt)) {
+                    return LedgerSyncResult.failed(autoApp.getString(R.string.yimu_edit_changed))
+                }
                 if (reject) YiMuMcpAPI.ignoreReview(entry.external.id)
                 else {
-                    if (!PrefManager.usesYiMuLedger()) return LedgerSyncResult(false)
-                    YiMuMcpAPI.applyReview(PrefManager.yimuConfig(), entry.external.id,
+                    if (!PrefManager.usesYiMuLedger()) return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
+                    YiMuMcpAPI.applyReview(config, entry.external.id,
                         categoryOverride = edits?.bill?.cateName)
                 }
                 LedgerSyncResult(true)
             }
             is BufferEntry.DuplicateReview -> AppAdapterManager.resolveDuplicate(
                 entry.external.id, if (reject) DuplicateResolution.KEEP_REMOTE else resolution ?: entry.recommendation,
-                editedBill = edits?.bill,
+                editedBill = edits?.bill, snapshot = entry.snapshot,
             )
         }
     }

@@ -1,5 +1,6 @@
 package org.ezbook.server.analysis
 
+import org.ezbook.server.ledger.yimu.analysisLedger
 import com.google.gson.Gson
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -14,6 +15,8 @@ import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AnalysisTaskModel
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.parseTime
 import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
@@ -214,6 +217,40 @@ class AnalysisTaskServiceTest : CoreTestBase() {
         assertEquals(0, dao.countByTimeRange(10, 20))
         dao.updateStatus(id, AnalysisTaskStatus.FAILED)
         assertNotNull(AnalysisTaskAPI.createTask("again", 10, 20))
+    }
+
+    @Test fun pendingTaskSendsOnlyTheSelectedLedgerAndNeverAnalyzesIncompletePages() = runBlocking<Unit> {
+        val time = parseTime("2026-04-23 12:00")!!
+        db.billInfoDao().insert(BillInfoModel(money = 27.0, time = time, shopName = "local-draft"))
+        val original = AnalysisLedger.provider
+        try {
+            MockWebServer().use { model ->
+                model.start()
+                enableSummary(model)
+                model.enqueue(response("""{"period":"本日"}"""))
+                FakeYiMuMcpServer().use { ledger ->
+                    val config = ledger.config()
+                    AnalysisLedger.provider = { config.analysisLedger() }
+                    ledger.respond = { name, _ ->
+                        if (name == "query_bills") """{"bills":[{"id":"E","type":"expense","time":$time,"amount":81.25}]}"""
+                        else null
+                    }
+                    val id = checkNotNull(AnalysisTaskAPI.createTask("本日", time, time + 1))
+                    assertEquals(AnalysisTaskStatus.COMPLETED, awaitTerminal(id).status)
+                    val body = model.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
+                    assertTrue(body.contains("81.25"))
+                    assertFalse(body.contains("local-draft"))
+                    ledger.respond = { _, _ -> """{"bills":[],"truncated":true}""" }
+                    val failed = checkNotNull(AnalysisTaskAPI.createTask("本日", time, time + 2))
+                    val task = awaitTerminal(failed)
+                    assertEquals(AnalysisTaskStatus.FAILED, task.status)
+                    assertTrue("一木" in task.errorMessage.orEmpty())
+                    assertEquals(1, model.requestCount)
+                }
+            }
+        } finally {
+            AnalysisLedger.provider = original
+        }
     }
 
     @Test fun noAiRequestWhenBothTotalsAreEmpty() = runBlocking<Unit> {

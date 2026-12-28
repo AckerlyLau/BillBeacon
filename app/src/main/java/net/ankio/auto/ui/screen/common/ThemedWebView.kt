@@ -15,6 +15,8 @@
 
 package net.ankio.auto.ui.screen.common
 
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -33,6 +35,7 @@ fun ThemedWebView(
     modifier: Modifier = Modifier,
     configure: (WebView) -> Unit = {},
     html: String? = null,
+    visible: Boolean = true,
     onRelease: () -> Unit = {},
 ) {
     val dark = AnkioTheme.colorScheme.surface.luminance() < 0.5f
@@ -40,6 +43,9 @@ fun ThemedWebView(
         modifier = modifier,
         factory = { ctx ->
             WebView(ctx).also { wv ->
+                wv.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                )
                 WebViewSupport.setup(wv, dark) { onReady(wv) }
                 configure(wv)
                 if (html != null) {
@@ -47,6 +53,7 @@ fun ThemedWebView(
                 } else wv.loadUrl(requireNotNull(url))
             }
         },
+        update = { it.visibility = if (visible) View.VISIBLE else View.INVISIBLE },
         onRelease = { view ->
             try { onRelease() } finally { WebViewSupport.destroy(view) }
         },

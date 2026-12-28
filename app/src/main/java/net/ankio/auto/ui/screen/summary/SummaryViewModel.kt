@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.summary
 
+import org.ezbook.server.ledger.yimu.analysisLedger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PeriodSelector
+import net.ankio.auto.utils.PrefManager
 import java.util.Calendar
 
 /** 整月显示为"YYYY年M月"，否则显示日期区间（与旧实现一致） */
@@ -50,7 +52,10 @@ fun summaryPeriodName(start: Long, end: Long): String {
 class SummaryViewModel(
     start: Long,
     end: Long,
-    private val load: suspend (Long, Long, String) -> Map<String, Any?>? = { s, e, p -> BillAPI.summary(s, e, p) },
+    private val load: suspend (Long, Long, String) -> Map<String, Any?>? = { s, e, p ->
+        val config = if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig().analysisLedger() else null
+        BillAPI.summary(s, e, p, config, PrefManager.baseCurrency)
+    },
 ) : ViewModel() {
 
     var start by mutableStateOf(start); private set
@@ -59,6 +64,7 @@ class SummaryViewModel(
     var missingRates by mutableStateOf(false); private set
     var privacy by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
+    var unavailable by mutableStateOf(false); private set
 
     private var loadJob: Job? = null
     var runJs: ((String) -> Unit)? = null
@@ -86,8 +92,13 @@ class SummaryViewModel(
         loading = true
         loadJob = viewModelScope.launch {
             try {
-                val result = load(from, to, summaryPeriodName(from, to)) ?: return@launch
+                val result = load(from, to, summaryPeriodName(from, to))
                 ensureActive()
+                unavailable = result == null
+                if (result == null) {
+                    missingRates = false
+                    return@launch
+                }
                 val basic = result["basicStats"] as? Map<*, *>
                 missingRates = ((basic?.get("missingRateCount") as? Number)?.toInt() ?: 0) > 0
                 js("window.setJson(${Gson().toJson(result)})")
@@ -95,6 +106,9 @@ class SummaryViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                ensureActive()
+                unavailable = true
+                missingRates = false
                 Logger.e("加载消费分析数据失败")
             } finally {
                 if (isActive) loading = false

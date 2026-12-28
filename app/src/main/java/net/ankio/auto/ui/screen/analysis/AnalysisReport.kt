@@ -20,6 +20,7 @@ data class AnalysisReport(
     val daily: List<ReportDay>,
     val merchants: List<ReportMerchant>,
     val insights: List<ReportInsight>,
+    val baseCurrency: String = "CNY",
 ) {
     val balance get() = income - expense
 }
@@ -156,5 +157,7 @@ fun buildAnalysisReport(ai: JsonObject, summary: JsonObject?, period: String, st
         daily = daily,
         merchants = merchants,
         insights = insights,
+        baseCurrency = listOf(basic?.str("baseCurrency"), summary?.str("baseCurrency"), ai.str("baseCurrency"))
+            .firstOrNull { !it.isNullOrBlank() }?.trim()?.uppercase(Locale.ROOT) ?: "CNY",
     )
 }

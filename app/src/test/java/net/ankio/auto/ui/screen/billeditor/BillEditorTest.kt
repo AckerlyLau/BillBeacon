@@ -64,6 +64,9 @@ class BillEditorLogicTest {
         assertEquals(listOf(BillType.ExpendReimbursement, BillType.ExpendLending, BillType.ExpendRepayment), BillEditorLogic.subTypes(BillType.Expend, all))
         assertEquals(listOf(BillType.IncomeRefund), BillEditorLogic.subTypes(BillType.Income, all.copy(reimbursement = false, debt = false)))
         assertTrue(BillEditorLogic.subTypes(BillType.Transfer, all).isEmpty())
+        val disabled = all.copy(assetManage = false, reimbursement = true)
+        assertTrue(BillEditorLogic.subTypes(BillType.Expend, disabled).isEmpty())
+        assertEquals(listOf(BillType.IncomeRefund), BillEditorLogic.subTypes(BillType.Income, disabled))
         assertFalse(BillEditorLogic.showFee(BillType.Income, all))
         assertFalse(BillEditorLogic.showTags(BillType.IncomeLending, all))
     }
@@ -332,6 +335,16 @@ class BillEditorScreenTest {
         state.prepareSave()
         assertEquals(BillType.IncomeRefund, state.bill.type)
         assertEquals("original", state.bill.extendData)
+    }
+
+    @Test fun hiddenAssetFeatureCannotRememberAnAccountOrOfferReimbursement() {
+        val features = BillEditorFeatures(assetManage = false, reimbursement = true)
+        val state = BillEditorState(bill(), features, true, true)
+        compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
+        compose.onNodeWithTag(BillEditorTags.REMEMBER_CATEGORY).assertExists()
+        compose.onNodeWithTag(BillEditorTags.REMEMBER_ASSET).assertDoesNotExist()
+        compose.onNodeWithTag(BillEditorTags.sub(BillType.ExpendReimbursement)).assertDoesNotExist()
+        assertFalse(state.rememberAsset)
     }
 
     @Test fun optionalTimeMemoryIsVisibleOnlyWhileRememberingCategory() {

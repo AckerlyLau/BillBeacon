@@ -62,6 +62,7 @@ class TagEditViewModelTest {
         vm.updateName(" 午餐 "); vm.updateGroup("餐饮")
         assertTrue(vm.canSave)
         vm.save()
+        vm.save()
         assertEquals("午餐", repo.saved.single().name)
         assertEquals(TagEditEvent.Saved(true), events.single())
     }

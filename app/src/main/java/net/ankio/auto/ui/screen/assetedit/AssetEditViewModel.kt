@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.Currency
@@ -66,9 +67,9 @@ class AssetEditViewModel(
 
     init {
         viewModelScope.launch {
-            icons = runCatching { repo.icons() }.getOrDefault(emptyList())
+            icons = runCatchingExceptCancel { repo.icons() }.getOrDefault(emptyList())
             if (isEditing) {
-                val r = runCatching { repo.get(assetId) }
+                val r = runCatchingExceptCancel { repo.get(assetId) }
                 val m = r.getOrNull()
                 if (m == null) {
                     onEvent(AssetEditEvent.Toast(if (r.isFailure) R.string.asset_load_failed else R.string.asset_not_found, true))
@@ -92,13 +93,18 @@ class AssetEditViewModel(
         selected = icon
     }
 
+    private var saving = false
+
     fun save() {
+        if (saving) return
         val n = name.trim()
         if (n.isEmpty()) { onEvent(AssetEditEvent.Toast(R.string.asset_name_empty, true)); return }
         val icon = selected ?: run { onEvent(AssetEditEvent.Toast(R.string.asset_icon_empty, true)); return }
         model.apply { this.name = n; this.icon = icon.icon; this.type = this@AssetEditViewModel.type; this.currency = this@AssetEditViewModel.currency }
+        saving = true
         viewModelScope.launch {
-            val id = runCatching { repo.save(model) }.getOrDefault(0L)
+            val id = runCatchingExceptCancel { repo.save(model) }.getOrDefault(0L)
+            if (id <= 0) saving = false
             if (id > 0) { onEvent(AssetEditEvent.Toast(R.string.save_asset_success, false)); onEvent(AssetEditEvent.Close) }
             else onEvent(AssetEditEvent.Toast(R.string.save_failed, true))
         }

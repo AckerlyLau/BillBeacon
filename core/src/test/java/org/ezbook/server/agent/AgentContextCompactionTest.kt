@@ -1,5 +1,6 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.ai.ModelReply
 import org.ezbook.server.ai.Turn
 import com.google.gson.JsonObject
@@ -48,6 +49,10 @@ class AgentContextCompactionTest : CoreTestBase() {
     private fun error(code: Int, message: String) = server.enqueue(MockResponse().setResponseCode(code).setBody(message))
     private fun next() = JsonParser.parseString(requireNotNull(server.takeRequest(3, TimeUnit.SECONDS)).body.readUtf8()).asJsonObject
     private fun JsonObject.messages() = getAsJsonArray("messages").map { it.asJsonObject["content"].asString }
+    private fun JsonObject.retainedTurns() = messages().drop(1).mapIndexed { index, text ->
+        if (index == 0) text.substringAfter("\n\n用户提问：\n") else text
+    }
+
     private fun sse(vararg frames: JsonObject) {
         val content = frames.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setChunkedBody(content, 17))
@@ -63,13 +68,70 @@ class AgentContextCompactionTest : CoreTestBase() {
         assertTrue(events.none { it is AgentEvent.ContextCompacted })
         val payload = next()
         val messages = payload.messages()
-        assertEquals(history.flatMap { listOf(it.question, it.answer) } + question, messages.takeLast(21))
+        assertEquals(history.flatMap { listOf(it.question, it.answer) } + question, payload.retainedTurns())
         assertTrue(messages.any { "旧摘要信息" in it })
         assertTrue(payload.has("tools"))
         val usage = events.filterIsInstance<AgentEvent.ContextUsage>().single()
         assertFalse(usage.measured)
         assertEquals(payload.promptEstimate(), usage.usedTokens)
         assertTrue(usage.usedTokens > estimateTokens(messages.joinToString("")))
+    }
+
+    @Test fun summarySharesFirstUserTurnForEveryProtocolIncludingEmptyHistory() = runBlocking {
+        for (protocol in AiProtocol.entries) {
+            val api = AgentLlmClient(AgentProfile(protocol.id, server.url("/").toString(), key, "demo"))
+            for (count in 0..1) {
+                val request = ConversationContext(api, AgentPrivacy(key, token), pairs(count), "旧约定", "追问").payload(true)
+                val turns = (request["messages"] ?: request["contents"] ?: request["input"]).asJsonArray
+                    .map { it.asJsonObject }.filter { it["role"].asString != "system" }
+                val roles = turns.map { it["role"].asString }
+                val assistant = if (protocol == AiProtocol.GEMINI) "model" else "assistant"
+                assertEquals(if (count == 0) listOf("user") else listOf("user", assistant, "user"), roles)
+                assertTrue("旧约定" in turns.first().toString())
+                assertTrue("追问" in turns.last().toString())
+                if (count == 1) assertTrue("提问-1" in turns.first().toString() && "答复-1" in turns[1].toString())
+            }
+        }
+    }
+
+    @Test fun outputLimitNeverFinishesOrReplacesEarlierPairsWithAPartialSummary() = runBlocking {
+        val partial = "未完片段"
+        for (protocol in AiProtocol.entries) {
+            val agent = loop(AgentLlmClient(AgentProfile(protocol.id, server.url("/").toString(), key, "demo")))
+            fun truncatedStream() = when (protocol) {
+                AiProtocol.OPENAI_CHAT -> sse(reply(partial),
+                    obj("choices" to listOf(obj("finish_reason" to "length"))))
+                AiProtocol.GEMINI -> sse(gemini(obj("text" to partial)),
+                    obj("candidates" to listOf(obj("finishReason" to "MAX_TOKENS"))))
+                AiProtocol.ANTHROPIC -> sse(obj("type" to "content_block_delta",
+                    "delta" to obj("type" to "text_delta", "text" to partial)),
+                    obj("type" to "message_delta", "delta" to obj("stop_reason" to "max_tokens")))
+                AiProtocol.OPENAI_RESPONSES -> sse(obj("type" to "response.output_text.delta", "delta" to partial),
+                    obj("type" to "response.incomplete", "response" to
+                        obj("incomplete_details" to obj("reason" to "max_output_tokens"))))
+            }
+            truncatedStream()
+            val result = agent.run("提问").toList()
+            assertEquals(AgentEvent.Failed("output_truncated"), result.last())
+            assertTrue(result.none { it is AgentEvent.Finished || it is AgentEvent.ToolRunning })
+            truncatedStream()
+            val compact = agent.compact(pairs(3), "旧约定").toList()
+                .filterIsInstance<AgentEvent.ContextCompacted>().single()
+            assertEquals(1, compact.compactedTurns)
+            assertTrue("旧约定" in compact.summary && "提问-1" in compact.summary && "答复-1" in compact.summary)
+            assertFalse(partial in compact.summary)
+        }
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test fun truncatedToolArgumentsAreNeverDispatched() = runBlocking {
+        val call = tool("native", "list_catalog")
+        call["choices"].asJsonArray.first().asJsonObject.addProperty("finish_reason", "length")
+        ok(call)
+        val result = loop().run("查目录").toList()
+        assertEquals(AgentEvent.Failed("output_truncated"), result.last())
+        assertTrue(result.none { it is AgentEvent.ToolRunning })
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun promptUsageOnlyChunkCalibratesNextRequestAndModelChangeDropsAnchor() = runBlocking {
@@ -171,7 +233,7 @@ class AgentContextCompactionTest : CoreTestBase() {
         assertFalse(actual.has("thinking") || actual.has("enable_thinking"))
         assertTrue("归纳结论" in actual.toString())
         assertFalse("提问-1" in actual.toString() || "上次摘要" in actual.toString())
-        assertEquals(listOf("提问-4", "答复-4", "提问-5", "答复-5", "新问题"), actual.messages().takeLast(5))
+        assertEquals(listOf("提问-4", "答复-4", "提问-5", "答复-5", "新问题"), actual.retainedTurns())
         assertEquals(actual.promptEstimate(), event.estimatedTokens)
         assertEquals(2, server.requestCount)
     }
@@ -284,7 +346,7 @@ class AgentContextCompactionTest : CoreTestBase() {
             assertTrue(original.has("tools") && !summary.has("tools") && retry.has("tools"))
             assertTrue("之前摘要" in summary.toString() && "答复-2" in summary.toString())
             assertTrue("合并后的摘要" in retry.toString() && "答复-2" !in retry.toString())
-            assertEquals(original.messages().takeLast(5), retry.messages().takeLast(5))
+            assertEquals(original.retainedTurns().takeLast(5), retry.retainedTurns())
         }
         assertEquals(6, server.requestCount)
     }

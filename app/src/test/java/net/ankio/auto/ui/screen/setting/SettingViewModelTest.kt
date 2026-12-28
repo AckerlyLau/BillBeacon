@@ -15,6 +15,9 @@
 
 package net.ankio.auto.ui.screen.setting
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import org.junit.Assert.assertEquals
@@ -78,5 +81,34 @@ class SettingViewModelTest {
         val vm = SettingViewModel(FakeActivation().apply { info = emptyMap() })
         vm.loadInfo()
         assertEquals(ActivationState(false, R.string.pro_activate_info_failed, listOf("—")), vm.activation)
+    }
+
+    @Test fun lateStatusCannotUndoNewerActivationAndRepeatedTapSubmitsOnce() {
+        val old = CompletableDeferred<Unit>()
+        val submit = CompletableDeferred<Unit>()
+        var calls = 0
+        var refreshes = 0
+        val repo = object : ActivationRepository by FakeActivation() {
+            override suspend fun info(): Map<String, String> = when (++refreshes) {
+                1 -> withContext(NonCancellable) { old.await(); mapOf("error" to "expired") }
+                2 -> mapOf("count" to "1")
+                else -> error("offline")
+            }
+            override suspend fun activate(code: String): String? {
+                calls++
+                submit.await()
+                return null
+            }
+        }
+        val vm = SettingViewModel(repo)
+        vm.loadInfo()
+        vm.activate("abc")
+        vm.activate("abc")
+        assertEquals(1, calls)
+        submit.complete(Unit)
+        assertTrue(vm.activation.activated)
+        old.complete(Unit)
+        vm.loadInfo()
+        assertTrue(vm.activation.activated)
     }
 }

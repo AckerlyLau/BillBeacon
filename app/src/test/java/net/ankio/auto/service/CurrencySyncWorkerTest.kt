@@ -10,7 +10,10 @@ import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.dialog.loadCurrencyChoices
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +40,18 @@ class CurrencySyncWorkerTest : AppServerTestBase() {
         PrefManager.featureMultiCurrency = false
         assertEquals(WorkInfo.State.CANCELLED, work().single().state)
         assertFalse(drive { CurrencySyncWorker.refresh(force = true) })
+    }
+
+    @Test fun selectorSynchronizesDeviceSwitchAndBaseBeforeReadingCachedRates() = drive {
+        app.getSharedPreferences("it", 0).edit().putBoolean(Setting.SETTING_CURRENCY_MANAGER, true)
+            .putString(Setting.SETTING_BASE_CURRENCY, "USD").commit()
+        val json = """{"baseCurrency":"USD","day":"${LocalDate.now()}","updatedAt":${System.currentTimeMillis()},"rates":{"EUR":1.15}}"""
+        db.settingDao().set("currency_rates_USD", json)
+        assertFalse(SettingUtils.featureMultiCurrency())
+        val rates = requireNotNull(loadCurrencyChoices("USD"))
+        assertEquals(1.15, rates.getValue("EUR").rate, 0.0)
+        assertTrue(SettingUtils.featureMultiCurrency())
+        assertEquals("USD", SettingUtils.baseCurrency())
     }
 
     @Test fun freshDailyTableDoesNotNeedAnUpdateOnResume() = drive {

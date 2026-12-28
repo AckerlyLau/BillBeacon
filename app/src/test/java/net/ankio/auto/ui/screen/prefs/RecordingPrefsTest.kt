@@ -36,6 +36,11 @@ class RecordingPrefsTest {
     private val store = MapPrefStore(mutableMapOf("delayedSyncThreshold" to 30, "autoGroupTimeThreshold" to 5))
     private val c = RecordingPrefs.controller(store, fx)
 
+    @Test fun unusedBillMarkSwitchesAreAbsent() {
+        assertTrue(c.sections.none { it.title == net.ankio.auto.R.string.setting_category_bill_mark })
+        assertTrue(c.sections.flatMap { it.items }.none { it.key in setOf("billFlagNotCount", "billFlagNotBudget") })
+    }
+
     @Test fun backgroundUriLaunchRequiresOptIn() {
         val option = c.find("allowBackgroundUriLaunch") as SwitchPref
         assertFalse(store.bool(option.key))

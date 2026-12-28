@@ -16,18 +16,20 @@ private const val OVERLAP_MS = 5 * 60_000L
 internal fun localDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /** 仅策略 A 的已执行部分退款改变一木原单金额。策略 B 另记收入。 */
-internal suspend fun ExternalBillModel.appliedReduction(): Double =
-    if (refundedAmount > 0) Db.get().refundMatchDao().adjustments(remoteId).sumOf { it.refundAmount }.roundAmount()
+internal suspend fun ExternalBillModel.appliedReduction(endpointChangedAt: Long = 0L): Double =
+    if (refundedAmount > 0) Db.get().refundMatchDao().adjustments(remoteId, endpointChangedAt).sumOf { it.refundAmount }.roundAmount()
     else 0.0
 
 /** 余额计算始终使用原始总额。一木的金额已经扣除了策略 A 的部分冲减。 */
 internal suspend fun ExternalBillModel.mergeRemote(
-    old: ExternalBillModel?, queryStarted: Long = Long.MAX_VALUE,
+    old: ExternalBillModel?, queryStarted: Long = Long.MAX_VALUE, endpointChangedAt: Long = 0L,
 ): ExternalBillModel? {
     val refunds = Db.get().refundMatchDao()
-    if (old == null) {
+    if (old == null || !old.belongsToEndpoint(endpointChangedAt)) {
         // 完成退款后意外丢失了镜像。只有新返回的净额、累计已退额能相互印证才恢复。
-        val applied = refunds.byTarget(remoteId).filter { it.status == "applied" }
+        val applied = refunds.byTarget(remoteId).filter {
+            it.status == "applied" && (endpointChangedAt == 0L || it.createdAt > endpointChangedAt)
+        }
         val latest = applied.maxByOrNull { it.updatedAt } ?: return this
         if (applied.any { it.matchType == "full" }) return null
         val gross = (money + applied.filter { it.strategy == ADJUST_ORIGIN }.sumOf { it.refundAmount }).roundAmount()
@@ -37,8 +39,9 @@ internal suspend fun ExternalBillModel.mergeRemote(
         return copy(money = gross, refundedAmount = balance).withFingerprint()
     }
     // 查询与写回可以并发。跨过写入或删除的旧快照，以及未完成的冲减，不能覆盖原始总额。
-    if (refunds.hasUnfinishedRefund(remoteId) || refunds.preserveSnapshot(remoteId, queryStarted)) return old
-    val adjusted = old.appliedReduction()
+    if (refunds.hasUnfinishedRefund(remoteId, endpointChangedAt) ||
+        refunds.preserveSnapshot(remoteId, queryStarted, endpointChangedAt)) return old
+    val adjusted = old.appliedReduction(endpointChangedAt)
     // 已排除跨写入的旧查询。远端手工上调、下调净额时均以最新净额还原原额。
     val gross = if (adjusted > 0) (money + adjusted).roundAmount() else money
     // 真实一木在 false/空值/本位币时省略字段，故以远端 query_bills 最新值为准。
@@ -69,7 +72,7 @@ class YiMuBillPuller(
         val state = Db.get().ledgerSyncStateDao()
         val end = now()
         val last = state.get()?.lastBillSyncTime ?: 0
-        val firstPull = days == null && last == 0L
+        val firstPull = days == null && (last == 0L || last < client.endpointChangedAt)
         val start = if (days == null && !firstPull) minOf(last, end) - OVERLAP_MS
             else end - TimeUnit.DAYS.toMillis((days ?: 7).toLong())
         val queryStarted = System.currentTimeMillis()

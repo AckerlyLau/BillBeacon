@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
 import net.ankio.auto.http.api.TagAPI
 import org.ezbook.server.db.model.TagModel
@@ -91,11 +92,11 @@ class TagEditViewModel(
     init {
         viewModelScope.launch {
             if (isEditing) {
-                val m = runCatching { repo.get(tagId) }.getOrNull()
+                val m = runCatchingExceptCancel { repo.get(tagId) }.getOrNull()
                 if (m == null) { onEvent(TagEditEvent.LoadFailed); return@launch }
                 model = m; name = m.name; group = m.group; loaded = true
             }
-            existingGroups = runCatching { repo.groups() }.getOrDefault(emptyList())
+            existingGroups = runCatchingExceptCancel { repo.groups() }.getOrDefault(emptyList())
         }
     }
 
@@ -106,7 +107,7 @@ class TagEditViewModel(
         if (nameError != null) return
         checkJob = viewModelScope.launch {
             // 查询失败时由写入事务再次校验名称
-            val ok = runCatching { repo.nameAvailable(v.trim(), model.id) }.getOrDefault(true)
+            val ok = runCatchingExceptCancel { repo.nameAvailable(v.trim(), model.id) }.getOrDefault(true)
             if (!ok && name == v) nameError = R.string.tag_name_exists
         }
     }
@@ -118,8 +119,8 @@ class TagEditViewModel(
         saving = true
         model.name = name.trim(); model.group = group.trim()
         viewModelScope.launch {
-            val err = runCatching { repo.save(model) }.getOrElse { it.message ?: "" }
-            saving = false
+            val err = runCatchingExceptCancel { repo.save(model) }.getOrElse { it.message ?: "" }
+            if (err != null) saving = false
             if (err == null) onEvent(TagEditEvent.Saved(!isEditing)) else onEvent(TagEditEvent.Error(err))
         }
     }

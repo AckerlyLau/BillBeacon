@@ -33,6 +33,7 @@ import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.storage.backup.BackupGate
+import net.ankio.auto.storage.backup.configuredHttpUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.App
@@ -596,13 +597,16 @@ object PrefManager {
 
     private const val YIMU_ENDPOINT_CHANGED_AT = "yimu_endpoint_changed_at"
 
+    internal val yimuEndpointChangedAt get() = getLong(YIMU_ENDPOINT_CHANGED_AT, 0L)
+
     @set:Synchronized
     var yimuMcpUrl: String
         get() = getString(Setting.YIMU_MCP_URL, McpHttpClient.DEFAULT_ENDPOINT)
         set(value) {
             val endpoint = value.trim()
-            // 镜像按 remoteId 存放，切换服务时只隔离旧汇总，不删原账单。
-            val changed = endpoint != yimuMcpUrl && (pref.contains(Setting.YIMU_MCP_URL) || yimuMcpToken.isNotBlank())
+            // 首次配置前没有远端记录。切换已使用的服务时隔离旧镜像、关联和复核项。
+            val changed = endpoint != yimuMcpUrl &&
+                (pref.contains(Setting.YIMU_MCP_URL) || yimuMcpToken.isNotBlank())
             pref.edit {
                 if (changed) putLong(YIMU_ENDPOINT_CHANGED_AT, System.currentTimeMillis())
                 putString(Setting.YIMU_MCP_URL, endpoint)
@@ -619,17 +623,62 @@ object PrefManager {
     private val testSecrets = mutableMapOf<String, String>()
     internal fun testSecretKeys() = testSecrets.keys.toSet()
 
+    // The binding lives beside the secret, never in a portable settings file. WebDAV uses
+    // a directory, so /dav and /dav/ resolve to the same upload target. NAS uses the exact URL.
+    private val transferKeys = setOf(Setting.WEBDAV_PASSWORD, Setting.BILL_EXPORT_TOKEN)
+
+    private fun destination(key: String): String {
+        val dav = key == Setting.WEBDAV_PASSWORD
+        val raw = if (dav) webdavUrl else billExportUrl
+        val url = configuredHttpUrl(raw)
+        val target = if (dav) url?.newBuilder()?.addPathSegment("AutoAccounting")?.build() else url
+        val identity = "${target ?: raw.trim()}\u0000${if (dav) webdavUser else ""}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+        return java.util.Base64.getEncoder().encodeToString(digest)
+    }
+
+    private fun storedSecret(key: String): String? =
+        if (prefOverride == null) mcpSecrets.getString(key, null) else testSecrets[key]
+
+    private fun writeDeviceSlot(key: String, value: String) {
+        check(!BackupGate.closed)
+        if (prefOverride == null) check(mcpSecrets.encode(key, value))
+        else testSecrets[key] = value
+    }
+
+    private fun pinDestination(key: String) {
+        val binding = "$key.destination"
+        if (storedSecret(binding) != null) return
+        writeDeviceSlot(binding, destination(key))
+        if (prefOverride == null) mcpSecrets.sync()
+    }
+
+    /** Pin even the anonymous case before replacing the live preferences with a .pk. */
+    @Synchronized
+    internal fun pinTransferDestinations() = transferKeys.forEach(::pinDestination)
+
+    @Synchronized
+    internal fun requiresRebind(key: String): Boolean {
+        if (key !in transferKeys) return false
+        val bound = storedSecret("$key.destination") ?: return false
+        return bound != destination(key)
+    }
+
+    private fun setDestination(field: String, value: String, secret: String) {
+        // First-time anonymous WebDAV setup is an explicit choice. Subsequent edits, including
+        // changing just the account, must not inherit the old permission to send files.
+        if (pref.contains(field) || storedSecret(secret) != null || pref.contains(secret)) pinDestination(secret)
+        putString(field, value)
+        pinDestination(secret)
+    }
+
     @Synchronized
     private fun putDeviceSecret(key: String, value: String) {
-        check(!BackupGate.closed)
+        writeDeviceSlot(key, value)
+        if (key in transferKeys) writeDeviceSlot("$key.destination", destination(key))
+        if (prefOverride == null) mcpSecrets.sync()
         if (key == Setting.AI_PROFILE_KEYS) LogPrivacy.protectProfiles(AiProfiles.keys(value).values)
         else LogPrivacy.protect(key, value)
-        if (prefOverride == null) {
-            check(mcpSecrets.encode(key, value))
-            mcpSecrets.sync()
-        } else {
-            testSecrets[key] = value
-        }
         if (pref.contains(key)) {
             pref.edit(commit = true) { remove(key) }
             if (prefOverride == null) mmkv.trim()
@@ -643,10 +692,10 @@ object PrefManager {
             checkedLegacyRoom = true
             App.launchIO { SettingAPI.clearLocalSecrets() }
         }
-        val current = if (prefOverride == null) mcpSecrets.getString(key, null) else testSecrets[key]
-        if (!pref.contains(key)) return current.orEmpty().also {
-            if (key != Setting.AI_PROFILE_KEYS) LogPrivacy.protect(key, it)
-        }
+        val current = storedSecret(key)
+        if (key != Setting.AI_PROFILE_KEYS) LogPrivacy.protect(key, current.orEmpty())
+        if (requiresRebind(key)) return ""
+        if (!pref.contains(key)) return current.orEmpty()
         val migrated = current ?: getString(key, "")
         putDeviceSecret(key, migrated)
         return migrated
@@ -831,7 +880,12 @@ object PrefManager {
                 if (key in keys && value.isNotEmpty()) putDeviceSecret(key, value)
             }
         }
-        keys.forEach { deviceSecret(it) }
+        keys.forEach { key ->
+            val secret = deviceSecret(key)
+            // Upgrade existing installations, including WebDAV directories that never had a password.
+            if (key in transferKeys && (secret.isNotEmpty() ||
+                    key == Setting.WEBDAV_PASSWORD && pref.contains(Setting.WEBDAV_URL))) pinDestination(key)
+        }
         val old = autoApp.getSharedPreferences(SETTINGS_STORE_ID, MODE_PRIVATE)
         if (keys.any(old::contains)) {
             val edit = old.edit()
@@ -920,7 +974,7 @@ object PrefManager {
         reviewMode = yimuReviewMode, refundAiEnabled = yimuRefundAiEnabled, refundStrategy = yimuRefundStrategy,
         refundDoneTag = yimuRefundDoneTag, partialRefundTag = yimuPartialRefundTag,
         mergeLevel = yimuAutoMergeLevel,
-        endpointChangedAt = getLong(YIMU_ENDPOINT_CHANGED_AT, 0L),
+        endpointChangedAt = yimuEndpointChangedAt,
     )
 
     @Synchronized
@@ -1187,13 +1241,13 @@ object PrefManager {
 
             return DefaultData.WEBDAV_URL
         }
-        set(value) = putString(Setting.WEBDAV_URL, value.trim())
+        set(value) = setDestination(Setting.WEBDAV_URL, value.trim(), Setting.WEBDAV_PASSWORD)
 
     /** WebDAV 用户名 */
     @set:Synchronized
     var webdavUser: String
         get() = getString(Setting.WEBDAV_USER, DefaultData.WEBDAV_USER)
-        set(value) = putString(Setting.WEBDAV_USER, value)
+        set(value) = setDestination(Setting.WEBDAV_USER, value, Setting.WEBDAV_PASSWORD)
 
     /** WebDAV 密码 */
     var webdavPassword: String
@@ -1386,7 +1440,7 @@ object PrefManager {
     @set:Synchronized
     var billExportUrl: String
         get() = getString("bill_export_url", "")
-        set(value) = putString("bill_export_url", value.trim())
+        set(value) = setDestination("bill_export_url", value.trim(), Setting.BILL_EXPORT_TOKEN)
 
     var billExportToken: String
         get() = deviceSecret(Setting.BILL_EXPORT_TOKEN)

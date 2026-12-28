@@ -13,6 +13,7 @@ import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.log.ServerLog
 import java.time.LocalDate
 
 /** 适配器传入 null 时只访问本地账本。一木只读查询不拉取、不回填镜像，也不发起复核。 */
@@ -43,9 +44,9 @@ internal class LedgerReads(
                 online { client ->
                     YiMuSyncBatch.run {
                         val rows = client.queryAllBills(window.query(), requireComplete = true).checked(window.period.book)
-                        db.reconcile(window, rows, evaluator, privacy)
+                        db.reconcile(window, rows, evaluator, privacy, config)
                     }
-                } ?: db.reconcile(window, null, evaluator, privacy)
+                } ?: db.reconcile(window, null, evaluator, privacy, config)
             }
             else -> invalid("unknown_tool")
         }
@@ -59,11 +60,12 @@ internal class LedgerReads(
     private suspend fun <T> online(read: suspend (YiMuMcpClient) -> T): T? {
         if (config == null || !config.enabled) return null
         return try {
-            val client = try { YiMuConnection.client(config) } catch (_: SecurityException) { return null }
-            read(client)
-        } catch (_: McpException) {
-            // MCP HTTP 层负责脱敏诊断。取消不能转为缓存查询。
+            read(YiMuConnection.client(config))
+        } catch (e: McpException) {
             currentCoroutineContext().ensureActive()
+            // 明确拒绝工具或认证失败不能伪装成正常离线结果。
+            if (e.kind == McpException.Kind.AUTH || e.kind == McpException.Kind.TOOL) throw e
+            ServerLog.w("LedgerReads degraded=true ${e.diagnostic()}")
             null
         }
     }

@@ -10,7 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -128,6 +128,10 @@ class AgentChatPageTest : AppServerTestBase() {
         val body = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
         val messages = JsonParser.parseString(body).asJsonObject.getAsJsonArray("messages")
         return messages.drop(1).map { it.asJsonObject["content"].asString }
+    }
+
+    private fun List<String>.withoutSummary() = mapIndexed { index, message ->
+        if (index == 0) message.substringAfter("\n\n用户提问：\n") else message
     }
 
     private fun ask(question: String, reply: String, promptTokens: Int = 0) {
@@ -355,7 +359,7 @@ class AgentChatPageTest : AppServerTestBase() {
         ask("第三问", "第三答")
         val third = sentMessages()
         assertTrue(third.first().contains("旧意图"))
-        assertEquals(listOf("第二问", "第二答", "第三问"), third.drop(1))
+        assertEquals(listOf("第二问", "第二答", "第三问"), third.withoutSummary())
         license.enqueue(answer("融合意图"))
         compact.assertIsEnabled().performClick()
         waitUntil { license.requestCount == 5 && exists("agent:send") }
@@ -365,7 +369,7 @@ class AgentChatPageTest : AppServerTestBase() {
         ask("第四问", "第四答", 96000)
         val fourth = sentMessages()
         assertTrue(fourth.first().contains("融合意图"))
-        assertEquals(listOf("第三问", "第三答", "第四问"), fourth.drop(1))
+        assertEquals(listOf("第三问", "第三答", "第四问"), fourth.withoutSummary())
 
         clearCurrentConversation()
         compose.onNodeWithTag("agent:summary").assertDoesNotExist()
@@ -390,7 +394,7 @@ class AgentChatPageTest : AppServerTestBase() {
         assertTrue("问题1" in summary && "问题2" !in summary && "问题4" !in summary)
         val fourth = sentMessages()
         assertTrue("早期讨论" in fourth.first())
-        assertEquals(listOf("问题2", "答复2", "问题3", "答复3", "问题4"), fourth.drop(1))
+        assertEquals(listOf("问题2", "答复2", "问题3", "答复3", "问题4"), fourth.withoutSummary())
         showSummary(1)
         ask("问题5", "答复5")
         assertEquals(fourth + listOf("答复4", "问题5"), sentMessages())
@@ -470,6 +474,20 @@ class AgentChatPageTest : AppServerTestBase() {
         waitUntil { exists("agent:send") && license.requestCount == 1 }
         compose.onNodeWithText("HTTP 429 · " + app.getString(R.string.ai_failure_quota)).assertIsDisplayed()
         compose.onNodeWithText("private-429-body", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun truncatedAnswerIsNotPartOfTheNextConversation() {
+        open()
+        license.enqueue(MockResponse().setBody(
+            """{"choices":[{"message":{"content":"回答前半段"},"finish_reason":"length"}]}"""))
+        compose.field("agent:input").performTextInput("长问题")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:send") && license.requestCount == 1 }
+        compose.onNodeWithText(app.getString(R.string.agent_output_truncated)).assertIsDisplayed()
+        assertEquals(listOf("长问题"), sentMessages())
+        ask("短问题", "完整答复")
+        assertEquals(listOf("短问题"), sentMessages())
+        compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
     }
 
     @Test fun overflowErrorIsReadableAndFailedQuestionIsNotInFutureHistory() {
@@ -974,9 +992,11 @@ class AgentChatPageTest : AppServerTestBase() {
         click("ai_profile_edit:chat")
         click(AiFormTags.PROVIDER)
         selectOption("OpenAI Responses")
-        assertEquals(savedKey, vm.token)
+        assertTrue(vm.token.isEmpty())
+        assertEquals(savedKey, PrefManager.aiProfileKey("chat"))
         click(AiFormTags.PROVIDER)
         selectOption("OpenAI Chat")
+        assertTrue(vm.token.isEmpty())
         editSetting(AiFormTags.URI, "")
         click(AiFormTags.FETCH)
         compose.onNodeWithText(app.getString(R.string.ai_endpoint_required)).assertExists()
@@ -1037,7 +1057,8 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals("base-test-key", PrefManager.aiProfileKey("base"))
         click("ai_profile_edit:chat")
         editSetting(AiFormTags.URI, "http://127.0.0.1:1/v1")
-        assertEquals(key, vm.token)
+        assertTrue(vm.token.isEmpty())
+        assertEquals(key, PrefManager.aiProfileKey("chat"))
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
     }
 
@@ -1472,7 +1493,7 @@ class AgentChatPageTest : AppServerTestBase() {
         ask("追问", "答复")
         val sent = sentMessages()
         assertTrue(snapshot.summary in sent.first())
-        assertEquals(listOf("普通问题", "普通答复", "追问"), sent.drop(1))
+        assertEquals(listOf("普通问题", "普通答复", "追问"), sent.withoutSummary())
     }
 
     @Test fun trimAndClearNeverRecycleChatTurnIdentity() {

@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.http.license.ActivateAPI
@@ -58,11 +60,15 @@ class SettingViewModel(
     var showActivate by mutableStateOf(false); private set
     var activating by mutableStateOf(false); private set
 
+    private var loadJob: Job? = null
+
     fun loadInfo() {
+        loadJob?.cancel()
         if (!repo.hasToken) { activation = ActivationState(false, R.string.pro_activate_click_to_enter); return }
-        activation = ActivationState(false, R.string.loading)
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             val info = org.ezbook.server.tools.runCatchingExceptCancel { repo.info() }.getOrDefault(emptyMap())
+            ensureActive()
+            if (info.isEmpty() && activation.activated) return@launch
             activation = when {
                 info.isEmpty() -> ActivationState(false, R.string.pro_activate_info_failed, listOf("—"))
                 info.containsKey("error") -> {
@@ -79,6 +85,7 @@ class SettingViewModel(
     fun closeActivate() { if (!activating) showActivate = false }
 
     fun activate(code: String) {
+        if (activating) return
         val c = code.trim()
         if (c.isEmpty()) { notify(SettingMessage.Error(R.string.pro_activate_code_format_error)); return }
         activating = true

@@ -1,5 +1,7 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.localRow
 import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.settings.SettingUtils
@@ -25,23 +27,25 @@ private data class Snapshot(
     val reviews: Map<String, ExternalBillModel>,
 )
 
-private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?): Snapshot =
+private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?, endpointChangedAt: Long): Snapshot =
     withTransaction {
         val book = window.period.book
         val local = billInfoDao().getBillsByTimeRange(window.start, window.end)
             .filter { book == null || it.bookName == book }
-        val links = links(local, online.orEmpty())
+        val links = links(local, online.orEmpty(), endpointChangedAt)
         // 查询期间若发生过改写或删除，本轮便不能断言远端缺单。
         if (online != null && (online.any { YiMuSyncBatch.stale(it.remoteId) } ||
                 local.any { YiMuSyncBatch.detached(it.id) } || links.any { YiMuSyncBatch.stale(it.remoteBillId) })
         ) invalidResponse()
         val ids = online.orEmpty().map { it.remoteId }.chunked(400)
-        val contexts = ids.flatMap { mcpWriteAuditDao().contexts(it) }
+        val contexts = ids.flatMap { mcpWriteAuditDao().contexts(it, endpointChangedAt) }
             .distinctBy { it.remoteBillId }.associate { it.remoteBillId to it.local }
         val mirrors = if (online == null) externalBillDao().range(window.start, window.end)
             .filter { it.source == YIMU && (book == null || it.bookName == book) }
         else ids.flatMap { externalBillDao().findRemote(it) }
-        val reviews = mirrors.filter { it.reviewState == "pending" || it.reviewState == "duplicate_suspected" }
+        val reviews = mirrors.filter {
+            it.belongsToEndpoint(endpointChangedAt) && (it.reviewState == "pending" || it.reviewState == "duplicate_suspected")
+        }
             .associateBy { it.remoteId }
         Snapshot(local, links, contexts, reviews)
     }
@@ -58,10 +62,11 @@ private fun ExternalBillModel.example(local: BillInfoModel? = null) = obj(
 /** 每组仅保留少量样本，计数覆盖完整窗口。取数失败时不生成任何依赖远端缺失的结论。 */
 internal suspend fun AppDatabase.reconcile(
     window: Window, returned: List<ExternalBillModel>?, evaluator: DryRunEvaluator, privacy: AgentPrivacy,
+    config: YiMuMcpConfig,
 ): String {
     // 有些服务端返回的范围更宽。只巡检范围内的账单，但已返回的编号仍能证明原单存在。
     val online = returned?.filter(window::includes)
-    val snapshot = snapshot(window, online)
+    val snapshot = snapshot(window, online, config.endpointChangedAt)
     val base = SettingUtils.baseCurrency()
     fun BillInfoModel.localExample() = localRow().example(this).also { item ->
         val amount = baseAmountOrNull(base)
@@ -99,7 +104,7 @@ internal suspend fun AppDatabase.reconcile(
 
     var rulesAvailable = false
     if (online == null) {
-        val uncategorized = cached(window).filter { it.row.uncategorized() && it.row.type in directions }
+        val uncategorized = cached(window, config).filter { it.row.uncategorized() && it.row.type in directions }
         report("misclassifiedCandidates", uncategorized) {
             it.row.example(it.context).apply {
                 if (it.missingRate) remove("amount")

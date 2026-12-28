@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.category
 
+import kotlinx.coroutines.CompletableDeferred
 import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import org.ezbook.server.constant.BillType
@@ -106,5 +107,23 @@ class CategoryViewModelTest {
         vm.toggle(parent); vm.toggle(parent)
         delayed.complete(Unit)
         assertTrue(vm.children.isEmpty())
+    }
+
+    @Test fun confirmingTwiceWhileDeleteIsInFlightOnlyWritesOnce() {
+        val result = CompletableDeferred<Long>()
+        var calls = 0
+        val repo = object : CategoryRepository by FakeCategoryRepository() {
+            override suspend fun delete(id: Long): Long {
+                calls++
+                return result.await()
+            }
+        }
+        val vm = CategoryViewModel(book("b"), repo)
+        repeat(2) {
+            vm.requestDelete(cate(1, "餐饮"))
+            vm.confirmDelete()
+        }
+        result.complete(1L)
+        assertEquals(1, calls)
     }
 }

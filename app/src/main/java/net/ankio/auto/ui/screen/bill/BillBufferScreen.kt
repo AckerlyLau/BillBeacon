@@ -407,19 +407,31 @@ fun BillBufferScreen(
         Column(Modifier.fillMaxSize()) {
             BufferFilters(vm, onTriage)
             val rows = vm.visible
-            if (vm.failed) ActionRow(Modifier.padding(horizontal = 16.dp)) {
+            if (vm.failed) ActionRow(Modifier.padding(horizontal = d.dimens.pageMargin).padding(top = 10.dp)) {
                 CompactActionButton(R.string.yimu_ledger_retry, ActionTone.PRIMARY, "buffer:retry", onClick = vm::reload)
             }
             val duplicateCount = vm.duplicateCount
-            if (vm.multi) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            if (vm.multi) Row(Modifier.padding(horizontal = d.dimens.pageMargin).padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val count = vm.selectable.size
                 CompactActionButton(if (vm.selected.size == count && count > 0) R.string.cancel_select_all else R.string.select_all,
                     ActionTone.SECONDARY, "buffer:all", count > 0 && !vm.busy, vm::toggleAll)
                 ThemeText(stringResource(R.string.buffer_selected, vm.selected.size), d.type.rowSub, d.colors.muted)
-            } else if (duplicateCount > 0) ActionRow(Modifier.padding(horizontal = 16.dp)) {
-                CompactActionButton(stringResource(R.string.buffer_merge_candidates, duplicateCount),
-                    ActionTone.PRIMARY, "buffer:auto_merge", !vm.busy, onClick = vm::autoMergeDuplicates)
+            } else if (duplicateCount > 0) {
+                val tint = if (vm.busy) d.colors.muted else d.colors.accent
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = d.dimens.pageMargin).padding(top = 12.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(d.colors.accentSoft)
+                        .testTag("buffer:auto_merge")
+                        .clickable(enabled = !vm.busy, role = Role.Button, onClick = vm::autoMergeDuplicates)
+                        .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ThemeIcon(Icons.Outlined.Merge, null, Modifier.size(20.dp), tint)
+                    ThemeText(stringResource(R.string.buffer_merge_candidates, duplicateCount),
+                        d.type.sectionLabel, tint, modifier = Modifier.weight(1f))
+                    ThemeIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint)
+                }
             }
             if (rows.isEmpty() && !vm.failed) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

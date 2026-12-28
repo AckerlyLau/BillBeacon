@@ -19,6 +19,8 @@ abstract class YiMuWrites internal constructor(
     private val isCurrent: (suspend () -> Boolean)?,
     private val filter: ReceiptIdFilter?,
 ) {
+    internal abstract val endpointChangedAt: Long
+
     private companion object {
         private val receiptFormat = Regex("[A-Za-z0-9_.-]{1,128}")
         private val textFields = listOf("remark", "account", "from_account", "to_account",
@@ -51,7 +53,8 @@ abstract class YiMuWrites internal constructor(
         val params = with(patch) {
             args(
                 "id" to mcpId(id), "type" to type, "amount" to amount, "time" to time?.let(::minute),
-                "category" to category, "sub_category" to subCategory, "account" to account, "book" to book,
+                "category" to category?.ifBlank { null }, "sub_category" to subCategory,
+                "account" to account?.ifBlank { null }, "book" to book?.ifBlank { null },
                 "remark" to remark,
                 "tags" to tags?.cleanTags(), "create_tags" to createTags,
             )
@@ -59,7 +62,7 @@ abstract class YiMuWrites internal constructor(
         require(id.isNotBlank() && params.keySet().any { it != "id" && it != "create_tags" })
         // 通用补丁可携带本地标记。一木没有写这些标记，不能让调用方的预览覆盖镜像。
         val saved = if (mirror != null && (patch.excluded != null || patch.reimburse != null)) {
-            Db.get().externalBillDao().find("yimu_mcp", id)?.let { old ->
+            Db.get().externalBillDao().find("yimu_mcp", id)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }?.let { old ->
                 mirror.copy(isExcluded = old.isExcluded, isReimburse = old.isReimburse)
             }
         } else mirror
@@ -111,10 +114,20 @@ abstract class YiMuWrites internal constructor(
         }
     }
 
-    private fun ExternalBillModel.withReportedDetails(result: JsonElement?): ExternalBillModel {
-        if (result?.isJsonObject != true) return this
-        val details = result.bill()
-        return copy(
+    private fun ExternalBillModel.withReportedDetails(
+        confirmed: JsonElement?, result: JsonElement?, data: JsonElement,
+    ): ExternalBillModel {
+        // 默认账本/账户有时只出现在快照外层或批量回执中。已指定的值仍以发送参数为准。
+        val details = confirmed?.takeIf { it.isJsonObject }?.bill()
+        fun defaultName(value: String?, vararg keys: String) = transport.redact(
+            value.orEmpty().ifBlank { result?.str(*keys).orEmpty() }.ifBlank { data.str(*keys) },
+        )
+        val saved = copy(
+            bookName = bookName.ifBlank { defaultName(details?.bookName, "book_name", "book") },
+            account = account.ifBlank { defaultName(details?.account, "account") },
+        )
+        if (details == null) return saved
+        return saved.copy(
             isExcluded = details.isExcluded, isNotBudget = details.isNotBudget, isReimburse = details.isReimburse,
             location = transport.redact(details.location), refundedAmount = details.refundedAmount,
             currency = transport.redact(details.currency),
@@ -129,8 +142,10 @@ abstract class YiMuWrites internal constructor(
             if (isCurrent?.invoke() == false) {
                 throw McpException(McpException.Kind.TOOL, "账单已变更，请刷新后重试")
             }
+            YiMuEndpoint.checkCurrent(endpointChangedAt)
             currentCoroutineContext().ensureActive()
         }, verifyTarget = proof::check)
+        YiMuEndpoint.checkCurrent(endpointChangedAt, written = true)
         // 只有上层持有撤销前快照。这里不删除或改写任何本地记录。
         if (action == "undo_write") {
             return WriteResult(proof.remoteIds.filter { trustedId(it, emptyList()) })
@@ -156,17 +171,17 @@ abstract class YiMuWrites internal constructor(
                     if (input != null) {
                         // 以实际发送的参数创建镜像。只读信息仅能来自一木返回的对应账单。
                         val result = if (action == "add_bills") {
-                            data.field("bills", "results")?.takeIf { it.isJsonArray }?.asJsonArray?.elementAtOrNull(index)
+                            data.field("bills", "results", "added")?.takeIf { it.isJsonArray }?.asJsonArray?.elementAtOrNull(index)
                         } else data
-                        val confirmed = result?.field("after", "bill") ?: result
-                        val row = input.bill().withReportedDetails(confirmed)
+                        val confirmed = result?.field("after", "bill", "transfer")
+                            ?: result?.field("added")?.takeIf { it.isJsonObject } ?: result
+                        val row = input.bill().withReportedDetails(confirmed, result, data)
                         val transfer = action == "add_transfer"
                         val type = if (!transfer) row.type else if (confirmed?.str("type") == "repayment") "repayment" else "transfer"
-                        val book = if (transfer) transport.redact(confirmed?.str("book", "book_name").orEmpty()) else row.bookName
-                        dao.upsert(row.copy(remoteId = id, origin = "self_written", type = type, bookName = book).withFingerprint())
-                        linkBill(localBillId, id, action)
+                        dao.upsert(row.copy(remoteId = id, origin = "self_written", type = type).withFingerprint())
+                        linkBill(localBillId, id, action, endpointChangedAt)
                     } else if (action == "delete_bill") {
-                        removeRemote(id)
+                        removeRemote(id, endpointChangedAt)
                     }
                     YiMuSyncBatch.mirrorChanged(id)
                 }
@@ -178,22 +193,29 @@ abstract class YiMuWrites internal constructor(
 }
 
 /** 兼容旧表结构，只记录真实的本地与远端账单关联。调用方在短事务内执行。 */
-internal suspend fun linkBill(localId: Long, remoteId: String, action: String = "add_bill") {
+internal suspend fun linkBill(
+    localId: Long, remoteId: String, action: String = "add_bill", endpointChangedAt: Long = 0L,
+) {
     if (localId <= 0 || remoteId.isBlank()) return
     val dao = Db.get().mcpWriteAuditDao()
-    if (dao.activeForBill(localId).any { it.remoteBillId == remoteId }) return
+    if (dao.activeForBill(localId, endpointChangedAt).any { it.remoteBillId == remoteId }) return
     dao.insert(McpWriteAuditModel(
         localBillId = localId, remoteBillId = remoteId, action = action, createdAt = System.currentTimeMillis(),
     ))
 }
 
-internal suspend fun removeRemote(remoteId: String) {
+internal suspend fun removeRemote(remoteId: String, endpointChangedAt: Long = 0L) {
     val db = Db.get()
     db.withTransaction {
         val links = db.mcpWriteAuditDao()
-        links.activeForRemote(remoteId).forEach { YiMuSyncBatch.invalidate(it.localBillId) }
-        links.deleteForRemote(remoteId)
-        db.externalBillDao().delete("yimu_mcp", remoteId)
+        val active = links.activeForRemote(remoteId, endpointChangedAt)
+        active.forEach { YiMuSyncBatch.invalidate(it.localBillId) }
+        // 不同端点可能分配同一编号，旧关联仍要阻止原账单在新端点被当作新增。
+        links.deleteForRemote(remoteId, endpointChangedAt)
+        val mirrors = db.externalBillDao()
+        if (endpointChangedAt == 0L || mirrors.find("yimu_mcp", remoteId)?.belongsToEndpoint(endpointChangedAt) == true) {
+            mirrors.delete("yimu_mcp", remoteId)
+        }
         YiMuSyncBatch.mirrorChanged(remoteId)
     }
 }

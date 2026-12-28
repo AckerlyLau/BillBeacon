@@ -1,5 +1,6 @@
 package org.ezbook.server.refund
 
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
 import org.ezbook.server.ai.AiManager
@@ -51,19 +52,22 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
     }
 
     suspend fun match(bill: BillInfoModel, candidates: List<ExternalBillModel>, config: YiMuMcpConfig): RefundMatchDecision {
+        val current = candidates.filter { it.belongsToEndpoint(config.endpointChangedAt) }
         val ai = runCatchingExceptCancel {
-            if (candidates.isEmpty() || !config.refundAiEnabled || !SettingUtils.featureAiAvailable()) return@runCatchingExceptCancel RefundJudgment()
-            val secrets = candidates.map { it.remoteId } + listOf(config.token, SettingUtils.apiKey(""))
-            val answer = parse(request(PROMPT, payload(bill, candidates, secrets)))
+            if (current.isEmpty() || !config.refundAiEnabled || !SettingUtils.featureAiAvailable()) return@runCatchingExceptCancel RefundJudgment()
+            val secrets = current.map { it.remoteId } + listOf(config.token, SettingUtils.apiKey(""))
+            val answer = parse(request(PROMPT, payload(bill, current, secrets)))
             answer.copy(reason = redact(answer.reason, secrets))
         }.getOrDefault(RefundJudgment())
-        val decision = RefundMatchGuard.decide(bill, candidates, ai)
+        val decision = RefundMatchGuard.decide(bill, current, ai)
         val db = Db.get()
         return db.withTransaction {
             // AI 返回时原单可能已更新。只有采纳并保存建议才关联到退款单。
             check(!YiMuSyncBatch.detached(bill.id))
             val target = decision.matchedCandidate
-            if (target != null && db.externalBillDao().find("yimu_mcp", target.remoteId)?.sameVersion(target) != true) {
+            if (target != null && db.externalBillDao().find("yimu_mcp", target.remoteId)?.let {
+                    it.belongsToEndpoint(config.endpointChangedAt) && it.sameVersion(target)
+                } != true) {
                 error("原单已变化，请重新选择")
             }
             val proof = selectionProof(target?.selectionFingerprint().orEmpty())

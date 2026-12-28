@@ -19,17 +19,20 @@ class YiMuMcpClient private constructor(
     private val http: McpHttpClient,
     isCurrent: (suspend () -> Boolean)?,
     filter: ReceiptIdFilter? = null,
+    internal override val endpointChangedAt: Long = 0L,
 ) : YiMuWrites(http, isCurrent, filter) {
     constructor(http: McpHttpClient) : this(http, null)
 
     /** 复用连接和会话，核对回调只绑定本次同步，不修改共享客户端。 */
     internal fun forSync(isCurrent: (suspend () -> Boolean)?) =
-        if (isCurrent == null) this else YiMuMcpClient(http, isCurrent)
+        if (isCurrent == null) this else YiMuMcpClient(http, isCurrent, endpointChangedAt = endpointChangedAt)
 
     internal fun forSync(isCurrent: (suspend () -> Boolean)?, filter: ReceiptIdFilter) =
-        YiMuMcpClient(http, isCurrent, filter)
+        YiMuMcpClient(http, isCurrent, filter, endpointChangedAt)
 
-    constructor(config: YiMuMcpConfig) : this(McpHttpClient(config.endpoint, config.token, config.loopbackOnly))
+    constructor(config: YiMuMcpConfig) : this(
+        McpHttpClient(config.endpoint, config.token, config.loopbackOnly), null, endpointChangedAt = config.endpointChangedAt,
+    )
 
     @Volatile
     var capabilities: LedgerCapabilities? = null
@@ -51,14 +54,42 @@ class YiMuMcpClient private constructor(
     }
 
     internal suspend fun originalForUpdate(id: String): ExternalBillModel {
-        Db.get().externalBillDao().find("yimu_mcp", id)?.let { return it }
+        Db.get().externalBillDao().find("yimu_mcp", id)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }?.let { return it }
         // 只读查询失败不能代替 update_bill 对明确目标的缺单回执。
         val live = try {
             readOne(id)
         } catch (e: McpException) {
             if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) conflict() else throw e
         }
-        return live.mergeRemote(null)?.copy(origin = "external_auto") ?: conflict()
+        return live.mergeRemote(null, endpointChangedAt = endpointChangedAt)?.copy(origin = "external_auto") ?: conflict()
+    }
+
+    /** 只将草稿与打开时不同的字段合入最新一木版本。同一字段已被改成另一值时交回用户。 */
+    internal suspend fun editorInput(
+        initial: BillInput, draft: BillInput, current: ExternalBillModel, assetEnabled: Boolean,
+    ): BillInput {
+        val live = current.asInput().copy(amount = (current.money - current.appliedReduction(endpointChangedAt)).roundAmount())
+        fun <T> merge(before: T, edit: T, now: T): T = when {
+            edit == before -> now
+            now == before || edit == now -> edit
+            else -> conflict()
+        }
+        if (draft.amount != initial.amount && !initial.currency.equals(live.currency, ignoreCase = true)) conflict()
+        val (type, parent, child) = merge(
+            Triple(initial.type, initial.category, initial.subCategory),
+            Triple(draft.type, draft.category, draft.subCategory),
+            Triple(live.type, live.category, live.subCategory),
+        )
+        val editedMinute = merge(minute(initial.time), minute(draft.time), minute(live.time))
+        return live.copy(
+            type = type, category = parent, subCategory = child,
+            amount = merge(initial.amount, draft.amount, live.amount),
+            time = if (editedMinute == minute(live.time)) live.time else draft.time,
+            account = if (assetEnabled) merge(initial.account, draft.account, live.account) else live.account,
+            book = merge(initial.book, draft.book, live.book),
+            remark = merge(initial.remark, draft.remark, live.remark),
+            tags = merge(initial.tags.cleanTags().toSet(), draft.tags.cleanTags().toSet(), live.tags.toSet()).toList(),
+        )
     }
 
     /** 只发送本次变化的字段。未知标签需在线读取，不能把丢失快照理解为没有标签。 */
@@ -68,7 +99,7 @@ class YiMuMcpClient private constructor(
     ): WriteResult {
         val old = original ?: originalForUpdate(remoteId)
         // 账单页编辑一木净额，缓冲区重试和疑重决议传本地原额。两种写回共用原额镜像。
-        val reduction = old.appliedReduction()
+        val reduction = old.appliedReduction(endpointChangedAt)
         val oldNet = (old.money - reduction).roundAmount()
         val net = if (amountIsNet) input.amount else (input.amount - reduction).roundAmount()
         if (reduction > 0 && net <= 0) conflict()
@@ -78,13 +109,13 @@ class YiMuMcpClient private constructor(
         val remove = previousTags.toSet() - tags
         val type = input.type.takeIf { it != old.type && input.category.isNotBlank() }
         val patch = BillPatch(
-            type = type, category = input.category.takeIf { type != null || it != old.category },
-            subCategory = input.subCategory.takeIf { it != old.subCategory },
+            type = type, category = input.category.takeIf { it.isNotBlank() && (type != null || it != old.category) },
+            subCategory = input.subCategory.takeIf { input.category.isNotBlank() && it != old.subCategory },
             amount = net.takeIf { it != oldNet },
             time = input.time.takeIf { minute(it) != minute(old.time) },
             remark = input.remark.takeIf { it != old.remark },
-            book = input.book.takeIf { it != old.bookName },
-            account = input.account.takeIf { (assetEnabled || it.isNotBlank()) && it != old.account },
+            book = input.book.takeIf { it.isNotBlank() && it != old.bookName },
+            account = input.account.takeIf { assetEnabled && it.isNotBlank() && it != old.account },
         )
         // 只应用实际写出的差量。收支、预算、报销标记及地点和币种沿用原单，不能被编辑器缺省值覆盖。
         // 未改动的原消费字段（含秒级时间、已退额）参与后续退款核对。
@@ -213,6 +244,7 @@ class YiMuMcpClient private constructor(
             "keyword" to keyword, "min_amount" to minAmount, "max_amount" to maxAmount, "ids" to ids?.map(::mcpId),
             "include_excluded" to includeExcluded, "sort" to sort, "limit" to limit, "offset" to offset,
         ), inspectEnvelope = pagination::inspect)
+        YiMuEndpoint.checkCurrent(endpointChangedAt)
         val defaultBook = data.str("book_name", "book")
         val bills = data.items("bills").map { it.queryBill(exact, defaultBook, protectTags) }
         val page = pagination.page(bills, offset, previousTotal)
@@ -411,7 +443,7 @@ private class ResultPagination(private val exact: Boolean = false) {
                     read(item.asJsonObject, depth + 1)
                 }
                 "page" -> if (item.isJsonObject) read(item.asJsonObject, depth + 1)
-                "truncated", "hasmore" -> more = agree(more, when (text().lowercase()) {
+                "truncated", "hasmore" -> if (!item.isJsonNull) more = agree(more, when (text().lowercase()) {
                     "true", "1", "是" -> true
                     "false", "0", "否" -> false
                     else -> invalidResponse()

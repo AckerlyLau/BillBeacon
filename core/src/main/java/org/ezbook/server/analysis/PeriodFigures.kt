@@ -40,10 +40,13 @@ internal class PeriodFigures(rows: List<AmountRow>, val base: String) {
         .sortedByDescending { it.amount }.take(20)
 
     companion object {
-        suspend fun load(start: Long, end: Long, base: String? = null): PeriodFigures {
+        suspend fun load(
+            start: Long, end: Long, base: String? = null, config: AnalysisLedger? = AnalysisLedger.provider(),
+        ): PeriodFigures {
             require(start <= end)
             val target = base ?: SettingUtils.baseCurrency()
-            return PeriodFigures(Db.get().billInfoDao().amountRows(start, end), target)
+            val rows = config?.amountRows(start, end) ?: Db.get().billInfoDao().amountRows(start, end)
+            return PeriodFigures(rows, target)
         }
     }
 }

@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpException.ToolFailure
@@ -35,6 +36,83 @@ class YiMuLinkedBillTest : CoreTestBase() {
 
     private suspend fun mirror() = db.externalBillDao().find("yimu_mcp", "R1")
     private suspend fun receipt() = db.mcpWriteAuditDao().activeForBill(bill.id).singleOrNull()
+
+    @Test fun editorMergesOnlyChangedFieldsAndRefusesAConcurrentEditToTheSameField() = scenario {
+        assertTrue(sync().success)
+        val initial = mirror()!!.toDisplayBill()
+        val current = mirror()!!.copy(money = 42.0, category = "购物", subCategory = "", tagsJson = """["新"]""")
+        db.externalBillDao().update(current)
+        refundOrigin = current
+        suspend fun save() = YiMuMcpAPI.updateRemoteBill(config(), "R1",
+            initial.copy(remark = "改备注", accountNameFrom = "隐藏账户"), initial.getTagList(),
+            initialBill = initial, assetEnabled = false)
+        assertTrue(save().success)
+        assertEquals(args("id" to "R1", "remark" to "改备注"), last("update_bill"))
+        assertEquals(42.0, mirror()!!.money, 0.0)
+        assertEquals("购物", mirror()!!.category)
+        assertEquals(listOf("新"), mirror()!!.tagNames())
+        refundOrigin = current.copy(remark = "另一版本")
+        assertFalse(save().success)
+        assertEquals(1, calls.count { it.first == "update_bill" })
+        assertTrue(calls.none { it.first == "set_bill_tags" })
+    }
+
+    @Test fun sameIdAtAnotherEndpointCannotDetachAnOlderExpenseOrReuseItsLink() = scenario {
+        assertTrue(sync().success)
+        val previous = requireNotNull(receipt())
+        val old = requireNotNull(mirror())
+        val cutoff = maxOf(previous.createdAt, old.syncedAt)
+        val switched = config().copy(endpointChangedAt = cutoff)
+        assertFalse(sync(edited, switched).success)
+        assertEquals(listOf("add_bill"), calls.map { it.first })
+
+        val client = YiMuMcpClient(switched).forSync { true }
+        assertEquals(cutoff, client.endpointChangedAt)
+        client.deleteBill("R1")
+        assertEquals(previous, receipt())
+        assertEquals(old, mirror())
+
+        // 新账套明确确认的同号关联应能独立建立，不可被旧链接去重掉。
+        linkBill(bill.id, "R1", endpointChangedAt = cutoff)
+        val links = db.mcpWriteAuditDao()
+        assertEquals(2, links.activeForBill(bill.id).size)
+        assertNotEquals(previous.id, links.activeForBill(bill.id, cutoff).single().id)
+    }
+
+    @Test fun deletingTheNewEndpointsBillPreservesTheOldLinkAndBlocksItsRetry() = scenario {
+        val cutoff = System.currentTimeMillis() - 60_000
+        val links = db.mcpWriteAuditDao()
+        val switched = config().copy(endpointChangedAt = cutoff)
+        links.insert(McpWriteAuditModel(
+            localBillId = bill.id, remoteBillId = "R1", action = "add_bill", createdAt = cutoff,
+        ))
+        val previous = requireNotNull(receipt())
+        val current = bill.copy(id = bill.id + 1, money = 30.0)
+        assertTrue(sync(current, switched).success)
+        assertEquals(listOf(current.id, bill.id), links.activeForRemote("R1").map { it.localBillId })
+
+        YiMuMcpClient(switched).deleteBill("R1")
+        assertNull(mirror())
+        assertTrue(links.activeForBill(current.id).isEmpty())
+        assertEquals(previous, receipt())
+        val retry = YiMuAdapter { switched }.syncBill(edited, LedgerSyncOptions(featureAssetManage = true)) {
+            error("unexpected URI")
+        }
+        assertFalse(retry.success)
+        assertTrue(retry.reason.contains("连接已切换"))
+        assertEquals(listOf("add_bill", "delete_bill"), calls.map { it.first })
+    }
+
+    @Test fun singleLevelIncomeAndEmptyDefaultsAreNotSplitOrOverwritten() = scenario {
+        assertTrue(sync().success)
+        assertTrue(sync(bill.copy(type = BillType.Income, cateName = "工资-补贴", accountNameFrom = " ", bookName = " ")).success)
+        val patch = last("update_bill")
+        assertEquals("工资-补贴", patch.str("category"))
+        assertTrue(patch.has("sub_category"))
+        assertEquals("", patch.str("sub_category"))
+        assertFalse(patch.has("account") || patch.has("book"))
+        assertEquals(bill.accountNameFrom, mirror()!!.account)
+    }
 
     @Test fun expenseAndIncomeUpdateInPlaceAndUseTagSetDifference() = scenario {
         assertTrue(sync().success)

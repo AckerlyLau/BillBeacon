@@ -4,7 +4,9 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.analysis.AssetsMap
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.analysis.formatRuleName
 import org.ezbook.server.analysis.pickRuleCategory
 import org.ezbook.server.analysis.sanitizeCategoryMetaForRule
@@ -28,9 +30,10 @@ internal data class Sample(val bill: BillInfoModel, val external: ExternalBillMo
 /** 关联的本地识别记录与一木镜像算一笔。原始备注只在内存试跑时用作无识别上下文的匹配输入。 */
 internal suspend fun AppDatabase.samples(days: Int, now: Long): List<Sample> {
     val start = now - days * DAY
-    val external = externalBillDao().ledgerRange(start, now)
+    val boundary = YiMuEndpoint.lastChange()
+    val external = externalBillDao().ledgerRange(start, now).filter { it.belongsToEndpoint(boundary) }
     val contexts = external.filter { it.source == "yimu_mcp" }.map { it.remoteId }.chunked(400)
-        .flatMap { mcpWriteAuditDao().contexts(it) }.distinctBy { it.remoteBillId }
+        .flatMap { mcpWriteAuditDao().contexts(it, boundary) }.distinctBy { it.remoteBillId }
     val linked = contexts.associate { it.remoteBillId to it.local }
     val localIds = linked.values.map { it.id }.toSet()
     val local = billInfoDao().getBillsByTimeRange(start, now).filterNot { it.id in localIds }.map { Sample(it) }

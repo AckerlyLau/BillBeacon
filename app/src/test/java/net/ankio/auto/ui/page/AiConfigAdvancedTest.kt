@@ -18,6 +18,7 @@ import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.*
 import org.junit.Before
@@ -121,6 +122,64 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertEquals("base-fixture", PrefManager.apiKey)
         assertTrue(PrefManager.aiProfileKey(third.id).isEmpty())
         assertEquals(0, license.requestCount)
+    }
+
+    @Test fun changedServerDropsInheritedKeyBeforeModelListTextVisionAndSave() {
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        MockWebServer().use { other ->
+            other.start()
+            tap("ai_profile_edit:base")
+            val endpoint = other.url("/model/v1").toString()
+            edit(AiFormTags.URI, endpoint)
+            compose.onNodeWithText(app.getString(R.string.ai_key_cleared)).assertExists()
+            other.enqueue(MockResponse().setBody("""{"data":[]}"""))
+            tap(AiFormTags.FETCH)
+            waitFor { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
+            for ((action, reply) in listOf(R.string.pref_ai_test_text to "hello", R.string.pref_ai_test_vision to "red")) {
+                other.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"$reply"}}]}"""))
+                compose.onNodeWithText(app.getString(action)).performScrollTo().performClick()
+                val success = app.getString(R.string.ai_test_success_message) + "\n\n" + reply
+                waitFor { compose.onAllNodesWithText(success).fetchSemanticsNodes().isNotEmpty() }
+            }
+            repeat(3) {
+                val request = requireNotNull(other.takeRequest(2, TimeUnit.SECONDS))
+                assertNull(request.getHeader("Authorization"))
+                assertFalse("base-fixture" in request.body.readUtf8())
+            }
+            assertEquals("base-fixture", PrefManager.apiKey)
+            tap("ai_profile_save")
+            compose.waitForIdle()
+            assertEquals(endpoint, PrefManager.apiUri)
+            assertTrue(PrefManager.apiKey.isEmpty() && PrefManager.aiProfileKey("base").isEmpty())
+            assertEquals("independent-fixture", PrefManager.aiProfileKey("second"))
+        }
+    }
+
+    @Test fun changedProtocolNeedsItsOwnKeyAndCancellingKeepsTheSavedOne() {
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        tap("ai_profile_edit:base")
+        tap(AiFormTags.PROVIDER)
+        compose.onNodeWithText("Anthropic Claude").performClick()
+        compose.onNodeWithText(app.getString(R.string.ai_key_cleared)).assertExists()
+        license.enqueue(MockResponse().setBody("""{"data":[]}"""))
+        tap(AiFormTags.FETCH)
+        waitFor { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
+        val first = request()
+        assertNull(first.getHeader("Authorization"))
+        assertNull(first.getHeader("x-api-key"))
+        edit(AiFormTags.TOKEN, "explicit-draft-key")
+        compose.onNodeWithText(app.getString(R.string.ai_key_cleared)).assertDoesNotExist()
+        license.enqueue(MockResponse().setBody("""{"data":[]}"""))
+        tap(AiFormTags.FETCH)
+        waitFor { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("explicit-draft-key", request().getHeader("x-api-key"))
+        tap("ai_profile_cancel")
+        assertEquals("base-fixture", PrefManager.apiKey)
+        assertEquals(AiProtocol.OPENAI_CHAT.id, PrefManager.apiProvider)
     }
 
     @Test fun textAndVisionUseOnlyActiveCredentialsAndSendAnImageOnlyForVision() {

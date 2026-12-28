@@ -122,13 +122,15 @@ class YiMuAutoMergeTest : CoreTestBase() {
         assertTrue(mirrors.pending().isEmpty())
     }
 
-    @Test fun cachedPreInsertLinksWithoutWritingAfterConnectionFailure() = scenario {
+    @Test fun failedPreInsertLookupDoesNotClaimAnOldMirrorOrWrite() = scenario {
         mirrors.insert(remote)
         val bill = save()
         // 令回环鉴权失败，MCP 客户端不能把这次查询当作完整的空窗口。
-        val result = submit(bill, config().copy(token = "incorrect"))
-        assertTrue(result.success)
-        assertLinked(bill, remote.remoteId)
+        val result = submit(bill, config().copy(token = "incorrect", fallbackUri = false))
+        assertFalse(result.success)
+        assertFalse(result.duplicateSuspected)
+        assertEquals(BillState.Edited, bills.queryId(bill.id)?.state)
+        assertTrue(links.activeForBill(bill.id).isEmpty())
         assertTrue(calls.isEmpty())
         assertEquals(remote.category, mirrors.find(remote.source, remote.remoteId)?.category)
     }

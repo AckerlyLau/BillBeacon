@@ -8,6 +8,7 @@ import com.google.gson.JsonObject
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.log.ServerLog
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
 import java.text.SimpleDateFormat
@@ -66,7 +67,14 @@ class AgentToolRegistry(
                 AgentToolResult("""{"preview":true,"applied":false}""", plan)
             } else AgentToolResult(read(name, args, privacy))
         } catch (e: McpException) {
-            AgentToolResult("""{"error":"yimu_mcp_unavailable","hint":"无法回读账单，请检查一木连接和权限"}""")
+            ServerLog.w("AgentToolRegistry MCP ${e.diagnostic()}")
+            val (error, hint) = when (e.kind) {
+                McpException.Kind.AUTH -> "yimu_mcp_auth" to "一木认证失败，请检查令牌和 AI 记账权限"
+                McpException.Kind.TOOL -> "yimu_mcp_tool" to e.toolFailure.message
+                McpException.Kind.PROTOCOL -> "yimu_mcp_protocol" to "一木返回的账单数据不完整，请刷新重试"
+                McpException.Kind.CONNECTION -> "yimu_mcp_unavailable" to "无法回读账单，请检查一木连接"
+            }
+            AgentToolResult(privacy.samples(obj("error" to error, "reason" to e.reason, "hint" to hint)).toString())
         } catch (_: SecurityException) {
             AgentToolResult("""{"error":"connection_settings","hint":"请检查连接设置"}""")
         } catch (e: RuleValidationError) {

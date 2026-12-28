@@ -93,13 +93,30 @@ class LedgerWriteExecutorTest : CoreTestBase() {
             assertEquals("""["新"]""", dao.find(YIMU, "22")!!.tagsJson)
             assertTrue(links.activeForRemote("23").isEmpty())
             assertEquals(6, dao.count())
+            server.nextToolResponse = """{"undone":{"write_log_id":"L6","bill_id":123},"write_log_id":"L7"}"""
             for (i in 5 downTo 0) assertTrue(executor.undo(all, i).undone)
             assertEquals(listOf("802", "L6", "L5", "L4", "L3", "L2", "L1"),
                 server.calls.filter { it.first == "undo_write" }.map { it.second["id"].asString })
             assertEquals(3, dao.count())
             assertEquals(10.0, dao.find(YIMU, "21")!!.money, 0.0)
             assertEquals("""["旧"]""", dao.find(YIMU, "22")!!.tagsJson)
-            assertEquals(91L, links.activeForRemote("23").single().localBillId)
+            assertNull(dao.find(YIMU, "23"))
+            assertTrue(links.activeForRemote("23").isEmpty())
+            assertEquals(10.0, dao.find(YIMU, "123")!!.money, 0.0)
+            assertEquals(91L, links.activeForRemote("123").single().localBillId)
+        }
+    }
+
+    @Test fun undoDeleteWithoutRestoredIdWaitsForPullRatherThanRestoringObsoleteLink() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            useServer(server)
+            val links = db.mcpWriteAuditDao()
+            links.insert(McpWriteAuditModel(localBillId = 91, remoteBillId = "23"))
+            val plan = plan(delete(23))
+            assertTrue(executor.execute(plan, setOf(0)).getValue(0).canUndo)
+            assertTrue(executor.undo(plan, 0).undone)
+            assertNull(db.externalBillDao().find(YIMU, "23"))
+            assertTrue(links.activeForBill(91).isEmpty())
         }
     }
 
@@ -198,6 +215,24 @@ class LedgerWriteExecutorTest : CoreTestBase() {
             assertEquals(listOf("add_bill", "add_bill", "add_transfer"), server.calls.map { it.first })
             List(3) { async { executor.undo(writes, 0) } }.awaitAll()
             assertEquals(1, server.calls.count { it.first == "undo_write" })
+        }
+    }
+
+    @Test fun blankOptionalFieldsStayOutOfTheEditAndReadDenialReachesTheUser() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            useServer(server)
+            val writes = plan(obj("action" to "update_bill", "id" to 21, "account" to " ", "book" to "",
+                "category" to "", "remark" to "新备注"))
+            server.nextToolResponse = """{"success":false,"message":"查询权限未启用"}"""
+            val denied = executor.execute(writes, setOf(0)).getValue(0)
+            assertTrue(denied.retryable && !denied.done)
+            assertEquals("查询权限未启用", denied.message)
+            assertTrue(server.calls.none { it.first == "update_bill" })
+            assertTrue(executor.execute(writes, setOf(0)).getValue(0).done)
+            assertEquals(setOf("id", "remark"), server.last("update_bill").keySet())
+            val saved = db.externalBillDao().find(YIMU, "21")!!
+            assertEquals("零钱", saved.account)
+            assertEquals("餐饮", saved.category)
         }
     }
 

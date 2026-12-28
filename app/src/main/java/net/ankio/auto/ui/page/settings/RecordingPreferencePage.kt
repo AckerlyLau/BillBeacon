@@ -80,9 +80,9 @@ class RecordingPreferencePage : PrefsPage() {
                 .setBaseCurrency(PrefManager.baseCurrency)
                 .setSelectedCodes(PrefManager.getSelectedCurrencySet())
                 .setCallback { models ->
-                    // 本位币始终在常用列表中
-                    val codes = models.map { it.code }.toMutableSet().apply { add(PrefManager.baseCurrency) }
-                    PrefManager.selectedCurrencies = codes.joinToString(",")
+                    // 仅确认后保存，允许主动取消所有外币。
+                    val codes = models.mapTo(linkedSetOf()) { it.code }
+                    PrefManager.selectedCurrencies = (codes + PrefManager.baseCurrency).joinToString(",")
                     controller.invalidate()
                 }
                 .show()

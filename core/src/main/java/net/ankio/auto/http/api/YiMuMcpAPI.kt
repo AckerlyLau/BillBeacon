@@ -13,6 +13,7 @@ import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.AutoMergeSummary
 import org.ezbook.server.ledger.yimu.BillQuery
+import org.ezbook.server.ledger.yimu.DuplicateSnapshot
 import org.ezbook.server.ledger.yimu.YiMuAdapter
 import org.ezbook.server.ledger.yimu.YiMuBillPuller
 import org.ezbook.server.ledger.yimu.YiMuCatalogSyncer
@@ -24,6 +25,7 @@ import org.ezbook.server.ledger.yimu.YiMuMergeLevel
 import org.ezbook.server.ledger.yimu.YiMuRemoteBills
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.mergePendingDuplicates
 import org.ezbook.server.ledger.yimu.reviewGate
 import org.ezbook.server.ledger.yimu.reviewMergedSources
@@ -46,7 +48,7 @@ object YiMuMcpAPI {
     suspend fun reviewMerged(config: YiMuMcpConfig, localId: Long) {
         if (config.mergeLevel == YiMuMergeLevel.OFF.value) return
         if (!config.enabled || !config.silentWrite) {
-            reviewMergedSources(localId, config.mergeLevel, null, mode = config.reviewMode)
+            reviewMergedSources(localId, config.mergeLevel, null, mode = config.reviewMode, endpointChangedAt = config.endpointChangedAt)
         } else {
             call(config) { YiMuReviewPipeline(it, config.reviewMode, config.mergeLevel).afterMerge(localId) }
         }
@@ -56,29 +58,35 @@ object YiMuMcpAPI {
 
     suspend fun mirroredBills(start: Long, end: Long) = Db.get().externalBillDao().ledgerRange(start, end)
 
-    suspend fun pendingReviews() = Db.get().externalBillDao().pending()
+    suspend fun pendingReviews(endpointChangedAt: Long = 0L) =
+        Db.get().externalBillDao().pending().filter { it.belongsToEndpoint(endpointChangedAt) }
     suspend fun applyReview(config: YiMuMcpConfig, id: Long, categoryOverride: String? = null) = call(config) {
         YiMuReviewPipeline(it).applyReviewSuggestion(id, categoryOverride)
     }
     suspend fun ignoreReview(id: Long) = YiMuReviewPipeline.ignoreReview(id)
 
-    suspend fun bufferReviews(sinceMillis: Long): List<ExternalBillModel> =
-        Db.get().externalBillDao().bufferReviews(sinceMillis)
+    suspend fun bufferReviews(sinceMillis: Long, endpointChangedAt: Long = 0L): List<ExternalBillModel> =
+        Db.get().externalBillDao().bufferReviews(sinceMillis).filter { it.belongsToEndpoint(endpointChangedAt) }
 
-    suspend fun linkedLocalBills(remoteId: String): List<BillInfoModel> =
-        Db.get().mcpWriteAuditDao().contexts(listOf(remoteId)).map { it.local }
+    suspend fun linkedLocalBills(remoteId: String, endpointChangedAt: Long = 0L): List<BillInfoModel> =
+        Db.get().mcpWriteAuditDao().contexts(listOf(remoteId), endpointChangedAt).map { it.local }
 
     suspend fun resolveDuplicate(
         config: YiMuMcpConfig, externalBillId: Long, resolution: DuplicateResolution,
         options: LedgerSyncOptions = LedgerSyncOptions(), editedBill: BillInfoModel? = null,
+        snapshot: DuplicateSnapshot? = null, prepareForSync: ((BillInfoModel) -> BillInfoModel)? = null,
         launcher: UriLauncher = UriLauncher { false },
     ): LedgerSyncResult = reviewGate.withLock {
-        YiMuRemoteBills(config).resolve(externalBillId, resolution, options, editedBill, launcher)
+        YiMuRemoteBills(config).resolve(externalBillId, resolution, options, editedBill, snapshot, prepareForSync, launcher)
     }
 
     suspend fun updateRemoteBill(
         config: YiMuMcpConfig, remoteId: String, editedBill: BillInfoModel, initialTags: List<String>, localBillId: Long = 0L,
-    ): LedgerSyncResult = YiMuRemoteBills(config).update(remoteId, BillAPI.snapshot(editedBill), initialTags, localBillId)
+        initialBill: BillInfoModel? = null, assetEnabled: Boolean = true,
+    ): LedgerSyncResult = reviewGate.withLock {
+        YiMuRemoteBills(config).update(remoteId, BillAPI.snapshot(editedBill), initialTags, localBillId,
+            initialBill?.let(BillAPI::snapshot), assetEnabled)
+    }
 
     suspend fun deleteRemoteBill(
         config: YiMuMcpConfig, remoteId: String, localBillId: Long = 0L,
@@ -86,7 +94,7 @@ object YiMuMcpAPI {
 
     suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig, manual: Boolean = true): List<ExternalBillModel> {
         val client = if (config.enabled) runCatchingExceptCancel { YiMuConnection.client(config) }.getOrNull() else null
-        return RefundCandidateFinder(client).find(bill, manual)
+        return RefundCandidateFinder(client, config.endpointChangedAt).find(bill, manual)
     }
 
     suspend fun matchRefund(bill: BillInfoModel, config: YiMuMcpConfig) = YiMuSyncBatch.run {
@@ -128,7 +136,7 @@ object YiMuMcpAPI {
             client.ping()
             return client.probeCapabilities(persist = false)
         } catch (failure: McpException) {
-            ServerLog.w("YiMuMcpAPI.call failed ${failure.diagnostic()}")
+            ServerLog.w("YiMuMcpAPI.call failed ${failure.diagnostic()} operation=probe")
             throw failure
         }
     }

@@ -20,7 +20,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
 import net.ankio.auto.http.api.TagAPI
 import net.ankio.auto.ui.utils.TagUtils
@@ -64,11 +69,17 @@ class TagViewModel(
     var pendingDelete by mutableStateOf<TagModel?>(null); private set
     var confirmRestore by mutableStateOf(false); private set
 
+    private var refreshJob: Job? = null
+    private val writes = Mutex()
+
     init { refresh() }
 
     fun refresh() {
-        viewModelScope.launch {
-            groups = runCatching { groupTags(repo.all()) }.getOrDefault(emptyList())
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val latest = runCatchingExceptCancel { groupTags(repo.all()) }
+            ensureActive()
+            latest.onSuccess { groups = it }
             loaded = true
         }
     }
@@ -79,9 +90,13 @@ class TagViewModel(
         val t = pendingDelete ?: return
         pendingDelete = null
         viewModelScope.launch {
-            repo.remove(t.id)
-            notify(TagMessage.Res(R.string.tag_deleted_successfully))
-            refresh()
+            writes.withLock {
+                runCatchingExceptCancel { repo.remove(t.id) }
+                    .onSuccess {
+                        notify(TagMessage.Res(R.string.tag_deleted_successfully))
+                        refresh()
+                    }.onFailure { notify(TagMessage.Res(R.string.delete_failed)) }
+            }
         }
     }
 
@@ -90,11 +105,22 @@ class TagViewModel(
     fun restoreDefaults() {
         confirmRestore = false
         viewModelScope.launch {
-            val tags = repo.defaults()
-            if (tags.isEmpty()) { notify(TagMessage.Res(R.string.restore_default_tags_failed)); return@launch }
-            val err = repo.batchInsert(tags)
-            if (err == null) { notify(TagMessage.Res(R.string.restore_default_tags_success)); refresh() }
-            else notify(TagMessage.Text(err))
+            writes.withLock {
+                val result = runCatchingExceptCancel {
+                    val tags = repo.defaults()
+                    check(tags.isNotEmpty())
+                    repo.batchInsert(tags)
+                }
+                val err = result.getOrNull()
+                when {
+                    result.isFailure -> notify(TagMessage.Res(R.string.restore_default_tags_failed))
+                    err != null -> notify(TagMessage.Text(err))
+                    else -> {
+                        notify(TagMessage.Res(R.string.restore_default_tags_success))
+                        refresh()
+                    }
+                }
+            }
         }
     }
 }

@@ -18,6 +18,8 @@ internal class YiMuWriteTarget(
             { YiMuWriteTarget(params, action).check(it) }
 
         private val billKeys = setOf("billid", "remoteid", "remotebillid", "targetbillid", "targetid", "updatedid", "deletedid")
+        private val updateFields = setOf("type", "amount", "time", "category", "sub_category", "account",
+            "book", "remark", "tags", "create_tags")
         private val lists = billKeys.mapTo(mutableSetOf("ids")) { it + "s" }
     }
 
@@ -42,7 +44,7 @@ internal class YiMuWriteTarget(
 
     fun check(root: JsonObject) {
         val parts = McpJsonRpc.envelopes(root)
-        val groups = parts.flatMap { listOfNotNull(it["results"], it["data"], it["bills"]) }
+        val groups = parts.flatMap { listOfNotNull(it["results"], it["data"], it["bills"], it[operation]) }
             .filter { it.isJsonArray }.map { it.asJsonArray }
         val rows = groups.flatten().filter { it.isJsonObject }.flatMap { McpJsonRpc.envelopes(it.asJsonObject) }
         // 先核对目标，避免把针对别的账单的 NOT_FOUND 用来解除当前关联。
@@ -83,14 +85,21 @@ internal class YiMuWriteTarget(
 
     private fun checkUndo(parts: List<JsonObject>, receipts: List<String>, confirmed: Boolean) {
         val logId = params.str("id")
-        val undone = parts.mapNotNull { it.agreedId("undone_write_log_id", "undoneWriteLogId") }
-        if (undone.ifEmpty { receipts }.any { it != logId }) mismatch()
+        // 外层 write_log_id 可为本次撤销操作新生成的日志号，undone 内才是被撤销的日志。
+        val snapshots = parts.mapNotNull { it.field("undone")?.takeIf(JsonElement::isJsonObject)?.asJsonObject }
+        val undone = parts.mapNotNull { it.agreedId("undone_write_log_id", "undoneWriteLogId") } +
+            snapshots.mapNotNull { it.agreedId("write_log_id", "writeLogId", "undone_write_log_id") }
+        val targets = if (undone.isEmpty() && parts.none { it.has("undone") }) receipts else undone
+        if (targets.any { it != logId }) mismatch()
         if (undone.isEmpty() && !confirmed) unclear()
         // 撤销的 id、target_id、after.id 可能属于日志。仅用明确标为账单的字段回读。
-        remoteIds = parts.flatMap { obj ->
-            val id = obj.agreedId("bill_id", "billId", "remote_bill_id", "remoteBillId")
-            val ids = obj.field("bill_ids", "billIds", "remote_bill_ids", "remoteBillIds")
-            listOfNotNull(id) + ids?.items().orEmpty().map { it.id() }
+        val restored = (parts + snapshots).mapNotNull { it.agreedId("restored_bill_id", "new_bill_id") }
+        remoteIds = restored.ifEmpty {
+            (parts + snapshots).flatMap { obj ->
+                val id = obj.agreedId("bill_id", "billId", "remote_bill_id", "remoteBillId")
+                val ids = obj.field("bill_ids", "billIds", "remote_bill_ids", "remoteBillIds")
+                listOfNotNull(id) + ids?.items().orEmpty().map { it.id() }
+            }
         }.distinct()
     }
 
@@ -109,9 +118,11 @@ internal class YiMuWriteTarget(
                     "pending", "unconfirmed", "needsreview" -> if (jsonBool(value) != false) invalidResponse()
                     "failedcount", "failurecount", "errorcount" -> if (jsonInt(value) != 0) invalidResponse()
                     "success", "ok", "committed", "applied", operation, operation + "count", "successcount" -> {
-                        val n = jsonInt(value)
-                        val counted = key.endsWith("count") || key == operation && n != null
-                        val ok = if (counted) confirmedCount(n, expected) else jsonBool(value) ?: invalidResponse()
+                        val ok = when (key) {
+                            operation -> operationSucceeded(value, expected)
+                            operation + "count", "successcount" -> confirmedCount(jsonInt(value), expected)
+                            else -> jsonBool(value) ?: invalidResponse()
+                        }
                         if (ok) success = true else rejected = true
                     }
                 }
@@ -124,6 +135,19 @@ internal class YiMuWriteTarget(
             return success
         }
         McpJsonRpc.toolFailure(root, writing = true, parts = all, conflict = success || receipt, targets = targets)
+    }
+
+    // update_bill 也会返回实际改动的字段名，此数组既非目标编号，也不表示修改笔数。
+    private fun updatedFields(value: JsonElement) = action == "update_bill" && value.isJsonArray &&
+        value.asJsonArray.size() > 0 && value.asJsonArray.all { it.isJsonPrimitive && it.asString in updateFields }
+
+    // deleted 等操作字段既可以是布尔值或笔数，也可以是单笔快照或批量快照数组。
+    private fun operationSucceeded(value: JsonElement, expected: Int): Boolean = when {
+        value.isJsonObject -> value.asJsonObject.size() > 0
+        updatedFields(value) -> true
+        value.isJsonArray -> confirmedCount(value.asJsonArray.size(), expected)
+        else -> jsonInt(value)?.let { confirmedCount(it, expected) } ?: jsonBool(value)
+            ?: if (action == "undo_write" && value.isJsonPrimitive && value.asString.isNotBlank()) true else invalidResponse()
     }
 
     // 批量操作按实际笔数确认。
@@ -146,13 +170,28 @@ internal class YiMuWriteTarget(
         for (name in listOf("after", "bill")) {
             field(name)?.field("bill_id", "billId", "remote_id", "remoteId", "id")?.let { ids.add(it.id()) }
         }
+        // 顶层 id 也可能是操作号。只有账单快照内的 id 才能直接与请求目标核对。
+        if (action == "add_transfer") field("transfer")?.snapshotId()?.let(ids::add)
+        val snapshot = get(operation)
+        if (snapshot?.isJsonObject == true) snapshot.snapshotId()?.let(ids::add)
         if (ids.size > 1) mismatch()
         return ids.singleOrNull()
     }
 
-    private fun JsonObject.idLists() = entrySet().filter { McpJsonRpc.fieldKey(it.key) in lists }.map {
-        if (!it.value.isJsonArray) unclear()
-        it.value.asJsonArray.map { value -> value.id() }
+    private fun JsonElement.snapshotId() = agreedId("id", "bill_id", "billId", "remote_id", "remoteId")
+
+    private fun JsonObject.idLists() = buildList {
+        for ((name, value) in entrySet()) {
+            if (McpJsonRpc.fieldKey(name) !in lists) continue
+            if (!value.isJsonArray) unclear()
+            add(value.asJsonArray.map { it.id() })
+        }
+        // 新增时由 groups 按顺序提取编号。定向操作还要核对快照数组中的目标集合。
+        val snapshots = get(operation)
+        if (targets.isNotEmpty() && snapshots?.isJsonArray == true && !updatedFields(snapshots)) {
+            val ids = snapshots.asJsonArray.mapNotNull { if (it.isJsonObject) it.snapshotId() else it.id() }
+            if (ids.isNotEmpty()) add(ids)
+        }
     }
 
     private fun JsonElement.id() = takeIf { it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean }?.asString?.trim() ?: unclear()

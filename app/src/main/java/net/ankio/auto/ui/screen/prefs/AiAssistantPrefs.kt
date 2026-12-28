@@ -53,8 +53,8 @@ object AiAssistantPrefs {
         openChat: () -> Unit = {},
     ): PrefsController {
         val available = { store.bool("featureAiAvailable") }
-        fun feature(key: String, icon: Int, title: Int, summary: Int) =
-            SwitchPref(key, icon, title, summary, { store.bool(key) }, { store.setBool(key, it) }, enabled = available)
+        fun feature(key: String, icon: Int, title: Int, summary: Int, enabled: () -> Boolean = available) =
+            SwitchPref(key, icon, title, summary, { store.bool(key) }, { store.setBool(key, it) }, enabled = enabled)
         fun prompt(key: String, title: Int) = TextPref(
             key, R.drawable.icon_edit, title,
             summary = { previewText(store.str(key).ifBlank { defaults.getValue(key) }) },
@@ -74,7 +74,9 @@ object AiAssistantPrefs {
                 SwitchPref("featureAiAvailable", R.drawable.ic_ai, R.string.setting_ai_feature_available,
                     R.string.setting_ai_feature_available_summary, available, { store.setBool("featureAiAvailable", it) }),
                 feature("aiBillRecognition", R.drawable.ic_ai, R.string.setting_ai_bill_recognition, R.string.setting_ai_bill_recognition_summary),
-                feature("aiVisionRecognition", R.drawable.ic_ai, R.string.setting_ai_vision_recognition, R.string.setting_ai_vision_recognition_summary),
+                feature("aiVisionRecognition", R.drawable.ic_ai, R.string.setting_ai_vision_recognition, R.string.setting_ai_vision_recognition_summary) {
+                    available() && store.bool("aiBillRecognition")
+                },
                 feature("aiCategoryRecognition", R.drawable.setting2_icon_category, R.string.setting_ai_category_recognition, R.string.setting_ai_category_recognition_summary),
                 feature("aiAssetMapping", R.drawable.setting_icon_ai_map, R.string.setting_ai_asset_mapping, R.string.setting_ai_asset_mapping_summary),
                 feature("aiMonthlySummary", R.drawable.ic_ai, R.string.setting_ai_monthly_summary, R.string.setting_ai_monthly_summary_summary),

@@ -51,6 +51,8 @@ object DataManagementPrefs {
         bools = mapOf(
             "backup_encrypt" to ({ PrefManager.backupEncrypt } to { v: Boolean -> PrefManager.backupEncrypt = v }),
             Setting.BACKUP_INCLUDE_CREDENTIALS to ({ PrefManager.backupIncludeCredentials } to { v: Boolean -> PrefManager.backupIncludeCredentials = v }),
+            "webdavRebind" to ({ PrefManager.requiresRebind(Setting.WEBDAV_PASSWORD) } to { _: Boolean -> }),
+            "exportRebind" to ({ PrefManager.requiresRebind(Setting.BILL_EXPORT_TOKEN) } to { _: Boolean -> }),
             "auto_backup" to ({ PrefManager.autoBackup } to { v: Boolean -> PrefManager.autoBackup = v }),
             "setting_use_webdav" to ({ PrefManager.useWebdav } to { v: Boolean -> PrefManager.useWebdav = v }),
             "bill_export_enabled" to ({ PrefManager.billExportEnabled } to { v: Boolean -> PrefManager.billExportEnabled = v }),
@@ -78,9 +80,24 @@ object DataManagementPrefs {
     fun controller(store: PrefStore, fx: Effects): PrefsController {
         val exportOn = { store.bool("bill_export_enabled") }
         val davOn = { store.bool("setting_use_webdav") }
+        fun rebindNotice(key: String): Int? = when (key) {
+            Setting.WEBDAV_URL, Setting.WEBDAV_USER, Setting.WEBDAV_PASSWORD ->
+                R.string.webdav_rebind_required.takeIf { store.bool("webdavRebind") }
+            "bill_export_url", Setting.BILL_EXPORT_TOKEN ->
+                R.string.export_rebind_required.takeIf { store.bool("exportRebind") }
+            else -> null
+        }
         fun text(key: String, icon: Int, title: Int, emptySummary: Int, placeholder: String, password: Boolean, enabled: () -> Boolean) =
             TextPref(key, icon, title,
-                summary = { ctx -> store.str(key).let { if (it.isEmpty()) ctx.getString(emptySummary) else if (password) MASK else it } },
+                summary = { ctx ->
+                    val value = store.str(key)
+                    when {
+                        password -> rebindNotice(key)?.let { ctx.getString(it) }
+                            ?: if (value.isEmpty()) ctx.getString(emptySummary) else MASK
+                        value.isEmpty() -> ctx.getString(emptySummary)
+                        else -> value
+                    }
+                },
                 get = { store.str(key) }, set = { input ->
                     val isUrl = key == "setting_webdav_url" || key == "bill_export_url"
                     val value = if (isUrl) input.trim() else input
@@ -90,7 +107,9 @@ object DataManagementPrefs {
                         false
                     } else {
                         store.setStr(key, value)
-                        if (url != null && warnCleartext(url)) fx.urlNotice(R.string.backup_cleartext_warning)
+                        val notice = rebindNotice(key)
+                        if (notice != null) fx.urlNotice(notice)
+                        else if (url != null && warnCleartext(url)) fx.urlNotice(R.string.backup_cleartext_warning)
                         true
                     }
                 },

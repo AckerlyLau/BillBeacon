@@ -82,6 +82,7 @@ object BillTags {
     const val SEARCH = "bill:search"
     const val SYNC = "bill:sync"
     const val BUFFER = "bill:buffer"
+    const val OPEN_LEDGER = "bill:open_ledger"
     const val CLEAR = "bill:clear"
     fun chip(key: String) = "bill:chip:$key"
 }
@@ -101,6 +102,7 @@ fun BillScreen(
     onBuffer: () -> Unit = {},
     onReview: () -> Unit = onBuffer,
     onEditPending: (BillInfoModel) -> Unit = onEdit,
+    onOpenLedger: (() -> Unit)? = null,
 ) {
     val d = AnkioTheme.design
     val colors = AnkioTheme.colorScheme
@@ -120,21 +122,34 @@ fun BillScreen(
         }
     }) {
         if (vm.searching) SearchField(vm.keyword, vm::search)
-        // 设计稿：胶囊筛选（月份 / 全部时间 + 同步状态）
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = d.dimens.pageMargin),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val m = vm.month
-            BillFilter(m?.let { monthLabel(it.first, it.second) } ?: stringResource(R.string.filter_time_month), m != null, BillTags.chip("month"), calendar = true) { onPickMonth() }
-            BillFilter(stringResource(R.string.filter_time_all), m == null, BillTags.chip("allTime")) { vm.selectAllTime() }
-            val states = listOf(
-                stringResource(R.string.item_synced) to BillState.Synced,
-                stringResource(R.string.item_wait_sync) to BillState.Edited,
-                stringResource(R.string.item_wait_edit) to BillState.Wait2Edit,
-            )
-            if (!vm.bidirectional) states.forEach { (label, st) ->
-                BillFilter(label, vm.state == st, BillTags.chip(st.name)) { vm.selectState(if (vm.state == st) null else st) }
+        // 独立的打开入口固定在筛选行尾，窄屏下只滚动筛选项。
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = d.dimens.pageMargin),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val m = vm.month
+                BillFilter(m?.let { monthLabel(it.first, it.second) } ?: stringResource(R.string.filter_time_month), m != null, BillTags.chip("month"), calendar = true) { onPickMonth() }
+                BillFilter(stringResource(R.string.filter_time_all), m == null, BillTags.chip("allTime")) { vm.selectAllTime() }
+                val states = listOf(
+                    stringResource(R.string.item_synced) to BillState.Synced,
+                    stringResource(R.string.item_wait_sync) to BillState.Edited,
+                    stringResource(R.string.item_wait_edit) to BillState.Wait2Edit,
+                )
+                if (!vm.bidirectional) states.forEach { (label, st) ->
+                    BillFilter(label, vm.state == st, BillTags.chip(st.name)) { vm.selectState(if (vm.state == st) null else st) }
+                }
+            }
+            if (onOpenLedger != null) {
+                Box(
+                    Modifier.padding(end = 8.dp).size(48.dp).clip(RoundedCornerShape(16.dp))
+                        .testTag(BillTags.OPEN_LEDGER).clickable(role = Role.Button, onClick = onOpenLedger),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ThemeIcon(R.drawable.ic_open_in_new, stringResource(R.string.bill_open_app),
+                        Modifier.background(d.colors.accentSoft, RoundedCornerShape(12.dp)).padding(8.dp).size(20.dp),
+                        d.colors.accent)
+                }
             }
         }
         if (vm.degraded || vm.boundedWindow) {

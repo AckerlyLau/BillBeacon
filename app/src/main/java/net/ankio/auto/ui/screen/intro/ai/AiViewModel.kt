@@ -30,6 +30,7 @@ import net.ankio.auto.R
 import net.ankio.auto.http.api.AiAPI
 import net.ankio.auto.utils.PrefManager
 import java.util.UUID
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import net.ankio.auto.utils.AiProfiles
 import net.ankio.auto.utils.safeMetadata
 import org.ezbook.server.ai.AiModelProfile
@@ -55,6 +56,9 @@ class AiViewModel : ViewModel() {
         private set
     internal var draft by mutableStateOf(current())
         private set
+    private var inheritedKey = draft.apiKey.isNotEmpty()
+    var keyCleared by mutableStateOf(false)
+        private set
     val provider get() = draft.provider
     val token get() = draft.apiKey
     val apiUri get() = draft.apiUri
@@ -73,20 +77,20 @@ class AiViewModel : ViewModel() {
         ?: AiSavedConfig()
 
     fun beginNew() {
-        change(AiSavedConfig())
+        loadDraft(AiSavedConfig())
         editing = true
     }
 
     fun edit(id: String) {
         val row = profiles.find { it.id == id } ?: return
-        change(AiSavedConfig(row, PrefManager.aiProfileKey(id)))
+        loadDraft(AiSavedConfig(row, PrefManager.aiProfileKey(id)))
         editing = true
     }
 
     fun cancelEdit() {
         profiles = PrefManager.aiProfiles
         activeId = PrefManager.activeAiProfileId
-        change(current())
+        loadDraft(current())
         editing = false
     }
 
@@ -148,15 +152,35 @@ class AiViewModel : ViewModel() {
         draft = value
     }
 
+    private fun loadDraft(value: AiSavedConfig) {
+        inheritedKey = value.apiKey.isNotEmpty()
+        keyCleared = false
+        change(value)
+    }
+
+    private fun changeTarget(value: AiSavedConfig) {
+        val same = provider == value.provider && apiUri.toHttpUrlOrNull() == value.apiUri.toHttpUrlOrNull()
+        if (inheritedKey && !same) {
+            inheritedKey = false
+            keyCleared = true
+            change(value.copy(apiKey = ""))
+        } else change(value)
+    }
+
     fun updateProvider(value: String) {
-        if (value != provider) change(draft.copy(provider = value))
+        if (value != provider) changeTarget(draft.copy(provider = value))
     }
 
     fun updateName(value: String) = change(draft.copy(name = value), clearModels = false)
 
-    fun updateToken(value: String) = change(draft.copy(apiKey = value.trim()))
+    fun updateToken(value: String) {
+        if (value.trim() == token) return
+        inheritedKey = false
+        keyCleared = false
+        change(draft.copy(apiKey = value.trim()))
+    }
 
-    fun updateApiUri(value: String) = change(draft.copy(apiUri = value.trim()))
+    fun updateApiUri(value: String) = changeTarget(draft.copy(apiUri = value.trim()))
 
     fun updateModel(value: String) = change(draft.copy(model = value), clearModels = false)
 

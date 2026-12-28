@@ -24,6 +24,8 @@ import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.tools.BillExportSignal
+import org.ezbook.server.analysis.AnalysisLedger
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.analysis.StatisticsService
 import org.ezbook.server.analysis.PeriodFigures
 import org.ezbook.server.tools.roundAmount
@@ -110,7 +112,7 @@ object BillAPI {
     suspend fun get(id: Long): BillInfoModel? = coreCall(null) { dao.queryId(id) }
 
     suspend fun linkedCategory(localId: Long): String? =
-        coreCall(null) { Db.get().mcpWriteAuditDao().linkedCategory(localId) }
+        coreCall(null) { Db.get().mcpWriteAuditDao().linkedCategory(localId, YiMuEndpoint.lastChange()) }
 
     suspend fun uncommitted(): List<BillInfoModel> = coreCall(emptyList()) { dao.loadUncommitted() }
 
@@ -199,7 +201,13 @@ object BillAPI {
 
     suspend fun getMonthlyStats(year: Int, month: Int): Map<String, Double>? = coreCall(null) {
         val (start, end) = monthBounds(year, month)
-        val totals = PeriodFigures.load(start, end - 1)
+        periodTotals(start, end - 1, config = null)
+    }
+
+    suspend fun periodTotals(
+        start: Long, end: Long, config: AnalysisLedger? = AnalysisLedger.provider(), base: String? = null,
+    ): Map<String, Double>? = coreCall(null) {
+        val totals = PeriodFigures.load(start, end, base, config)
         buildMap {
             put("income", totals.income)
             put("expense", totals.expense)
@@ -207,6 +215,9 @@ object BillAPI {
         }
     }
 
-    suspend fun summary(startTime: Long, endTime: Long, period: String): Map<String, Any?>? =
-        coreCall(null) { StatisticsService.buildSummaryForWebView(startTime, endTime, period) }
+    suspend fun summary(
+        startTime: Long, endTime: Long, period: String,
+        config: AnalysisLedger? = AnalysisLedger.provider(), base: String? = null,
+    ): Map<String, Any?>? =
+        coreCall(null) { StatisticsService.buildSummaryForWebView(startTime, endTime, period, config, base) }
 }

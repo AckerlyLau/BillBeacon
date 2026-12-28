@@ -89,6 +89,10 @@ class BillBufferPageTest : AppServerTestBase() {
     @Before fun setup() {
         ToastUtils.init(app)
         server = LedgerTestServer(license)
+        server.queryById = { id ->
+            """{"bills":[{"bill_id":"$id","time":$now,"type":"expense","amount":20,
+                "category":"Other","remark":"Morning","tags":["Tag"]}]}"""
+        }
         PrefManager.yimuMcpSilentWrite = true
         PrefManager.yimuMcpFallbackUri = false
         runBlocking { db.settingDao().set(Setting.AUTO_GROUP, "false") }
@@ -582,7 +586,8 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:recommend").performClick()
         node(ConfirmTags.OK).performClick()
         await { drive { db.externalBillDao().byId(target)?.reviewState == "applied" } }
-        assertEquals(listOf("update_bill", "set_bill_tags"), server.tools)
+        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("Tag"), drive { db.externalBillDao().byId(target)!!.toDisplayBill().getTagList() })
         assertEquals("R1", drive { db.mcpWriteAuditDao().activeForBill(saved.id).single().remoteBillId })
         assertEquals("pending", drive { db.externalBillDao().byId(other)?.reviewState })
         assertEquals(saved, drive { BillAPI.get(saved.id) })
@@ -714,7 +719,8 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:all").performClick()
         node("buffer:recommend").performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
-        assertEquals(listOf("update_bill", "update_bill", "set_bill_tags"), server.tools)
+        assertEquals(listOf("update_bill", "update_bill"), server.tools)
+        assertEquals(listOf("Tag"), drive { db.externalBillDao().byId(id)!!.toDisplayBill().getTagList() })
         assertEquals("applied", drive { db.externalBillDao().byId(id)?.reviewState })
         assertEquals(pending, drive { BillAPI.get(pending.id) })
         await { notices().none { it in 7203..7205 } }
@@ -743,7 +749,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:filter:PENDING_REVIEW").performScrollTo().performClick()
         click("buffer:ignore:review:$category")
         await { 7203 !in notices() }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools.sorted())
     }
 
     @Test fun autoMergeCountsOlderReviewsBeyondTheFirstPageAndChecksTheSelectedApp() {
@@ -783,6 +789,9 @@ class BillBufferPageTest : AppServerTestBase() {
         open(pending = true)
         val tag = "buffer:auto_merge"
         await { visible(tag) }
+        val filterBounds = node("buffer:filter:PENDING_REVIEW").getUnclippedBoundsInRoot()
+        val mergeBounds = node(tag).assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+        assertTrue("filters $filterBounds overlap merge $mergeBounds", mergeBounds.top >= filterBounds.bottom + 8.dp)
         node("buffer:multi").performClick()
         node(tag).assertDoesNotExist()
         node("buffer:multi").performClick()
@@ -794,7 +803,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:filter:ALL").performScrollTo().performClick()
         node(tag).assert(buttonRole).assertTextEquals(app.getString(R.string.buffer_merge_candidates, 2))
         try {
-            node(tag).performClick()
+            node(tag).performTouchInput { click(center) }
             await { "query_bills" in server.tools }
             node(tag).assertIsNotEnabled().performTouchInput { click() }
             node("buffer:multi").assertIsNotEnabled()
@@ -972,6 +981,7 @@ class BillBufferPageTest : AppServerTestBase() {
         compose.field("buffer:edit:$field").performScrollTo().performTextReplacement(text)
 
     @Test fun compareShowsOriginalMessagesAndAppliesTheCorrectedLocalBillOnlyOnConfirm() {
+        PrefManager.featureAssetManage = true
         val sources = drive {
             listOf("短信原文", """{"title":"微信通知","content":"第一行\n第二行"}""", "另一条合并通知").mapIndexed { index, original ->
                 db.dataDao().insert(AppDataModel().apply { data = original; time = now; rule = "来源规则$index" })
@@ -1075,7 +1085,7 @@ class BillBufferPageTest : AppServerTestBase() {
         }
         server.refuseWrite = true
         attempt()
-        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.buffer_action_failed) }
+        await { ShadowToast.getTextOfLatestToast() == "MCP HTTP 401" }
         assertEquals("pending", drive { db.externalBillDao().byId(id)?.reviewState })
         assertTrue(drive { CategoryRuleAPI.list().isEmpty() })
         server.refuseWrite = false
@@ -1133,7 +1143,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_correct))
         node("buffer:confirm").assertIsDisplayed().performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertTrue("修正远端" in server.updated && "仅本地草稿" !in server.updated)
         assertEquals(local.copy(state = BillState.Synced), drive { BillAPI.get(local.id) })
         val remote = drive { db.externalBillDao().byId(id)!! }
@@ -1160,6 +1170,50 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals("R2", drive { db.mcpWriteAuditDao().activeForBill(local.id).single().remoteBillId })
     }
 
+    @Test fun keepRemoteDoesNotClaimAnAmountChangedAfterOpeningTheSheet() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:KEEP_REMOTE")
+        server.queryById = {
+            """{"bills":[{"bill_id":"R1","time":$now,"amount":75,"type":"expense","category":"Other"}]}"""
+        }
+        node("buffer:confirm").performClick()
+        await { drive { db.externalBillDao().byId(id)!!.money == 75.0 } }
+        assertEquals(listOf("query_bills"), server.tools)
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)!!.reviewState })
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertTrue(drive { db.mcpWriteAuditDao().activeForBill(local.id).isEmpty() })
+    }
+
+    @Test fun disabledAssetManagementDoesNotPassAStaleAccountWhenKeepingBoth() {
+        PrefManager.featureAssetManage = false
+        val local = bill(BillState.Edited).copy(accountNameFrom = "旧账户", rawAccountNameFrom = "原始账户")
+        drive { BillAPI.put(local) }
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        server.reply = """{"success":true,"bill_id":"R2"}"""
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:KEEP_BOTH")
+        click("buffer:adjust")
+        node("buffer:edit:account").assertDoesNotExist()
+        node("buffer:remember:asset").assertDoesNotExist()
+        node("buffer:confirm").performClick()
+        await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
+        assertEquals(listOf("add_bill"), server.tools)
+        assertFalse("account" in server.updated)
+        assertEquals(local.accountNameFrom, drive { BillAPI.get(local.id)!!.accountNameFrom })
+    }
+
+    @Test fun bufferHidesReviewsFromPreviousEndpointWithoutDiscardingThem() {
+        val id = review()
+        PrefManager.yimuMcpUrl = license.url("/another").toString()
+        assertTrue(drive { loadBuffer(0).isEmpty() })
+        assertEquals("pending", drive { db.externalBillDao().byId(id)!!.reviewState })
+        assertTrue(server.tools.isEmpty())
+    }
+
     @Test fun keepRemoteArchivesDraftWithoutWriting() = resolve(DuplicateResolution.KEEP_REMOTE)
     @Test fun keepLocalUpdatesTheRemoteBill() = resolve(DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL)
     @Test fun keepBothCreatesOnlyOneAdditionalBill() = resolve(DuplicateResolution.KEEP_BOTH)
@@ -1178,8 +1232,8 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:confirm").performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
         val expected = when (choice) {
-            DuplicateResolution.KEEP_REMOTE -> emptyList()
-            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> listOf("update_bill", "set_bill_tags")
+            DuplicateResolution.KEEP_REMOTE -> listOf("query_bills")
+            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> listOf("update_bill")
             DuplicateResolution.KEEP_BOTH -> listOf("add_bill")
         }
         assertEquals(expected, server.tools)

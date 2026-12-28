@@ -63,7 +63,7 @@ class MonthlyCardViewModel : ViewModel() {
     var isIncomeUp by mutableStateOf(PrefManager.isIncomeUp)
         private set
 
-    var showAiButton by mutableStateOf(PrefManager.aiMonthlySummary)
+    var showAiButton by mutableStateOf(PrefManager.featureAiAvailable && PrefManager.aiMonthlySummary)
         private set
     var showSyncButton by mutableStateOf(PrefManager.bookApp != BuildConfig.APPLICATION_ID)
         private set
@@ -84,7 +84,7 @@ class MonthlyCardViewModel : ViewModel() {
     fun refresh() {
         isExpenseRed = PrefManager.isExpenseRed
         isIncomeUp = PrefManager.isIncomeUp
-        showAiButton = PrefManager.aiMonthlySummary
+        showAiButton = PrefManager.featureAiAvailable && PrefManager.aiMonthlySummary
         showSyncButton = PrefManager.bookApp != BuildConfig.APPLICATION_ID
 
         hidden = PrefManager.homePrivacyMode
@@ -100,7 +100,7 @@ class MonthlyCardViewModel : ViewModel() {
         loading = viewModelScope.launch {
             try {
                 val stats = if (yiMu != null) {
-                    YiMuLedgerReader(yiMu).monthlyStatsOrNull(period.year, period.monthValue)
+                    YiMuLedgerReader(yiMu).monthlyStatsOrNull(period.year, period.monthValue, next.baseCurrency)
                 } else BillAPI.getMonthlyStats(period.year, period.monthValue)
                 ensureActive()
                 if (stats == null) return@launch

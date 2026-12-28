@@ -66,8 +66,9 @@ object SummaryService {
     /**
      * 获取周期数据
      */
-    suspend fun getPeriodData(startTime: Long, endTime: Long): PeriodData =
-        periodData(PeriodFigures.load(startTime, endTime))
+    suspend fun getPeriodData(
+        startTime: Long, endTime: Long, config: AnalysisLedger? = AnalysisLedger.provider(),
+    ): PeriodData = periodData(PeriodFigures.load(startTime, endTime, config = config))
 
     private fun periodData(figures: PeriodFigures): PeriodData {
         val income = figures.income
@@ -95,12 +96,14 @@ object SummaryService {
     /**
      * 生成财务分析数据 JSON
      */
-    suspend fun generateSummary(startTime: Long, endTime: Long, periodName: String): String {
+    suspend fun generateSummary(
+        startTime: Long, endTime: Long, periodName: String, config: AnalysisLedger? = AnalysisLedger.provider(),
+    ): String {
         val period = SummaryPeriod(startTime, endTime)
 
-        val current = getPeriodData(startTime, endTime)
+        val current = getPeriodData(startTime, endTime, config)
         if (current.income == 0.0 && current.grossExpense == 0.0 && current.refund == 0.0 && current.missingRateCount == 0) return ""
-        val last = periodData(PeriodFigures.load(period.previousStart, period.previousEnd, current.baseCurrency))
+        val last = periodData(PeriodFigures.load(period.previousStart, period.previousEnd, current.baseCurrency, config))
 
         return buildFinancialJson(periodName, startTime, endTime, current, last)
     }

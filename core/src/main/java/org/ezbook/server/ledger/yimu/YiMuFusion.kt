@@ -32,9 +32,9 @@ internal fun ExternalBillModel.asInput() =
 
 internal data class FusionResult(val row: ExternalBillModel, val failed: Boolean = false)
 
-private suspend fun sourcesFor(remoteId: String, local: BillInfoModel): List<BillInfoModel> {
+private suspend fun sourcesFor(remoteId: String, local: BillInfoModel, endpointChangedAt: Long): List<BillInfoModel> {
     val db = Db.get()
-    val linked = db.mcpWriteAuditDao().contexts(listOf(remoteId)).map { it.local }
+    val linked = db.mcpWriteAuditDao().contexts(listOf(remoteId), endpointChangedAt).map { it.local }
     val children = mutableListOf<BillInfoModel>()
     val parents = (listOf(local) + linked).distinctBy { it.id }.map { parent ->
         val group = db.billInfoDao().queryGroup(parent.id)
@@ -52,14 +52,15 @@ internal suspend fun reconcilePair(
     client: YiMuMcpClient?, remote: ExternalBillModel, local: BillInfoModel, origin: String,
     mergeLevel: String, allowWrite: Boolean,
     analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
-    mode: String = "suggest",
+    mode: String = "suggest", endpointChangedAt: Long = client?.endpointChangedAt ?: 0L,
 ): FusionResult {
     val db = Db.get()
     val bills = db.billInfoDao()
     val dao = db.externalBillDao()
     val expected = dao.find(remote.source, remote.remoteId)
     if (local.isChild() || bills.queryId(local.id) != local || remote.remoteId.isBlank()) changedBill()
-    if (expected != null && expected.reviewState != remote.reviewState) changedBill()
+    val prior = expected?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
+    if (!remote.belongsToEndpoint(endpointChangedAt) || prior != null && prior.reviewState != remote.reviewState) changedBill()
     val closed = remote.reviewState in setOf("applied", "ignored")
     val pending = remote.reviewState == "duplicate_suspected"
     if (pending && remote.duplicateLocalId() != local.id) changedBill()
@@ -90,11 +91,11 @@ internal suspend fun reconcilePair(
         return FusionResult(review, failed)
     }
 
-    val sources = sourcesFor(remote.remoteId, local)
+    val sources = sourcesFor(remote.remoteId, local, endpointChangedAt)
     val policy = YiMuFusionPolicy(remote, sources, YiMuMergeLevel.parse(mergeLevel), SettingUtils.bookName())
-    suspend fun isProtected() = remote.refundedAmount > 0 || (expected?.refundedAmount ?: 0.0) > 0 ||
-        db.refundMatchDao().hasActiveLink(local.id, remote.remoteId) ||
-        db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, emptyList()).any { it.remoteBillId != remote.remoteId }
+    suspend fun isProtected() = remote.refundedAmount > 0 || (prior?.refundedAmount ?: 0.0) > 0 ||
+        db.refundMatchDao().hasActiveLink(local.id, remote.remoteId, endpointChangedAt) ||
+        db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, emptyList(), endpointChangedAt).any { it.remoteBillId != remote.remoteId }
 
     if (isProtected() || !policy.compatible(base, duplicateWindow())) return queue()
     val plan = when {
@@ -109,7 +110,7 @@ internal suspend fun reconcilePair(
 
     // 规则和 AI 分析期间允许编辑、退款，发包前复核归属和完整来源。
     if (bills.queryId(local.id) != local || dao.find(remote.source, remote.remoteId) != expected ||
-        sourcesFor(remote.remoteId, local) != sources) changedBill()
+        sourcesFor(remote.remoteId, local, endpointChangedAt) != sources) changedBill()
     if (isProtected()) return queue()
     val update = plan.update.takeIf { allowWrite }
     var written = false

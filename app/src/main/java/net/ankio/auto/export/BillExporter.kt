@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.time.LocalDate
@@ -33,6 +34,7 @@ class BillExportFailure(
         if (kind.startsWith("nas_http_")) return "HTTP ${kind.removePrefix("nas_http_")}"
         return context.getString(when (kind) {
             "invalid_endpoint" -> R.string.backup_invalid_url
+            "rebind_required" -> R.string.export_rebind_required
             "token_missing" -> R.string.backup_export_token_missing
             "tls_error" -> R.string.backup_tls_failed
             "dns_error" -> R.string.backup_dns_failed
@@ -77,6 +79,7 @@ object BillExporter {
         runCatchingExceptCancel {
             val (endpoint, token) = synchronized(PrefManager) {
                 check(PrefManager.billExportEnabled) { "disabled" }
+                check(!PrefManager.requiresRebind(Setting.BILL_EXPORT_TOKEN)) { "rebind_required" }
                 PrefManager.billExportUrl.trim() to PrefManager.billExportToken.trim()
             }
             val url = checkNotNull(configuredHttpUrl(endpoint)) { "invalid_endpoint" }
@@ -128,7 +131,7 @@ object BillExporter {
     }
 
     private fun shortError(error: Throwable): String = when {
-        error.message in setOf("disabled", "invalid_endpoint", "token_missing", "database_error") -> error.message!!
+        error.message in setOf("disabled", "invalid_endpoint", "token_missing", "rebind_required", "database_error") -> error.message!!
         error.message?.matches(Regex("nas_http_[0-9]{3}")) == true -> error.message!!
         error is android.database.sqlite.SQLiteException -> "database_error"
         error is javax.net.ssl.SSLException -> "tls_error"

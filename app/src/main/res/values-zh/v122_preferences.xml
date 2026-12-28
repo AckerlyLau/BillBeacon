@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="currency_load_retry">币种加载失败，点击重试</string>
+    <string name="agent_output_truncated">模型已达到输出上限，回复不完整。请尝试缩短回答或调高输出上限。</string>
+    <string name="ai_key_cleared">服务地址或协议已变更，已清除旧密钥。新服务如需密钥，请重新填写。</string>
+    <string name="restore_destination_changed">备份或导出目标已变更，已暂停向新目标发送。请在数据管理中核对地址并重新确认凭据。</string>
+    <string name="export_rebind_required">已暂停导出。请核对 NAS 地址并重新填写令牌。</string>
+    <string name="webdav_rebind_required">已暂停 WebDAV。请核对地址和账号，再重新确认密码。匿名访问请留空并确认。</string>
+</resources>

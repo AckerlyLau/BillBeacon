@@ -42,6 +42,38 @@ class RpcWriteOutcomeTest : CoreTestBase() {
         return seen
     }
 
+    @Test fun structuredAddWithNullAccountAndDeleteSnapshotRoundTrip() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            val added = """{"success":true,"id":12345,"book_name":"示例账本","time":"2026-12-29 00:49",
+                "type":"expense","amount":0.01,"category":"其他","account":null,"write_log_id":36,"today":"2026-12-29 星期二"}"""
+            val adds = server.replyOnce("add_bill", """{"structuredContent":$added}""", result = true)
+            val created = client.addBill(BillInput("expense", 0.01, bill.time, "其他"), bill.id)
+            assertEquals("12345", created.remoteId)
+            assertEquals("36", created.writeLogId)
+            assertEquals("", db.externalBillDao().find("yimu_mcp", created.remoteId)!!.account)
+            assertEquals(created.remoteId, audit.activeForBill(bill.id).single().remoteBillId)
+            val page = """{"matched_count":1,"bills":[$added]}"""
+            server.nextToolResponse = page
+            assertEquals("", client.queryBills().bills.single().account)
+            server.nextToolResponse = page
+            assertEquals("", client.readOne(created.remoteId).account)
+
+            val deleted = """{"structuredContent":{"success":true,"deleted":{"id":12345,
+                "time":"2026-12-29 00:49","type":"expense","amount":0.01,"category":"其他",
+                "remark":"示例备注","location":"示例地点"},"write_log_id":38,
+                "tip":"可用 undo_write 恢复，恢复后账单 id 会变","today":"2026-12-29 星期二"}}"""
+            val deletes = server.replyOnce("delete_bill", deleted, result = true)
+            val removed = client.deleteBill(created.remoteId, bill.id)
+            assertEquals(created.remoteId, removed.remoteId)
+            assertEquals("38", removed.writeLogId)
+            assertNull(db.externalBillDao().find("yimu_mcp", created.remoteId))
+            assertTrue(audit.activeForBill(bill.id).isEmpty())
+            assertEquals(1, adds.get())
+            assertEquals(1, deletes.get())
+        }
+    }
+
     @Test fun explicitRetryChecksWhetherTimedOutSubmissionReachedYiMu() = runBlocking<Unit> {
         db.billInfoDao().insert(bill)
         FakeYiMuMcpServer().use { server ->

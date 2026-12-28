@@ -78,6 +78,19 @@ class YiMuDetailToolsTest : CoreTestBase() {
         assertEquals(args("include_settled" to true), last("list_debts"))
     }
 
+    @Test fun omittedMarketPriceKeepsCostAndNullPaginationStillUsesTotals() = scenario { client ->
+        nextToolResponse = """{"investments":[{"id":1,"market_value":null,"cost":45}]}"""
+        val item = client.listInvestments().single()
+        assertEquals(45.0, item.balance, 0.0)
+        assertNull(item.marketValue)
+        nextToolResponse = """{"matched_count":1,"truncated":null,"bills":[
+            {"bill_id":11,"amount":15,"time":"2026-04-01","type":"expense"}]}"""
+        val page = client.queryBills()
+        assertEquals("11", page.bills.single().remoteId)
+        assertFalse(page.truncated)
+        assertNull(page.nextOffset)
+    }
+
     @Test fun investmentsAndRecordFiltersKeepMarketPriceAndCostDistinct() = scenario { client ->
         nextToolResponse = """{"investments":[{"investment_id":7,"name":"示例组合","shares":"5","cost":40,
             "current_price":9,"price_time":"2026-04-06 10:15","market_value":45,"profit":5,"currency":"CNY"}]}"""

@@ -38,7 +38,7 @@ import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.LedgerCapabilities
-import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.yimu.LedgerBillView
 import org.ezbook.server.ledger.yimu.RemoteBillRef
 import org.ezbook.server.ledger.yimu.YiMuLedgerReader
@@ -46,24 +46,41 @@ import org.ezbook.server.tools.runCatchingExceptCancel
 
 data class PendingBill(val bill: BillInfoModel, val duplicate: Boolean)
 
+/** 用于界面状态隔离。即使 A → B → A，旧链接也不能复用。 */
+data class BillSource(
+    val bookApp: String = "",
+    val bidirectional: Boolean = false,
+    val endpoint: String = "",
+    val endpointChangedAt: Long = 0L,
+)
+
 interface BillRepository {
+    val source: BillSource get() = BillSource(bidirectional = capabilities.isBidirectionalMcp)
+    suspend fun submit(bill: BillInfoModel): LedgerSyncResult = BillTool.syncBill(bill)
     val capabilities: LedgerCapabilities get() = LedgerCapabilities()
     suspend fun uncommitted(): List<PendingBill> = emptyList()
     /** year/month 为空表示全部时间 */
     suspend fun grouped(states: List<String>, year: Int?, month: Int?, keyword: String): List<OrderGroup>
     suspend fun ledgerView(states: List<String>, year: Int?, month: Int?, keyword: String) =
         LedgerBillView(grouped(states, year, month, keyword))
-    suspend fun removeRemote(link: RemoteBillRef): Boolean = false
+    suspend fun removeRemote(link: RemoteBillRef): LedgerSyncResult = LedgerSyncResult(false)
     suspend fun remove(id: Long)
     suspend fun clear()
 
     object Default : BillRepository {
         override val capabilities get() = AppAdapterManager.adapter().capabilities
+        override val source: BillSource
+            get() {
+                val pkg = PrefManager.bookApp
+                if (!capabilities.isBidirectionalMcp) return BillSource(pkg)
+                val config = PrefManager.yimuConfig()
+                return BillSource(pkg, true, config.endpoint, config.endpointChangedAt)
+            }
 
         override suspend fun uncommitted(): List<PendingBill> {
             val bills = BillAPI.uncommitted()
             if (bills.isEmpty()) return emptyList()
-            val duplicates = YiMuMcpAPI.pendingReviews().filter { it.reviewState == "duplicate_suspected" }
+            val duplicates = YiMuMcpAPI.pendingReviews(PrefManager.yimuConfig().endpointChangedAt).filter { it.reviewState == "duplicate_suspected" }
                 .mapNotNull { it.reviewPatch()?.localBillId }.toSet()
             return bills.map { PendingBill(it, it.id in duplicates) }
         }
@@ -82,13 +99,16 @@ interface BillRepository {
             return ledgerView(billStates(null), cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, "")
         }
 
-        override suspend fun removeRemote(link: RemoteBillRef): Boolean {
-            if (!capabilities.supportsDirectRemoteEdit) return false
-            val deleted = YiMuMcpAPI.deleteRemoteBill(PrefManager.yimuConfig(), link.remoteId, link.localBillId).success
-            if (deleted && runCatchingExceptCancel { YiMuMcpAPI.pendingReviews().isEmpty() }.getOrDefault(false)) {
+        override suspend fun removeRemote(link: RemoteBillRef): LedgerSyncResult {
+            val config = PrefManager.yimuConfig()
+            if (!capabilities.supportsDirectRemoteEdit || link.endpointChangedAt != config.endpointChangedAt) {
+                return LedgerSyncResult.failed(autoApp.getString(R.string.yimu_delete_unavailable))
+            }
+            val result = YiMuMcpAPI.deleteRemoteBill(config, link.remoteId, link.localBillId)
+            if (result.success && runCatchingExceptCancel { YiMuMcpAPI.pendingReviews(config.endpointChangedAt).isEmpty() }.getOrDefault(false)) {
                 BillNotification.cancelReview(autoApp)
             }
-            return deleted
+            return result
         }
 
         override suspend fun remove(id: Long) {
@@ -121,19 +141,22 @@ class BillViewModel(
     private val confirmDelete: () -> Boolean = { true },
     now: Calendar = Calendar.getInstance(),
     private val searchDebounceMs: Long = 300,
-    private val onError: (Int) -> Unit = {},
+    private val onError: (String) -> Unit = {},
 ) : ViewModel() {
     private var ledger by mutableStateOf(LedgerBillView(emptyList()))
     val groups get() = ledger.groups
     val degraded get() = ledger.degraded
-    var bidirectional by mutableStateOf(repo.capabilities.isBidirectionalMcp); private set
+    var source by mutableStateOf(repo.source); private set
+    val bidirectional get() = source.bidirectional
+    private data class Filter(val month: Pair<Int, Int>?, val state: BillState?, val keyword: String)
+    private var filter: Filter? = null
     val boundedWindow get() = bidirectional && month == null
     var pending by mutableStateOf(emptyList<PendingBill>()); private set
     var submitting by mutableStateOf<Long?>(null); private set
 
     fun canEdit(bill: BillInfoModel): Boolean {
         val current = repo.capabilities
-        if (current.isBidirectionalMcp != bidirectional) return false
+        if (repo.source != source) return false
         return if (bidirectional) !degraded && current.supportsDirectRemoteEdit && linkFor(bill) != null
         else bill.id > 0
     }
@@ -158,8 +181,10 @@ class BillViewModel(
         submitting = bill.id
         viewModelScope.launch {
             try {
-                runCatchingExceptCancel { BillTool.syncBill(bill.copy()) }
-                    .onFailure { onError(R.string.buffer_submit_failed) }
+                val result = runCatchingExceptCancel { repo.submit(bill.copy()) }.getOrNull()
+                if (result?.success != true) {
+                    onError(result?.reason.orEmpty().ifBlank { autoApp.getString(R.string.buffer_submit_failed) })
+                }
                 reload()
             } finally {
                 submitting = null
@@ -169,30 +194,42 @@ class BillViewModel(
 
     fun reload(debounce: Boolean = false) {
         loadJob?.cancel()
-        if (bidirectional != repo.capabilities.isBidirectionalMcp) {
-            bidirectional = repo.capabilities.isBidirectionalMcp
-            ledger = LedgerBillView(emptyList())
+        val current = repo.source
+        val switched = source != current
+        if (switched) {
+            source = current
             state = null
-            loaded = false
+            pending = emptyList()
             cancelDelete()
             cancelClear()
         }
-        if (!debounce) {
+        val query = Filter(month, state, keyword)
+        if (switched || query != filter) {
+            filter = query
+            ledger = LedgerBillView(emptyList())
+            loaded = false
+        }
+        if (!debounce || switched) {
             pendingJob?.cancel()
             pendingJob = viewModelScope.launch {
-                val rows = runCatchingExceptCancel { repo.uncommitted() }.getOrDefault(emptyList())
+                val rows = runCatchingExceptCancel { repo.uncommitted() }.getOrNull() ?: return@launch
                 ensureActive()
-                pending = rows
+                if (current == repo.source) pending = rows
             }
         }
         loadJob = viewModelScope.launch {
             if (debounce) delay(searchDebounceMs)
-            val m = month
+            val states = billStates(if (current.bidirectional) BillState.Synced else query.state)
             val result = runCatchingExceptCancel {
-                repo.ledgerView(billStates(if (bidirectional) BillState.Synced else state), m?.first, m?.second, keyword)
-            }.getOrDefault(LedgerBillView(emptyList(), degraded = bidirectional))
+                repo.ledgerView(states, query.month?.first, query.month?.second, query.keyword)
+            }.getOrNull()
             ensureActive()
-            ledger = result
+            if (current != repo.source) return@launch
+            ledger = when {
+                result == null -> ledger.copy(degraded = current.bidirectional)
+                result.degraded && result.groups.isEmpty() && groups.isNotEmpty() -> ledger.copy(degraded = true)
+                else -> result
+            }
             loaded = true
         }
     }
@@ -230,34 +267,51 @@ class BillViewModel(
         cancelDelete()
         if (!canEdit(bill) || link != linkFor(bill)) return
         deleting = true
+        val origin = source
         viewModelScope.launch {
+            val previousLoad = loadJob
             try {
                 if (link != null) {
-                    if (!repo.removeRemote(link)) {
-                        onError(R.string.yimu_delete_failed)
+                    val result = repo.removeRemote(link)
+                    if (!result.success) {
+                        onError(result.reason.ifBlank { autoApp.getString(R.string.yimu_delete_failed) })
                         return@launch
                     }
-                } else repo.remove(bill.id)
-                removed(bill.id)
-                if (link != null) reload() else pending = pending.filterNot { it.bill.id == bill.id }
+                } else {
+                    cancelLoads()
+                    repo.remove(bill.id)
+                }
+                if (source == origin && repo.source == origin) {
+                    removed(bill.id)
+                    if (link == null) pending = pending.filterNot { it.bill.id == bill.id }
+                }
+                // 删除期间可能已切换筛选或账本，重新查询当前条件，不能让旧快照回填。
+                if (link != null || previousLoad !== loadJob || source != repo.source) reload()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                onError(when ((e as? McpException)?.kind) {
-                    McpException.Kind.TOOL -> R.string.yimu_delete_denied
-                    McpException.Kind.AUTH, McpException.Kind.CONNECTION -> R.string.yimu_delete_unavailable
-                    else -> R.string.yimu_delete_failed
-                })
+            } catch (_: Exception) {
+                onError(autoApp.getString(R.string.yimu_delete_failed))
             } finally {
                 deleting = false
             }
         }
     }
 
+    private fun cancelLoads() {
+        loadJob?.cancel()
+        pendingJob?.cancel()
+    }
+
     fun requestClear() { if (!bidirectional) confirmClear = true }
     fun cancelClear() { confirmClear = false }
     fun clearAll() {
         confirmClear = false
-        if (!bidirectional && !repo.capabilities.isBidirectionalMcp) viewModelScope.launch { repo.clear(); reload() }
+        if (!bidirectional && source == repo.source) viewModelScope.launch {
+            cancelLoads()
+            repo.clear()
+            ledger = LedgerBillView(emptyList())
+            pending = emptyList()
+            reload()
+        }
     }
 }

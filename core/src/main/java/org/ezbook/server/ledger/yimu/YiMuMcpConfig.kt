@@ -2,7 +2,24 @@ package org.ezbook.server.ledger.yimu
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpHttpClient
+import org.ezbook.server.ledger.mcp.McpException
+
+/** 切换前的同号镜像没有当前账本的读写资格，包括切换当毫秒的旧快照。 */
+fun ExternalBillModel.belongsToEndpoint(endpointChangedAt: Long): Boolean =
+    endpointChangedAt == 0L || syncedAt > endpointChangedAt
+
+/** 不随 MCP 开关失效。切换时在途的旧响应也不能带着新的接收时间写进当前镜像。 */
+object YiMuEndpoint {
+    @Volatile var lastChange: () -> Long = { 0L }
+
+    internal fun checkCurrent(startedAt: Long, written: Boolean = false) {
+        if (startedAt >= lastChange()) return
+        if (written) throw McpException(McpException.Kind.PROTOCOL, "一木连接已切换，请在原账本核对写入结果")
+        throw McpException(McpException.Kind.TOOL, "一木连接已切换，请刷新后重试")
+    }
+}
 
 enum class YiMuMergeLevel(val value: String) {
     OFF("off"), CONSERVATIVE("conservative"), STANDARD("standard"), AGGRESSIVE("aggressive");

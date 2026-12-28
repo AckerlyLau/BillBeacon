@@ -1,9 +1,15 @@
 package org.ezbook.server.analysis
 
+import org.ezbook.server.ledger.yimu.analysisLedger
 import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.BillAPI
+import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
+import org.ezbook.server.ledger.yimu.args
+import org.ezbook.server.ledger.yimu.str
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.testing.CoreTestBase
 import org.ezbook.server.db.model.baseAmountOrNull
@@ -16,6 +22,55 @@ class FinancialProjectionTest : CoreTestBase() {
     private val now = LocalDate.of(2026, 9, 12).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     private val usd = """{"code":"USD","baseCurrency":"CNY","rate":7.0}"""
     private val missing = """{"code":"USD","baseCurrency":"CNY","rate":0.0}"""
+
+    @Test fun remoteAnalysisPagesUseExactRangeAndNetAmountsWithoutDraftsOrDoubleCounting() = runBlocking<Unit> {
+        val bill = BillInfoModel(type = BillType.Expend, time = now, money = 82.0, shopName = "识别商户", state = BillState.Synced)
+        val id = db.billInfoDao().insert(bill)
+        db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id, action = "add_bill", remoteBillId = "linked"))
+        db.billInfoDao().insert(bill.copy(money = 45.0, shopName = "待同步", state = BillState.Edited))
+        FakeYiMuMcpServer().use { server ->
+            val config = server.config().analysisLedger()
+            fun row(id: String, amount: Double, at: Long = now, type: String = "expense") =
+                args("id" to id, "time" to at, "type" to type, "amount" to amount, "category" to "消费")
+            server.respond = { _, request ->
+                if (request.str("offset") == "0") args("bills" to listOf(
+                    row("linked", 62.0).apply { addProperty("refunded_amount", 20) },
+                    row("manual", 7.25).apply { addProperty("not_into_budget", true) },
+                    row("previous", 21.0, now - 1),
+                ), "has_more" to true, "next_offset" to 3).toString()
+                else args("bills" to listOf(
+                    row("income", 300.0, now + 1, "income"),
+                    row("excluded", 40.0).apply { addProperty("not_into_total", true) },
+                    row("foreign", 1.0).apply { addProperty("currency", "USD") },
+                    row("transfer", 15.0, type = "transfer"),
+                    row("late", 199.0, now + 2),
+                )).toString()
+            }
+            val summary = BillAPI.summary(now, now + 1, "测试", config)!!
+            val totals = summary["basicStats"] as Map<*, *>
+            assertEquals(69.25, totals["totalExpense"])
+            assertEquals(300.0, totals["totalIncome"])
+            assertEquals(1, totals["missingRateCount"])
+            val data = SummaryService.getPeriodData(now, now + 1, config)
+            assertEquals(3, data.bills.size)
+            assertEquals("识别商户", data.bills.first { it.money == 62.0 }.shopName)
+            val ai = JsonParser.parseString(SummaryService.generateSummary(now, now + 1, "测试", config)).asJsonObject
+            assertEquals(69.25, ai["basicStats"].asJsonObject["totalExpense"].asDouble, 0.0)
+            val previous = ai["historicalData"].asJsonObject["lastPeriod"].asJsonObject
+            assertEquals(21.0, previous["totalExpense"].asDouble, 0.0)
+            assertEquals(listOf("0", "3"), server.calls.take(2).map { it.second.str("offset") })
+            assertTrue(server.calls.all { it.first == "query_bills" })
+            assertEquals(0, db.externalBillDao().count())
+            assertEquals(127.0, BillAPI.periodTotals(now, now + 1, config = null)?.get("expense"))
+            assertEquals(69.25, BillAPI.periodTotals(now, now + 1, config)?.get("expense"))
+            server.respond = { _, args ->
+                if (args.str("offset") == "0") """{"bills":[{"id":"p","time":$now,"amount":2,"type":"expense"}],"truncated":true}"""
+                else """{"success":false}"""
+            }
+            assertNull(BillAPI.summary(now, now + 1, "测试", config))
+            assertNull(BillAPI.periodTotals(now, now + 1, config))
+        }
+    }
 
     @Test fun localProjectionUsesRateAndDoesNotInventParity() = runBlocking<Unit> {
         val foreign = BillInfoModel(type = BillType.Expend, time = now, money = 10.0, currency = usd, cateName = "交通")

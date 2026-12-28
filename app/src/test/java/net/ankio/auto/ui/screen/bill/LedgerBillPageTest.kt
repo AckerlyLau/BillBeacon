@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
@@ -236,7 +236,15 @@ class LedgerBillPageTest : AppServerTestBase() {
             vm.refresh()
             await { vm.viewModelScope.coroutineContext.job.children.none() }
         }
+        val period = YearMonth.now()
+        fun loadWholeMonth() = drive {
+            YiMuLedgerReader(PrefManager.yimuConfig()).listGrouped(year = period.year, month = period.monthValue)
+        }
         drive { YiMuLedgerReader(PrefManager.yimuConfig()).recent() }
+        ledger.unavailable = true
+        assertEquals("—", load().expenseAmount)
+        ledger.unavailable = false
+        assertFalse(loadWholeMonth().degraded)
         ledger.unavailable = true
         assertEquals(BillTool.formatAmount(19.25), load().expenseAmount)
         MockWebServer().use { second ->
@@ -253,7 +261,7 @@ class LedgerBillPageTest : AppServerTestBase() {
 
             replacement.unavailable = false
             replacement.rows = """[{"id":"second","time":${System.currentTimeMillis()},"type":"expense","amount":7.5}]"""
-            drive { YiMuLedgerReader(PrefManager.yimuConfig()).recent() }
+            assertFalse(loadWholeMonth().degraded)
             assertEquals(2, drive { db.externalBillDao().count() })
             replacement.unavailable = true
             PrefManager.yimuMcpUrl = " ${PrefManager.yimuMcpUrl} "
@@ -269,8 +277,9 @@ class LedgerBillPageTest : AppServerTestBase() {
         val monthly = MonthlyCardViewModel()
         ledger.overview = """{"income":55,"expense":"Infinity"}"""
         monthly.refresh()
-        await { monthly.expenseAmount == BillTool.formatAmount(33.0) }
-        assertEquals(BillTool.formatAmount(0.0), monthly.incomeAmount)
+        await { monthly.viewModelScope.coroutineContext.job.children.none() }
+        assertEquals("—", monthly.expenseAmount)
+        assertEquals("—", monthly.incomeAmount)
         val valid = ledger.rows
         ledger.rows = valid.replace("19.25", "\"NaN\"")
         openPage()
@@ -286,7 +295,8 @@ class LedgerBillPageTest : AppServerTestBase() {
 
     @Test fun remoteDeletionAlwaysConfirmsAndRefusalLeavesRowVisible() {
         PrefManager.confirmDeleteBill = false
-        ledger.reply = """{"success":false,"message":"permission denied"}"""
+        val reason = "转账/有退款/报销账单不能删"
+        ledger.reply = """{"success":false,"message":"$reason"}"""
         openPage()
         waitRemote()
         fun confirm() {
@@ -296,12 +306,19 @@ class LedgerBillPageTest : AppServerTestBase() {
             compose.onNodeWithTag(ConfirmTags.OK).performClick()
         }
         confirm()
-        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_delete_failed) }
+        await { ShadowToast.getTextOfLatestToast() == reason }
         compose.onNode(remoteRow).assertExists()
-        ledger.reply = """{"success":true,"write_log_id":"w2"}"""
+        ledger.refuseWrite = true
         confirm()
-        await { ledger.tools.size == 4 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
-        assertEquals(listOf("query_bills", "delete_bill", "delete_bill", "query_bills"), ledger.tools)
+        await { ShadowToast.getTextOfLatestToast() == "MCP HTTP 401" }
+        compose.onNode(remoteRow).assertExists()
+        assertNotNull(drive { db.externalBillDao().find("yimu_mcp", "remote") })
+        ledger.refuseWrite = false
+        ledger.reply = """{"success":true,"deleted":{"id":"remote","amount":19.25},"write_log_id":38}"""
+        confirm()
+        await { ledger.tools.size == 5 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf("query_bills", "delete_bill", "delete_bill", "delete_bill", "query_bills"), ledger.tools)
+        assertNull(drive { db.externalBillDao().find("yimu_mcp", "remote") })
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
@@ -325,7 +342,7 @@ class LedgerBillPageTest : AppServerTestBase() {
         compose.onNodeWithTag(BillEditorTags.SAVE).assertIsDisplayed().performClick()
         await { ShadowToast.getTextOfLatestToast() == "分类「外卖」不存在" }
         compose.onNodeWithTag(BillEditorTags.SAVE).assertExists()
-        assertEquals(listOf("query_bills", "update_bill"), ledger.tools)
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
@@ -349,8 +366,8 @@ class LedgerBillPageTest : AppServerTestBase() {
         assertFalse(PrefManager.rememberCategory)
         PrefManager.yimuMcpEnabled = true
         save.assertIsDisplayed().performClick()
-        await { drive { CategoryRuleAPI.list().isNotEmpty() } && ledger.tools.size == 3 }
-        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
+        await { drive { CategoryRuleAPI.list().isNotEmpty() } && ledger.tools.size == 4 }
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
         val rule = drive { CategoryRuleAPI.list().single().element }
         assertTrue("豆浆铺" in rule && "餐饮" in rule && "修改后的备注" !in rule)
         assertTrue(drive { BillAPI.range().isEmpty() })
@@ -363,9 +380,9 @@ class LedgerBillPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("changed")
         compose.onNodeWithTag(BillEditorTags.SAVE).assertIsDisplayed().performClick()
-        await { ledger.tools.size >= 3 }
+        await { ledger.tools.size >= 4 }
         assertTrue("changed" in ledger.updated)
-        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
         assertTrue(runBlocking { BillAPI.range().isEmpty() })
     }
 
@@ -405,11 +422,15 @@ class LedgerBillPageTest : AppServerTestBase() {
         await { monthly.incomeAmount == BillTool.formatAmount(35.0) }
         assertEquals(BillTool.formatAmount(14.0), monthly.expenseAmount)
         mirror()
+        drive { YiMuLedgerReader(PrefManager.yimuConfig()).recent() }
         ledger.unavailable = true
         monthly.refresh()
-        await { monthly.expenseAmount == BillTool.formatAmount(33.0) }
+        await { monthly.viewModelScope.coroutineContext.job.children.none() }
+        assertEquals(BillTool.formatAmount(14.0), monthly.expenseAmount)
+        assertEquals(BillTool.formatAmount(35.0), monthly.incomeAmount)
         ledger.unavailable = false
+        ledger.overview = """{"this_month":{"income":35,"expense":28}}"""
         monthly.refresh()
-        await { monthly.expenseAmount == BillTool.formatAmount(14.0) }
+        await { monthly.expenseAmount == BillTool.formatAmount(28.0) }
     }
 }

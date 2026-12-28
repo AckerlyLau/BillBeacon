@@ -29,6 +29,8 @@ import net.ankio.auto.service.overlay.SaveProgressView
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.dialog.RememberPageDialog
 import net.ankio.auto.ui.utils.DisplayUtils
+import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.ui.utils.ruleDiscardMessage
 import net.ankio.auto.utils.PrefManager
 import net.ankio.ocr.OcrProcessor
 import org.ezbook.server.constant.DataType
@@ -206,9 +208,7 @@ class OcrService : ICoreService() {
                     }
                 }
             } else {
-                // BillService 未命中时，404 的 AI 提示只来自本地生成的安全诊断。
-                val message = result.msg.takeIf { manual && result.code == 404 && it.startsWith("AI ") }
-                ocrView.showError(ctx, message ?: ctx.getString(R.string.ocr_no_bill), manual)
+                showNoBillResult(ctx, result, manual)
             }
             return bill != null
         } finally {
@@ -217,6 +217,18 @@ class OcrService : ICoreService() {
                     .onFailure { Logger.w("Disabling accessibility service failed: ${it.javaClass.simpleName}") }
             }
         }
+    }
+
+    internal fun showNoBillResult(ctx: Context, result: ResultModel<*>, manual: Boolean) {
+        val notice = result.ruleDiscardMessage(ctx)
+        if (notice != null) {
+            ocrView.dismiss()
+            if (manual) ToastUtils.info(notice)
+            return
+        }
+        // BillService 未命中时，404 的 AI 提示只来自本地生成的安全诊断。
+        val message = result.msg.takeIf { manual && result.code == 404 && it.startsWith("AI ") }
+        ocrView.showError(ctx, message ?: ctx.getString(R.string.ocr_no_bill), manual)
     }
 
     private suspend fun performOcrCapture(useVision: Boolean, manual: Boolean): String? {
@@ -308,7 +320,7 @@ class OcrService : ICoreService() {
 
         if (result.data != null) {
             Logger.i("Bill recognized: id=${result.data?.billInfoModel?.id}")
-        } else {
+        } else if (result.code >= 400) {
             Logger.w("Analysis failed: code=${result.code}")
         }
         return result

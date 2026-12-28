@@ -38,6 +38,7 @@ import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.BillNotification
 import net.ankio.auto.utils.AppForegroundTracker
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
 import org.ezbook.server.agent.LocalLedgerMcpAdapter
@@ -52,6 +53,7 @@ import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.ledger.DuplicateResolution
+import org.ezbook.server.ledger.yimu.DuplicateSnapshot
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncOptions
@@ -124,12 +126,17 @@ object AppAdapterManager {
     }
 
     suspend fun resolveDuplicate(
-        id: Long, choice: DuplicateResolution, editedBill: BillInfoModel? = null,
+        id: Long, choice: DuplicateResolution, editedBill: BillInfoModel? = null, snapshot: DuplicateSnapshot? = null,
     ): LedgerSyncResult {
-        if ((choice != DuplicateResolution.KEEP_REMOTE || editedBill != null) && !adapter().capabilities.isBidirectionalMcp) {
+        if (!adapter().capabilities.isBidirectionalMcp) {
             return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
         }
-        return YiMuMcpAPI.resolveDuplicate(PrefManager.yimuConfig(), id, choice, syncOptions(), editedBill = editedBill)
+        val config = PrefManager.yimuConfig()
+        val options = syncOptions().copy(isCurrent = {
+            PrefManager.usesYiMuLedger() && PrefManager.yimuConfig().endpointChangedAt == config.endpointChangedAt
+        })
+        return YiMuMcpAPI.resolveDuplicate(config, id, choice, options, editedBill, snapshot,
+            prepareForSync = { BillTool.prepareBillForSync(it, options.featureFee, options.featureAssetManage) })
     }
 
     private class Bridge(private val ledger: ExternalLedger) : IAppAdapter {

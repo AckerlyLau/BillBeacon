@@ -33,28 +33,12 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.ColorUtils
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import android.graphics.RadialGradient
-import android.graphics.Shader
-import kotlin.math.cos
-import kotlin.math.max
-import kotlin.math.sin
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.intro.introBackdrop
 import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.utils.CustomTabsHelper
 import net.ankio.theme.AnkioTheme
@@ -79,52 +63,8 @@ import net.ankio.theme.compat.ThemeText
 fun SuccessScreen(onCompleted: () -> Unit, summary: String? = null) {
     val context = LocalContext.current
 
-    val transition = rememberInfiniteTransition(label = "breathing")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "breathingProgress"
-    )
-
-    val colors = AnkioTheme.colorScheme
-    val primaryContainer = colors.primaryContainer.toArgb()
-    val secondaryContainer = colors.secondaryContainer.toArgb()
-    val lightColor =
-        ColorUtils.blendARGB(primaryContainer, colors.surfaceContainerHigh.toArgb(), 0.25f)
-    val darkColor = ColorUtils.blendARGB(secondaryContainer, colors.background.toArgb(), 0.25f)
-
-    val matrix = remember { android.graphics.Matrix() }
-    val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                val radius = max(w, h) * 0.75f
-
-                val shader = RadialGradient(
-                    w / 2f, h / 2f, radius,
-                    intArrayOf(lightColor, primaryContainer, secondaryContainer, darkColor),
-                    floatArrayOf(0f, 0.3f, 0.7f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-
-                val angle = progress * (2 * Math.PI).toFloat()
-                val cxOff = w * 0.25f * cos(angle)
-                val cyOff = h * 0.25f * sin(angle)
-                matrix.setTranslate(cxOff, cyOff)
-                shader.setLocalMatrix(matrix)
-
-                paint.shader = shader
-                drawContext.canvas.nativeCanvas.drawRect(0f, 0f, w, h, paint)
-            }
-    ) {
+    val colors = AnkioTheme.design.colors
+    Box(modifier = Modifier.fillMaxSize().introBackdrop()) {
         Column(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -133,26 +73,26 @@ fun SuccessScreen(onCompleted: () -> Unit, summary: String? = null) {
                 imageVector = Icons.Filled.CheckCircle,
                 contentDescription = stringResource(R.string.success_desc),
                 modifier = Modifier.size(96.dp),
-                tint = colors.primary
+                tint = colors.accent
             )
             Spacer(Modifier.height(20.dp))
             ThemeText(
                 text = stringResource(R.string.success_title),
                 style = AnkioTheme.textStyles.title1,
-                color = colors.onBackground
+                color = colors.text
             )
             Spacer(Modifier.height(4.dp))
             ThemeText(
                 text = stringResource(R.string.success_subtitle),
                 style = AnkioTheme.textStyles.body1,
-                color = colors.onBackground.copy(alpha = 0.7f)
+                color = colors.text
             )
             if (!summary.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
                 ThemeText(
                     text = summary,
                     style = AnkioTheme.textStyles.body2,
-                    color = colors.primary,
+                    color = colors.accent,
                     modifier = Modifier.testTag(net.ankio.auto.ui.screen.intro.IntroProgress.SUMMARY_TAG),
                 )
             }
@@ -174,13 +114,13 @@ fun SuccessScreen(onCompleted: () -> Unit, summary: String? = null) {
                     imageVector = Icons.AutoMirrored.Filled.MenuBook,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = colors.onSurface
+                    tint = colors.accent
                 )
                 Spacer(Modifier.width(8.dp))
                 ThemeText(
                     stringResource(R.string.success_view_doc),
                     AnkioTheme.textStyles.body1,
-                    colors.onSurface
+                    colors.accent
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -195,14 +135,14 @@ fun SuccessScreen(onCompleted: () -> Unit, summary: String? = null) {
                 ThemeText(
                     stringResource(R.string.success_button),
                     AnkioTheme.textStyles.body1,
-                    colors.onPrimary
+                    colors.onAccent
                 )
                 Spacer(Modifier.width(8.dp))
                 ThemeIcon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = colors.onPrimary
+                    tint = colors.onAccent
                 )
             }
         }

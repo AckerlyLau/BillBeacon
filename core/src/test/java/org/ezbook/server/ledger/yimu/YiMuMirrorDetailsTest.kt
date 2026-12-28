@@ -112,8 +112,16 @@ class YiMuMirrorDetailsTest : CoreTestBase() {
             assertEquals(setOf("id", "category"), fake.last("update_bill").keySet())
             assertEquals(input.copy(category = "交通", tags = listOf("示例")), mirror("401").asInput())
             val changed = edit.copy(money = 15.0)
-            assertFalse(YiMuMcpAPI.updateRemoteBill(fake.config(), "401", changed, listOf("示例")).success)
-            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), fake.calls.map { it.first })
+            db.settingDao().set(Setting.SETTING_CURRENCY_MANAGER, "true")
+            db.settingDao().set("currency_rates_CNY",
+                """{"baseCurrency":"CNY","day":"${LocalDate.now()}","updatedAt":${System.currentTimeMillis()},"rates":{"USD":7.2}}""")
+            fake.refundOrigin = mirror("401")
+            assertTrue(YiMuMcpAPI.updateRemoteBill(fake.config(), "401", changed, listOf("示例"), initialBill = edit).success)
+            assertEquals(args("id" to 401, "amount" to 15.0), fake.last("update_bill"))
+            assertEquals(15.0, mirror("401").money, 0.0)
+            assertEquals("USD", mirror("401").currency)
+            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags", "query_bills", "update_bill"),
+                fake.calls.map { it.first })
         }
     }
 

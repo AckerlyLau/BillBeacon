@@ -21,8 +21,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class AssetOrderIntegrationTest : AppServerTestBase() {
-    private suspend fun await(predicate: suspend () -> Boolean) = withTimeout(5000) {
-        while (!predicate()) delay(10)
+    // Robolectric 主线程的时钟由测试推进，轮询延时与超时使用真实时钟。
+    private suspend fun await(predicate: suspend () -> Boolean) = withContext(Dispatchers.Default) {
+        withTimeout(5000) {
+            while (!withContext(Dispatchers.Main) { predicate() }) delay(10)
+        }
     }
 
     @Test fun tiedRowsSwapInRoomAndStaySwappedAfterStaleEdits() = drive {

@@ -80,22 +80,9 @@ fun wrapLegacyHtml(content: String, b: ReportBranding): String = """
 </style>
 <script>
     function togglePrivacyMode(enabled) {
-        function processTextNodes(node) {
-            if (node.nodeType === Node.TEXT_NODE) {
-                if (enabled) {
-                    if (/¥\s*-?[\d,.]+/.test(node.nodeValue)) {
-                        if (!node._originalText) node._originalText = node.nodeValue;
-                        node.nodeValue = node.nodeValue.replace(/¥\s*-?[\d,.]+/g, '¥***');
-                    }
-                } else if (node._originalText) {
-                    node.nodeValue = node._originalText;
-                    delete node._originalText;
-                }
-            } else if (node.nodeType === Node.ELEMENT_NODE) {
-                node.childNodes.forEach(processTextNodes);
-            }
-        }
-        processTextNodes(document.body);
+        // 旧报告是不可分离的自由文本，遮盖整段正文，避免漏出非人民币或中文金额。
+        document.querySelector('.content').hidden = enabled;
+        document.getElementById('masked').hidden = !enabled;
     }
 </script>
 </head><body>
@@ -104,6 +91,7 @@ fun wrapLegacyHtml(content: String, b: ReportBranding): String = """
         <p class="period-title">${b.appName} • 财务分析</p>
     </div>
     <div class="content">$content</div>
+    <div id="masked" hidden>****</div>
     <div class="footer">由 ${b.appName} 生成 • ${b.time}</div>
 </body></html>
 """.trimIndent()

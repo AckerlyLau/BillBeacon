@@ -108,6 +108,7 @@ class HomeScreenTest : AppServerTestBase() {
     }
 
     @Test fun overviewTaskAndDetailOpenTheCorrectBottomTabAndReuseOnlyTheRequestedMonth() {
+        PrefManager.featureAiAvailable = true
         PrefManager.aiMonthlySummary = true
         val month = YearMonth.now()
         val previous = month.minusMonths(1)

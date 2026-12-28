@@ -338,8 +338,10 @@ private fun MemoryOptions(s: BillEditorState, b: BillInfoModel) {
             s.rememberCategory = it
             if (!it) s.rememberTime = false
         }) { ThemeText(stringResource(R.string.setting_auto_create_category), d.type.body, d.colors.text) }
-        option(BillEditorTags.REMEMBER_ASSET, s.rememberAsset, { s.rememberAsset = it }) {
-            ThemeText(stringResource(R.string.setting_auto_asset_mapping), d.type.body, d.colors.text)
+        if (s.features.assetManage) {
+            option(BillEditorTags.REMEMBER_ASSET, s.rememberAsset, { s.rememberAsset = it }) {
+                ThemeText(stringResource(R.string.setting_auto_asset_mapping), d.type.body, d.colors.text)
+            }
         }
     }
     if (s.rememberCategory) {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="currency_load_retry">Could not load currencies. Tap to retry.</string>
+    <string name="agent_output_truncated">The model reached its output limit. The reply is incomplete. Ask for a shorter answer or increase the output limit.</string>
+    <string name="ai_key_cleared">The server or protocol changed. The previous key was cleared. Enter a key only if this service needs one.</string>
+    <string name="restore_destination_changed">The destination changed. Backup or export is paused. Check the destination and confirm its credentials in Data management.</string>
+    <string name="export_rebind_required">Export paused. Check the NAS address and enter the token again.</string>
+    <string name="webdav_rebind_required">WebDAV paused. Check the address and account, then confirm the password. For anonymous access, confirm an empty password.</string>
+</resources>

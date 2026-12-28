@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
@@ -170,8 +171,13 @@ object ThemeToast {
 private data class ToastVisuals(
     val icon: ImageVector,
     val container: Color,
-    val signal: Color,
-)
+) {
+    val signal = toastForeground(container)
+}
+
+/** 取黑、白中与实际底色对比度更高的一种，也适用于厂商动态色。 */
+internal fun toastForeground(background: Color): Color =
+    if (background.luminance() > 0.179f) Color.Black else Color.White
 
 @Composable
 internal fun OverlayToastContent(
@@ -180,10 +186,10 @@ internal fun OverlayToastContent(
 ) {
     val semantic = AnkioTheme.semantic
     val visuals = when (style) {
-        ThemeToast.Style.Error -> ToastVisuals(Icons.Rounded.Warning, semantic.error.text, Color.White)
-        ThemeToast.Style.Success -> ToastVisuals(Icons.Rounded.Check, semantic.success.text, Color.White)
-        ThemeToast.Style.Warning -> ToastVisuals(Icons.Rounded.Warning, semantic.warning.text, Color.White)
-        ThemeToast.Style.Info -> ToastVisuals(Icons.Rounded.Info, semantic.info.text, Color.White)
+        ThemeToast.Style.Error -> ToastVisuals(Icons.Rounded.Warning, semantic.error.text)
+        ThemeToast.Style.Success -> ToastVisuals(Icons.Rounded.Check, semantic.success.text)
+        ThemeToast.Style.Warning -> ToastVisuals(Icons.Rounded.Warning, semantic.warning.text)
+        ThemeToast.Style.Info -> ToastVisuals(Icons.Rounded.Info, semantic.info.text)
     }
 
     Box(

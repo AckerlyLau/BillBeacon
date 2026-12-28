@@ -21,6 +21,7 @@ import java.util.concurrent.Executor
 @Config(sdk = [35], application = TestApp::class)
 class LogExportTest : AppServerTestBase() {
     @Test fun snapshotCountsRealRowsExcludedByPagination() = runBlocking<Unit> {
+        Logger.flush()
         db.logDao().clear()
         // 直接插入超过导出窗口的记录，主键故意不连续，主键最大值不能代表总数。
         db.logDao().insert((1..20007).map { LogModel(id = it * 2, time = it.toLong(), message = "export-$it") })
@@ -49,6 +50,7 @@ class LogExportTest : AppServerTestBase() {
                     offsets += (args.last() as Number).toInt()
                 }
             }, Executor { it.run() }).build()
+        Logger.flush()
         Db.useForTest(logs)
         for (count in listOf(0, 9, 1000, 1001, 2011)) {
             logs.logDao().clear()

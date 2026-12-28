@@ -134,7 +134,10 @@ class IntakeBoundariesTest : AppServerTestBase() {
             assertEquals("billing-origin-marker", apiKey)
             assertEquals("export-origin-marker", billExportToken)
             billExportUrl = "http://first.invalid/upload"
+            assertTrue(billExportToken.isEmpty())
+            billExportUrl = "https://FIRST.invalid/upload"
             assertEquals("export-origin-marker", billExportToken)
+            assertNull(db.settingDao().query(Setting.BILL_EXPORT_TOKEN))
             agentUseCustomModel = true
             agentApiModel = "synthetic"
             agentApiUri = "https://first.invalid/v1"

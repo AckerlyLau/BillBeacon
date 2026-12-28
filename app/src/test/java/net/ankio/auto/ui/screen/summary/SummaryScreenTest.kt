@@ -42,4 +42,16 @@ class SummaryScreenTest {
         assertTrue(vm.privacy)
         compose.onNodeWithTag("period_menu").assertExists()
     }
+
+    @Test fun failedRangeOffersRetryAndRemovesWarningOnSuccess() {
+        var loads = 0
+        val vm = SummaryViewModel(0, 0) { _, _, _ ->
+            if (++loads == 1) null else mapOf("basicStats" to mapOf("baseCurrency" to "USD"))
+        }
+        vm.runJs = {}
+        compose.setContent { TestTheme { SummaryScreen(vm, {}, showWeb = false) } }
+        compose.onNodeWithTag("summary:retry").performClick()
+        compose.onNodeWithTag("summary:retry").assertDoesNotExist()
+        assertTrue(loads == 2 && !vm.unavailable)
+    }
 }

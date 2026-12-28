@@ -17,6 +17,7 @@ import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.fingerprint
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.ledger.yimu.removeRemote
@@ -24,7 +25,7 @@ import org.ezbook.server.ledger.yimu.reviewGate
 
 class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter {
     override val ledgerName = "一木记账"
-    override val target = fingerprint(config.endpoint, config.token, config.loopbackOnly, config.enabled)
+    override val target = fingerprint(config.endpoint, config.token, config.loopbackOnly, config.enabled, config.endpointChangedAt)
     override val supportedWrites = ledgerActions.toSet()
     override val supportsHistoryCorrection = config.enabled
 
@@ -41,6 +42,7 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
         val created: List<String>,
         val before: List<ExternalBillModel>,
         val links: List<McpWriteAuditModel>,
+        val deleted: Boolean,
     ) : UndoToken
 
     override fun validate(op: LedgerOperation) {
@@ -57,7 +59,7 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
     private suspend fun currentRows(db: AppDatabase, client: YiMuMcpClient, op: LedgerOperation) =
         op.ids.map { id ->
             val row = client.readOne(id)
-            if (row.refundedAmount > 0 || db.refundMatchDao().hasActiveLink(0, id)) invalid("refund_link")
+            if (row.refundedAmount > 0 || db.refundMatchDao().hasActiveLink(0, id, config.endpointChangedAt)) invalid("refund_link")
             row.copy(syncedAt = 0)
         }
 
@@ -84,12 +86,12 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
         } catch (e: McpException) {
             when {
                 e.kind == McpException.Kind.AUTH -> throw WriteFailure("请检查一木 MCP 令牌及「允许 AI 记账」权限")
-                e.safeToFallback -> throw WriteFailure("一木 MCP 未连接，请检查服务后重试")
                 e.toolFailure == McpException.ToolFailure.TARGET_MISMATCH ->
                     throw WriteFailure("一木回执与目标不一致，请先核对账本", false)
                 e.kind == McpException.Kind.TOOL -> throw WriteFailure(
                     e.message?.takeIf { it.isNotBlank() } ?: "一木拒绝操作，请检查「允许 AI 记账」及账单参数"
                 )
+                e.safeToFallback -> throw WriteFailure(e.message ?: "一木 MCP 未连接，请检查服务后重试")
                 else -> throw WriteFailure("一木未确认写入结果，请先核对账本，避免重复记账", false)
             }
         } catch (_: SecurityException) {
@@ -104,16 +106,17 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
         val op = preview.operation
         val rows = try {
             currentRows(db, client, op)
-        } catch (_: McpException) {
+        } catch (e: McpException) {
+            if (e.kind == McpException.Kind.AUTH || e.kind == McpException.Kind.TOOL) throw e
             throw WriteFailure("未读取到最新账单，请检查一木连接后重试")
         }
         if (rows != preview.before) changed()
         val before = rows.map { live ->
-            val old = db.externalBillDao().find(YIMU, live.remoteId)
-            live.copy(syncedAt = System.currentTimeMillis()).mergeRemote(old)?.takeIf { it.refundedAmount == 0.0 }
+            val old = db.externalBillDao().find(YIMU, live.remoteId)?.takeIf { it.belongsToEndpoint(config.endpointChangedAt) }
+            live.copy(syncedAt = System.currentTimeMillis()).mergeRemote(old, endpointChangedAt = config.endpointChangedAt)?.takeIf { it.refundedAmount == 0.0 }
                 ?: changed()
         }
-        val links = if (op is LedgerOperation.Delete) db.mcpWriteAuditDao().activeForRemote(op.ids.single()) else emptyList()
+        val links = if (op is LedgerOperation.Delete) db.mcpWriteAuditDao().activeForRemote(op.ids.single(), config.endpointChangedAt) else emptyList()
         val result = when (op) {
             is LedgerOperation.Add -> if (op.action == "add_bill") client.addBill(op.bills.single()) else client.addBills(op.bills)
             is LedgerOperation.Transfer -> client.addTransfer(op.from, op.to, op.amount, op.fee, op.time, op.remark)
@@ -134,7 +137,7 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
             }
         }
         val created = if (op is LedgerOperation.Add || op is LedgerOperation.Transfer) result.remoteIds else emptyList()
-        WriteReceipt(result.writeLogId.takeIf { it.isNotBlank() }?.let { Receipt(it, created, before, links) })
+        WriteReceipt(result.writeLogId.takeIf { it.isNotBlank() }?.let { Receipt(it, created, before, links, op is LedgerOperation.Delete) })
     }
 
     private suspend fun refreshAfterUndo(db: AppDatabase, client: YiMuMcpClient, id: String): Boolean {
@@ -146,10 +149,10 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
             null
         }
         if (live == null) {
-            removeRemote(id)
+            removeRemote(id, config.endpointChangedAt)
         } else {
             val dao = db.externalBillDao()
-            val fresh = live.mergeRemote(dao.find(YIMU, id)) ?: return false
+            val fresh = live.mergeRemote(dao.find(YIMU, id), endpointChangedAt = config.endpointChangedAt) ?: return false
             dao.upsert(fresh)
         }
         return true
@@ -159,16 +162,30 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
         val db = confirmed.db
         val receipt = token as Receipt
         val ids = receipt.created + receipt.before.map { it.remoteId }
-        if (ids.any { db.refundMatchDao().hasActiveLink(0, it) }) changed()
-        client.undoWrite(receipt.logId)
+        if (ids.any { db.refundMatchDao().hasActiveLink(0, it, config.endpointChangedAt) }) changed()
+        val result = client.undoWrite(receipt.logId)
+        if (receipt.deleted) {
+            // 一木恢复删单会重新分配编号。没有明确新号时等待下次拉取，绝不复活旧号。
+            val id = result.remoteIds.filterNot { it in ids }.singleOrNull() ?: return@checked
+            val restored = receipt.before.single().copy(id = 0, remoteId = id, syncedAt = System.currentTimeMillis())
+            withContext(NonCancellable) {
+                db.withTransaction {
+                    db.externalBillDao().upsert(restored)
+                    receipt.links.forEach {
+                        db.mcpWriteAuditDao().insert(it.copy(id = 0, remoteBillId = id))
+                    }
+                    YiMuSyncBatch.mirrorChanged(id)
+                }
+            }
+            return@checked
+        }
         withContext(NonCancellable) {
             db.withTransaction {
-                receipt.created.forEach { removeRemote(it) }
+                receipt.created.forEach { removeRemote(it, config.endpointChangedAt) }
                 receipt.before.forEach {
                     db.externalBillDao().upsert(it.copy(id = 0, syncedAt = System.currentTimeMillis()))
                     YiMuSyncBatch.mirrorChanged(it.remoteId)
                 }
-                receipt.links.forEach { db.mcpWriteAuditDao().insert(it.copy(id = 0)) }
             }
         }
     }

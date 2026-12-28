@@ -112,6 +112,12 @@ class PrefManagerTest {
         assertEquals("http://nas.local:5005/dav", PrefManager.webdavUrl)
         PrefManager.webdavPassword = "device-password"
         PrefManager.webdavUrl = "http://100.64.1.2:5005/dav"
+        assertEquals("", PrefManager.webdavPassword)
+        PrefManager.webdavUrl = "http://NAS.local:5005/dav/"
+        assertEquals("device-password", PrefManager.webdavPassword)
+        PrefManager.webdavUser = "another"
+        assertEquals("", PrefManager.webdavPassword)
+        PrefManager.webdavUser = ""
         assertEquals("device-password", PrefManager.webdavPassword)
         prefs.edit().putString(Setting.WEBDAV_URL, "old-invalid-address").commit()
         assertEquals("old-invalid-address", PrefManager.webdavUrl)

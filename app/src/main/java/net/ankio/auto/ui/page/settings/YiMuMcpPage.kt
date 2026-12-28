@@ -43,14 +43,14 @@ class YiMuMcpPage : PrefsPage() {
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch {
-            pending = YiMuMcpAPI.pendingReviews().size
+            pending = YiMuMcpAPI.pendingReviews(PrefManager.yimuConfig().endpointChangedAt).size
             controller.invalidate()
         }
     }
 
     private fun pull() = perform("pull") {
         val result = withContext(Dispatchers.IO) { YiMuMcpAPI.pullAndReview(PrefManager.yimuConfig(), days = 7) }
-        pending = YiMuMcpAPI.pendingReviews().size
+        pending = YiMuMcpAPI.pendingReviews(PrefManager.yimuConfig().endpointChangedAt).size
         ToastUtils.info(getString(R.string.yimu_pulled, result.newBills.size, pending))
     }
 
@@ -69,7 +69,7 @@ class YiMuMcpPage : PrefsPage() {
                 throw e
             } catch (e: Exception) {
                 Logger.w("YiMu settings action=$action failed kind=${(e as? McpException)?.kind ?: "other"}")
-                ToastUtils.error(mcpError(e))
+                ToastUtils.error((e as? McpException)?.message?.takeIf { it.isNotBlank() } ?: getString(mcpError(e)))
             } finally {
                 busy = false
                 controller.invalidate()

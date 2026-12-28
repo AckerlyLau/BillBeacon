@@ -35,10 +35,15 @@ import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils
-import org.ezbook.server.analysis.BillService
+import net.ankio.auto.ui.utils.ruleDiscardMessage
+import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
+
+internal fun AppDataModel.ruleTestInput(): String =
+    if (image.isNotBlank() && PrefManager.featureAiAvailable && PrefManager.aiVisionRecognition &&
+        (type != DataType.OCR || PrefManager.aiBillRecognition)) image else data
 
 /** 原始数据与账单缓冲区共用的查看、测试和规则编辑入口。 */
 internal class DataDialogs(private val host: ComposePage) {
@@ -80,8 +85,7 @@ internal class DataDialogs(private val host: ComposePage) {
             val loading = LoadingUtils(requireContext())
             try {
                 loading.show(R.string.rule_testing)
-                val input = if (PrefManager.aiVisionRecognition && item.image.isNotBlank()) item.image else item.data
-                val result = JsAPI.analysis(item.type, input, item.app, fromAppData = true, manual = true)
+                val result = JsAPI.analysis(item.type, item.ruleTestInput(), item.app, fromAppData = true, manual = true)
                 result.data?.let {
                     val bill = it.parentInfoModel ?: it.billInfoModel
                     if (readOnly) details().addContent {
@@ -90,15 +94,7 @@ internal class DataDialogs(private val host: ComposePage) {
                     else BaseSheetDialog.create<BillEditorDialog>(requireContext())
                         .setBillInfo(bill)
                         .setOnConfirm { }.setOnCancel { _ -> }.show()
-                } ?: when {
-                    result.code == BillService.CODE_RULE_IGNORED -> ToastUtils.info(
-                        if (result.msg.isBlank()) getString(R.string.rule_test_ignored)
-                        else getString(R.string.rule_test_ignored_named, result.msg)
-                    )
-                    result.code == BillService.CODE_RULE_DISABLED -> ToastUtils.info(
-                        if (result.msg.isBlank()) getString(R.string.rule_test_disabled)
-                        else getString(R.string.rule_test_disabled_named, result.msg)
-                    )
+                } ?: result.ruleDiscardMessage(requireContext())?.let { ToastUtils.info(it) } ?: when {
                     result.msg.startsWith("AI ") -> ToastUtils.error(result.msg)
                     result.code >= 500 -> ToastUtils.error(R.string.rule_test_failed)
                     else -> ToastUtils.error(R.string.no_rule_hint)

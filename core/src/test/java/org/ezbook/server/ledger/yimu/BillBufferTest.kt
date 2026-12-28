@@ -27,6 +27,7 @@ class BillBufferTest : CoreTestBase() {
         cateName = "餐饮-午餐", state = BillState.Edited, syncError = "上次同步失败")
     private val remote = ExternalBillModel(source = "yimu_mcp", remoteId = "manual", time = time - 240_000,
         money = 27.0, type = "expense", account = "卡1234", bookName = "家庭", category = "其他", tagsJson = """["旧"]""")
+    private val assets = LedgerSyncOptions(featureAssetManage = true)
     private val notices = mutableListOf<ExternalBillModel>()
     private val dao get() = db.externalBillDao()
     private val links get() = db.mcpWriteAuditDao()
@@ -96,7 +97,7 @@ class BillBufferTest : CoreTestBase() {
         assertEquals("", audit.loserSnapshot.syncError)
         assertEquals(remote.remoteId, links.activeForBill(bill.id).single().remoteBillId)
         assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH).success)
-        assertEquals(1, calls.size)
+        assertEquals(listOf("query_bills", "query_bills"), calls.map { it.first })
     }
 
     @Test fun keepBothRetriesRefusedSubmissionWithoutRecheckingOrPrematureArchive() = scenario {
@@ -154,7 +155,8 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(listOf("query_bills", "update_bill", "set_bill_tags", "set_bill_tags"), calls.map { it.first })
         val stored = dao.byId(row.id)!!
         assertEquals("applied", stored.reviewState)
-        assertEquals(listOf("新"), stored.tagNames())
+        assertEquals(listOf("旧", "新"), stored.tagNames())
+        assertTrue(last("set_bill_tags").items("remove").isEmpty())
         assertEquals("餐饮", stored.category)
         assertEquals("午餐", stored.subCategory)
         val audit = stored.audit()
@@ -166,18 +168,74 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
     }
 
-    @Test fun cacheInterceptsEvenWhenMcpAuthenticationFails() = scenario {
+    @Test fun cacheNeverClaimsAnUnverifiedBillAndOnlySafeHandshakeFailureCanUseUri() = scenario {
         dao.insert(remote)
         val bill = save()
-        val cfg = config().copy(token = "incorrect", mergeLevel = "off")
+        val cfg = config().copy(token = "incorrect", fallbackUri = false)
         val result = submit(bill, cfg)
-        assertTrue(result.duplicateSuspected)
-        assertTrue(calls.isEmpty())
-        assertEquals("duplicate_suspected", notices.single().reviewState)
-        val failed = YiMuMcpAPI.resolveDuplicate(cfg, notices.single().id, KEEP_BOTH) { error("unexpected URI") }
-        assertFalse(failed.success)
+        assertFalse(result.success || result.duplicateSuspected)
+        assertTrue(result.reason.contains("401"))
+        assertTrue(calls.isEmpty() && notices.isEmpty() && dao.pending().isEmpty())
+        var launches = 0
+        val uri = YiMuAdapter { cfg.copy(fallbackUri = true) }.syncBill(bill, LedgerSyncOptions()) { launches++; true }
+        assertTrue(uri.success)
+        assertEquals(1, launches)
         assertEquals(bill, BillAPI.get(bill.id))
-        assertEquals(1, dao.pending().size)
+        assertTrue(links.list().isEmpty())
+    }
+
+    @Test fun unavailableDuplicateCheckDoesNotAddOrClaimEvenOnRetry() = scenario {
+        val bill = save()
+        respond = { _, _ -> """{"success":false,"message":"查询被拒绝"}""" }
+        assertFalse(submit(bill).success)
+        dao.insert(remote)
+        assertFalse(submit(bill).success)
+        assertEquals(listOf("query_bills", "query_bills"), calls.map { it.first })
+        assertTrue(dao.pending().isEmpty() && links.list().isEmpty())
+        assertEquals(bill, BillAPI.get(bill.id))
+    }
+
+    @Test fun keepRemoteRequiresTheDisplayedLocalAndLiveRemoteToStillMatch() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        val snapshot = DuplicateSnapshot(row, bill)
+        suspend fun decide() = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, snapshot = snapshot)
+        db.billInfoDao().update(bill.copy(money = 100.0))
+        assertFalse(decide().success)
+        assertEquals(1, calls.size)
+        db.billInfoDao().update(bill)
+        nextToolResponse = """{"matched_count":0,"bills":[]}"""
+        assertFalse(decide().success)
+        nextToolResponse = remote.copy(currency = "USD").queryResponse()
+        assertFalse(decide().success)
+        assertEquals("USD", dao.pending().single().currency)
+        assertFalse(decide().success)
+        assertEquals(3, calls.size)
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertTrue(links.list().isEmpty())
+    }
+
+    @Test fun endpointSwitchHidesOldReviewsAndRejectsAStillOpenDecision() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        val switched = config().copy(endpointChangedAt = row.syncedAt)
+        assertTrue(YiMuMcpAPI.pendingReviews(switched.endpointChangedAt).isEmpty())
+        assertTrue(YiMuMcpAPI.bufferReviews(0, switched.endpointChangedAt).isEmpty())
+        val result = YiMuMcpAPI.resolveDuplicate(switched, row.id, KEEP_REMOTE, snapshot = DuplicateSnapshot(row, bill))
+        assertFalse(result.success)
+        assertEquals(listOf("query_bills"), calls.map { it.first })
+        assertEquals(row, dao.pending().single())
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertTrue(links.list().isEmpty())
+    }
+
+    @Test fun keepBothOmitsDisabledAssetsWithoutChangingTheOriginalAccount() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH,
+            LedgerSyncOptions(featureAssetManage = false)).success)
+        assertFalse(last("add_bill").has("account"))
+        assertEquals(bill.accountNameFrom, BillAPI.get(bill.id)!!.accountNameFrom)
     }
 
     @Test fun conflictingCardIsSeparateButDisabledLocalGroupingStillChecksYiMu() = scenario {
@@ -223,7 +281,8 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(1, dao.pending().size)
         refundOrigin = remote.copy(remoteId = "own")
         assertTrue(YiMuMcpAPI.resolveDuplicate(config(), review.id, UPDATE_REMOTE_WITH_LOCAL).success)
-        assertEquals(listOf("query_bills", "query_bills", "delete_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "query_bills", "delete_bill"), calls.map { it.first })
+        assertEquals("manual", last("query_bills").items("ids").single().asString)
         assertEquals("manual", last("delete_bill").str("id"))
         assertNull(dao.byId(review.id))
         val audit = dao.find(remote.source, "own")!!.audit()
@@ -231,6 +290,33 @@ class BillBufferTest : CoreTestBase() {
         assertEquals("local", audit.winnerSide)
         assertEquals("own", links.activeForBill(synced.id).single().remoteBillId)
         assertEquals(synced, BillAPI.get(synced.id))
+    }
+
+    @Test fun missingMirrorDoesNotLetAnUnrelatedLinkedRemoteAuthorizeDeletion() = scenario {
+        val synced = save(local.copy(state = BillState.Synced, syncError = ""))
+        linkBill(synced.id, "own")
+        val review = YiMuReviewPipeline(YiMuMcpClient(config())).process(remote)!!
+        refundOrigin = remote.copy(remoteId = "own", money = 126.0)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), review.id, UPDATE_REMOTE_WITH_LOCAL,
+            snapshot = DuplicateSnapshot(review, synced))
+        assertFalse(result.success)
+        assertEquals(listOf("query_bills"), calls.map { it.first })
+        assertEquals(review.id, dao.pending().single().id)
+        assertEquals("own", links.activeForBill(synced.id).single().remoteBillId)
+    }
+
+    @Test fun changedSecondRemoteIsRefreshedForReviewAndNeverDeleted() = scenario {
+        val synced = save(local.copy(state = BillState.Synced, syncError = ""))
+        linkBill(synced.id, "own")
+        val review = YiMuReviewPipeline(YiMuMcpClient(config())).process(remote)!!
+        refundOrigin = remote.copy(remoteId = "own")
+        respond = { _, _ -> remote.copy(money = 150.0).queryResponse() }
+        val decision = YiMuMcpAPI.resolveDuplicate(config(), review.id, UPDATE_REMOTE_WITH_LOCAL,
+            snapshot = DuplicateSnapshot(review, synced))
+        assertFalse(decision.success)
+        assertEquals(listOf("query_bills", "query_bills"), calls.map { it.first })
+        assertEquals(150.0, dao.pending().single().money, 0.0)
+        assertEquals("own", links.activeForBill(synced.id).single().remoteBillId)
     }
 
     @Test fun silentWindowRefreshKeepsOutstandingReviewsAndAllowsLaterSentinel() = scenario {
@@ -268,7 +354,7 @@ class BillBufferTest : CoreTestBase() {
         assertTrue("转账" in unsupported.reason)
         assertEquals(row, dao.byId(row.id))
         assertEquals(bill, BillAPI.get(bill.id))
-        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH).success)
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH, assets).success)
         assertEquals(listOf("query_bills", "add_transfer"), calls.map { it.first })
         assertEquals("余额", last("add_transfer").str("to_account"))
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
@@ -326,9 +412,9 @@ class BillBufferTest : CoreTestBase() {
         val row = detect(bill)
         val selection = remote.toDisplayBill()
         val edits = corrections(selection)
-        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, editedBill = edits)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, editedBill = edits)
         assertTrue(result.success)
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
         val patch = last("update_bill")
         assertEquals(setOf("id", "book", "category", "sub_category", "account", "remark"), patch.keySet())
         val saved = dao.byId(row.id)!!
@@ -358,20 +444,20 @@ class BillBufferTest : CoreTestBase() {
     @Test fun unchangedRemoteSnapshotDoesNotWriteAndRefusalKeepsTheChoice() = scenario {
         val bill = save()
         val row = detect(bill)
-        respond = { name, _ -> if (name == "update_bill") """{"success":false}""" else null }
+        respond = { name, _ -> if (name == "update_bill") """{"success":false}""" else remote.queryResponse() }
         val target = row.toDisplayBill()
-        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, editedBill = corrections(target)).success)
+        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, editedBill = corrections(target)).success)
         assertEquals(bill, BillAPI.get(bill.id))
         assertEquals(row, dao.byId(row.id))
-        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, editedBill = target).success)
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, editedBill = target).success)
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), calls.map { it.first })
     }
 
     @Test fun correctedKeepBothAddsTheLocalSelectionOnly() = scenario {
         val bill = save()
         val row = detect(bill)
         val edits = corrections(bill)
-        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH, editedBill = edits)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH, assets, editedBill = edits)
         assertTrue(result.success)
         assertEquals(listOf("query_bills", "add_bill"), calls.map { it.first })
         assertEquals(local.money, last("add_bill").number("amount"), 0.0)
@@ -396,7 +482,7 @@ class BillBufferTest : CoreTestBase() {
         val bill = save()
         val row = detect(bill)
         val edits = corrections(bill)
-        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL, editedBill = edits)
+        val result = YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL, assets, editedBill = edits)
         assertTrue(result.success)
         val saved = dao.byId(row.id)!!
         assertEquals(local.money, saved.money, 0.0)

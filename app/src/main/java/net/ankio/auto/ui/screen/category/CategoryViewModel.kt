@@ -119,13 +119,16 @@ class CategoryViewModel(
         else -> CategoryEditTarget(0, "-1", "")
     }
 
-    fun requestDelete(c: CategoryModel) { pendingDelete = c }
+    private var deleting = false
+    fun requestDelete(c: CategoryModel) { if (!deleting) pendingDelete = c }
     fun cancelDelete() { pendingDelete = null }
     fun confirmDelete() {
         val c = pendingDelete ?: return
         pendingDelete = null
+        deleting = true
         viewModelScope.launch {
-            val id = runCatching { repo.delete(c.id) }.getOrDefault(0L)
+            val id = runCatchingExceptCancel { repo.delete(c.id) }.getOrDefault(0L)
+            deleting = false
             if (id > 0) { notify(CategoryMessage.Info(R.string.delete_category_success)); refresh() }
             else notify(CategoryMessage.Error(R.string.delete_failed))
         }

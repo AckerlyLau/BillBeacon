@@ -71,13 +71,16 @@ private fun JsonObject.timeMillis() = get("time")?.let {
 }
 private fun JsonObject.patch(): BillPatch {
     val type = text("type")?.also { if (it !in directions) invalid("type") }
-    val path = text("category")?.split(" - ", limit = 2)
+    val path = text("category")?.ifBlank { null }?.let {
+        if (type == "income") listOf(it) else it.split(" - ", limit = 2)
+    }
     val parent = path?.first()?.trim()
     if (parent?.isEmpty() == true || type != null && parent == null) invalid("category")
     val child = text("sub_category") ?: path?.getOrNull(1)?.trim() ?: parent?.let { "" }
     if (type == "income" && !child.isNullOrEmpty()) invalid("sub_category")
     if (has("create_tags") && !has("tags")) invalid("tags")
-    return BillPatch(type, decimal("amount"), timeMillis(), parent, child, text("account"), text("book"),
+    return BillPatch(type, decimal("amount"), timeMillis(), parent, child,
+        text("account")?.ifBlank { null }, text("book")?.ifBlank { null },
         text("remark"), flag("is_excluded"), flag("is_reimburse"), tags("tags"), flag("create_tags"))
 }
 private val billFields = arrayOf("type", "amount", "time", "category", "sub_category", "account", "book",
@@ -121,7 +124,7 @@ internal fun JsonObject.operations(): List<LedgerOperation> {
                 "update_bill" -> {
                     fields("id", *billFields, "create_tags", "is_reimburse")
                     if (size() < 2) invalid("update_bill")
-                    LedgerOperation.Update(id(), patch())
+                    LedgerOperation.Update(id(), patch().also { if (it == BillPatch()) invalid("update_bill") })
                 }
                 "set_bill_tags" -> {
                     fields("ids", "add", "remove", "create_tags")

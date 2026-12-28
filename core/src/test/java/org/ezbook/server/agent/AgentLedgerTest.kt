@@ -436,8 +436,14 @@ class AgentLedgerTest : CoreTestBase() {
         }
         assertTrue(mcp.methods.isEmpty())
         config = config.copy(enabled = true, token = "incorrect")
-        assertEquals("local_cache", metric("overview").string("source"))
-        assertEquals(false, metric("budget").flag("available"))
+        for (name in listOf("overview", "budget")) {
+            val denied = metric(name)
+            assertEquals("yimu_mcp_auth", denied.string("error"))
+            assertEquals("http_401", denied.string("reason"))
+            assertFalse(denied.has("source"))
+            assertFalse(denied.has("expense"))
+            assertFalse(denied.toString().contains(config.token))
+        }
     }
 
     @Test fun movingAnImportedBillAcrossMonthsDoesNotResurrectTheFileVersion() = runBlocking {
@@ -597,7 +603,7 @@ class AgentLedgerTest : CoreTestBase() {
             assertFalse(report.has("yimuOnly"))
             assertEquals(1, report["unsyncedLocal"].asJsonArray.size())
             assertEquals(1, report["pendingReviews"].asJsonArray.size())
-            assertEquals(1, report["misclassifiedCandidates"].asJsonArray.size())
+            assertEquals(if (enabled) 0 else 1, report["misclassifiedCandidates"].asJsonArray.size())
         }
         assertEquals(2, mcp.calls.size)
     }
@@ -834,6 +840,38 @@ class AgentLedgerTest : CoreTestBase() {
             assertFalse(hidden in raw + scan.toString() + logs)
         }
         assertFalse(note in logs)
+    }
+
+    @Test fun reconciliationAndIdSearchExcludePreviousEndpointEvenWhenIdsAreReused() = runBlocking<Unit> {
+        config = config.copy(endpointChangedAt = 100L)
+        local("existing", money = 55.0)
+        local("missing")
+        local(state = BillState.Edited, category = "其他")
+        db.externalBillDao().insert(mirror("old", "pending", 80.0).copy(syncedAt = 100L))
+        db.externalBillDao().insert(mirror("existing", "pending", 22.0).copy(syncedAt = 101L))
+        mcp.redirect = true
+        val cached = call(STATS, "month" to month)
+        assertEquals(22.0, cached["expense"].asDouble, 0.0)
+        val details = call(BILLS, "ids" to listOf("old", "existing"))
+        assertEquals("existing", details["items"].asJsonArray.single().asJsonObject["id"].asString)
+        val offline = call(RECONCILE, "month" to month)
+        assertEquals(1, offline["pendingReviews"].asJsonArray.size())
+        assertEquals(1, offline["unsyncedLocal"].asJsonArray.size())
+        assertEquals(0, offline["misclassifiedCandidates"].asJsonArray.size())
+        mcp.redirect = false
+        mcp.nextToolResponse = obj("bills" to listOf(remote("existing"))).toString()
+        val online = call(RECONCILE, "month" to month)["summary"].asJsonObject
+        assertEquals(1, online["yimuOnly"].asInt)
+        assertEquals(0, online["drifted"].asInt)
+        assertEquals(0, online["missingInYiMu"].asInt)
+    }
+
+    @Test fun explicitToolDenialIsNotAnOfflineBalance() = runBlocking<Unit> {
+        mcp.nextToolResponse = """{"success":false,"message":"没有权限"}"""
+        val result = call(BILLS, "month" to month)
+        assertEquals("yimu_mcp_tool", result.string("error"))
+        assertFalse(result.has("items"))
+        assertTrue(result.string("hint").orEmpty().isNotBlank())
     }
 
     @Test fun switchingConnectionReusesPlainLinksAndReadsTheSelectedServer() = runBlocking<Unit> {

@@ -239,4 +239,24 @@ class AnalysisReportScreenTest {
         compose.onNodeWithTag(AnalysisTags.PRIVACY).performSemanticsAction(SemanticsActions.OnClick)
         compose.onAllNodesWithText("¥****", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty().let(::assertTrue)
     }
+
+    @Test fun foreignCurrencyAndFreeTextAreMaskedOnTheSameSurfaceUsedForSharing() {
+        val ai = com.google.gson.JsonParser.parseString(
+            """{"identity":"支出 2160 元","headerDescription":"租金 2160 元","tags":[{"text":"2160 元"}],
+                "consumeAnalysis1":"【租金 2160 元】单笔刚好 2160 元"}"""
+        ).asJsonObject
+        val totals = com.google.gson.JsonParser.parseString(
+            """{"basicStats":{"baseCurrency":"USD","totalIncome":3000,"totalExpense":2160}}"""
+        ).asJsonObject
+        val r = buildAnalysisReport(ai, totals, "本月", 0, 0)
+        val privacy = mutableStateOf(false)
+        compose.setContent { TestTheme { AnalysisReportContent(r, "本月", privacy.value, "") } }
+        val currency = net.ankio.auto.utils.BillTool.currencySymbol("USD")
+        compose.onNodeWithTag(ReportTags.EXPENSE, useUnmergedTree = true).assertTextEquals(currency + "2,160.00")
+        compose.onNodeWithTag(ReportTags.INSIGHT, useUnmergedTree = true).assertExists()
+        compose.runOnIdle { privacy.value = true }
+        compose.onNodeWithTag(ReportTags.EXPENSE, useUnmergedTree = true).assertTextEquals(currency + "****")
+        compose.onAllNodesWithText("2160", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag(ReportTags.INSIGHT, useUnmergedTree = true).assertDoesNotExist()
+    }
 }

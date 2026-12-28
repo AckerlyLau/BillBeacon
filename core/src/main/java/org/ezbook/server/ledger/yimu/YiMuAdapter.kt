@@ -145,8 +145,13 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                     reason = "关联已解除，本批次不再写入。请核对后再次保存。")
             }
             // 已关联的父单也可能有另一笔待核对记录，不能在人工裁决前把它当成普通重试。
-            if (!options.skipDuplicateCheck && pendingDuplicate(id)) return duplicateResult()
-            val link = Db.get().mcpWriteAuditDao().activeForBill(id).firstOrNull()
+            if (!options.skipDuplicateCheck && pendingDuplicate(id, settings.endpointChangedAt)) return duplicateResult()
+            val links = Db.get().mcpWriteAuditDao()
+            val link = links.activeForBill(id, settings.endpointChangedAt).firstOrNull()
+            // 仅旧端点有归属时既不能回写同号账单，也不能把它当作未提交的新单。
+            if (link == null && settings.endpointChangedAt > 0 && links.activeForBill(id).isNotEmpty()) {
+                return LedgerSyncResult.failed("一木连接已切换，请重新核对账单关联", LedgerChannel.MCP)
+            }
             if (link != null) {
                 // 等待期间哨兵或另一提交已收口，不能再把旧识别字段覆盖到一木。
                 if (!options.skipDuplicateCheck && billInfoModel.state != BillState.Synced &&
@@ -220,12 +225,12 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         settings: YiMuMcpConfig, bill: BillInfoModel, remoteId: String, options: LedgerSyncOptions,
     ): LedgerSyncResult = try {
         val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
-        client.updateLinkedBill(remoteId, bill.id, bill.asInput(splitIncome = true), options.featureAssetManage)
+        client.updateLinkedBill(remoteId, bill.id, bill.asInput(), options.featureAssetManage)
         LedgerSyncResult(true, LedgerChannel.MCP, remoteId)
     } catch (e: McpException) {
         ServerLog.w("YiMu update localBillId=${bill.id} ${e.diagnostic()} failure=${e.toolFailure}${e.logDetail(settings.token)}")
         if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) {
-            withContext(NonCancellable) { removeRemote(remoteId) }
+            withContext(NonCancellable) { removeRemote(remoteId, settings.endpointChangedAt) }
             LedgerSyncResult(false, LedgerChannel.MCP, remoteMissing = true,
                 reason = "原账单已在一木中删除，已解除关联。如需重新入账，请再次保存。")
         } else LedgerSyncResult.failed(e.message.orEmpty(), LedgerChannel.MCP)
@@ -316,8 +321,8 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     override val sleepMs = 0L
 }
 
-internal fun BillInfoModel.asInput(splitIncome: Boolean = false): BillInput {
-    val (parent, child) = if (type == BillType.Income && !splitIncome) cateName to "" else categoryPair()
+internal fun BillInfoModel.asInput(): BillInput {
+    val (parent, child) = if (type == BillType.Income) cateName to "" else categoryPair()
     return BillInput(
         if (type == BillType.Expend) "expense" else "income", money, time, parent, child,
         accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList().distinct(),

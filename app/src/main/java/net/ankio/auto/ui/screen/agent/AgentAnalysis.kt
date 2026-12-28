@@ -4,6 +4,7 @@
  */
 package net.ankio.auto.ui.screen.agent
 
+import org.ezbook.server.ledger.yimu.analysisLedger
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -59,20 +60,14 @@ internal class AnalysisRequest(
     val title get() = autoApp.getString(R.string.agent_period_title, key)
 
     suspend fun context(): String {
+        val base = PrefManager.baseCurrency
         val totals = runCatchingExceptCancel {
-            when {
-                income != null && expense != null -> Totals(income, expense, missingRates)
-                fullMonth && PrefManager.usesYiMuLedger() -> {
-                    val stats = YiMuLedgerReader(PrefManager.yimuConfig())
-                        .monthlyStatsOrNull(month.year, month.monthValue) ?: return@runCatchingExceptCancel null
-                    Totals(stats["income"], stats["expense"], (stats["missingRateCount"] ?: 0.0) > 0)
-                }
-                else -> {
-                    val stats = BillAPI.summary(start, end, key)?.get("basicStats") as? Map<*, *>
-                    fun value(field: String) = (stats?.get(field) as? Number)?.toDouble()
-                    Totals(value("totalIncome"), value("totalExpense"), (value("missingRateCount") ?: 0.0) > 0)
-                }
-            }
+            if (income != null && expense != null) return@runCatchingExceptCancel Totals(income, expense, missingRates)
+            val config = if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig() else null
+            val stats = if (fullMonth && config != null) {
+                YiMuLedgerReader(config).monthlyStatsOrNull(month.year, month.monthValue, base)
+            } else BillAPI.periodTotals(start, end, config?.analysisLedger(), base)
+            stats?.let { Totals(it["income"], it["expense"], (it["missingRateCount"] ?: 0.0) > 0) }
         }.getOrNull()
         val period = "$from — $to"
         val inc = totals?.income
@@ -80,7 +75,7 @@ internal class AnalysisRequest(
         if (inc == null || exp == null || !inc.isFinite() || !exp.isFinite()) {
             return autoApp.getString(R.string.agent_period_unavailable, period)
         }
-        return autoApp.getString(R.string.agent_period_totals, period, PrefManager.baseCurrency,
+        return autoApp.getString(R.string.agent_period_totals, period, base,
             BillTool.formatAmount(inc), BillTool.formatAmount(exp)) +
             if (totals.missingRates) "\n" + autoApp.getString(R.string.rates_missing) else ""
     }
@@ -94,8 +89,10 @@ internal class AnalysisRequest(
             return AnalysisRequest(first(period), first(period.plusMonths(1)) - 1, income, expense, missingRates)
         }
 
+        // 旧任务没有记录来源。双向模式的追问重新读取所选期间，不采用旧报告中的本地合计。
         fun task(task: AnalysisTaskModel, income: Double? = null, expense: Double? = null) =
-            AnalysisRequest(task.startTime, task.endTime, income, expense)
+            if (PrefManager.usesYiMuLedger()) AnalysisRequest(task.startTime, task.endTime)
+            else AnalysisRequest(task.startTime, task.endTime, income, expense)
     }
 }
 

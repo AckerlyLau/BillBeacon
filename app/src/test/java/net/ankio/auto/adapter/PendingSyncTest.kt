@@ -1,5 +1,7 @@
 package net.ankio.auto.adapter
 
+import net.ankio.auto.BuildConfig
+import net.ankio.auto.ui.page.openLedgerAction
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
@@ -518,7 +520,7 @@ class PendingSyncTest : AppServerTestBase() {
         BillTool.saveBill(bill) { complete.complete(Unit) }
         drive { withTimeout(5000) { complete.await() } }
         ShadowLooper.idleMainLooper()
-        assertEquals(app.getString(R.string.pending_sync_saved, "12.34"), ShadowToast.getTextOfLatestToast())
+        assertEquals(app.getString(R.string.pending_sync_reason), ShadowToast.getTextOfLatestToast())
         assertEquals(BillState.Edited, bill.state)
         assertEquals(bill.id, runBlocking { BillAPI.sync().single().id })
         assertNull(shadowOf(app).nextStartedActivity)
@@ -564,7 +566,7 @@ class PendingSyncTest : AppServerTestBase() {
         }
         activity.stop().destroy()
         ShadowLooper.idleMainLooper(3001, java.util.concurrent.TimeUnit.MILLISECONDS)
-        val partial = app.getString(R.string.sync_partial, 1, 1)
+        val partial = app.getString(R.string.pending_sync_reason) + " · " + app.getString(R.string.sync_partial, 1, 1)
         drive {
             withTimeout(5000) {
                 while (ShadowToast.getTextOfLatestToast() != partial) delay(10)
@@ -649,6 +651,7 @@ class PendingSyncTest : AppServerTestBase() {
         saveAndWait(bill)
         assertEquals(BillState.Edited, bill.state)
         assertEquals(reason, bill.syncError)
+        assertEquals(reason, ShadowToast.getTextOfLatestToast())
         assertEquals(bill.syncError, drive { BillAPI.sync().single().syncError })
         val error = notifications.activeNotifications.single()
         assertEquals(7205, error.id)
@@ -662,6 +665,7 @@ class PendingSyncTest : AppServerTestBase() {
         assertEquals(7205, retry.id)
         val retryReason = drive { BillAPI.sync().single().syncError }
         assertTrue(retryReason.isNotBlank())
+        assertTrue(ShadowToast.getTextOfLatestToast().startsWith(retryReason))
         assertEquals(retryReason, retry.notification.extras.getString(Notification.EXTRA_TEXT))
         assertFalse("private mock" in retryReason || "test-only" in retryReason)
         BillNotification.showReview(app, duplicate = false)
@@ -776,5 +780,24 @@ class PendingSyncTest : AppServerTestBase() {
         withTimeout(5000) { done.await() }
         assertEquals(BillState.Synced, BillAPI.get(second.id)?.state)
         assertEquals(4, license.requestCount)
+    }
+
+    @Test fun localLedgerHasNoLauncherAndExternalAppCanBeMissingOrInstalled() {
+        assertNull(openLedgerAction(app, " "))
+        assertNull(openLedgerAction(app, BuildConfig.APPLICATION_ID))
+        val pkg = "test.billbeacon.ledger"
+        val open = requireNotNull(openLedgerAction(app, pkg))
+        open()
+        ShadowLooper.idleMainLooper()
+        assertEquals(app.getString(R.string.bill_open_app_unavailable), ShadowToast.getTextOfLatestToast())
+        assertNull(shadowOf(app).nextStartedActivity)
+        val target = ComponentName(pkg, "$pkg.Main")
+        val pm = shadowOf(app.packageManager)
+        pm.addActivityIfNotPresent(target)
+        pm.addIntentFilterForActivity(target, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        open()
+        val launch = shadowOf(app).nextStartedActivity
+        assertEquals(target, launch.component)
+        assertTrue(launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 }

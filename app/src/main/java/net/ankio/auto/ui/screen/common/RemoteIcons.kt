@@ -175,7 +175,7 @@ fun CategoryUrlIcon(
         builtin != null -> builtin.drawable
         name.isBlank() -> CategoryIconResolver.resolveByName(name, billType)
         else -> {
-            val mappings by categoryIconMappings.collectAsStateWithLifecycle()
+            val mappings by LocalCategoryIconMappings.current.collectAsStateWithLifecycle()
             remember(name, billType, mappings) {
                 CategoryIconResolver.resolveWithMappings(name, mappings.sources(name), billType)
             }

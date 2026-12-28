@@ -176,7 +176,8 @@ object PreferencesSnapshot {
     }
 
     private fun sanitize(key: String, value: String) = when (key) {
-        Setting.API_URI, Setting.AGENT_API_URI -> AiProfiles.cleanEndpoint(value)
+        Setting.API_URI, Setting.AGENT_API_URI, Setting.WEBDAV_URL, "setting_webdav_host", "bill_export_url" ->
+            AiProfiles.cleanEndpoint(value)
         Setting.AI_PROFILES -> AiProfiles.encode(AiProfiles.decode(value))
         else -> value
     }

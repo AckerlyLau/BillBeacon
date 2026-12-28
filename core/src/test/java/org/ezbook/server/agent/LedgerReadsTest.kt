@@ -304,7 +304,9 @@ class LedgerReadsTest : CoreTestBase() {
             type = "expense", time = start, money = 25.0))
         val local = LocalLedgerMcpAdapter()
         val disabled = YiMuMcpLedgerAdapter(mcp.config().copy(enabled = false))
-        val offline = YiMuMcpLedgerAdapter(mcp.config().copy(token = "invalid-fixture"))
+        // 端点不可用可以退回缓存，明确的鉴权拒绝由 AgentLedgerTest 单独校验。
+        mcp.redirect = true
+        val offline = YiMuMcpLedgerAdapter(mcp.config())
         for (ledger in listOf(local, disabled, offline)) {
             adapter = ledger
             val cached = ledger != local

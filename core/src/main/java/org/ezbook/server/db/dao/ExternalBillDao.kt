@@ -35,8 +35,8 @@ interface ExternalBillDao {
     """)
     suspend fun ledgerRange(start: Long, end: Long): List<ExternalBillModel>
 
-    @Query("SELECT remoteId FROM external_bill WHERE source='yimu_mcp' AND remoteId IN (:ids)")
-    suspend fun cachedIds(ids: List<String>): List<String>
+    @Query("SELECT remoteId FROM external_bill WHERE source='yimu_mcp' AND remoteId IN (:ids) AND (:endpointChangedAt=0 OR syncedAt>:endpointChangedAt)")
+    suspend fun cachedIds(ids: List<String>, endpointChangedAt: Long = 0L): List<String>
 
     @Query("SELECT * FROM external_bill WHERE fingerprint=:fingerprint ORDER BY time DESC")
     suspend fun byFingerprint(fingerprint: String): List<ExternalBillModel>

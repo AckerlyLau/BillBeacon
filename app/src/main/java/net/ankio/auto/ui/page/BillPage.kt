@@ -15,10 +15,13 @@
 
 package net.ankio.auto.ui.page
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
@@ -31,6 +34,19 @@ import net.ankio.auto.ui.screen.bill.BillViewModel
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
+
+internal fun openLedgerAction(context: Context, pkg: String): (() -> Unit)? {
+    if (pkg.isBlank() || pkg == BuildConfig.APPLICATION_ID) return null
+    return {
+        try {
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            else ToastUtils.warn(R.string.bill_open_app_unavailable)
+        } catch (_: RuntimeException) {
+            ToastUtils.warn(R.string.bill_open_app_unavailable)
+        }
+    }
+}
 
 /** 账单列表（底部 Tab）—— nav_graph 宿主；编辑/合并账单/月份选择仍用旧弹窗 */
 class BillPage : ComposePage() {
@@ -66,6 +82,7 @@ class BillPage : ComposePage() {
                     .show()
             },
             onSync = { BillTool.syncBills { viewModel.reload() } },
+            onOpenLedger = openLedgerAction(requireContext(), viewModel.source.bookApp),
             onBuffer = { appNav().navigate(R.id.billBufferPage) },
             onReview = { appNav().navigate(R.id.billBufferPage, BillBufferPage.pendingArgs()) },
             onEditPending = { editPendingBill(it) { viewModel.reload() } },

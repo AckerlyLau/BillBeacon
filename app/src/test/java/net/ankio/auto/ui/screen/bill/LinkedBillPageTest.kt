@@ -2,7 +2,7 @@ package net.ankio.auto.ui.screen.bill
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AssetsMapAPI
@@ -72,6 +72,7 @@ class LinkedBillPageTest : AppServerTestBase() {
     }
 
     @Test fun linkedSourcesAndBothMemoryChoicesSurviveARejectedRemoteWriteUntilRetry() {
+        PrefManager.featureAssetManage = true
         PrefManager.rememberCategory = false
         PrefManager.autoAssetMapping = false
         val sources = drive {
@@ -106,11 +107,11 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertFalse(PrefManager.rememberCategory || PrefManager.autoAssetMapping)
         ledger.reply = """{"success":true}"""
         save.assertIsDisplayed().performClick()
-        await { drive { AssetsMapAPI.getByName("付款账户")?.mapName == "储蓄卡" } && ledger.tools.size == 4 }
+        await { drive { AssetsMapAPI.getByName("付款账户")?.mapName == "储蓄卡" } && ledger.tools.size == 6 }
         val rule = drive { CategoryRuleAPI.list().single().element }
         assertTrue("早餐铺" in rule && "早点" in rule)
         assertTrue(PrefManager.rememberCategory && PrefManager.autoAssetMapping)
-        assertEquals(listOf("query_bills", "update_bill", "update_bill", "query_bills"), ledger.tools)
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills", "update_bill", "query_bills"), ledger.tools)
     }
 
     @Test fun linkedBillUsesLiveRemoteDataAndEditsOnlyTheRemoteBill() {
@@ -120,8 +121,8 @@ class LinkedBillPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
         compose.field(BillEditorTags.REMARK).performTextReplacement("updated")
         compose.onNodeWithTag(BillEditorTags.SAVE).assertIsDisplayed().performClick()
-        await { ledger.tools.size >= 3 }
-        assertEquals(listOf("query_bills", "update_bill", "query_bills"), ledger.tools)
+        await { ledger.tools.size >= 4 }
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), ledger.tools)
         val args = com.google.gson.JsonParser.parseString(ledger.updated).asJsonObject
         assertEquals("remote1", args["id"].asString)
         // 金额与最新镜像一致，只应补丁修改备注；不能把本地历史的 23 元写回。
@@ -131,22 +132,56 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertEquals(row, drive { BillAPI.get(row.id) })
     }
 
-    @Test fun remoteDeleteKeepsLocalHistory() = deleteRemote("""{"success":true,"bill_id":"remote1"}""", true)
-    @Test fun remoteAlreadyDeletedKeepsHistory() = deleteRemote("""{"success":false,"message":"bill not found"}""", true)
-    @Test fun refusedDeleteKeepsLinkAndMirror() = deleteRemote("""{"success":false,"message":"permission denied"}""", false)
-    @Test fun bareNotFoundKeepsLinkAndMirror() = deleteRemote("""{"success":false,"message":"not found"}""", false)
+    @Test fun changingEndpointInvalidatesAnOpenEditorWithoutAddressingTheNewServer() {
+        page()
+        compose.onNode(remoteRow).performClick()
+        await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
+        compose.field(BillEditorTags.REMARK).performTextReplacement("更正")
+        PrefManager.yimuMcpUrl = license.url("/other").toString()
+        compose.onNodeWithTag(BillEditorTags.SAVE).performClick()
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_edit_changed) }
+        assertEquals(listOf("query_bills"), ledger.tools)
+        assertEquals(row, drive { BillAPI.get(row.id) })
+    }
 
-    private fun deleteRemote(reply: String, deleted: Boolean) {
+    @Test fun concurrentRemotePriceChangeIsNotOverwrittenByARemarkOnlyEdit() {
+        page()
+        compose.onNode(remoteRow).performClick()
+        await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
+        ledger.rows = ledger.rows.replace("41.75", "69.75")
+        drive {
+            val dao = db.externalBillDao()
+            dao.update(dao.find("yimu_mcp", "remote1")!!.copy(money = 69.75))
+        }
+        compose.field(BillEditorTags.REMARK).performTextReplacement("新备注")
+        compose.onNodeWithTag(BillEditorTags.SAVE).performClick()
+        await { ledger.tools.size >= 4 }
+        val patch = com.google.gson.JsonParser.parseString(ledger.updated).asJsonObject
+        assertEquals(setOf("id", "remark"), patch.keySet())
+        assertEquals(69.75, drive { db.externalBillDao().find("yimu_mcp", "remote1")!!.money }, 0.0)
+    }
+
+    @Test fun remoteDeleteKeepsLocalHistory() = deleteRemote("""{"success":true,"bill_id":"remote1"}""")
+    @Test fun remoteAlreadyDeletedKeepsHistory() = deleteRemote("""{"success":false,"message":"bill not found"}""")
+    @Test fun refusedDeleteKeepsLinkAndMirror() = deleteRemote("""{"success":false,"message":"permission denied"}""", "permission denied")
+    @Test fun bareNotFoundKeepsLinkAndMirror() = deleteRemote("""{"success":false,"message":"not found"}""", "not found")
+    @Test fun wrongDeletedSnapshotKeepsLinkAndMirror() = deleteRemote(
+        """{"success":true,"deleted":{"bill_id":"remote2"},"write_log_id":38}""",
+        "一木回执与请求的账单不一致，请核对",
+    )
+
+    private fun deleteRemote(reply: String, error: String? = null) {
         PrefManager.confirmDeleteBill = false
         page()
         ledger.reply = reply
         compose.onNode(remoteRow).performTouchInput { longClick() }
         compose.onNodeWithText(app.getString(R.string.yimu_remote_only_delete)).assertExists()
         compose.onNodeWithTag(ConfirmTags.OK).performClick()
-        if (deleted) {
+        val deleted = error == null
+        if (error == null) {
             await { ledger.tools.size == 3 && compose.onAllNodes(remoteRow).fetchSemanticsNodes().isEmpty() }
         } else {
-            await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.yimu_delete_failed) }
+            await { ShadowToast.getTextOfLatestToast() == error }
             compose.onNode(remoteRow).assertExists()
         }
         assertEquals(1, ledger.tools.count { it == "delete_bill" })

@@ -182,11 +182,15 @@ object Logger : BaseLogger() {
      * @return 打包后的日志文件
      */
     suspend fun packageLogs(context: Context): File = withContext(Dispatchers.IO) {
-        // Drain entries already submitted without waiting for an idle application.
+        flush()
+        LogAPI.withExportSnapshot { maxId -> writeLogFile(context, maxId) }
+    }
+
+    /** 排空调用时已入队的日志，不等待后续新消息。 */
+    internal suspend fun flush() {
         val through = submitted.get()
         processed.first { it >= through }
         LogAPI.flush()
-        LogAPI.withExportSnapshot { maxId -> writeLogFile(context, maxId) }
     }
 
     private suspend fun writeLogFile(context: Context, maxId: Int): File {

@@ -15,11 +15,13 @@
 
 package net.ankio.auto.ui.screen.summary
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -32,6 +34,7 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
+import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 
 object SummaryTags { const val PRIVACY = "summary_privacy"; const val LABEL = "summary_label" }
@@ -53,9 +56,22 @@ fun SummaryScreen(viewModel: SummaryViewModel, onBack: () -> Unit, showWeb: Bool
         ThemeText(viewModel.label, AnkioTheme.textStyles.body2, colors.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp).testTag(SummaryTags.LABEL))
         if (viewModel.loading) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        if (showWeb) {
-            ThemedWebView(SUMMARY_URL, onReady = { wv -> viewModel.runJs = { js -> wv.evaluateJavascript(js, null) } },
-                modifier = Modifier.fillMaxSize(), onRelease = { viewModel.runJs = null })
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (showWeb) {
+                ThemedWebView(SUMMARY_URL, onReady = { wv ->
+                    if (viewModel.privacy) wv.evaluateJavascript("togglePrivacyMode(true)", null)
+                    viewModel.runJs = { js -> wv.evaluateJavascript(js, null) }
+                }, visible = !viewModel.unavailable && !viewModel.loading,
+                    modifier = Modifier.fillMaxSize(), onRelease = { viewModel.runJs = null })
+            }
+            if (viewModel.unavailable && !viewModel.loading) {
+                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    ThemeText(stringResource(R.string.summary_unavailable), AnkioTheme.textStyles.body2,
+                        colors.onSurface, Modifier.padding(bottom = 16.dp))
+                    ThemeSecondaryButton(viewModel::reload, stringResource(R.string.yimu_ledger_retry),
+                        modifier = Modifier.testTag("summary:retry"))
+                }
+            }
         }
     }
 }
