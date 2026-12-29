@@ -1,5 +1,6 @@
 package net.ankio.auto.storage.backup
 
+import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import com.google.gson.JsonParser
 import net.ankio.auto.BuildConfig
@@ -9,21 +10,26 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.DatabaseAPI
 import org.ezbook.server.db.model.BillInfoModel
 import net.ankio.auto.exceptions.RestoreBackupException
 import net.ankio.auto.storage.ZipUtils
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.ui.screen.prefs.AiAssistantPrefs
+import net.ankio.auto.ui.screen.prefs.PromptEntry
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.Db
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,6 +46,83 @@ import java.io.File
 class BackupRoundTripTest : AppServerTestBase() {
 
     private fun setting(k: String) = runBlocking { Db.get().settingDao().query(k)?.value }
+
+    private fun reloadPromptPreferences(): SharedPreferences {
+        // 模拟重启，避免继续使用恢复前缓存的偏好对象。
+        val installed = app.dataDir.resolve("shared_prefs/settings.xml")
+        installed.copyTo(installed.resolveSibling("restored-prompts.xml"))
+        return app.getSharedPreferences("restored-prompts", 0).also { PrefManager.useForTest(it) }
+    }
+
+    @Test fun promptDefaultsAndCustomTextSurviveBackupAndRestore() {
+        val store = AiAssistantPrefs.store()
+        val prefs = app.getSharedPreferences("it", 0)
+        val expected = mapOf(
+            PromptEntry.BILL to "识别 <通知> & 图片\n只返回 JSON",
+            PromptEntry.ASSET to "",
+            PromptEntry.CATEGORY to "先看相似订单",
+            PromptEntry.SUMMARY to "",
+        )
+        expected.forEach { (entry, text) -> store.setStr(entry.key, text) }
+        drive { PrefManager.syncAllToBackend() }
+        // 模拟升级后还没再次同步就备份，打包本身也要规范化旧值。
+        prefs.edit().putString(PromptEntry.ASSET.type.key, "   ")
+            .putString(PromptEntry.SUMMARY.type.key, PromptEntry.SUMMARY.type.defaultText).apply()
+        val archive = File(app.cacheDir, "prompts.pk")
+        drive { BackupFileManager(app).packData(archive.path) }
+        expected.keys.forEach { store.setStr(it.key, "恢复前的值") }
+        drive { BackupFileManager(app).unpackData(archive) }
+        val restored = reloadPromptPreferences()
+        expected.forEach { (entry, text) ->
+            assertEquals(text, restored.getString(entry.type.key, null))
+            assertEquals(text, store.str(entry.key))
+            assertEquals(text, setting(entry.type.key))
+        }
+    }
+
+    @Test fun legacyV203RestoresRawPromptsAndNormalizesOnlyDefaultsOnSync() {
+        val custom = "  分类说明\n\n    保留 <原文> & 缩进  \n"
+        // 固定旧键名，直接生成旧版 XML，绕过新版 packData 的提示词规范化。
+        val legacy = mapOf(
+            "ai_bill_recognition_prompt" to "",
+            "ai_asset_mapping_prompt" to " \t\n　",
+            "ai_category_recognition_prompt" to custom,
+            "ai_summary_prompt" to DefaultData.AI_SUMMARY_PROMPT,
+        )
+        val source = app.cacheDir.resolve("v127-prompts").apply { mkdirs() }
+        source.resolve("auto.index").writeText(
+            """{"version":203,"versionName":"1.2.7","packageName":"com.ackerly.billbeacon"}"""
+        )
+        PreferencesSnapshot.backup(app.dataDir, source, legacy)
+        drive {
+            // 旧库已固化总结全文，其余三项由恢复后的首次全量同步补齐。
+            db.settingDao().set("ai_summary_prompt", DefaultData.AI_SUMMARY_PROMPT)
+            DatabaseAPI.exportSnapshot(source.resolve("auto.db"))
+            db.settingDao().set("ai_summary_prompt", "恢复前的值")
+        }
+        val archive = app.cacheDir.resolve("v127-prompts.pk")
+        ZipUtils.zipAll(source, archive.path, excludeRootDir = true)
+        drive { BackupFileManager(app).unpackData(archive) }
+        val restored = reloadPromptPreferences()
+        assertEquals(legacy.keys, PromptEntry.entries.map { it.type.key }.toSet())
+        legacy.forEach { (key, raw) -> assertEquals(key, raw, restored.getString(key, null)) }
+        assertEquals(DefaultData.AI_SUMMARY_PROMPT, setting("ai_summary_prompt"))
+
+        drive { PrefManager.syncAllToBackend() }
+        val store = AiAssistantPrefs.store()
+        for (entry in PromptEntry.entries) {
+            val expected = if (entry == PromptEntry.CATEGORY) custom else ""
+            assertEquals(expected, restored.getString(entry.type.key, null))
+            assertEquals(expected, store.str(entry.key))
+            assertEquals(expected, setting(entry.type.key))
+        }
+        drive {
+            assertEquals(DefaultData.AI_BILL_RECOGNITION_PROMPT, SettingUtils.aiBillRecognitionPrompt())
+            assertEquals(DefaultData.AI_ASSET_MAPPING_PROMPT, SettingUtils.aiAssetMappingPrompt())
+            assertEquals(custom, SettingUtils.aiCategoryRecognitionPrompt())
+            assertEquals(DefaultData.AI_SUMMARY_PROMPT, SettingUtils.aiSummaryPrompt())
+        }
+    }
 
     @Test fun liveUpdatePreferenceRoundTripsWithoutMirroringIntoRoom() {
         PrefManager.billLiveUpdate = true

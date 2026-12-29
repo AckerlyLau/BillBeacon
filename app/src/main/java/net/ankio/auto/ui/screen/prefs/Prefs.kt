@@ -156,6 +156,3 @@ class PrefsController(val sections: List<PrefSection>) {
     /** 外部状态变化（如 onResume）后刷新 */
     fun invalidate() { version++ }
 }
-
-/** 截断长文本作摘要 */
-fun previewText(text: String, max: Int = 100) = if (text.length > max) text.take(max) + "..." else text

@@ -12,15 +12,20 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.constant.AnalysisTaskStatus
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AnalysisTaskModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 import org.ezbook.server.ledger.yimu.parseTime
 import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.settings.AiPrompt
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -164,6 +169,46 @@ class AnalysisTaskServiceTest : CoreTestBase() {
         assertEquals(failed.updateTime, after.updateTime)
         assertEquals("任务超时", after.errorMessage)
         assertNull(after.resultHtml)
+    }
+
+    @Test fun blankSummarySendsBuiltInSystemPromptWithRuntimeData() = runBlocking<Unit> {
+        MockWebServer().use { mock ->
+            mock.enqueue(response("""{"period":"示例期"}"""))
+            enableSummary(mock)
+            db.settingDao().set(Setting.AI_SUMMARY_PROMPT, "  \n\t")
+            db.billInfoDao().insert(BillInfoModel(money = 3.0, time = 1L))
+            val task = awaitTerminal(checkNotNull(AnalysisTaskAPI.createTask("示例期", 1, 2)))
+            assertEquals(task.errorMessage, AnalysisTaskStatus.COMPLETED, task.status)
+            val body = checkNotNull(mock.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8()
+            val messages = com.google.gson.JsonParser.parseString(body).asJsonObject["messages"].asJsonArray
+            assertEquals("system", messages[0].asJsonObject["role"].asString)
+            assertEquals(DefaultData.AI_SUMMARY_PROMPT, messages[0].asJsonObject["content"].asString)
+            val user = messages[1].asJsonObject["content"].asString
+            assertTrue("示例期" in user && "basicStats" in user)
+        }
+    }
+
+    @Test fun summaryPreviewMatchesTheUserMessageForTheSameSyntheticPeriod() = runBlocking<Unit> {
+        val preview = PromptExamples.userInput(AiPrompt.SUMMARY)
+        val zone = ZoneId.systemDefault()
+        val first = LocalDate.of(2026, 4, 1)
+        val start = first.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = first.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        db.billInfoDao().insert(BillInfoModel(
+            type = BillType.Expend, money = 18.0, currency = "CNY",
+            time = first.withDayOfMonth(18).atTime(12, 30).atZone(zone).toInstant().toEpochMilli(),
+            cateName = "餐饮 - 咖啡", shopName = "晴川咖啡", shopItem = "燕麦拿铁",
+        ))
+        MockWebServer().use { mock ->
+            mock.enqueue(response("""{"period":"2026 年 4 月"}"""))
+            enableSummary(mock)
+            val task = awaitTerminal(checkNotNull(AnalysisTaskAPI.createTask("2026 年 4 月", start, end)))
+            assertEquals(task.errorMessage, AnalysisTaskStatus.COMPLETED, task.status)
+            val body = checkNotNull(mock.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8()
+            val messages = com.google.gson.JsonParser.parseString(body).asJsonObject["messages"].asJsonArray
+            val user = messages.single { it.asJsonObject["role"].asString == "user" }
+            assertEquals(preview, user.asJsonObject["content"].asString)
+        }
     }
 
     @Test fun pendingTaskResumesAndRetriesMalformedJsonExactlyOnce() = runBlocking<Unit> {

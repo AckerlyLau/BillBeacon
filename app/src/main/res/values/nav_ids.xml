@@ -22,6 +22,7 @@
     <item name="aiAgentConfigPage" type="id" />
     <item name="aiAssistantChatPage" type="id" />
     <item name="aiConfigPage" type="id" />
+    <item name="promptEditorPage" type="id" />
     <item name="remarkFormatPage" type="id" />
     <item name="bookPage" type="id" />
     <item name="bookEditPage" type="id" />

@@ -3,6 +3,7 @@ package org.ezbook.server.analysis
 import androidx.room.withTransaction
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.ai.tools.PromptInputs
 import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
@@ -113,16 +114,7 @@ object AnalysisTaskService {
             dao.updateProgress(taskId, 30)
 
             // 构建AI分析请求，并明确字段范围避免模型臆造
-            val userInput = """
-                请严格基于以下结构化数据（JSON）与账单样本生成财务分析报告：
-
-                时间范围：${task.title}（${fmtDay(task.startTime)} 至 ${fmtDay(task.endTime)}）
-                措辞要求：所有文案都用“${task.title}”或“本期”指代该时间范围，禁止使用“本月”“本周”“今年”等与所选范围不一致的说法。
-                输出要求：只输出一个合法 JSON 对象，不要代码块、不要解释。
-
-                结构化数据JSON：
-                $dataSummary
-            """.trimIndent()
+            val userInput = PromptInputs.summary(task.title, task.startTime, task.endTime, dataSummary)
 
             dao.updateProgress(taskId, 50)
 
@@ -167,7 +159,4 @@ object AnalysisTaskService {
             dao.update(task)
         }
     }
-
-    private fun fmtDay(t: Long): String =
-        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(t))
 }

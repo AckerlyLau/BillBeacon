@@ -25,6 +25,7 @@ class AIAssistantPreferencePage : PrefsPage() {
     override fun createController() =
         AiAssistantPrefs.controller(AiAssistantPrefs.store(),
             openAiConfig = { appNav().navigate(R.id.aiConfigPage) },
+            openPrompt = { appNav().navigate(R.id.promptEditorPage, PromptEditorPage.args(it)) },
             openChat = { appNav().navigate(R.id.aiAssistantChatPage) },
         )
 }

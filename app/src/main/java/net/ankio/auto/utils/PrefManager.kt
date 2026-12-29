@@ -40,6 +40,7 @@ import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.SettingAPI
 import org.ezbook.server.constant.DefaultData
+import org.ezbook.server.settings.AiPrompt
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.BillCacheCleaner
 import org.ezbook.server.ledger.mcp.McpHttpClient
@@ -207,7 +208,10 @@ object PrefManager {
                     in booleanSettings -> store.getBoolean(key, false)
                     in integerSettings -> store.getInt(key, 0)
                     Setting.LAST_BACKUP_TIME, YIMU_ENDPOINT_CHANGED_AT -> store.getLong(key, 0L)
-                    else -> store.getString(key, null) ?: continue
+                    else -> {
+                        val raw = store.getString(key, null) ?: continue
+                        AiPrompt.entries.firstOrNull { it.key == key }?.stored(raw) ?: raw
+                    }
                 }
                 put(key, value)
             }
@@ -256,6 +260,12 @@ object PrefManager {
         CaptureConfigMirror.serialized {
             SettingAPI.clearLocalSecrets()
             val settings = synchronized(this@PrefManager) {
+                // 旧包可能固化了默认全文。趁仍能精确识别它时清理本机副本，避免下次升级误判为自定义。
+                for (prompt in AiPrompt.entries) {
+                    val raw = getString(prompt.key, "")
+                    val stored = prompt.stored(raw)
+                    if (raw != stored) pref.edit { putString(prompt.key, stored) }
+                }
                 SyncablePref.entries.associate { it.key to it.getValue(this@PrefManager) }
             }
             SettingAPI.setBatch(settings)
@@ -1158,31 +1168,30 @@ object PrefManager {
         set(value) = putString(Setting.API_MODEL, value)
 
     // -------- 提示词管理 --------
-    /** AI账单识别提示词 - 用户自定义的账单识别提示词 */
+    // SyncablePref 读取这里的规范化存储值，使用方通过 AiPrompt.effective 展开默认文本。
+    private fun readPrompt(type: AiPrompt) = type.stored(getString(type.key, ""))
+    @Synchronized
+    private fun writePrompt(type: AiPrompt, text: String) = putString(type.key, type.stored(text))
+
+    /** 账单识别提示词 */
     var aiBillRecognitionPrompt: String
-        get() = getString(
-            Setting.AI_BILL_RECOGNITION_PROMPT,
-            DefaultData.AI_BILL_RECOGNITION_PROMPT
-        )
-        set(value) = putString(Setting.AI_BILL_RECOGNITION_PROMPT, value)
+        get() = readPrompt(AiPrompt.BILL)
+        set(value) = writePrompt(AiPrompt.BILL, value)
 
-    /** AI资产映射提示词 - 用户自定义的资产映射提示词 */
+    /** 资产映射提示词 */
     var aiAssetMappingPrompt: String
-        get() = getString(Setting.AI_ASSET_MAPPING_PROMPT, DefaultData.AI_ASSET_MAPPING_PROMPT)
-        set(value) = putString(Setting.AI_ASSET_MAPPING_PROMPT, value)
+        get() = readPrompt(AiPrompt.ASSET)
+        set(value) = writePrompt(AiPrompt.ASSET, value)
 
-    /** AI分类识别提示词 - 用户自定义的分类识别提示词 */
+    /** 分类识别提示词 */
     var aiCategoryRecognitionPrompt: String
-        get() = getString(
-            Setting.AI_CATEGORY_RECOGNITION_PROMPT,
-            DefaultData.AI_CATEGORY_RECOGNITION_PROMPT
-        )
-        set(value) = putString(Setting.AI_CATEGORY_RECOGNITION_PROMPT, value)
+        get() = readPrompt(AiPrompt.CATEGORY)
+        set(value) = writePrompt(AiPrompt.CATEGORY, value)
 
-    /** AI 总结自定义Prompt - 用户自定义的总结提示词 */
+    /** AI 总结提示词 */
     var aiSummaryPrompt: String
-        get() = getString(Setting.AI_SUMMARY_PROMPT, DefaultData.AI_SUMMARY_PROMPT)
-        set(value) = putString(Setting.AI_SUMMARY_PROMPT, value)
+        get() = readPrompt(AiPrompt.SUMMARY)
+        set(value) = writePrompt(AiPrompt.SUMMARY, value)
 
     // -------- AI功能 --------
     /** 使用AI进行账单总结（月度） - 生成月度财务总结 */

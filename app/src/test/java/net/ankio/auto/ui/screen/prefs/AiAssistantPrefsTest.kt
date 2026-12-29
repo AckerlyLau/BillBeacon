@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.screen.prefs
 
+import net.ankio.auto.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,11 +23,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiAssistantPrefsTest {
-    private val defaults = AiAssistantPrefs.promptDefaults.mapValues { "DEF_${it.key}" }
+    private val prompts = mutableListOf<PromptEntry>()
     private val store = MapPrefStore()
     private var opened = 0
     private var chats = 0
-    private val c = AiAssistantPrefs.controller(store, { opened++ }, defaults, openChat = { chats++ })
+    private val c = AiAssistantPrefs.controller(store, { opened++ }, openChat = { chats++ }, openPrompt = { prompts.add(it) })
 
     @Test fun featuresDisabledUntilAvailable() {
         val bill = c.find("aiBillRecognition") as SwitchPref
@@ -58,7 +59,7 @@ class AiAssistantPrefsTest {
 
     @Test fun configAlwaysClickable() {
         val links = c.sections.flatMap { it.items }.filterIsInstance<ClickPref>()
-        assertEquals(listOf("aiConfig", "agentOpen"), links.map { it.key })
+        assertEquals(listOf("aiConfig", "agentOpen") + PromptEntry.entries.map { it.key }, links.map { it.key })
         c.click(c.find("aiConfig"))
         c.click(c.find("agentOpen"))
         assertEquals(1, opened)
@@ -74,19 +75,19 @@ class AiAssistantPrefsTest {
         assertFalse(store.bool("featureAiAvailable"))
     }
 
-    @Test fun blankPromptFallsBackToDefault() {
-        store.setBool("featureAiAvailable", true)
-        val p = c.find("aiSummaryPrompt") as TextPref
-        assertEquals("DEF_aiSummaryPrompt", p.get())
-        c.click(p)
-        assertEquals(p, c.editing)
-        c.submitEdit("   ")
-        assertEquals("DEF_aiSummaryPrompt", store.str("aiSummaryPrompt"))
+    @Test fun managementIsAvailableEvenWhenRecognitionIsOff() {
+        assertFalse(store.bool("featureAiAvailable"))
+        PromptEntry.entries.forEach { c.click(c.find(it.key)) }
+        assertEquals(PromptEntry.entries, prompts)
         assertNull(c.editing)
     }
 
-    @Test fun previewTruncates() {
-        assertEquals("a".repeat(100) + "...", previewText("a".repeat(150)))
-        assertEquals("short", previewText("short"))
+    @Test fun promptStatusRecognizesStoredDefaultsAndCustomText() {
+        for (entry in PromptEntry.entries) {
+            assertEquals(R.string.prompt_default, entry.status(""))
+            assertEquals(R.string.prompt_default, entry.status("   "))
+            assertEquals(R.string.prompt_default, entry.status(entry.type.defaultText))
+            assertEquals(R.string.prompt_custom, entry.status(entry.type.defaultText + "要求"))
+        }
     }
 }

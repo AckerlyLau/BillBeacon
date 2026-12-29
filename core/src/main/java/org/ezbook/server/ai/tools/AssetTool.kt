@@ -19,7 +19,6 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.constant.AssetsType
-import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.Db
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
@@ -27,17 +26,6 @@ import org.ezbook.server.tools.removeMarkdown
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class AssetTool {
-
-    /**
-     * 获取资产映射提示词
-     * 优先使用用户自定义的提示词，如果为空则使用默认值
-     */
-    private suspend fun getPrompt(): String {
-        val customPrompt = SettingUtils.aiAssetMappingPrompt()
-        return customPrompt.ifBlank {
-            DefaultData.AI_ASSET_MAPPING_PROMPT
-        }
-    }
 
     /**
      * 执行资产映射
@@ -52,15 +40,9 @@ class AssetTool {
         app: String,
         billType: org.ezbook.server.constant.BillType
     ): JsonObject? {
-        val prompt = getPrompt()
+        val prompt = SettingUtils.aiAssetMappingPrompt()
         // 记录输入参数，便于问题复现与排查
         ServerLog.d("资产匹配请求: type=$billType")
-        val data = Gson().toJson(
-            hashMapOf(
-                "asset1" to asset1,
-                "asset2" to asset2
-            )
-        )
         val assets = Db.get().assetsDao().load()
         val assetsNames = assets
             .filter { it.type != AssetsType.BORROWER && it.type != AssetsType.CREDITOR }
@@ -70,20 +52,7 @@ class AssetTool {
         // 记录候选资产规模，避免日志过长不打印全部列表
         ServerLog.d("资产候选统计：total=${assets.size}, usable=${assetsNames.split(',').size}")
         // 组装上下文信息，帮助 AI 区分同名资产
-        val user = """
-Input:
-- Context:
-  - Source App: $app
-  - Bill Type: $billType
-- Raw Data: 
-  ```
-  $data
-  ``` 
-- Assets Data:
-  ```
-  $assetsNames
-  ```     
-        """.trimIndent()
+        val user = PromptInputs.asset(app, billType, asset1, asset2, assetsNames)
 
         // 调用 AI 进行资产名匹配
         ServerLog.d("调用AI进行资产匹配...")

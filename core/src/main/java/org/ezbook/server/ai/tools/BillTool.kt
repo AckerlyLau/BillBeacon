@@ -26,24 +26,12 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.tools.DateUtils
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class BillTool {
-
-    /**
-     * 获取账单识别提示词
-     * 优先使用用户自定义的提示词，如果为空则使用默认值
-     */
-    private suspend fun getPrompt(): String {
-        val customPrompt = SettingUtils.aiBillRecognitionPrompt()
-        return customPrompt.ifBlank {
-            DefaultData.AI_BILL_RECOGNITION_PROMPT
-        }
-    }
 
     /**
      * 执行 AI 账单识别
@@ -56,7 +44,7 @@ class BillTool {
         image: String = "",
         referenceTime: Long = System.currentTimeMillis()
     ): Result<BillInfoModel?> {
-        val prompt = getPrompt()
+        val prompt = SettingUtils.aiBillRecognitionPrompt()
         val categories = Db.get().categoryDao().all()
         val expendCategoryNames = categories
             .filter { it.type.name.startsWith(BillType.Expend.name) }
@@ -64,30 +52,9 @@ class BillTool {
         val incomeCategoryNames = categories
             .filter { it.type.name.startsWith(BillType.Income.name) }
             .joinToString(",") { it.name.toString() }
-        val rawDataBlock = if (image.isNotBlank()) {
-            if (data.isNotBlank()) "OCR 辅助文本：\n  ```\n  $data\n  ```"
-            else "见下方图片，请直接识别图片中的账单信息。"
-        } else {
-            "  ```\n  $data\n  ```"
-        }
-        val user = """
-Input:
-- Context:
-  - Source App: $app
-  - Data Type: $dataType
-  - Received At: ${formatReferenceTime(referenceTime)} (the raw data was received at this local time; if the raw text omits the year or date, use this year/date)
-- Raw Data: 
-$rawDataBlock
-- Category Data:
-  - Expend:
-    ```
-    $expendCategoryNames
-    ```
-  - Income:
-    ```
-    $incomeCategoryNames
-    ```      
-        """.trimIndent()
+        val user = PromptInputs.bill(
+            app, dataType, referenceTime, data, image.isNotBlank(), expendCategoryNames, incomeCategoryNames,
+        )
 
         val result = runCatchingExceptCancel {
             val raw = AiManager.getInstance().request(prompt, user, image = image).getOrThrow()
@@ -128,9 +95,6 @@ internal suspend fun parseAiBill(
         bookName = text("bookName").ifBlank { "默认账本" },
     )
 }
-
-private fun formatReferenceTime(t: Long): String =
-    java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(java.util.Date(t))
 
 /** AI 返回时间与数据接收时间的最大允许偏差 */
 internal const val AI_TIME_MAX_DRIFT_MS = 7L * 24 * 60 * 60 * 1000

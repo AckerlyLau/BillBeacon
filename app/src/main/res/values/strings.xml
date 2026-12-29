@@ -960,13 +960,49 @@
     <string name="setting_ai_monthly_summary_summary">Generate financial analysis and summary reports</string>
 
     <!-- AI Advanced Settings -->
-    <string name="setting_ai_summary_prompt">Custom AI Summary Prompt</string>
+    <string name="prompt_default">Default</string>
+    <string name="prompt_custom">Custom</string>
+    <plurals name="prompt_lines">
+        <item quantity="one">%d line</item>
+        <item quantity="other">%d lines</item>
+    </plurals>
+    <plurals name="prompt_chars">
+        <item quantity="one">%d char</item>
+        <item quantity="other">%d chars</item>
+    </plurals>
+    <string name="prompt_unsaved">Unsaved</string>
+    <string name="prompt_saved">Prompt saved</string>
+    <string name="prompt_restored">Built-in prompt restored</string>
+    <string name="prompt_edit">Edit</string>
+    <string name="prompt_compare">Compare</string>
+    <string name="prompt_preview">Preview</string>
+    <string name="prompt_reset">Restore default</string>
+    <string name="prompt_reset_message">Replace this draft with the built-in prompt? Save to apply the change.</string>
+    <string name="prompt_copy">Copy full prompt</string>
+    <string name="prompt_discard_title">Discard unsaved changes?</string>
+    <string name="prompt_discard_message">Going back will discard your edits.</string>
+    <string name="prompt_discard">Discard</string>
+    <string name="prompt_keep_editing">Keep editing</string>
+    <string name="prompt_blank">Saving a blank prompt restores the built-in text.</string>
+    <string name="prompt_no_changes">This matches the built-in prompt.</string>
+    <string name="prompt_changes_only">Changes only</string>
+    <string name="prompt_example_hint">This preview uses sample data only. It does not read your bills or contact a model.</string>
+    <string name="prompt_system">System prompt</string>
+    <string name="prompt_user">User prompt</string>
+    <string name="prompt_expand">Expand</string>
+    <string name="prompt_collapse">Collapse</string>
+    <string name="prompt_bill_fields">Notification · Time received, message and book categories</string>
+    <string name="prompt_image_fields">Vision · OCR text and categories. The actual request also includes an image.</string>
+    <string name="prompt_asset_fields">Asset mapping · Source, destination and candidate accounts</string>
+    <string name="prompt_category_fields">Review · Bill details, up to 10 similar bills, original YiMu category and book categories</string>
+    <string name="prompt_summary_fields">Monthly summary · Period and financial data (JSON)</string>
+    <string name="setting_ai_summary_prompt">Monthly summary prompt</string>
     <string name="setting_ai_summary_prompt_summary">Customize the prompt template used by AI for generating summaries</string>
-    <string name="setting_ai_bill_recognition_prompt">Bill Recognition Prompt</string>
+    <string name="setting_ai_bill_recognition_prompt">Bill recognition prompt</string>
     <string name="setting_ai_bill_recognition_prompt_summary">Customize the prompt used by AI for bill recognition</string>
-    <string name="setting_ai_asset_mapping_prompt">Asset Mapping Prompt</string>
+    <string name="setting_ai_asset_mapping_prompt">Asset mapping prompt</string>
     <string name="setting_ai_asset_mapping_prompt_summary">Customize the prompt used by AI for asset mapping</string>
-    <string name="setting_ai_category_recognition_prompt">Category Recognition Prompt</string>
+    <string name="setting_ai_category_recognition_prompt">Category recognition prompt</string>
     <string name="setting_ai_category_recognition_prompt_summary">Customize the prompt used by AI for category recognition</string>
 
     <!-- 新增：分类设置相关 -->

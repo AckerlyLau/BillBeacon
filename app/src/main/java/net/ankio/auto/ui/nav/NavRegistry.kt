@@ -49,6 +49,7 @@ object NavRegistry {
         R.id.aiAgentConfigPage to NavDest.Page(::AiConfigPage),
         R.id.aiAssistantChatPage to NavDest.Page { AiAssistantChatPage(asTab = false) },
         R.id.aiConfigPage to NavDest.Page(::AiConfigPage),
+        R.id.promptEditorPage to NavDest.Page(::PromptEditorPage),
         R.id.remarkFormatPage to NavDest.Page(::RemarkFormatPage),
         R.id.bookPage to NavDest.Page(::BookPage),
         R.id.bookEditPage to NavDest.Page(::BookEditPage),

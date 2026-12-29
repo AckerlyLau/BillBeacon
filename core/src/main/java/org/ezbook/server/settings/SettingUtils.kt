@@ -178,40 +178,22 @@ object SettingUtils {
     suspend fun setRuleMatchIncludeDisabled(value: Boolean) =
         setBoolean(Setting.RULE_MATCH_INCLUDE_DISABLED, value)
 
-    /** AI 总结自定义 Prompt */
-    suspend fun aiSummaryPrompt(): String =
-        getString(Setting.AI_SUMMARY_PROMPT, DefaultData.AI_SUMMARY_PROMPT)
+    // 仅提示词把空白视为默认。其余设置的空格可能有实际含义。
+    private suspend fun prompt(type: AiPrompt) = type.effective(getRaw(type.key).orEmpty())
 
-    /** 设置：AI 总结自定义 Prompt */
-    suspend fun setAiSummaryPrompt(value: String) =
-        setString(Setting.AI_SUMMARY_PROMPT, value)
+    private suspend fun setPrompt(type: AiPrompt, value: String) = setString(type.key, type.stored(value))
 
-    /** AI账单识别提示词 */
-    suspend fun aiBillRecognitionPrompt(): String =
-        getString(Setting.AI_BILL_RECOGNITION_PROMPT, DefaultData.AI_BILL_RECOGNITION_PROMPT)
+    suspend fun aiBillRecognitionPrompt(): String = prompt(AiPrompt.BILL)
+    suspend fun setAiBillRecognitionPrompt(value: String) = setPrompt(AiPrompt.BILL, value)
 
-    /** 设置：AI账单识别提示词 */
-    suspend fun setAiBillRecognitionPrompt(value: String) =
-        setString(Setting.AI_BILL_RECOGNITION_PROMPT, value)
+    suspend fun aiAssetMappingPrompt(): String = prompt(AiPrompt.ASSET)
+    suspend fun setAiAssetMappingPrompt(value: String) = setPrompt(AiPrompt.ASSET, value)
 
-    /** AI资产映射提示词 */
-    suspend fun aiAssetMappingPrompt(): String =
-        getString(Setting.AI_ASSET_MAPPING_PROMPT, DefaultData.AI_ASSET_MAPPING_PROMPT)
+    suspend fun aiCategoryRecognitionPrompt(): String = prompt(AiPrompt.CATEGORY)
+    suspend fun setAiCategoryRecognitionPrompt(value: String) = setPrompt(AiPrompt.CATEGORY, value)
 
-    /** 设置：AI资产映射提示词 */
-    suspend fun setAiAssetMappingPrompt(value: String) =
-        setString(Setting.AI_ASSET_MAPPING_PROMPT, value)
-
-    /** AI分类识别提示词 */
-    suspend fun aiCategoryRecognitionPrompt(): String =
-        getString(
-            Setting.AI_CATEGORY_RECOGNITION_PROMPT,
-            DefaultData.AI_CATEGORY_RECOGNITION_PROMPT
-        )
-
-    /** 设置：AI分类识别提示词 */
-    suspend fun setAiCategoryRecognitionPrompt(value: String) =
-        setString(Setting.AI_CATEGORY_RECOGNITION_PROMPT, value)
+    suspend fun aiSummaryPrompt(): String = prompt(AiPrompt.SUMMARY)
+    suspend fun setAiSummaryPrompt(value: String) = setPrompt(AiPrompt.SUMMARY, value)
 
     // —— AI 接入参数 ——
 

@@ -838,7 +838,41 @@
     <string name="setting_ai_monthly_summary_summary">生成财务分析和摘要报告</string>
 
     <!-- AI Advanced Settings -->
-    <string name="setting_ai_summary_prompt">自定义 AI 摘要提示</string>
+    <string name="prompt_default">默认</string>
+    <string name="prompt_custom">已自定义</string>
+    <plurals name="prompt_lines">
+        <item quantity="other">%d 行</item>
+    </plurals>
+    <plurals name="prompt_chars">
+        <item quantity="other">%d 字符</item>
+    </plurals>
+    <string name="prompt_unsaved">未保存</string>
+    <string name="prompt_saved">提示词已保存</string>
+    <string name="prompt_restored">已恢复内置提示词</string>
+    <string name="prompt_edit">编辑</string>
+    <string name="prompt_compare">对比默认</string>
+    <string name="prompt_preview">输入预览</string>
+    <string name="prompt_reset">恢复默认</string>
+    <string name="prompt_reset_message">用内置提示词替换当前草稿？保存后生效。</string>
+    <string name="prompt_copy">复制全文</string>
+    <string name="prompt_discard_title">放弃未保存的修改？</string>
+    <string name="prompt_discard_message">返回后，本次修改将丢失。</string>
+    <string name="prompt_discard">放弃修改</string>
+    <string name="prompt_keep_editing">继续编辑</string>
+    <string name="prompt_blank">保存空白内容将恢复内置提示词</string>
+    <string name="prompt_no_changes">当前内容与内置提示词一致</string>
+    <string name="prompt_changes_only">仅看变更</string>
+    <string name="prompt_example_hint">合成示例，不读取账单或调用模型。</string>
+    <string name="prompt_system">系统提示词 · System</string>
+    <string name="prompt_user">动态输入 · User</string>
+    <string name="prompt_expand">展开</string>
+    <string name="prompt_collapse">收起</string>
+    <string name="prompt_bill_fields">通知识别 · 接收时间、通知原文与账本收支分类</string>
+    <string name="prompt_image_fields">识图 · OCR 文本与收支分类，实际请求另附图片</string>
+    <string name="prompt_asset_fields">资产映射 · 转出、转入线索与候选资产</string>
+    <string name="prompt_category_fields">分类复核 · 本笔详情、相似历史单（最多 10 笔）、一木原分类与账本分类目录</string>
+    <string name="prompt_summary_fields">月度总结 · 统计周期与结构化收支数据（JSON）</string>
+    <string name="setting_ai_summary_prompt">月度总结提示词</string>
     <string name="setting_ai_summary_prompt_summary">自定义 AI 用于生成摘要的提示模板</string>
     <string name="setting_ai_bill_recognition_prompt">账单识别提示词</string>
     <string name="setting_ai_bill_recognition_prompt_summary">自定义 AI 用于识别账单的提示词</string>

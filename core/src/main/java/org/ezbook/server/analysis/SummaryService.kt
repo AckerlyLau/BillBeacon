@@ -70,7 +70,7 @@ object SummaryService {
         startTime: Long, endTime: Long, config: AnalysisLedger? = AnalysisLedger.provider(),
     ): PeriodData = periodData(PeriodFigures.load(startTime, endTime, config = config))
 
-    private fun periodData(figures: PeriodFigures): PeriodData {
+    internal fun periodData(figures: PeriodFigures): PeriodData {
         val income = figures.income
         val expense = figures.expense
         val netIncome = income - expense
@@ -111,7 +111,7 @@ object SummaryService {
     /**
      * 构建财务分析 JSON
      */
-    private fun buildFinancialJson(
+    internal fun buildFinancialJson(
         periodName: String,
         startTime: Long,
         endTime: Long,
