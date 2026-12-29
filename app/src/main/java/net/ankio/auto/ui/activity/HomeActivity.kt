@@ -70,9 +70,15 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     private fun readNotification(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val filter = when (intent.action) {
-            BillNotification.ACTION_RESULT -> BufferFilter.COMMITTED
+            BillNotification.ACTION_RESULT -> {
+                BillNotification.cancelResult(this)
+                BufferFilter.COMMITTED
+            }
             BillNotification.ACTION_REVIEW -> BufferFilter.PENDING_REVIEW
-            BillNotification.ACTION_UNCOMMITTED -> BufferFilter.UNCOMMITTED
+            BillNotification.ACTION_UNCOMMITTED -> {
+                BillNotification.cancelSyncFailed(this)
+                BufferFilter.UNCOMMITTED
+            }
             BillNotification.ACTION_PENDING_SYNC -> null
             else -> return
         }

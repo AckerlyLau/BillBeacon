@@ -29,6 +29,7 @@ object InteractionPrefs {
             "showSuccessPopup" to b({ PrefManager.showSuccessPopup }, { PrefManager.showSuccessPopup = it }),
             "billResultNotification" to b({ PrefManager.billResultNotification }, { PrefManager.billResultNotification = it }),
             "billAttentionNotification" to b({ PrefManager.billAttentionNotification }, { PrefManager.billAttentionNotification = it }),
+            "billLiveUpdate" to b({ PrefManager.billLiveUpdate }, { PrefManager.billLiveUpdate = it }),
             "showDuplicatedPopup" to b({ PrefManager.showDuplicatedPopup }, { PrefManager.showDuplicatedPopup = it }),
             "ocrBackTapTrigger" to b({ PrefManager.ocrBackTapTrigger }, { PrefManager.ocrBackTapTrigger = it }),
             "ocrAccessibilityAutoTrigger" to b({ PrefManager.ocrAccessibilityAutoTrigger }, { PrefManager.ocrAccessibilityAutoTrigger = it }),
@@ -55,7 +56,13 @@ object InteractionPrefs {
     /** 超时输入：非负整数才接受 */
     fun parseTimeout(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it >= 0 }
 
-    fun controller(store: PrefStore, onBackTapChanged: () -> Unit, openPageSignatures: () -> Unit): PrefsController {
+    fun controller(
+        store: PrefStore, onBackTapChanged: () -> Unit, openPageSignatures: () -> Unit,
+        supportsLiveUpdates: Boolean = false,
+        canPromote: () -> Boolean = { false },
+        openLiveSettings: () -> Unit = {},
+        testLiveUpdate: () -> Unit = {},
+    ): PrefsController {
         fun sw(key: String, icon: Int, title: Int, summary: Int, after: () -> Unit = {}) =
             SwitchPref(key, icon, title, summary, { store.bool(key) }, { store.setBool(key, it); after() })
         fun choice(key: String, icon: Int, title: Int, entries: Int, values: Int, summary: Int? = null) =
@@ -73,6 +80,21 @@ object InteractionPrefs {
                     R.string.setting_bill_result_notification_summary),
                 sw("billAttentionNotification", R.drawable.ic_notifications, R.string.bill_attention_channel,
                     R.string.setting_bill_attention_notification_summary),
+                SwitchPref("billLiveUpdate", R.drawable.ic_notifications, R.string.bill_live_switch,
+                    if (supportsLiveUpdates) R.string.bill_live_summary else R.string.bill_live_requires_android_16,
+                    { store.bool("billLiveUpdate") }, { enabled ->
+                        store.setBool("billLiveUpdate", enabled)
+                        if (enabled && !canPromote()) openLiveSettings()
+                    }, enabled = { supportsLiveUpdates }),
+                ClickPref("billLivePermission", R.drawable.ic_lock, R.string.bill_live_permission,
+                    { ctx -> ctx.getString(when {
+                        !supportsLiveUpdates -> R.string.bill_live_requires_android_16
+                        canPromote() -> R.string.bill_live_allowed
+                        else -> R.string.bill_live_not_allowed
+                    }) }, openLiveSettings, enabled = { supportsLiveUpdates }),
+                ClickPref("billLiveTest", R.drawable.setting_icon_click, R.string.bill_live_test,
+                    { it.getString(R.string.bill_live_test_summary) }, testLiveUpdate,
+                    enabled = { supportsLiveUpdates }),
                 sw("showDuplicatedPopup", R.drawable.ic_notifications, R.string.setting_duplicated, R.string.setting_duplicated_summary),
             )),
             PrefSection(R.string.setting_category_ocr, listOf(

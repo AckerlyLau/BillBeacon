@@ -37,7 +37,9 @@ class InteractionPrefsTest {
     @Test fun notificationControlsAreGroupedInOrderAndWorkIndependently() {
         val section = c.sections.single { it.title == R.string.setting_category_notification_settings }
         val switches = listOf("showSuccessPopup", "billResultNotification", "billAttentionNotification", "showDuplicatedPopup")
-        assertEquals(listOf("toastStyle", "toastPosition") + switches, section.items.map { it.key })
+        assertEquals(listOf("toastStyle", "toastPosition") + switches.take(3) +
+            listOf("billLiveUpdate", "billLivePermission", "billLiveTest", "showDuplicatedPopup"),
+            section.items.map { it.key })
         c.choose(c.find("toastStyle") as ChoicePref, "overlay")
         c.choose(c.find("toastPosition") as ChoicePref, "center")
         for (key in switches) {
@@ -50,6 +52,36 @@ class InteractionPrefsTest {
         assertEquals("overlay", store.str("toastStyle"))
         assertEquals("center", store.str("toastPosition"))
         assertEquals(0, restarts)
+    }
+
+    @Test fun android15DisablesLiveControlsEvenWithRestoredPreference() {
+        store.setBool("billLiveUpdate", true)
+        for (key in listOf("billLiveUpdate", "billLivePermission", "billLiveTest")) {
+            val item = c.find(key)
+            assertEquals(false, item.enabled())
+            c.click(item)
+        }
+        assertEquals(R.string.bill_live_requires_android_16, (c.find("billLiveUpdate") as SwitchPref).summary)
+        assertEquals(true, store.bool("billLiveUpdate"))
+    }
+
+    @Test fun enablingOnlyDirectsToSettingsIfPermissionIsMissing() {
+        var granted = false
+        var tests = 0
+        val controller = InteractionPrefs.controller(store, {}, {}, supportsLiveUpdates = true,
+            canPromote = { granted }, openLiveSettings = { opened++ }, testLiveUpdate = { tests++ })
+        val toggle = controller.find("billLiveUpdate")
+        controller.click(toggle)
+        assertEquals(true, store.bool("billLiveUpdate"))
+        assertEquals(1, opened)
+        controller.click(toggle)
+        granted = true
+        controller.click(toggle)
+        assertEquals(1, opened)
+        controller.click(controller.find("billLivePermission"))
+        controller.click(controller.find("billLiveTest"))
+        assertEquals(2, opened)
+        assertEquals(1, tests)
     }
 
     @Test fun timeoutValidation() {

@@ -11,6 +11,7 @@ import net.ankio.auto.ui.screen.prefs.SystemPrefs
 import org.ezbook.server.constant.Setting
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -152,6 +153,7 @@ class PrefManagerTest {
         assertTrue(PrefManager.showSuccessPopup)
         assertTrue(PrefManager.billResultNotification)
         assertTrue(PrefManager.billAttentionNotification)
+        assertFalse(PrefManager.billLiveUpdate)
 
         prefs.edit()
             .putBoolean("setting_show_success_popup", false)
@@ -164,6 +166,8 @@ class PrefManagerTest {
         assertEquals("top", store.str("toastPosition"))
         assertTrue(store.bool("billResultNotification"))
         assertTrue(store.bool("billAttentionNotification"))
+        store.setBool("billLiveUpdate", true)
+        assertTrue(prefs.getBoolean("bill_live_update", false))
         store.setStr("toastStyle", "overlay")
         store.setBool("billResultNotification", false)
         assertTrue(store.bool("billAttentionNotification"))
@@ -174,6 +178,7 @@ class PrefManagerTest {
 
         PrefManager.useForTest(prefs)
         assertEquals("overlay", PrefManager.toastStyle)
+        assertTrue(PrefManager.billLiveUpdate)
         assertEquals("top", PrefManager.toastPosition)
         assertEquals(false, PrefManager.billResultNotification)
         assertEquals(false, PrefManager.billAttentionNotification)

@@ -182,6 +182,7 @@ object PrefManager {
         Setting.YIMU_MCP_FALLBACK_URI, Setting.YIMU_SENTINEL_NOTIFY, Setting.YIMU_SENTINEL_PAY_NOTIFY,
         Setting.YIMU_SYNC_ON_APP_OPEN, Setting.YIMU_SYNC_WORK_ENABLED, Setting.YIMU_REFUND_AI_ENABLED,
         Setting.SHOW_SUCCESS_POPUP, Setting.BILL_RESULT_NOTIFICATION, Setting.BILL_ATTENTION_NOTIFICATION,
+        Setting.BILL_LIVE_UPDATE,
         Setting.SHOW_DUPLICATED_POPUP, Setting.OCR_BACK_TAP_TRIGGER, Setting.OCR_ACCESSIBILITY_AUTO_TRIGGER,
         Setting.OCR_SHOW_ANIMATION, Setting.OCR_ACCESSIBILITY_KEEP_ALIVE, Setting.USE_ROUND_STYLE,
         Setting.IS_EXPENSE_RED, Setting.IS_INCOME_UP, Setting.CONFIRM_DELETE_BILL,
@@ -1041,6 +1042,10 @@ object PrefManager {
     var billAttentionNotification: Boolean
         get() = getBoolean(Setting.BILL_ATTENTION_NOTIFICATION, DefaultData.BILL_ATTENTION_NOTIFICATION)
         set(value) = putBoolean(Setting.BILL_ATTENTION_NOTIFICATION, value)
+
+    var billLiveUpdate: Boolean
+        get() = getBoolean(Setting.BILL_LIVE_UPDATE, DefaultData.BILL_LIVE_UPDATE)
+        set(value) = putBoolean(Setting.BILL_LIVE_UPDATE, value)
 
     /** 重复提示弹窗开关 - 检测到重复记录时是否提示 */
     var showDuplicatedPopup: Boolean

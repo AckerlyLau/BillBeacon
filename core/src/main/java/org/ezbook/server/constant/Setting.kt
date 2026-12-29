@@ -120,6 +120,7 @@ object Setting {
     const val TOAST_STYLE = "setting_toast_style"
     const val BILL_RESULT_NOTIFICATION = "setting_bill_result_notification"
     const val BILL_ATTENTION_NOTIFICATION = "setting_bill_attention_notification"
+    const val BILL_LIVE_UPDATE = "bill_live_update"
     const val TOAST_POSITION = "setting_toast_position"             // 提醒位置（top/center/bottom）
     const val SHOW_SUCCESS_POPUP = "setting_show_success_popup"     // 成功提示弹窗
     const val SHOW_DUPLICATED_POPUP: String = "show_duplicated_popup" // 重复提示弹窗

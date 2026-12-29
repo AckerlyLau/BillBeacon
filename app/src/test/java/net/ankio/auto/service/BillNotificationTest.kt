@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ContextWrapper
 import android.content.Intent
+import androidx.core.app.NotificationCompat
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -57,6 +58,8 @@ class BillNotificationTest : AppServerTestBase() {
     }
 
     @Test fun fourIndependentNotificationsHavePrivateBodiesAndDataFreeClicks() {
+        // 在 Android 15 上恢复了 Android 16 的设置也必须使用原通道。
+        PrefManager.billLiveUpdate = true
         attention()
         BillNotification.showResult(app, bill)
         val actions = mapOf(
@@ -66,6 +69,7 @@ class BillNotificationTest : AppServerTestBase() {
             7205 to "${app.packageName}.BILL_UNCOMMITTED",
         )
         assertEquals(actions.keys, ids())
+        assertNull(manager.getNotificationChannel("bill-live"))
         assertEquals(app.getString(R.string.bill_result_channel), manager.getNotificationChannel("bill-result").name)
         assertEquals(app.getString(R.string.bill_attention_channel), manager.getNotificationChannel("bill-attention").name)
         assertEquals(app.getString(R.string.bill_result_title), title(7201))
@@ -80,6 +84,10 @@ class BillNotificationTest : AppServerTestBase() {
             assertEquals(if (id == 7201) "bill-result" else "bill-attention", n.channelId)
             assertEquals(if (id == 7204) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE, n.visibility)
             assertTrue(n.flags and Notification.FLAG_AUTO_CANCEL != 0)
+            assertEquals(0, n.flags and Notification.FLAG_ONGOING_EVENT)
+            assertFalse(NotificationCompat.isRequestPromotedOngoing(n))
+            assertEquals(0L, n.timeoutAfter)
+            assertTrue(n.actions.isNullOrEmpty())
             assertTrue(n.contentIntent.isImmutable)
             val click = shadowOf(n.contentIntent).savedIntent
             assertEquals(HomeActivity::class.java.name, click.component!!.className)

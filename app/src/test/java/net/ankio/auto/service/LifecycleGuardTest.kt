@@ -188,7 +188,8 @@ class LifecycleGuardTest : AppServerTestBase() {
         BillNotification.showPendingUriSync(app)
         BillNotification.showSyncFailed(app, "Offline")
         BillNotification.showResult(app, row)
-        val home = Robolectric.buildActivity(HomeActivity::class.java, tap(7201)).setup()
+        val result = tap(7201)
+        val home = Robolectric.buildActivity(HomeActivity::class.java, Intent(result)).setup()
         fun expect(filter: BufferFilter, entry: String? = null) {
             compose.waitUntil(6000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -198,7 +199,9 @@ class LifecycleGuardTest : AppServerTestBase() {
         }
         try {
             expect(BufferFilter.COMMITTED, "local:$saved")
+            assertNull(shadowOf(manager).getNotification(7201))
             compose.onNodeWithTag("buffer:filter:ALL").performScrollTo().performClick()
+            BillNotification.showResult(app, row)
             home.newIntent(tap(7201))
             expect(BufferFilter.COMMITTED, "local:$saved")
             home.newIntent(tap(7203))
@@ -206,7 +209,8 @@ class LifecycleGuardTest : AppServerTestBase() {
             val failure = tap(7205)
             home.newIntent(Intent(failure))
             expect(BufferFilter.UNCOMMITTED, "local:$draft")
-            home.newIntent(tap(7201).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+            assertNull(shadowOf(manager).getNotification(7205))
+            home.newIntent(result.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
             expect(BufferFilter.UNCOMMITTED, "local:$draft")
             compose.onNodeWithTag("buffer:filter:ALL").performScrollTo().performClick()
             home.recreate()

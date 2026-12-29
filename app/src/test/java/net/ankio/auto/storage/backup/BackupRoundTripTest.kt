@@ -41,6 +41,22 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     private fun setting(k: String) = runBlocking { Db.get().settingDao().query(k)?.value }
 
+    @Test fun liveUpdatePreferenceRoundTripsWithoutMirroringIntoRoom() {
+        PrefManager.billLiveUpdate = true
+        drive { PrefManager.syncAllToBackend() }
+        assertNull(setting(Setting.BILL_LIVE_UPDATE))
+        val archive = File(app.cacheDir, "live.pk")
+        drive { BackupFileManager(app).packData(archive.path) }
+        PrefManager.billLiveUpdate = false
+        drive { BackupFileManager(app).unpackData(archive) }
+        // 模拟重启后从实际安装的 settings.xml 导入，避免沿用测试进程的内存偏好。
+        val settings = app.dataDir.resolve("shared_prefs/settings.xml")
+        settings.copyTo(settings.resolveSibling("restored-live.xml"))
+        PrefManager.useForTest(app.getSharedPreferences("restored-live", 0))
+        assertTrue(PrefManager.billLiveUpdate)
+        assertNull(setting(Setting.BILL_LIVE_UPDATE))
+    }
+
     @Test fun recognitionRetentionParticipatesInSettingsBackup() = runBlocking<Unit> {
         PrefManager.localBillCacheDays = 7
         check(app.getSharedPreferences("it", 0).edit().commit())
