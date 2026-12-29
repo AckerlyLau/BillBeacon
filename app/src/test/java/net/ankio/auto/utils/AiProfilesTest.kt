@@ -4,6 +4,7 @@
  */
 package net.ankio.auto.utils
 
+import android.app.NotificationManager
 import com.google.gson.JsonParser
 import kotlinx.coroutines.flow.toList
 import net.ankio.auto.R
@@ -13,22 +14,124 @@ import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.page.settings.AgentSettings
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import org.ezbook.server.agent.systemPrompt
+import org.ezbook.server.ai.AiBudgetConfig
+import org.ezbook.server.ai.AiBudgetPeriod
+import org.ezbook.server.ai.AiManager
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
+import org.ezbook.server.ai.AiUsageSnapshot
+import org.ezbook.server.ai.TokenUsage
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.runtime.CoreRuntime
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class AiProfilesTest : AppServerTestBase() {
     private val prefs get() = app.getSharedPreferences("it", 0)
+
+    @Test fun inFlightReplyBelongsToItsOriginalProfileOnlyWhileItStillExists() {
+        val first = AiModelProfile("metered", "识账", AiProtocol.OPENAI_CHAT, license.url("/v1").toString(), "demo",
+            AiBudgetConfig(inputPricePerMillion = 10.0, period = AiBudgetPeriod.MONTHLY, limitAmount = 0.01))
+        val second = first.copy(id = "other", name = "备用")
+        PrefManager.saveAiProfile(first, "")
+        PrefManager.saveAiProfile(second, "")
+        app.registerBillNotifications()
+        // 在服务端收到请求后、发送响应前分别切换和删除同一份档案。
+        license.dispatcher = object : Dispatcher() {
+            private val switching = AtomicBoolean(true)
+
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val tokens = if (switching.getAndSet(false)) {
+                    PrefManager.activateAiProfile(second.id)
+                    20
+                } else {
+                    PrefManager.deleteAiProfile(first.id)
+                    1200
+                }
+                return MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}],
+                    "usage":{"prompt_tokens":$tokens,"completion_tokens":5}}""")
+            }
+        }
+        try {
+            fun request() = drive { AiManager.getInstance().request("分类", "午餐").getOrThrow() }
+            assertEquals("ok", request())
+            assertEquals(second.id, PrefManager.activeAiProfileId)
+            assertEquals(TokenUsage(20, 0, 5), AiUsageLedger.snapshot(first).tokens)
+            PrefManager.activateAiProfile(first.id)
+            assertEquals("ok", request())
+            assertEquals(2, license.requestCount)
+            assertEquals(listOf(second), PrefManager.aiProfiles)
+            assertEquals(AiUsageSnapshot(), AiUsageLedger.snapshot(first))
+            assertEquals(AiUsageSnapshot(), AiUsageLedger.snapshot(second))
+            assertFalse(first.id in app.noBackupFilesDir.resolve("ai-usage.json").readText())
+            val notifications = app.getSystemService(NotificationManager::class.java)
+            assertTrue(notifications.activeNotifications.none { it.notification.channelId == "ai-alerts" })
+        } finally {
+            CoreRuntime.setAiNoticeHandler(null)
+        }
+    }
+
+    @Test fun budgetDecodesOldAndPartiallyInvalidProfilesWithoutDroppingTheModel() {
+        val old = AiModelProfile("old", "Older", AiProtocol.GEMINI, license.url("/v1beta").toString(), "model")
+        val encoded = AiProfiles.encode(listOf(old))
+        assertFalse("budget" in encoded)
+        assertEquals(old, AiProfiles.decode(encoded).single())
+        val rows = JsonParser.parseString(encoded).asJsonArray
+        val row = rows[0].asJsonObject
+        row.addProperty("budget", "bad-import")
+        assertEquals(old, AiProfiles.decode(rows.toString()).single())
+        row.add("budget", JsonParser.parseString("""
+            {"inputPricePerMillion":-2,"outputPricePerMillion":2.5,"cachedInputPricePerMillion":"NaN",
+             "limitAmount":"Infinity","currency":" usd ","period":"unknown","warningPercent":101}
+        """.trimIndent()))
+        val result = AiProfiles.decode(rows.toString()).single()
+        assertEquals(old.copy(budget = AiBudgetConfig(outputPricePerMillion = 2.5, currency = "USD")), result)
+        val invalid = AiBudgetConfig(
+            inputPricePerMillion = Double.POSITIVE_INFINITY, cachedInputPricePerMillion = -0.1,
+            outputPricePerMillion = Double.NaN, limitAmount = -1.0, warningPercent = -10,
+        )
+        assertEquals(AiBudgetConfig(), AiProfiles.decode(AiProfiles.encode(listOf(old.copy(budget = invalid)))).single().budget)
+    }
+
+    @Test fun priceAndBudgetMetadataRoundTripsWithStableKeysWhileUsageStaysLocal() {
+        val periods = listOf("none", "weekly", "monthly", "quarterly", "yearly")
+        val profiles = AiBudgetPeriod.entries.mapIndexed { index, period ->
+            val budget = AiBudgetConfig(0.8, 2.0, 0.0, "CNY", period, 12.5, listOf(0, 50, 70, 80, 90)[index], true)
+            AiModelProfile("p$index", "Demo", AiProtocol.OPENAI_CHAT, license.url("/v1").toString(), "model", budget)
+        }
+        val encoded = AiProfiles.encode(profiles)
+        val rows = JsonParser.parseString(encoded).asJsonArray.map { it.asJsonObject["budget"].asJsonObject }
+        assertEquals(periods, rows.map { it["period"].asString })
+        assertEquals(setOf("inputPricePerMillion", "outputPricePerMillion", "cachedInputPricePerMillion",
+            "currency", "period", "limitAmount", "warningPercent", "pauseBackgroundOnLimit"), rows.first().keySet())
+        assertEquals(profiles, AiProfiles.decode(encoded))
+        val saved = profiles.last()
+        PrefManager.saveAiProfile(saved, "local-key-fixture")
+        AiUsageLedger.record(saved, TokenUsage(42, 10, 8))
+        assertEquals(1L, AiUsageLedger.snapshot(saved).requests)
+        PrefManager.useForTest(prefs)
+        assertEquals(saved, PrefManager.activeAiProfile()?.first)
+        assertEquals("local-key-fixture", PrefManager.aiProfileKey(saved.id))
+        val metadata = AiProfiles.encode(listOf(saved))
+        assertEquals(metadata, PrefManager.settingsForBackup()[Setting.AI_PROFILES])
+        drive { PrefManager.syncAiSettings() }
+        assertEquals(metadata, drive { db.settingDao().query(Setting.AI_PROFILES)?.value })
+        PrefManager.deleteAiProfile(saved.id)
+        assertEquals(0L, AiUsageLedger.snapshot(saved).requests)
+        assertTrue(PrefManager.aiProfileKey(saved.id).isEmpty())
+    }
 
     @Test fun freshInstallAndClearedSelectionStayEmptyAcrossStartups() {
         PrefManager.useForTest(prefs)

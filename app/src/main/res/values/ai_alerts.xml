@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_alert_channel">AI budgets and background tasks</string>
+    <string name="ai_alert_warning">AI spending alert</string>
+    <string name="ai_alert_warning_body">Estimated spending has reached %1$d%% of the limit this cycle. Tap to review usage.</string>
+    <string name="ai_alert_limit">AI spending limit reached</string>
+    <string name="ai_alert_limit_body">Estimated spending reached the limit this cycle. Automatic AI tasks can continue.</string>
+    <string name="ai_alert_paused_body">Automatic AI tasks are paused. You can still use the AI assistant.</string>
+    <string name="ai_alert_error">Background AI request failed</string>
+</resources>

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.tools.runCatchingExceptCancel
 
@@ -29,9 +30,10 @@ object AiAPI {
         apiUri: String? = null,
         model: String? = null,
         image: String? = null,
+        profile: AiModelProfile? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatchingExceptCancel {
-            AiManager.preview(provider, apiKey, apiUri, model)
+            AiManager.preview(provider, apiKey, apiUri, model, profile)
                 .request(systemPrompt, userPrompt, image = image.orEmpty()).getOrThrow()
         }.fold({ Result.success(it) }, { Result.failure(AiFailure.from(it)) })
     }

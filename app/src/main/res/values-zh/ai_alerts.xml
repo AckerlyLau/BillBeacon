@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_alert_channel">AI 额度与后台任务</string>
+    <string name="ai_alert_warning">AI 费用预警</string>
+    <string name="ai_alert_warning_body">本周期预估费用已达到限额的 %1$d%%。点此查看用量。</string>
+    <string name="ai_alert_limit">AI 费用已达限额</string>
+    <string name="ai_alert_limit_body">本周期预估费用已达限额。后台自动 AI 仍在运行。</string>
+    <string name="ai_alert_paused_body">后台自动 AI 已暂停。仍可手动使用 AI 助手。</string>
+    <string name="ai_alert_error">后台 AI 请求失败</string>
+</resources>

@@ -62,6 +62,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -78,6 +80,7 @@ import net.ankio.auto.ui.screen.intro.ai.AiResultCard
 import net.ankio.auto.ui.screen.intro.ai.AiSlot
 import net.ankio.auto.ui.screen.intro.ai.AiSavedConfig
 import net.ankio.auto.ui.screen.intro.ai.AiSettingsForm
+import net.ankio.auto.ui.screen.intro.ai.AiUsageSection
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.intro.ai.AiTestActions
@@ -112,7 +115,7 @@ internal object AgentSettings {
     // 聊天读已生效的配置。设置页探测使用当前表单快照，不保存通用模型草稿。
     suspend fun client(draft: AiSavedConfig? = null): AgentLlmClient = with(PrefManager) {
         val (options, selected) = synchronized(PrefManager) {
-            val profile = if (draft == null) effectiveAgentAiProfile() else null
+            val profile = if (draft == null) effectiveAgentAiProfile() else draft.savedProfile()?.let { it to draft.apiKey }
             AgentOptions(
                 custom = draft != null || profile?.first?.id == agentAiProfileId,
                 provider = draft?.provider.orEmpty(), uri = draft?.apiUri.orEmpty(),
@@ -157,7 +160,8 @@ internal fun AiProfilesScreen(vm: AiViewModel, back: () -> Unit) {
                     ThemeSecondaryButton(vm::cancelEdit, text = stringResource(R.string.btn_cancel),
                         modifier = Modifier.weight(1f).testTag("ai_profile_cancel"))
                     ThemePrimaryButton({ vm.save() }, text = stringResource(R.string.btn_save),
-                        modifier = Modifier.weight(1f).testTag("ai_profile_save"), enabled = !vm.isLoading)
+                        modifier = Modifier.weight(1f).testTag("ai_profile_save"),
+                        enabled = !vm.isLoading && vm.draft.billing.valid)
                 }
             } else {
                 Profiles(vm)
@@ -170,6 +174,7 @@ internal fun AiProfilesScreen(vm: AiViewModel, back: () -> Unit) {
 @Composable
 private fun Profiles(vm: AiViewModel) {
     val d = AnkioTheme.design
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshUsage() }
     var deleting by remember { mutableStateOf<AiModelProfile?>(null) }
     var choosing by remember { mutableStateOf<AiSlot?>(null) }
     if (vm.profiles.isNotEmpty()) {
@@ -197,7 +202,9 @@ private fun Profiles(vm: AiViewModel) {
     vm.profiles.forEach { profile ->
         key(profile.id) {
             ProfileCard(profile, profile.id == vm.activeId, profile.id == vm.agentId, { vm.activate(profile.id) },
-                { vm.edit(profile.id) }, { deleting = profile })
+                { vm.edit(profile.id) }, { deleting = profile }) {
+                vm.usage[profile]?.let { AiUsageSection(profile, it) { vm.resetUsage(profile) } }
+            }
         }
     }
     ThemePrimaryButton(vm::beginNew, text = stringResource(R.string.ai_profile_new),
@@ -245,11 +252,16 @@ private fun SlotRow(slot: AiSlot, value: String, choose: () -> Unit) {
 private fun ProfileCard(
     profile: AiModelProfile, active: Boolean, assistant: Boolean,
     activate: () -> Unit, edit: () -> Unit, delete: () -> Unit,
+    usage: @Composable () -> Unit,
 ) {
     val d = AnkioTheme.design
     val frame = if (active) Modifier.border(1.dp, d.colors.accent, RoundedCornerShape(d.dimens.cardRadius)) else Modifier
-    DesignCard(frame.testTag("ai_profile:${profile.id}").semantics { selected = active }, onClick = activate) {
-        Column(Modifier.padding(horizontal = d.dimens.cardPadding, vertical = 10.dp)) {
+    DesignCard(frame) {
+        Column(
+            Modifier.fillMaxWidth().testTag("ai_profile:${profile.id}").semantics { selected = active }
+                .clickable(role = Role.Button, onClick = activate)
+                .padding(horizontal = d.dimens.cardPadding, vertical = 10.dp),
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (active) {
                     ThemeIcon(Icons.Filled.CheckCircle, stringResource(R.string.ai_profile_active),
@@ -275,6 +287,7 @@ private fun ProfileCard(
             ThemeText(profile.baseUrl.substringBefore('?'), d.type.rowSub, d.colors.muted, Modifier.padding(top = 2.dp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        usage()
     }
 }
 
@@ -353,7 +366,7 @@ private fun AssistantParameters(active: AiViewModel) {
 
     // 切换档案或修改参数时取消在途探测。
     key(active, draft, target, temp, thinking, mode, budget) {
-        CapabilityProbe(draft, valid && validTemperature() && budget.trigger != null)
+        CapabilityProbe(draft, valid && validTemperature() && budget.trigger != null, active::refreshUsage)
     }
 }
 
@@ -489,7 +502,7 @@ private fun FetchLimits(active: AiViewModel, valid: Boolean, apply: (Int, Int?) 
 }
 
 @Composable
-private fun CapabilityProbe(draft: AiSavedConfig?, enabled: Boolean) {
+private fun CapabilityProbe(draft: AiSavedConfig?, enabled: Boolean, onComplete: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var issue by remember { mutableStateOf<AiNotice?>(null) }
@@ -510,6 +523,8 @@ private fun CapabilityProbe(draft: AiSavedConfig?, enabled: Boolean) {
                     val failure = AiNotice.from(e)
                     issue = failure
                     ToastUtils.warn(failure.text(context))
+                } finally {
+                    onComplete()
                 }
             }
         },

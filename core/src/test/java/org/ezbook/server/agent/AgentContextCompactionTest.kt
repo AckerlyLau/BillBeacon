@@ -279,12 +279,17 @@ class AgentContextCompactionTest : CoreTestBase() {
         assertFalse(react.has("tools") || react.has("stream_options"))
         assertTrue("工具定义" in react.messages().first())
         for ((status, reason) in listOf(400 to "invalid model", 413 to "attachments too big", 429 to "too many tokens")) {
-            error(status, "$reason $key")
+            if (status == 429) {
+                repeat(4) {
+                    server.enqueue(MockResponse().setResponseCode(status).setHeader("Retry-After", "0")
+                        .setBody("$reason $key"))
+                }
+            } else error(status, "$reason $key")
             val failed = loop().run("普通错误").toList()
             assertEquals(AgentEvent.Failed("http_$status"), failed.last())
             assertFalse(key in failed.toString())
         }
-        assertEquals(6, server.requestCount)
+        assertEquals(9, server.requestCount)
     }
 
     @Test fun automaticCompactionSendsOnlyEarlierTurnsAndOldSummaryToAnIndependentRequest() = runBlocking {

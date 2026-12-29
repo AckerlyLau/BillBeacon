@@ -4,7 +4,10 @@
 <resources>
     <string name="ai_failure_auth">Authentication failed. Check the API key and permissions.</string>
     <string name="ai_failure_endpoint">Model or endpoint not found. Check the URL and model name.</string>
-    <string name="ai_failure_quota">Rate limit or quota reached. Check your quota and try again later.</string>
+    <string name="ai_failure_request">Invalid request. Check the model and API format.</string>
+    <string name="ai_failure_rate_limit">Too many requests. Please try again later.</string>
+    <string name="ai_failure_quota">Your provider reports insufficient credit or quota. Check your billing settings.</string>
+    <string name="ai_failure_budget">Background AI is paused because this profile has reached its local budget.</string>
     <string name="ai_failure_timeout">The AI request timed out. Please try again.</string>
     <string name="ai_failure_dns">Cannot resolve the AI server address. Check the URL and network.</string>
     <string name="ai_failure_tls">Cannot establish a secure connection. Check the server certificate.</string>

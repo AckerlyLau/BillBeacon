@@ -468,12 +468,27 @@ class AgentChatPageTest : AppServerTestBase() {
         assertTrue(vm.token.isEmpty())
 
         open()
-        license.enqueue(MockResponse().setResponseCode(429).setBody("private-429-body"))
+        repeat(4) {
+            license.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "0").setBody("private-429-body"))
+        }
         compose.field("agent:input").performTextInput("对账")
         compose.onNodeWithTag("agent:send").performClick()
-        waitUntil { exists("agent:send") && license.requestCount == 1 }
-        compose.onNodeWithText("HTTP 429 · " + app.getString(R.string.ai_failure_quota)).assertIsDisplayed()
+        waitUntil { exists("agent:send") && license.requestCount == 4 }
+        compose.onNodeWithText("HTTP 429 · " + app.getString(R.string.ai_failure_rate_limit)).assertIsDisplayed()
         compose.onNodeWithText("private-429-body", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun providerQuotaUsesDistinctMessageAndDoesNotRetry() {
+        open()
+        license.enqueue(MockResponse().setResponseCode(429)
+            .setBody("""{"error":{"code":"insufficient_quota","message":"private-provider-note"}}"""))
+        compose.field("agent:input").performTextInput("本月趋势")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:send") && license.requestCount == 1 }
+        compose.onNodeWithText(app.getString(R.string.ai_failure_quota)).assertIsDisplayed()
+        compose.onNodeWithText("private-provider-note", substring = true).assertDoesNotExist()
+        val budget = net.ankio.auto.ui.screen.intro.ai.AiNotice.from("budget_exceeded")
+        assertEquals(app.getString(R.string.ai_failure_budget), budget.text(app))
     }
 
     @Test fun truncatedAnswerIsNotPartOfTheNextConversation() {

@@ -69,6 +69,7 @@ fun AiScreen(
     AiScreenContent(
         formContent = { AiSettingsForm(vm = aiVm) },
         isLoading = aiVm.isLoading,
+        canContinue = aiVm.draft.billing.valid,
         onBack = onBack,
         onNext = { if (!aiVm.isLoading && aiVm.finishIntro()) onNext() },
     )
@@ -81,6 +82,7 @@ private fun AiScreenContent(
     isLoading: Boolean,
     onBack: () -> Unit,
     onNext: () -> Unit,
+    canContinue: Boolean = true,
 ) {
     val colors = AnkioTheme.colorScheme
     Box(modifier = Modifier.fillMaxSize()) {
@@ -131,7 +133,7 @@ private fun AiScreenContent(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                ThemePrimaryButton(onClick = onNext, modifier = Modifier.weight(1f)) {
+                ThemePrimaryButton(onClick = onNext, modifier = Modifier.weight(1f), enabled = canContinue && !isLoading) {
                     ThemeText(
                         text = stringResource(R.string.action_next),
                         style = AnkioTheme.textStyles.button,

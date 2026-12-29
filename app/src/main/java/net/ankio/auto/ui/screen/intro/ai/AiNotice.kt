@@ -25,9 +25,12 @@ data class AiNotice(val message: Int, val status: Int? = null) {
         fun from(code: String, fallback: Int = R.string.ai_test_failed_message): AiNotice {
             val http = code.removePrefix("http_").toIntOrNull()?.takeIf { it in 300..599 }
             val reason = when (code) {
+                "http_400" -> R.string.ai_failure_request
                 "http_401", "http_403" -> R.string.ai_failure_auth
                 "http_404" -> R.string.ai_failure_endpoint
-                "http_429" -> R.string.ai_failure_quota
+                "http_429" -> R.string.ai_failure_rate_limit
+                "quota_exceeded" -> R.string.ai_failure_quota
+                "budget_exceeded" -> R.string.ai_failure_budget
                 "http_408", "http_504", "timeout" -> R.string.ai_failure_timeout
                 "dns" -> R.string.ai_failure_dns
                 "tls" -> R.string.ai_failure_tls

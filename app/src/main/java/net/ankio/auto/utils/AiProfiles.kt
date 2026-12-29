@@ -8,6 +8,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.ezbook.server.ai.AiBudgetConfig
+import org.ezbook.server.ai.AiBudgetPeriod
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.log.redactSensitiveFields
@@ -22,6 +24,7 @@ internal object AiProfiles {
                 addProperty("protocol", p.protocol.id)
                 addProperty("baseUrl", p.baseUrl)
                 addProperty("model", p.model)
+                p.budget?.normalized()?.let { add("budget", it.encode()) }
             })
         }
     }.toString()
@@ -34,9 +37,35 @@ internal object AiProfiles {
                 AiModelProfile(
                     row["id"].asString, row["name"].asString, AiProtocol.from(row["protocol"].asString),
                     cleanEndpoint(row["baseUrl"].asString), row["model"].asString,
+                    row["budget"]?.takeIf { it.isJsonObject }?.asJsonObject?.decodeBudget(),
                 ).takeIf { it.id.isNotBlank() && it.safeMetadata() }
             }.getOrNull()
         }.distinctBy { it.id }
+    }
+
+    private fun AiBudgetConfig.encode() = JsonObject().also { row ->
+        inputPricePerMillion?.let { row.addProperty("inputPricePerMillion", it) }
+        outputPricePerMillion?.let { row.addProperty("outputPricePerMillion", it) }
+        cachedInputPricePerMillion?.let { row.addProperty("cachedInputPricePerMillion", it) }
+        row.addProperty("currency", currency)
+        row.addProperty("period", period.id)
+        limitAmount?.let { row.addProperty("limitAmount", it) }
+        row.addProperty("warningPercent", warningPercent)
+        row.addProperty("pauseBackgroundOnLimit", pauseBackgroundOnLimit)
+    }
+
+    private fun JsonObject.decodeBudget(): AiBudgetConfig {
+        fun field(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString
+        return AiBudgetConfig(
+            inputPricePerMillion = field("inputPricePerMillion")?.toDoubleOrNull(),
+            outputPricePerMillion = field("outputPricePerMillion")?.toDoubleOrNull(),
+            cachedInputPricePerMillion = field("cachedInputPricePerMillion")?.toDoubleOrNull(),
+            currency = field("currency") ?: "CNY",
+            period = AiBudgetPeriod.from(field("period").orEmpty()),
+            limitAmount = field("limitAmount")?.toDoubleOrNull(),
+            warningPercent = field("warningPercent")?.toIntOrNull() ?: 80,
+            pauseBackgroundOnLimit = field("pauseBackgroundOnLimit")?.toBooleanStrictOrNull() == true,
+        ).normalized()
     }
 
     fun keys(value: String): Map<String, String> {

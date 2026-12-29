@@ -34,6 +34,7 @@ class AgentProfile(
     val compactThreshold: Int = DefaultData.AGENT_COMPACT_THRESHOLD,
     val profileId: String = "",
     val extraInstructions: String = "",
+    profile: AiModelProfile? = null,
 ) {
     internal val outputLimit = maxOutputTokens.takeIf { it in 1 until contextLength }
     val maxOutputReserve = outputReserve(contextLength, maxOutputTokens)
@@ -41,7 +42,7 @@ class AgentProfile(
 
     val protocol = AiProtocol.from(provider)
     val gemini get() = protocol == AiProtocol.GEMINI
-    internal val target = AiTarget(AiModelProfile("", "", protocol, endpoint, model), key)
+    internal val target = AiTarget(profile ?: AiModelProfile(profileId, "", protocol, endpoint, model), key)
     internal val address get() = target.endpoint
     internal fun url(): HttpUrl = address.completion(model, stream = true)
 
@@ -80,6 +81,7 @@ object AgentProfileResolver {
             options.compactThreshold.takeIf { it in 50..95 } ?: DefaultData.AGENT_COMPACT_THRESHOLD,
             profileId = profile?.id.orEmpty(),
             extraInstructions = options.extraInstructions.ifBlank { "" },
+            profile = profile,
         )
     }
 }

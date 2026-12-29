@@ -29,13 +29,23 @@ enum class AiProtocol(val id: String) {
 /** 仅公开元数据，密钥由宿主在请求开始时配对提供。 */
 data class AiModelProfile(
     val id: String, val name: String, val protocol: AiProtocol, val baseUrl: String, val model: String,
+    val budget: AiBudgetConfig? = null,
 )
 
 /** 由应用启动入口安装。只保留提供者，不另行缓存密钥。 */
 internal object AiRuntime {
     @Volatile var secrets: (() -> Collection<String>)? = null
     @Volatile var active: (() -> Pair<AiModelProfile, String>?)? = null
+    @Volatile var noticeHandler: ((String, String) -> Unit)? = null
     fun registeredSecrets() = secrets?.invoke().orEmpty()
+
+    fun notify(profileId: String, code: String) {
+        try {
+            noticeHandler?.invoke(profileId, code)
+        } catch (_: Exception) {
+            // 通知失败不影响已完成的请求，也不向日志传递回调异常。
+        }
+    }
 }
 
 internal class AiTarget(val profile: AiModelProfile, val key: String) {

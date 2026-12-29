@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="ai_billing_title">Budget and pricing (optional)</string>
+    <string name="ai_billing_expand">Show details</string>
+    <string name="ai_billing_collapse">Hide details</string>
+    <string name="ai_billing_prices">Costs are estimated from prices per million tokens. A blank cache price uses the input price. Blank input and output prices count as zero.</string>
+    <string name="ai_billing_currency">Currency</string>
+    <string name="ai_billing_input">Input price</string>
+    <string name="ai_billing_output">Output price</string>
+    <string name="ai_billing_cached">Cached input</string>
+    <string name="ai_billing_as_input">Same as input</string>
+    <string name="ai_billing_period">Period</string>
+    <string name="ai_billing_none">No period</string>
+    <string name="ai_billing_weekly">Weekly</string>
+    <string name="ai_billing_monthly">Monthly</string>
+    <string name="ai_billing_quarterly">Quarterly</string>
+    <string name="ai_billing_yearly">Yearly</string>
+    <string name="ai_billing_limit">Limit</string>
+    <string name="ai_billing_unlimited">No limit</string>
+    <string name="ai_billing_warning">Alert at</string>
+    <string name="ai_billing_warning_off">Off</string>
+    <string name="ai_billing_pause">Pause background AI at the limit</string>
+    <string name="ai_billing_policy">Choose a period and set a limit above zero. Manual requests remain available and can still incur charges while background AI is paused.</string>
+    <string name="ai_billing_invalid">Enter a valid number of zero or more, or leave blank.</string>
+    <string name="ai_usage_total">All time</string>
+    <string name="ai_usage_week">This week</string>
+    <string name="ai_usage_month">This month</string>
+    <string name="ai_usage_quarter">This quarter</string>
+    <string name="ai_usage_year">This year</string>
+    <string name="ai_usage_requests">%1$s · Requests %2$d</string>
+    <string name="ai_usage_cost">Est. cost %1$s %2$s</string>
+    <string name="ai_usage_input">Uncached input · %1$d tokens</string>
+    <string name="ai_usage_cached">Cached input · %1$d tokens</string>
+    <string name="ai_usage_output">Output · %1$d tokens</string>
+    <string name="ai_usage_reset">Reset usage for this period</string>
+    <string name="ai_usage_reset_detail">Reset the request count, token usage and estimated cost for “%1$s” for this period? This leaves settings and other profiles unchanged.</string>
+    <string name="ai_usage_confirm">Reset</string>
+</resources>

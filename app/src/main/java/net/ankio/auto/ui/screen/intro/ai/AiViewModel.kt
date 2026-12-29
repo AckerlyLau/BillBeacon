@@ -35,6 +35,8 @@ import net.ankio.auto.utils.AiProfiles
 import net.ankio.auto.utils.safeMetadata
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
+import org.ezbook.server.ai.AiUsageSnapshot
 import org.ezbook.server.log.redactSensitiveFields
 
 /** 测试结果，UI 层负责本地化文案 */
@@ -75,7 +77,10 @@ class AiViewModel : ViewModel() {
         private set
     var isLoading by mutableStateOf(false)
         private set
+    internal var usage by mutableStateOf<Map<AiModelProfile, AiUsageSnapshot>>(emptyMap())
+        private set
     private var requestJob: Job? = null
+    private var usageJob: Job? = null
 
     private fun current() = PrefManager.activeAiProfile()?.let { (profile, key) -> AiSavedConfig(profile, key) }
         ?: AiSavedConfig()
@@ -116,6 +121,7 @@ class AiViewModel : ViewModel() {
     }
 
     fun save(): Boolean {
+        if (!draft.billing.valid) return false
         val profile = draft.profile()
         if (!draft.valid || !profile.safeMetadata(PrefManager.aiSecrets() + token)) {
             fetchError = AiNotice(R.string.ai_profile_invalid)
@@ -129,8 +135,24 @@ class AiViewModel : ViewModel() {
     }
 
     fun finishIntro(): Boolean {
-        if (draft == current() || listOf(token, apiUri, model, draft.name).all(String::isBlank)) return true
+        if (draft == current()) return true
+        if (draft.billing == AiBillingDraft() && listOf(token, apiUri, model, draft.name).all(String::isBlank)) return true
         return save()
+    }
+
+    internal fun refreshUsage() {
+        usageJob?.cancel()
+        val rows = profiles
+        usageJob = viewModelScope.launch {
+            usage = withContext(Dispatchers.IO) { rows.associateWith(AiUsageLedger::snapshot) }
+        }
+    }
+
+    internal fun resetUsage(profile: AiModelProfile) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { AiUsageLedger.reset(profile) }
+            refreshUsage()
+        }
     }
 
     internal fun cancelRequest() {
@@ -194,6 +216,10 @@ class AiViewModel : ViewModel() {
 
     fun updateModel(value: String) = change(draft.copy(model = value), clearModels = false)
 
+    internal fun updateBilling(value: AiBillingDraft) {
+        draft = draft.copy(billing = value)
+    }
+
     fun fetchModels() {
         if (isLoading) return
         models = emptyList()
@@ -246,8 +272,10 @@ class AiViewModel : ViewModel() {
                 apiKey = config.apiKey,
                 apiUri = config.apiUri,
                 model = config.model.trim(),
-                image = image
+                image = image,
+                profile = config.savedProfile(),
             )
+            refreshUsage()
             val response = config.redact(result.getOrThrow())
             val short = response.take(100) + if (response.length > 100) "..." else ""
             testResult = if (validate != null && !validate(response)) AiTestResult.VisionUnsupported(short)
@@ -268,12 +296,24 @@ internal data class AiSavedConfig(
     val model: String = "",
     val name: String = "",
     val id: String = "",
+    val billing: AiBillingDraft = AiBillingDraft(),
 ) {
-    constructor(p: AiModelProfile, key: String) : this(p.protocol.id, key, p.baseUrl, p.model, p.name, p.id)
+    constructor(p: AiModelProfile, key: String) :
+        this(p.protocol.id, key, p.baseUrl, p.model, p.name, p.id, AiBillingDraft(p.budget))
 
     val valid get() = canTestAi(provider, model) && AiProfiles.validEndpoint(apiUri)
     fun profile() = AiModelProfile(id.ifBlank { UUID.randomUUID().toString() }, name.trim().ifBlank { model.trim() },
-        AiProtocol.from(provider), apiUri, model.trim())
+        AiProtocol.from(provider), apiUri, model.trim(), billing.toConfig())
+
+    /** 测试、探测只归属到同一已保存目标，计价使用已生效的价格。 */
+    fun savedProfile(): AiModelProfile? = synchronized(PrefManager) {
+        if (id.isBlank()) return null
+        val endpoint = apiUri.toHttpUrlOrNull() ?: return null
+        PrefManager.aiProfiles.firstOrNull {
+            it.id == id && it.protocol.id == provider && it.model == model.trim() &&
+                it.baseUrl.toHttpUrlOrNull() == endpoint && PrefManager.aiProfileKey(id) == apiKey
+        }
+    }
 
     fun redact(text: String) = redactSensitiveFields(text, diagnostics = true,
         registered = PrefManager.aiSecrets() + apiKey)

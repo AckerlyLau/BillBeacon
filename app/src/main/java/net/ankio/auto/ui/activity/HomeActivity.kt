@@ -71,6 +71,7 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     private sealed interface Destination {
         data class Tab(val tab: HomeTabs) : Destination
         data class Buffer(val filter: BufferFilter) : Destination
+        data object AiConfig : Destination
     }
 
     private var navigationToken = 0
@@ -79,6 +80,10 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     private fun readNotification(intent: Intent, coldStart: Boolean = false) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val destination = when (intent.action) {
+            BillNotification.ACTION_AI_CONFIG -> {
+                BillNotification.cancelAiNotice(this, intent)
+                Destination.AiConfig
+            }
             BillNotification.ACTION_RESULT -> {
                 BillNotification.cancelResult(this)
                 val action = PrefManager.billResultClickAction
@@ -173,6 +178,11 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
             lifecycle.withResumed {
                 if (pendingNavigation != request) return@withResumed
                 when (val target = request.second) {
+                    Destination.AiConfig -> {
+                        if (navController?.currentBackStackEntry?.arguments?.getInt("dest") != R.id.aiConfigPage) {
+                            navigator.navigate(R.id.aiConfigPage)
+                        }
+                    }
                     is Destination.Tab -> switchTab(target.tab)
                     is Destination.Buffer -> navigator.navigate(R.id.billBufferPage, BillBufferPage.filterArgs(target.filter))
                 }

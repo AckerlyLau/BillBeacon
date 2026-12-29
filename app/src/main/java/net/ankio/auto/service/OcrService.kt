@@ -33,6 +33,7 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.ui.utils.ruleDiscardMessage
 import net.ankio.auto.utils.PrefManager
 import net.ankio.ocr.OcrProcessor
+import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.intent.IntentType
@@ -189,8 +190,11 @@ class OcrService : ICoreService() {
             val fingerprint = SelectToSpeakService.instance?.collectStructureFingerprint()
                 ?.takeIf { it.isNotBlank() } ?: SelectToSpeakService.structFp.orEmpty()
             val activity = SelectToSpeakService.topActivity.orEmpty()
-            val useVision = visionEnabled()
-            val data = withContext(Dispatchers.IO) { performOcrCapture(useVision, manual) } ?: return false
+            val (useVision, data) = withContext(Dispatchers.IO) {
+                val vision = visionEnabled()
+                vision to performOcrCapture(vision, manual)
+            }
+            if (data == null) return false
             if (!useVision && (!AnalysisUtils.inWhitelist(data) || AnalysisUtils.inBlackList(data))) {
                 ocrView.showError(ctx, ctx.getString(R.string.ocr_error_keyword_filtered), manual)
                 return false
@@ -331,8 +335,14 @@ class OcrService : ICoreService() {
         private var previousBanner: java.lang.ref.WeakReference<OcrViews>? = null
         private const val RESERVATION = "ocr_reservation"
 
-        internal fun visionEnabled() = PrefManager.featureAiAvailable &&
-            PrefManager.aiVisionRecognition && PrefManager.aiBillRecognition
+        internal fun visionEnabled(): Boolean {
+            if (!PrefManager.featureAiAvailable || !PrefManager.aiVisionRecognition || !PrefManager.aiBillRecognition) {
+                return false
+            }
+            // 超额时就地提取文字交给本地规则，避免只留下一张无法送往模型的截图。
+            val profile = PrefManager.activeAiProfile()?.first ?: return true
+            return !AiUsageLedger.backgroundPaused(profile)
+        }
 
         /** 使用固定参数，避免把导出 Activity 的任意 extras 或 action 转给服务。 */
         fun request(context: Context, manual: Boolean, reservation: Long = 0L) {

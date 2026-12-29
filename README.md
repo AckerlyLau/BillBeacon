@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.1-50559E?style=flat-square" alt="BillBeacon v1.3.1"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.2-50559E?style=flat-square" alt="BillBeacon v1.3.2"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.3.1**　[疑似重复的账单](#多源自动合并与去重)可以选「两笔都不保留」。只想结束复核时，离线也能忽略，不会重新提交识别账单。
+**v1.3.2**　[给模型设置费用提醒](#模型额度与计费)。识账与助手可以共用一份额度。达到限额后，可自动暂停后台 AI，保留手动对话。
 
 ## 核心功能
 
@@ -69,7 +69,7 @@
   <sub>外币账单编辑　·　双栏分类选择　·　49 枚内置彩绘图标</sub>
 </p>
 
-Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。冲突对比与关于页取自 v1.3.1，通知设置取自 v1.3.0，其余界面取自 v1.2.9。账本、通知、模型档案与对话均为演示数据。点击图片可查看原图。
+Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。AI 配置和关于页取自 v1.3.2，冲突对比取自 v1.3.1，通知设置取自 v1.3.0，其余界面取自 v1.2.9。账本、通知、模型档案与对话均为演示数据。点击图片可查看原图。
 
 ## 快速开始
 
@@ -225,7 +225,7 @@ Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、�
 在「设置 › AI 助理 › AI 配置」维护模型档案，支持 **OpenAI Chat、OpenAI Responses、Google Gemini、Anthropic Claude** 四种协议。
 
 <p align="center">
-  <a href="assets/ai_config.png"><img src="assets/ai_config.png" alt="AI 配置中识别模型选日常识账，AI 助手模型选账务分析，下方列出四种协议的演示档案" width="42%"></a>
+  <a href="assets/ai_config.png"><img src="assets/ai_config.png" alt="AI 配置中的两个模型槽位、档案本周期预估费用与输入、缓存命中、输出用量" width="42%"></a>
   <a href="assets/ai_model_switch.png"><img src="assets/ai_model_switch.png" alt="点击聊天顶部模型名，选择跟随识别模型、指定助手档案或管理模型档案" width="42%"></a>
   <br>
   <sub>同一份档案库　·　聊天中切换助手模型</sub>
@@ -239,6 +239,19 @@ Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、�
 正在编辑档案时，四项测试均指向编辑草稿。平时助手可选 **跟随识别模型**，也可固定到任意一份档案。即使两个用途当前指向同一档案，只有选了「跟随识别模型」，下次切换识别模型时助手才会跟着切换。
 
 点聊天页顶部的模型胶囊即可切换 **AI 助手模型**，保留对话和草稿，识别模型不变。没有档案时会直接进入配置页。删除助手指定的档案或恢复后找不到该档案时，助手自动回到跟随。删除识别档案后会改用剩余的首个档案。旧格式的独立助手配置迁移时会生成「原助手模型」档案并绑定助手。
+
+### 模型额度与计费
+
+在「AI 配置」编辑档案时，展开 **额度与计费（可选）**。留空即可沿用原来的使用方式。两个槽位选中同一档案时，识账和助手的用量合并计算。
+
+1. **填单价。** 按服务商报价，填写每百万 token 的输入、缓存命中和输出单价。缓存命中未单独定价时沿用输入价，未填的输入或输出单价按零计算。单价和限额使用同一币种。
+2. **选周期。** 可按周、月、季度或年设置限额。按手机本地时间从周一或当期首日零点重新累计。可关闭预警，或选择用到多少时提醒。首次达到预警线和限额时分别提醒一次。
+3. **决定是否暂停。** 默认只提醒。开启「超额后暂停后台自动 AI」后，达到限额时暂停新的后台模型请求，本机 OCR 和规则继续工作。仍可手动问助手或测试配置，这些请求仍可能产生费用。
+
+档案卡可查看本周期统计。重置只清掉这份档案的本期用量与提醒记录。普通备份保留计费设置，不携带用量。**费用是本机估算值**，服务未返回用量时只记请求次数，实际扣费请以服务商账单为准。
+
+> [!TIP]
+> 临时限流时，烽火会在尚未收到回复内容时自动重试，最多三次，每次最多等 15 秒。遇到明确的余额或配额不足，请检查服务商账户。后台请求失败的同类提醒按档案合并，点击可直达 AI 配置。聊天与测试的错误直接显示在当前页面。
 
 ### 提示词管理
 
@@ -322,10 +335,11 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.3.1**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.0 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.1 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.3.2**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.1 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.2 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
+| **v1.3.2** | [模型额度与计费](#模型额度与计费)支持四协议用量统计、周期提醒和超额暂停后台 AI。临时限流自动重试，后台异常提醒可直达 AI 配置。 |
 | **v1.3.1** | [冲突复核](#多源自动合并与去重)新增「两笔都不保留」。修复离线忽略后仍待复核、URI 降级记账后同额原单误占回执的问题。 |
 | v1.3.0 | [记账结果通知与实时更新胶囊](#点击记账结果通知)可选择打开当前记账软件、烽火账单页或已提交记录。升级后沿用原有点击行为。 |
 | v1.2.9 | 新增 AI 助手附加指令与两种工具模式的输入预览。重制中文界面图集。构建优先尝试 Google 托管的 Maven Central 镜像，保留原仓库兜底。 |
@@ -345,7 +359,7 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 <p align="center">
   <a href="assets/backup.png"><img src="assets/backup.png" alt="数据管理页，加密新备份已开启，备份中包含服务凭据已关闭" width="42%"></a>
-  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.1、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
+  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.2、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
   <br>
   <sub>本地备份与加密选项　·　版本、源码与上游致谢</sub>
 </p>

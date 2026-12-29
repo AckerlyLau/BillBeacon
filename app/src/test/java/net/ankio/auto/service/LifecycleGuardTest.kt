@@ -46,6 +46,8 @@ import net.ankio.tap.TapBackDetector
 import net.ankio.tap.TapBuiltinModel
 import net.ankio.tap.TapTfClassifier
 import net.ankio.tap.samsung.SamsungBackTapDetectionService
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -329,6 +331,43 @@ class LifecycleGuardTest : AppServerTestBase() {
             }
             assertFalse(launchExternalLedger(blocked, target.packageName))
             assertTrue(attempted)
+        }
+    }
+
+    @Test fun aiAlertOpensConfigOnColdAndWarmTapsWithoutStackingOrCancellingOtherAlerts() {
+        PrefManager.autoCheckRuleUpdate = false
+        PrefManager.helpDocumentationOpened = true
+        for (id in listOf("one", "two")) {
+            PrefManager.saveAiProfile(AiModelProfile(id, id, AiProtocol.OPENAI_CHAT, "https://example.org", "demo"), "")
+        }
+        ToastUtils.init(app)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun click() = Intent(shadowOf(manager.activeNotifications.single {
+            it.notification.channelId == "ai-alerts"
+        }.notification.contentIntent).savedIntent)
+        BillNotification.showResult(app, BillInfoModel(money = 2.0))
+        BillNotification.showAiNotice(app, "one", "http_401")
+        val home = Robolectric.buildActivity(HomeActivity::class.java, click()).setup()
+        try {
+            compose.waitForIdle()
+            val nav = getField<NavHostController>(home.get(), "navController")
+            fun expectConfig() = compose.runOnIdle {
+                assertNull(home.get().intent.action)
+                assertEquals(R.id.aiConfigPage, nav.currentBackStackEntry?.arguments?.getInt("dest"))
+                assertEquals(listOf(7201), manager.activeNotifications.map { it.id })
+                nav.currentBackStackEntry
+            }
+            val first = expectConfig()
+            BillNotification.showAiNotice(app, "two", "http_429")
+            home.newIntent(click())
+            assertSame(first, expectConfig())
+            compose.runOnIdle { home.get().navigator.back() }
+            compose.runOnIdle { assertEquals(NavRegistry.TABS, nav.currentDestination?.route) }
+            BillNotification.showAiNotice(app, "two", "budget_limit")
+            home.pause().newIntent(click()).resume()
+            assertNotSame(first, expectConfig())
+        } finally {
+            home.pause().stop().destroy()
         }
     }
 

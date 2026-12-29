@@ -112,6 +112,7 @@ fun AiSettingsForm(vm: AiViewModel) {
         loading = vm.isLoading,
         fetchError = vm.fetchError,
         keyCleared = vm.keyCleared,
+        billing = { AiBillingForm(vm.draft.billing, vm::updateBilling) },
     )
 }
 
@@ -135,6 +136,7 @@ internal fun AiSettingsFormContent(
     loading: Boolean = false,
     fetchError: AiNotice? = null,
     keyCleared: Boolean = false,
+    billing: @Composable () -> Unit = {},
 ) {
     val d = AnkioTheme.design
     val protocol = AiProtocol.from(provider)
@@ -193,6 +195,7 @@ internal fun AiSettingsFormContent(
             }
         }
         AiTestActions(testResult, loading, onTestTextAi, onTestVisionAi)
+        billing()
     }
 }
 

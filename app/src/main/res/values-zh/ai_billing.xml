@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="ai_billing_title">额度与计费（可选）</string>
+    <string name="ai_billing_expand">展开详情</string>
+    <string name="ai_billing_collapse">收起详情</string>
+    <string name="ai_billing_prices">按每百万 Token 的单价估算费用。缓存命中价留空时沿用输入价，输入或输出价留空按 0 计算。</string>
+    <string name="ai_billing_currency">币种</string>
+    <string name="ai_billing_input">输入单价</string>
+    <string name="ai_billing_output">输出单价</string>
+    <string name="ai_billing_cached">缓存命中价</string>
+    <string name="ai_billing_as_input">同输入价</string>
+    <string name="ai_billing_period">额度周期</string>
+    <string name="ai_billing_none">不设周期</string>
+    <string name="ai_billing_weekly">每周</string>
+    <string name="ai_billing_monthly">每月</string>
+    <string name="ai_billing_quarterly">每季度</string>
+    <string name="ai_billing_yearly">每年</string>
+    <string name="ai_billing_limit">本期限额</string>
+    <string name="ai_billing_unlimited">不限</string>
+    <string name="ai_billing_warning">预警比例</string>
+    <string name="ai_billing_warning_off">关闭</string>
+    <string name="ai_billing_pause">达到限额时暂停后台自动 AI</string>
+    <string name="ai_billing_policy">选择周期并填写大于 0 的限额后生效。暂停期间仍可手动使用 AI，费用继续累计。</string>
+    <string name="ai_billing_invalid">请填写大于或等于 0 的有效数字，或留空。</string>
+    <string name="ai_usage_total">累计</string>
+    <string name="ai_usage_week">本周</string>
+    <string name="ai_usage_month">本月</string>
+    <string name="ai_usage_quarter">本季度</string>
+    <string name="ai_usage_year">今年</string>
+    <string name="ai_usage_requests">%1$s · %2$d 次请求</string>
+    <string name="ai_usage_cost">预估费用 %1$s %2$s</string>
+    <string name="ai_usage_input">未命中缓存的输入 · %1$d Token</string>
+    <string name="ai_usage_cached">缓存命中 · %1$d Token</string>
+    <string name="ai_usage_output">输出 · %1$d Token</string>
+    <string name="ai_usage_reset">重置本周期统计</string>
+    <string name="ai_usage_reset_detail">清零「%1$s」本周期的请求次数、Token 用量和预估费用？这不会更改配置或影响其他档案。</string>
+    <string name="ai_usage_confirm">重置</string>
+</resources>

@@ -97,7 +97,10 @@ class AnalysisTaskServiceTest : CoreTestBase() {
 
     @Test fun httpErrorReportsCauseAndStatusWithoutRawBody() = runBlocking<Unit> {
         MockWebServer().use { mock ->
-            mock.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"private body"}}"""))
+            repeat(4) {
+                mock.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "0")
+                    .setBody("""{"error":{"message":"private body"}}"""))
+            }
             enableSummary(mock)
             db.billInfoDao().insert(BillInfoModel(money = 4.0, time = 1L))
             val task = awaitTerminal(checkNotNull(AnalysisTaskAPI.createTask("本月", 1, 2)))
@@ -105,6 +108,7 @@ class AnalysisTaskServiceTest : CoreTestBase() {
             val error = task.errorMessage.orEmpty()
             assertTrue("HTTP 429" in error && "限流" in error)
             assertFalse("private body" in error)
+            assertEquals(4, mock.requestCount)
         }
     }
 

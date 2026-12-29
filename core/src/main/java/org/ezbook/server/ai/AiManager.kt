@@ -21,16 +21,26 @@ import org.ezbook.server.tools.runCatchingExceptCancel
 
 /** 单轮识账、分类、资产、退款和总结共用入口。单例本身不缓存用户配置。 */
 class AiManager private constructor(private val draft: AiTarget? = null) {
-    private suspend fun target() = draft ?: activeAiTarget()
-
-    private suspend fun <T> checked(stage: String, block: suspend () -> T): T =
-        runCatchingExceptCancel { block() }.getOrElse {
+    private suspend fun <T> checked(
+        stage: String, background: Boolean = false, block: suspend (AiTarget) -> T,
+    ): T {
+        var profileId = ""
+        return runCatchingExceptCancel {
+            val target = draft ?: activeAiTarget()
+            profileId = target.profile.id
+            if (background) AiUsageLedger.checkBudget(target.profile)
+            block(target)
+        }.getOrElse {
             val failure = AiFailure.from(it)
+            if (background && (failure.code in noticeCodes || failure.code.startsWith("http_5"))) {
+                AiRuntime.notify(profileId, failure.code)
+            }
             ServerLog.w("AI $stage: ${failure.code}")
             throw failure
         }
+    }
 
-    internal suspend fun models(): List<String> = checked("models") { AiHttp.listModels(target()) }
+    internal suspend fun models(): List<String> = checked("models") { AiHttp.listModels(it) }
 
     suspend fun request(system: String, user: String, image: String = ""): Result<String> =
         runCatchingExceptCancel { complete(system, user, image, null) }
@@ -41,12 +51,15 @@ class AiManager private constructor(private val draft: AiTarget? = null) {
 
     private suspend fun complete(
         system: String, user: String, image: String, onChunk: (suspend (String) -> Unit)?,
-    ): String = checked(if (onChunk == null) "completion" else "stream") {
-        val target = target()
+    ): String = checked(
+        if (onChunk == null) "completion" else "stream",
+        background = draft == null && onChunk == null,
+    ) { target ->
         val stream = onChunk != null
         val secrets = AiRuntime.registeredSecrets() + target.key
         fun clean(value: String) = redactSensitiveFields(value, diagnostics = false, registered = secrets)
-        val payload = ModelRequest(target.model, clean(system), listOf(Turn("user", clean(user))), stream, image = image)
+        val payload = ModelRequest(target.model, clean(system), listOf(Turn("user", clean(user))), stream,
+            includeUsage = stream, image = image)
             .encode(target.protocol)
         val reply = ModelReply(thinking = false)
         AiWire.exchange(target, payload, reply, streaming = stream).collect { delta ->
@@ -56,23 +69,33 @@ class AiManager private constructor(private val draft: AiTarget? = null) {
     }
 
     companion object {
+        // 仅后台最终失败通知用户。临时断网走原有兜底，本地预算由账本在触线时通知一次。
+        private val noticeCodes = setOf(
+            "http_400", "http_401", "http_403", "http_404", "http_429",
+            "quota_exceeded", "context_overflow", "configuration", "tls", "redirect",
+        )
         private val shared = AiManager()
         fun getInstance(): AiManager = shared
 
-        /** 表单测试不修改配置。仅协议与地址同时未变，才可在没有指定密钥时沿用当前密钥。 */
-        internal suspend fun preview(provider: String?, key: String?, uri: String?, model: String?): AiManager {
-            if (provider == null && key == null && uri == null && model == null) return shared
-            if (!provider.isNullOrBlank() && uri != null && key != null && model != null) {
-                val draft = AiModelProfile("", "", AiProtocol.from(provider), uri.trim(), model.trim())
-                return AiManager(AiTarget(draft, key.trim()))
+        /** 前台调用独立于后台预算开关。未指定密钥时，禁止跨档案、协议或地址继承密钥。 */
+        internal suspend fun preview(
+            provider: String?, key: String?, uri: String?, model: String?, profile: AiModelProfile? = null,
+        ): AiManager {
+            if (provider == null && key == null && uri == null && model == null && profile == null) {
+                return AiManager(activeAiTarget())
             }
-            val active = activeAiTarget()
-            val protocol = provider?.takeIf { it.isNotBlank() }?.let(AiProtocol::from) ?: active.protocol
-            val base = uri?.trim() ?: active.profile.baseUrl.takeIf { protocol == active.protocol }.orEmpty()
-            val same = protocol == active.protocol && base.trimEnd('/') == active.profile.baseUrl.trimEnd('/')
-            val credential = key?.trim() ?: active.key.takeIf { same }.orEmpty()
-            val name = model?.trim() ?: active.model.takeIf { same }.orEmpty()
-            return AiManager(AiTarget(AiModelProfile("", "", protocol, base, name), credential))
+            val needsDefaults = profile == null && (provider.isNullOrBlank() || uri == null || model == null)
+            val active = if (key == null || needsDefaults) activeAiTarget() else null
+            val source = profile ?: active?.profile
+            val protocol = provider?.takeIf { it.isNotBlank() }?.let(AiProtocol::from) ?: requireNotNull(source).protocol
+            val base = uri?.trim() ?: source?.takeIf { it.protocol == protocol }?.baseUrl.orEmpty()
+            fun matches(target: AiModelProfile) = target.protocol == protocol && base.trimEnd('/') == target.baseUrl.trimEnd('/')
+            val credential = key?.trim() ?: active?.takeIf {
+                matches(it.profile) && (profile == null || profile.id == it.profile.id)
+            }?.key.orEmpty()
+            val name = model?.trim() ?: source?.takeIf(::matches)?.model.orEmpty()
+            val saved = profile?.takeIf { matches(it) && name == it.model }
+            return AiManager(AiTarget(saved ?: AiModelProfile("", "", protocol, base, name), credential))
         }
     }
 }

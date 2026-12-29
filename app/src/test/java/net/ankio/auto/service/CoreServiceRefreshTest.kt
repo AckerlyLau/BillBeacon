@@ -10,6 +10,12 @@ import kotlin.coroutines.Continuation
 import net.ankio.auto.R
 import net.ankio.auto.http.api.JsAPI
 import net.ankio.auto.ui.page.ruleTestInput
+import org.ezbook.server.ai.AiBudgetConfig
+import org.ezbook.server.ai.AiBudgetPeriod
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
+import org.ezbook.server.ai.TokenUsage
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.constant.DataType
@@ -344,6 +350,22 @@ class CoreServiceRefreshTest : AppServerTestBase() {
         PrefManager.aiBillRecognition = false
         assertFalse(OcrService.visionEnabled())
         PrefManager.aiBillRecognition = true
+        assertTrue(OcrService.visionEnabled())
+    }
+
+    @Test fun exhaustedRecognitionBudgetSelectsLocalOcrUntilReset() {
+        PrefManager.featureAiAvailable = true
+        PrefManager.aiBillRecognition = true
+        PrefManager.aiVisionRecognition = true
+        val profile = AiModelProfile("ocr", "识图", AiProtocol.OPENAI_CHAT, "https://example.org", "model",
+            AiBudgetConfig(inputPricePerMillion = 10.0, period = AiBudgetPeriod.WEEKLY, limitAmount = 1.0,
+                pauseBackgroundOnLimit = true))
+        PrefManager.saveAiProfile(profile, "")
+        assertTrue(OcrService.visionEnabled())
+        AiUsageLedger.record(profile, TokenUsage(100_000))
+        assertFalse(OcrService.visionEnabled())
+        assertTrue(PrefManager.aiVisionRecognition)
+        AiUsageLedger.reset(profile)
         assertTrue(OcrService.visionEnabled())
     }
 

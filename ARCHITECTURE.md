@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.1。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.2。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -73,7 +73,7 @@ flowchart TD
 
 ## 模型档案与路由
 
-[PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 维护一份档案库。`Setting.AI_PROFILES` 保存 `id / name / protocol / baseUrl / model`。档案密钥由 `deviceSecret(Setting.AI_PROFILE_KEYS)` 按 ID 取用。`syncAiSettings()` 向 Room 同步档案元数据、用途 ID 和识别端兼容字段 `API_PROVIDER`、`API_URI`、`API_MODEL`，不写密钥。
+[PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 维护一份档案库。`Setting.AI_PROFILES` 保存 `id / name / protocol / baseUrl / model` 和可选的 `budget`。[AiProfiles](app/src/main/java/net/ankio/auto/utils/AiProfiles.kt) 显式读写字段与周期 ID，旧档案缺少计费设置时沿用原有行为。档案密钥由 `deviceSecret(Setting.AI_PROFILE_KEYS)` 按 ID 取用。`syncAiSettings()` 向 Room 同步档案元数据、用途 ID 和识别端兼容字段 `API_PROVIDER`、`API_URI`、`API_MODEL`，不写密钥。
 
 | 用途 | 持久化与取值 | 请求路径 |
 | --- | --- | --- |
@@ -83,6 +83,22 @@ flowchart TD
 [AiProfilePicker](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiProfilePicker.kt) 供配置页和聊天页复用。显式选择与识别相同的档案也会固定其 ID。删除或恢复后无效的助手 ID 归为空串。旧的独立助手配置在旧格式迁移分支创建单独档案并绑定。
 
 配置页的文本与视觉测试面向识别模型，上限获取与工具探测面向生效的 AI 助手模型。编辑时四项都改用草稿。[AiViewModel](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 将草稿与已保存值分开。切换协议、地址和恢复备份时的凭据边界见[安全策略](SECURITY.md#凭据与地址变更)。
+
+## 用量计费与异常提醒
+
+识账与助手请求使用各自选中的完整档案。两个用途选到同一 ID 时，共用 [AiUsageLedger](core/src/main/java/org/ezbook/server/ai/AiUsageLedger.kt) 的累计值。[ModelReply](core/src/main/java/org/ezbook/server/ai/ModelReply.kt) 归并用量帧，上下文校准用总输入，计费分开计算未命中输入、缓存命中和输出。
+
+| 协议 | 输入与缓存 | 输出 |
+| --- | --- | --- |
+| OpenAI Chat、Responses | 从总输入扣除缓存命中，Chat 也兼容 `prompt_cache_hit_tokens` | `completion_tokens` 或 `output_tokens` |
+| Gemini | 从 `promptTokenCount` 扣除 `cachedContentTokenCount` | 候选与思考 token 相加 |
+| Anthropic | 普通输入加缓存创建按输入价计，缓存读取按命中价计。分帧累积时保留起始帧的输入。 | 采用已报告的累计输出 |
+
+账本按每次实际报告的用量乘以当次单价，再除以一百万。缺少用量的回复只增加请求数，输出截断但已报告的用量仍计费。聊天上下文的本地估算不参与计费。周期按设备本地日期从周一、月初、季度首月或元旦起算。计费设置与本机计数的存储边界见[数据层](core/src/main/java/org/ezbook/server/db/README.md#版本差异)。
+
+[AiWire](core/src/main/java/org/ezbook/server/ai/AiWire.kt) 对尚未输出正文、思考或工具增量的临时 HTTP 429 最多重试三次。优先采用 `Retry-After` 的秒数或日期，单次最多等待 15 秒，否则按 1、2、4 秒指数退避并加抖动。HTTP 402 或明确表示配额耗尽的 429 返回 `quota_exceeded`。本机开启超额暂停后，后台请求达到限额时在联网前返回 `budget_exceeded`。
+
+宿主在恢复后台任务之前注册 `CoreRuntime.setAiNoticeHandler`。前后台共享预警与达额提醒。鉴权、接口配置、上游配额和最终限流等请求错误仅由后台任务发通知，同一档案同类错误更新原通知。`ACTION_AI_CONFIG` 经 [HomeActivity](app/src/main/java/net/ankio/auto/ui/activity/HomeActivity.kt) 直达 AI 配置，独立于记账结果的点击偏好。
 
 ## 提示词与附加指令
 

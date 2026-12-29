@@ -23,6 +23,7 @@ import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.screen.common.CategoryIconResolver
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillType
@@ -32,19 +33,23 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.zip.CRC32
 import kotlin.math.abs
 
-/** 点击只带入口标识，具体账单由页面重新读取。四种通知分别更新、消除。 */
+/** 点击只带入口和通知标识，具体数据由页面重新读取。 */
 object BillNotification {
     const val ACTION_RESULT = "${BuildConfig.APPLICATION_ID}.BILL_RESULT"
     const val ACTION_REVIEW = "${BuildConfig.APPLICATION_ID}.BILL_REVIEW"
     const val ACTION_PENDING_SYNC = "${BuildConfig.APPLICATION_ID}.SYNC_PENDING_BILLS"
     const val ACTION_UNCOMMITTED = "${BuildConfig.APPLICATION_ID}.BILL_UNCOMMITTED"
+    const val ACTION_AI_CONFIG = "${BuildConfig.APPLICATION_ID}.AI_CONFIG"
 
     private const val RESULT = 7201
     private const val REVIEW = 7203
     private const val PENDING_SYNC = 7204
     private const val SYNC_FAILED = 7205
+    private const val AI_ID_BASE = 0x40000000
+    private const val AI_CHANNEL = "ai-alerts"
 
     private const val LIVE_CHANNEL = "bill-live"
     private const val ACTION_DISMISS = "${BuildConfig.APPLICATION_ID}.DISMISS_BILL_REMINDER"
@@ -63,6 +68,51 @@ object BillNotification {
 
     fun showResult(context: Context, bill: BillInfoModel) {
         result(context, bill, test = false)
+    }
+
+    /** 费用提醒来自共享账本。错误仅由后台任务在请求最终失败时上报。 */
+    internal fun showAiNotice(context: Context, profileId: String, code: String) = withManager(context) { manager ->
+        if (!manager.areNotificationsEnabled()) return@withManager
+        val profile = PrefManager.aiProfiles.firstOrNull { it.id == profileId }
+        // 请求期间可能删除了档案。仅兼容入口会在没有档案 ID 的情况下上报配置错误。
+        if (profileId.isNotEmpty() && profile == null) return@withManager
+        if (manager.ensureChannel(context, AI_CHANNEL, R.string.ai_alert_channel, NotificationManager.IMPORTANCE_LOW) ==
+            NotificationManager.IMPORTANCE_NONE) return@withManager
+
+        val category = when {
+            code == "http_401" || code == "http_403" -> "auth"
+            code.startsWith("http_5") -> "http_5xx"
+            else -> code
+        }
+        // 高位留给 AI 通知。按档案与类别折叠，同一 ID 同时用于 PendingIntent，避免互相覆盖。
+        val hash = CRC32().apply { update("$profileId:$category".toByteArray()) }
+        val id = AI_ID_BASE or (hash.value.toInt() and (AI_ID_BASE - 1))
+        val budget = profile?.budget
+        val (title, message) = when (code) {
+            "budget_warning" -> R.string.ai_alert_warning to context.getString(R.string.ai_alert_warning_body,
+                budget?.warningPercent ?: return@withManager)
+            "budget_limit" -> R.string.ai_alert_limit to context.getString(
+                if (budget?.pauseBackgroundOnLimit == true) R.string.ai_alert_paused_body else R.string.ai_alert_limit_body
+            )
+            else -> R.string.ai_alert_error to AiNotice.from(code).text(context)
+        }
+        val notice = Notification.Builder(context, AI_CHANNEL)
+            .setSmallIcon(R.drawable.icon_auto)
+            .setColor(0xFF50559E.toInt())
+            .setContentTitle(context.getString(title))
+            .setContentText(message)
+            .setSubText(profile?.let { summary(it.name, 32) })
+            .setStyle(Notification.BigTextStyle().bigText(message))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(openActivity(context, id, ACTION_AI_CONFIG))
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+        manager.notify(id, notice.build())
+    }
+
+    internal fun cancelAiNotice(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(EXTRA_ID, -1)
+        if (id >= AI_ID_BASE) cancel(context, id)
     }
 
     /** 回到桌面后仍能收到预览。每次点击替换上次请求，发送时再核验一次权限和开关。 */
@@ -242,9 +292,6 @@ object BillNotification {
                     NotificationManager.IMPORTANCE_NONE) return R.string.bill_live_notifications_disabled
             }
 
-            val intent = Intent(context, HomeActivity::class.java).setAction(action)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            val open = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE)
             val visibility = if (id == PENDING_SYNC) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE
             val content = message()
             val builder = Notification.Builder(context, channel)
@@ -253,7 +300,7 @@ object BillNotification {
                 .setContentTitle(content.title)
                 .setContentText(content.body)
                 .setVisibility(visibility)
-                .setContentIntent(open)
+                .setContentIntent(openActivity(context, id, action))
                 .setOnlyAlertOnce(live || id == PENDING_SYNC)
                 .setAutoCancel(!live)
             content.subText?.let { builder.setSubText(it) }
@@ -274,6 +321,13 @@ object BillNotification {
         } catch (_: SecurityException) {
             return R.string.bill_live_notifications_disabled
         }
+    }
+
+    private fun openActivity(context: Context, id: Int, action: String): PendingIntent {
+        val intent = Intent(context, HomeActivity::class.java).setAction(action)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (action == ACTION_AI_CONFIG) intent.putExtra(EXTRA_ID, id)
+        return PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun dismissAction(context: Context, id: Int): Notification.Action {

@@ -121,9 +121,13 @@ class AiProvidersTest : CoreTestBase() {
         val out = StringBuilder()
         ai.requestStream("s", "u") { out.append(it) }
         assertEquals("ab", out.toString())
-        mock.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":"1302","message":"限流"}}"""))
+        repeat(4) {
+            mock.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "0")
+                .setBody("""{"error":{"code":"1302","message":"限流"}}"""))
+        }
         val e = ai.request("s", "u").exceptionOrNull()
         assertTrue(e is AiFailure && e.code == "http_429" && "1302" !in e.message.orEmpty())
+        assertEquals(7, mock.requestCount)
     }
 
     @Test fun foreignCurrencyDoesNotAssumeParityWhenExchangeLookupIsDisabled() = runBlocking<Unit> {

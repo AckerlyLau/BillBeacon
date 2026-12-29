@@ -65,7 +65,7 @@ internal object AiHttp {
         val gemini = target.protocol == AiProtocol.GEMINI
         val request = request(target.endpoint.models(), target.key, target.protocol).build()
         return execute(request) { response ->
-            if (!response.isSuccessful) throw AiFailure("http_${response.code}")
+            if (!response.isSuccessful) throw AiFailure.http(response)
             val body = requireNotNull(response.body).source()
             if (body.request(MAX_RESPONSE + 1)) throw AiFailure("limit")
             val result = JsonParser.parseString(body.readUtf8()).asJsonObject

@@ -22,8 +22,15 @@ import net.ankio.auto.ui.screen.bill.BufferFilter
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.ui.screen.bill.loadBuffer
 import net.ankio.auto.ui.screen.common.CategoryIconResolver
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.ai.AiBudgetConfig
+import org.ezbook.server.ai.AiBudgetPeriod
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
+import org.ezbook.server.ai.TokenUsage
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.AppDatabase
@@ -33,6 +40,7 @@ import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
+import org.ezbook.server.runtime.CoreRuntime
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,6 +64,75 @@ class BillNotificationTest : AppServerTestBase() {
     private fun text(id: Int) = notice(id).extras.getString(Notification.EXTRA_TEXT)
     private fun title(id: Int) = notice(id).extras.getString(Notification.EXTRA_TITLE)
     private fun subText() = notice(7201).extras.getString(Notification.EXTRA_SUB_TEXT)
+
+    @Test fun aiFailuresUpdateOnlyTheirProfileAndCategoryWithPrivateImmutableClicks() {
+        PrefManager.billAttentionNotification = false
+        PrefManager.billLiveUpdate = true
+        for (id in listOf("first", "second")) {
+            PrefManager.saveAiProfile(AiModelProfile(id, id, AiProtocol.OPENAI_CHAT, "https://example.org", "demo"), "")
+        }
+        BillNotification.showAiNotice(app, "first", "http_401")
+        val authId = ids().single()
+        BillNotification.showAiNotice(app, "first", "http_403")
+        assertEquals(setOf(authId), ids())
+        assertEquals(AiNotice.from("http_403").text(app), text(authId))
+        BillNotification.showAiNotice(app, "second", "http_401")
+        BillNotification.showAiNotice(app, "first", "http_500")
+        BillNotification.showAiNotice(app, "first", "http_503")
+        BillNotification.showAiNotice(app, "first", "quota_exceeded")
+        assertEquals(4, ids().size)
+        assertEquals(4, ids().map { notice(it).contentIntent }.distinct().size)
+        assertTrue(ids().map { text(it) }.containsAll(listOf(
+            AiNotice.from("http_503").text(app), AiNotice.from("quota_exceeded").text(app))))
+        for (id in ids()) {
+            val n = notice(id)
+            assertEquals("ai-alerts", n.channelId)
+            assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+            assertTrue(n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+            assertFalse(NotificationCompat.isRequestPromotedOngoing(n))
+            assertTrue(n.contentIntent.isImmutable)
+            val click = shadowOf(n.contentIntent).savedIntent
+            assertEquals(HomeActivity::class.java.name, click.component!!.className)
+            assertEquals(BillNotification.ACTION_AI_CONFIG, click.action)
+            assertNull(click.data)
+            assertEquals(1, click.extras!!.size())
+            assertEquals(id, click.getIntExtra("notification_id", -1))
+        }
+        BillNotification.cancelAiNotice(app, shadowOf(notice(authId).contentIntent).savedIntent)
+        assertFalse(authId in ids())
+        assertEquals(3, ids().size)
+        PrefManager.deleteAiProfile("first")
+        BillNotification.showAiNotice(app, "first", "http_404")
+        BillNotification.showAiNotice(app, "first", "budget_limit")
+        assertEquals(3, ids().size)
+    }
+
+    @Test fun sharedLedgerPostsEachThresholdOnceEvenWhenTheUserDismissesTheFirstAlert() {
+        val profile = AiModelProfile("demo", "日常助手", AiProtocol.OPENAI_CHAT, "https://example.org", "model",
+            AiBudgetConfig(inputPricePerMillion = 10.0, period = AiBudgetPeriod.MONTHLY, limitAmount = 1.0,
+                warningPercent = 70, pauseBackgroundOnLimit = true))
+        PrefManager.saveAiProfile(profile, "")
+        app.registerBillNotifications()
+        try {
+            AiUsageLedger.record(profile, TokenUsage(70_000))
+            val warning = ids().single()
+            assertEquals(app.getString(R.string.ai_alert_warning_body, 70), text(warning))
+            assertEquals(profile.name, notice(warning).extras.getString(Notification.EXTRA_SUB_TEXT))
+            manager.cancel(warning)
+            AiUsageLedger.record(profile, TokenUsage(10_000))
+            assertTrue(ids().isEmpty())
+            AiUsageLedger.record(profile, TokenUsage(20_000))
+            val limit = ids().single()
+            assertNotEquals(warning, limit)
+            assertEquals(app.getString(R.string.ai_alert_paused_body), text(limit))
+            manager.cancel(limit)
+            AiUsageLedger.record(profile, TokenUsage(1))
+            assertTrue(ids().isEmpty())
+        } finally {
+            CoreRuntime.setAiNoticeHandler(null)
+            AiUsageLedger.remove(profile.id)
+        }
+    }
 
     private fun attention() {
         BillNotification.showReview(app, duplicate = false)

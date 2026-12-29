@@ -112,6 +112,8 @@ open class App : Application() {
         org.ezbook.server.analysis.AnalysisLedger.provider = {
             if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig().analysisLedger() else null
         }
+        // 恢复待执行的月报之前就接收额度与后台任务提醒。
+        registerBillNotifications()
         CoreRuntime.init(this)
         PrefManager.bindCaptureConfig()
         launchIO {
@@ -128,7 +130,6 @@ open class App : Application() {
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }
         BillExportScheduler.configure(this)
-        registerBillNotifications()
         YiMuSyncScheduler.configure(this)
         CurrencySyncWorker.configure()
         CurrencySyncWorker.onForeground()
@@ -136,6 +137,7 @@ open class App : Application() {
 
     internal fun registerBillNotifications() {
         BillNotification.cleanupLegacyChannels(this)
+        CoreRuntime.setAiNoticeHandler { profileId, code -> BillNotification.showAiNotice(this, profileId, code) }
         YiMuReviewPipeline.onPending = { row ->
             BillNotification.showReview(this, duplicate = row.reviewState == "duplicate_suspected")
         }

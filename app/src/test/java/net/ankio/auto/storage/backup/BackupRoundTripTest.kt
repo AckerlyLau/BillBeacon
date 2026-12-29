@@ -23,8 +23,12 @@ import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
+import org.ezbook.server.ai.AiBudgetConfig
+import org.ezbook.server.ai.AiBudgetPeriod
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
+import org.ezbook.server.ai.TokenUsage
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.Db
 import org.ezbook.server.constant.Setting
@@ -537,7 +541,8 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     @Test fun normalAndEncryptedPackagesKeepAllProfileMetadataButOnlyOptInTransfersKeys() {
         val manager = BackupFileManager(app)
-        val chat = AiModelProfile("a", "First", AiProtocol.OPENAI_RESPONSES, license.url("/a/v1").toString(), "m1")
+        val budget = AiBudgetConfig(1.5, 4.0, 0.0, "USD", AiBudgetPeriod.QUARTERLY, 120.0, 70, true)
+        val chat = AiModelProfile("a", "First", AiProtocol.OPENAI_RESPONSES, license.url("/a/v1").toString(), "m1", budget)
         val other = AiModelProfile("b", "Second", AiProtocol.ANTHROPIC, license.url("/b").toString(), "m2")
         val keys = listOf("primary-fixture", "secondary-fixture")
         PrefManager.saveAiProfile(chat, keys[0])
@@ -545,6 +550,10 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.activateAiProfile("b")
         PrefManager.selectAgentAiProfile("a")
         drive { PrefManager.syncAllToBackend() }
+        val localTokens = 917_346_521L
+        AiUsageLedger.record(chat, TokenUsage(cachedInput = localTokens))
+        assertEquals(localTokens, AiUsageLedger.snapshot(chat).tokens.cachedInput)
+        assertTrue(app.noBackupFilesDir.resolve("ai-usage.json").isFile)
         val copies = (0..2).map { index ->
             PrefManager.backupEncrypt = index > 0
             PrefManager.backupIncludeCredentials = index != 1
@@ -557,12 +566,14 @@ class BackupRoundTripTest : AppServerTestBase() {
             assertTrue(Setting.AI_PROFILES in settings.readText())
             assertTrue(Setting.AI_AGENT_PROFILE_ID in settings.readText())
             assertFalse(Setting.AI_PROFILE_KEYS in settings.readText())
+            assertTrue("quarterly" in settings.readText())
             val payload = opened.resolve(RestoreHandoff.CREDENTIALS)
             assertEquals(index == 2, payload.exists())
             assertEquals(index == 2, RestoreHandoff.CREDENTIALS in encrypted)
-            for (part in opened.walk().filter { it.isFile && it != payload }) {
+            for (part in opened.walk().filter { it.isFile }) {
                 val text = part.readBytes().toString(Charsets.ISO_8859_1)
-                assertTrue(part.name, keys.none { it in text })
+                assertFalse(part.name, part.name == "ai-usage.json" || localTokens.toString() in text)
+                if (part != payload) assertTrue(part.name, keys.none { it in text })
             }
             if (index == 2) {
                 val values = JsonParser.parseString(payload.readText()).asJsonObject
@@ -571,6 +582,7 @@ class BackupRoundTripTest : AppServerTestBase() {
             }
             Triple(file, settings, code)
         }
+        AiUsageLedger.reset(chat)
         for ((index, copy) in copies.withIndex()) {
             val (file, settings, code) = copy
             // The test process has a JVM preference store in place of native MMKV. Open the
@@ -583,6 +595,7 @@ class BackupRoundTripTest : AppServerTestBase() {
             drive { manager.unpackData(file, code) }
             PrefManager.useForTest(restored)
             assertEquals(listOf(chat, other), PrefManager.aiProfiles)
+            assertEquals(0L, AiUsageLedger.snapshot(chat).requests)
             assertEquals("b", PrefManager.activeAiProfileId)
             assertEquals("a", PrefManager.agentAiProfileId)
             assertEquals(chat, PrefManager.effectiveAgentAiProfile()?.first)

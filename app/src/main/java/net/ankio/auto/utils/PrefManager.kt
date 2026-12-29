@@ -28,6 +28,7 @@ import com.tencent.mmkv.MMKV
 import java.util.UUID
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.storage.backup.BackupGate
@@ -156,6 +157,7 @@ object PrefManager {
             CaptureConfigMirror.install(null)
             CoreRuntime.setAiSecretProvider(null)
             CoreRuntime.setAiProfileProvider(null)
+            AiUsageLedger.setProfiles(null)
             CoreRuntime.setApiKeyProvider { "" }
             CoreRuntime.setBoundApiKeyProvider(null)
         }
@@ -220,6 +222,7 @@ object PrefManager {
                     in integerSettings -> store.getInt(key, 0)
                     Setting.LAST_BACKUP_TIME, YIMU_ENDPOINT_CHANGED_AT -> store.getLong(key, 0L)
                     Setting.BILL_RESULT_CLICK_ACTION -> billResultClickAction
+                    Setting.AI_PROFILES -> AiProfiles.encode(aiProfiles)
                     else -> {
                         val raw = store.getString(key, null) ?: continue
                         AiPrompt.entries.firstOrNull { it.key == key }?.stored(raw) ?: raw
@@ -722,6 +725,7 @@ object PrefManager {
     }
 
     internal fun bindAi() {
+        AiUsageLedger.setProfiles(aiProfiles)
         CoreRuntime.setApiKeyProvider { apiKey }
         CoreRuntime.setBoundApiKeyProvider(::boundApiKey)
         CoreRuntime.setAiSecretProvider(::aiSecrets)
@@ -805,6 +809,7 @@ object PrefManager {
         val remaining = profiles.filterNot { it.id == id }
         val active = if (id == activeAiProfileId) remaining.firstOrNull()?.id.orEmpty() else activeAiProfileId
         storeProfiles(remaining, active, profileKeys() - id)
+        AiUsageLedger.remove(id)
     }
 
     private fun storeProfiles(
@@ -830,6 +835,7 @@ object PrefManager {
             putString(Setting.API_URI, selected?.baseUrl.orEmpty())
             putString(Setting.API_MODEL, selected?.model.orEmpty())
         }
+        AiUsageLedger.setProfiles(profiles)
         if (notify) {
             val owner = epoch
             App.launchIO { if (owner == epoch) syncAiSettings(owner) }

@@ -19,6 +19,44 @@ private fun JsonElement?.objectOrNull() = this?.takeIf { it.isJsonObject }?.asJs
 private fun JsonObject.str(field: String) = get(field)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 private fun JsonObject.list(field: String) = get(field)?.takeIf { it.isJsonArray }?.asJsonArray ?: com.google.gson.JsonArray()
 
+/** 各帧上报的是累计量。分字段收集，避免重复计算或被末帧省略的输入项覆盖。 */
+private class ReplyUsage {
+    private var input: Long? = null
+    private var cached = 0L
+    private var cacheRead = 0L
+    private var cacheCreated = 0L
+    private var output: Long? = null
+    private var thoughts = 0L
+
+    fun read(value: JsonObject?) {
+        if (value == null) return
+        fun JsonObject.count(field: String) = str(field).toIntOrNull()?.takeIf { it >= 0 }?.toLong()
+        val prompt = value.count("prompt_tokens") ?: value.count("promptTokenCount") ?: value.count("input_tokens")
+        val completion = value.count("completion_tokens") ?: value.count("candidatesTokenCount") ?: value.count("output_tokens")
+        prompt?.let { input = maxOf(input ?: 0L, it) }
+        completion?.let { output = maxOf(output ?: 0L, it) }
+        val hit = value["prompt_tokens_details"].objectOrNull()?.count("cached_tokens")
+            ?: value.count("prompt_cache_hit_tokens")
+            ?: value["input_tokens_details"].objectOrNull()?.count("cached_tokens")
+            ?: value.count("cachedContentTokenCount")
+        cached = maxOf(cached, hit ?: 0L)
+        thoughts = maxOf(thoughts, value.count("thoughtsTokenCount") ?: 0L)
+        // Anthropic 的缓存读写均在 input_tokens 之外；写入按普通输入计价。
+        cacheRead = maxOf(cacheRead, value.count("cache_read_input_tokens") ?: 0L)
+        cacheCreated = maxOf(cacheCreated, value.count("cache_creation_input_tokens") ?: 0L)
+    }
+
+    val promptTokens: Int? get() = ((input ?: 0L) + cacheRead + cacheCreated)
+        .takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+    private val generated get() = (output ?: 0L) + thoughts
+    val completionTokens: Int? get() = generated.takeIf { output != null || thoughts > 0 }
+        ?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+    val usage: TokenUsage? get() {
+        if (input == null && output == null && cached + cacheCreated + cacheRead + thoughts == 0L) return null
+        return TokenUsage(((input ?: 0L) - cached).coerceAtLeast(0L) + cacheCreated, cached + cacheRead, generated)
+    }
+}
+
 /** 单次请求的解码器。工具参数可能跨多个 SSE 块，按 index 拼齐后才交给调度器。 */
 internal class ModelReply(private val thinking: Boolean) {
     private class Function {
@@ -31,12 +69,13 @@ internal class ModelReply(private val thinking: Boolean) {
     val calls get() = functions.values.mapIndexed { i, f ->
         ToolRequest(f.id.ifBlank { "call_$i" }, f.name, f.args.toString().ifBlank { "{}" }, f.signature, f.id.isNotBlank())
     }
-    var promptTokens: Int? = null
-        private set
-    var completionTokens: Int? = null
-        private set
+    private val counts = ReplyUsage()
+    val usage get() = counts.usage
+    val promptTokens get() = counts.promptTokens
+    val completionTokens get() = counts.completionTokens
     val body = StringBuilder()
     val thought = StringBuilder()
+    val hasOutput get() = body.isNotEmpty() || thought.isNotEmpty() || functions.isNotEmpty() || pending.isNotEmpty()
     private var truncated = false
     private var thinkingTag = false
     private var pending = ""
@@ -51,20 +90,13 @@ internal class ModelReply(private val thinking: Boolean) {
     private val textsSeen = mutableSetOf<Int>()
     private val thoughtsSeen = mutableSetOf<Int>()
 
-    private fun usage(value: JsonObject?) {
-        if (value == null) return
-        fun count(vararg fields: String) = fields.firstNotNullOfOrNull { value.str(it).toIntOrNull() }
-        count("prompt_tokens", "promptTokenCount", "input_tokens")?.takeIf { it > 0 }?.let { promptTokens = it }
-        count("completion_tokens", "candidatesTokenCount", "output_tokens")?.takeIf { it >= 0 }?.let { completionTokens = it }
-    }
-
     fun frame(frame: JsonObject, emit: (ModelDelta) -> Unit) {
         val type = frame.str("type")
         if (frame["error"]?.isJsonNull == false || type == "error") throw AiFailure("response")
-        usage(frame["usage"].objectOrNull() ?: frame["usageMetadata"].objectOrNull())
+        counts.read(frame["usage"].objectOrNull() ?: frame["usageMetadata"].objectOrNull())
         when {
             type.startsWith("response.") -> responseEvent(frame, type, emit)
-            frame.has("output") || frame.has("output_text") -> response(frame, emit)
+            frame.has("output") || frame.has("output_text") || frame.has("incomplete_details") -> response(frame, emit)
             frame.has("choices") -> chat(frame, emit)
             frame.has("candidates") -> gemini(frame, emit)
             else -> anthropic(frame, type, emit)
@@ -137,6 +169,7 @@ internal class ModelReply(private val thinking: Boolean) {
     }
 
     private fun incomplete(row: JsonObject?): Nothing {
+        counts.read(row?.get("usage").objectOrNull())
         val reason = row?.get("incomplete_details").objectOrNull()?.str("reason")
         throw AiFailure(if (reason == "max_output_tokens") "output_truncated" else "response")
     }
@@ -146,7 +179,7 @@ internal class ModelReply(private val thinking: Boolean) {
         if (row.str("status") == "failed" || row["error"]?.isJsonNull == false) {
             throw AiFailure("response")
         }
-        usage(row["usage"].objectOrNull())
+        counts.read(row["usage"].objectOrNull())
         row.list("output").forEachIndexed { position, value ->
             val item = value.objectOrNull() ?: return@forEachIndexed
             output(item, outputIndices[item.str("id")] ?: position, emit)
@@ -196,7 +229,7 @@ internal class ModelReply(private val thinking: Boolean) {
         if (stop?.str("stop_reason") == "max_tokens") truncated = true
         val index = frame.str("index").toIntOrNull() ?: 0
         when (type) {
-            "message_start" -> usage(frame["message"].objectOrNull()?.get("usage").objectOrNull())
+            "message_start" -> counts.read(frame["message"].objectOrNull()?.get("usage").objectOrNull())
             "content_block_start" -> frame["content_block"].objectOrNull()?.let { block(it, index, emit) }
             "content_block_delta" -> {
                 val delta = frame["delta"].objectOrNull() ?: return
