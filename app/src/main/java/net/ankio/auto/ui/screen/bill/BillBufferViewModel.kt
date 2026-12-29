@@ -82,6 +82,7 @@ class ReviewEdits(
     val bill: BillInfoModel,
     val rememberCategory: Boolean,
     val rememberAsset: Boolean = false,
+    val fieldsChanged: Boolean = true,
 )
 
 private val reviewGson = Gson()
@@ -151,9 +152,9 @@ sealed class BufferEntry(
 
     class DuplicateReview(
         val external: ExternalBillModel, val local: BillInfoModel?, val recommendedSide: String, sourceId: Long,
-        val categoryTrace: CategoryTrace? = null,
+        val categoryTrace: CategoryTrace? = null, linkedRemoteIds: List<String> = emptyList(),
     ) : BufferEntry("review:${external.id}", external.toDisplayBill(), sourceId, BufferStatus.DUPLICATE) {
-        val snapshot = DuplicateSnapshot(external, local)
+        val snapshot = DuplicateSnapshot(external, local, linkedRemoteIds)
         val recommendation get() = if (local != null && recommendedSide == "local")
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL else DuplicateResolution.KEEP_REMOTE
     }
@@ -163,7 +164,10 @@ internal suspend fun loadBuffer(since: Long): List<BufferEntry> {
     val locals = BillAPI.bufferBills(since).associateBy { it.id }
     val folded = mutableSetOf<Long>()
     val entries = mutableListOf<BufferEntry>()
-    for (row in YiMuMcpAPI.bufferReviews(since, PrefManager.yimuConfig().endpointChangedAt)) {
+    val endpoint = PrefManager.yimuEndpointChangedAt
+    val reviews = YiMuMcpAPI.bufferReviews(since, endpoint)
+    val links = YiMuMcpAPI.duplicateLinks(reviews, endpoint)
+    for (row in reviews) {
         val patch = row.reviewPatch() ?: ReviewPatch()
         if (row.reviewState == "duplicate_suspected") {
             val id = patch.localBillId
@@ -176,7 +180,7 @@ internal suspend fun loadBuffer(since: Long): List<BufferEntry> {
                 remoteInfo != null && localInfo != null -> DuplicateDetector.recommendSide(remoteInfo, localInfo)
                 else -> patch.recommended
             }
-            entries += BufferEntry.DuplicateReview(row, local, side, patch.appDataId, patch.categoryTrace)
+            entries += BufferEntry.DuplicateReview(row, local, side, patch.appDataId, patch.categoryTrace, links[id].orEmpty())
         } else if (patch.mergeAudit != null) {
             folded += patch.mergeAudit.localBillId
             entries += BufferEntry.Merged(row, patch, patch.mergeAudit)
@@ -290,17 +294,20 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
             reload()
             return
         }
-        if (targets.isEmpty() || edits != null && (reject || targets.size != 1)) return
+        val discardBoth = resolution == DuplicateResolution.DISCARD_BOTH
+        if (discardBoth && (reject || targets.singleOrNull() !is BufferEntry.DuplicateReview)) return
+        val changes = if (discardBoth) null else edits
+        if (targets.isEmpty() || changes != null && (reject || targets.size != 1)) return
         processAndRefresh {
             val failures = mutableListOf<String>()
             for (entry in targets) {
-                val result = runCatchingExceptCancel { apply(entry, reject, resolution, edits) }
+                val result = runCatchingExceptCancel { apply(entry, reject, resolution, changes) }
                     .getOrElse {
                         LedgerSyncResult.failed((it as? McpException)?.message ?: autoApp.getString(R.string.buffer_unavailable))
                     }
                 if (!result.success) failures += result.reason.ifBlank { autoApp.getString(R.string.buffer_action_failed) }
-                else if (edits != null) rememberBillSettings(edits.bill, edits.rememberCategory,
-                    edits.rememberAsset && PrefManager.featureAssetManage)
+                else if (changes != null) rememberBillSettings(changes.bill, changes.rememberCategory,
+                    changes.rememberAsset && PrefManager.featureAssetManage)
             }
             failures.firstOrNull()?.let { reason ->
                 ToastUtils.warn(if (targets.size == 1) reason else
@@ -344,9 +351,11 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
                 }
                 LedgerSyncResult(true)
             }
-            is BufferEntry.DuplicateReview -> AppAdapterManager.resolveDuplicate(
-                entry.external.id, if (reject) DuplicateResolution.KEEP_REMOTE else resolution ?: entry.recommendation,
-                editedBill = edits?.bill, snapshot = entry.snapshot,
+            is BufferEntry.DuplicateReview -> if (reject) {
+                AppAdapterManager.ignoreDuplicate(entry.external.id, entry.snapshot)
+            } else AppAdapterManager.resolveDuplicate(
+                entry.external.id, resolution ?: entry.recommendation,
+                editedBill = edits?.takeIf { it.fieldsChanged }?.bill, snapshot = entry.snapshot,
             )
         }
     }

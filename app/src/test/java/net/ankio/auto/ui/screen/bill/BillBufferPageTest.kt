@@ -57,6 +57,7 @@ import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.yimu.MergeAudit
 import org.ezbook.server.ledger.yimu.toDisplayBill
@@ -510,6 +511,65 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(server.tools.isEmpty())
     }
 
+    @Test fun batchIgnoreClosesDuplicatesAndCategoryOfflineWithoutRequeuingTheCaptures() {
+        val retry = bill(BillState.Edited, "duplicate")
+        val draft = bill(BillState.Wait2Edit)
+        val duplicate = review("duplicate_suspected", """{"localBillId":${retry.id}}""")
+        val second = review("duplicate_suspected", """{"localBillId":${draft.id}}""", "R2")
+        val category = review(remoteId = "R3")
+        server.unavailable = true
+        postSyncNotices()
+        BillNotification.showReview(app, duplicate = true)
+        open(pending = true)
+        await { visible("buffer:review:$category") }
+        node("buffer:multi").performClick()
+        node("buffer:all").performClick()
+        node("buffer:reject").assertTextEquals(app.getString(R.string.buffer_ignore_reviews)).performClick()
+        compose.onNodeWithText(app.getString(R.string.buffer_ignore_count, 3)).assertExists()
+        assertEquals(retry, drive { BillAPI.get(retry.id) })
+        // 正在确认时镜像刷新了金额。忽略只结案，不得把旧金额写回。
+        drive {
+            val dao = db.externalBillDao()
+            dao.update(dao.byId(duplicate)!!.copy(money = 35.0))
+        }
+        node(ConfirmTags.OK).performClick()
+        await { notices().none { it in 7203..7205 } &&
+            compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
+        drive {
+            for (id in listOf(duplicate, second, category)) {
+                assertEquals("ignored", db.externalBillDao().byId(id)?.reviewState)
+            }
+            assertEquals(35.0, db.externalBillDao().byId(duplicate)!!.money, 0.0)
+            for (row in listOf(retry, draft)) {
+                assertEquals(row.copy(state = BillState.Synced, syncError = ""), BillAPI.get(row.id))
+            }
+            assertTrue(BillAPI.uncommitted().isEmpty())
+            assertTrue(loadBuffer(0).all { it.filter == BufferFilter.COMMITTED })
+        }
+        val synced = CountDownLatch(1)
+        BillTool.syncBills { synced.countDown() }
+        await { synced.count == 0L }
+        assertEquals(0, license.requestCount)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun batchIgnoreKeepsTheConflictIfTheCapturedBillChangedDuringConfirmation() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        await { visible("buffer:review:$id") }
+        node("buffer:multi").performClick()
+        node("buffer:all").performClick()
+        node("buffer:reject").performClick()
+        val edited = local.copy(money = 31.0)
+        drive { BillAPI.put(edited) }
+        node(ConfirmTags.OK).performClick()
+        await { visible("buffer:compare:review:$id") }
+        assertEquals(edited, drive { BillAPI.get(local.id) })
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertEquals(0, license.requestCount)
+    }
+
     @Test fun rejectingOneOfTwoOnlyAffectsThatSelectionAfterConfirmation() {
         val id = review()
         val local = bill(BillState.Wait2Edit, time = now - 1000)
@@ -678,6 +738,7 @@ class BillBufferPageTest : AppServerTestBase() {
             DuplicateResolution.KEEP_REMOTE to R.string.buffer_effect_keep,
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL to R.string.buffer_effect_update,
             DuplicateResolution.KEEP_BOTH to R.string.buffer_effect_both,
+            DuplicateResolution.DISCARD_BOTH to R.string.buffer_effect_delete_both,
         )) {
             node("buffer:resolve:$choice").performScrollTo().assertIsDisplayed().assertIsEnabled().assertHasClickAction().performClick()
             node("buffer:effect").assertIsDisplayed().assertTextEquals(app.getString(effect))
@@ -749,7 +810,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:filter:PENDING_REVIEW").performScrollTo().performClick()
         click("buffer:ignore:review:$category")
         await { 7203 !in notices() }
-        assertEquals(listOf("query_bills", "update_bill"), server.tools.sorted())
+        assertEquals(listOf("update_bill"), server.tools)
     }
 
     @Test fun autoMergeCountsOlderReviewsBeyondTheFirstPageAndChecksTheSelectedApp() {
@@ -1119,6 +1180,133 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(drive { CategoryRuleAPI.list().isEmpty() })
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    fun discardBothHidesEditsAndDeletesWithoutMappingOrCurrencyConversion() {
+        PrefManager.featureAssetManage = true
+        val local = bill(BillState.Edited).copy(
+            currency = "USD", rawAccountNameFrom = "示例原账户", accountNameFrom = "钱包",
+        )
+        drive { BillAPI.put(local) }
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL")
+        click("buffer:adjust")
+        correct("category", "餐饮")
+        correct("account", "示例银行卡")
+        click("buffer:remember:category")
+        click("buffer:remember:asset")
+        val discard = node("buffer:resolve:DISCARD_BOTH")
+        discard.performScrollTo().assertIsDisplayed().assertIsNotSelected().assertHeightIsAtLeast(48.dp)
+            .assertTextEquals("两笔都不保留").performTouchInput { click(center) }
+        discard.assertIsSelected()
+        for (tag in listOf("adjust", "edit:category", "edit:account", "remember:category", "remember:asset")) {
+            node("buffer:$tag").assertDoesNotExist()
+        }
+        node("buffer:effect").assertIsDisplayed().assertTextEquals(app.getString(R.string.buffer_effect_delete_both))
+        assertEquals(0, license.requestCount)
+        node("buffer:confirm").assertIsDisplayed().assertTextEquals("删除两笔").performTouchInput { click(center) }
+        await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
+        assertNull(drive { BillAPI.get(local.id) })
+        assertNull(drive { db.externalBillDao().byId(id) })
+        assertEquals(listOf("delete_bill"), server.tools)
+        assertTrue("R1" in server.updated)
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName("示例原账户") == null })
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun discardWithoutCaptureDeletesOnlyTheYiMuOriginal() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        drive { BillAPI.remove(local.id) }
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        node("buffer:compare:local").assertDoesNotExist()
+        node("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL").assertIsNotEnabled()
+        node("buffer:resolve:KEEP_BOTH").assertIsNotEnabled()
+        node("buffer:resolve:KEEP_REMOTE").assertIsSelected()
+        click("buffer:resolve:DISCARD_BOTH")
+        node("buffer:adjust").assertDoesNotExist()
+        node("buffer:effect").assertIsDisplayed().assertTextEquals(app.getString(R.string.buffer_effect_delete_remote))
+        node("buffer:confirm").assertTextEquals(app.getString(R.string.buffer_delete_remote)).performClick()
+        await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
+        assertNull(drive { db.externalBillDao().byId(id) })
+        assertEquals(listOf("delete_bill"), server.tools)
+        assertTrue("R1" in server.updated)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-xhdpi")
+    fun discardSyncedWarnsAboutAnotherYiMuBillAndPreservesBothOnRefusal() {
+        val local = bill(BillState.Synced)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        drive { db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = local.id, remoteBillId = "R2")) }
+        server.reply = """{"success":false,"message":"拒绝删除"}"""
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:DISCARD_BOTH")
+        node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_delete_linked))
+        val selected = node("buffer:resolve:DISCARD_BOTH").assertIsSelected().fetchSemanticsNode()
+        assertEquals(selected.size.height.toFloat(), selected.boundsInRoot.height, 1f)
+        node("buffer:confirm").assertTextEquals(app.getString(R.string.buffer_delete_both)).performClick()
+        await { ShadowToast.getTextOfLatestToast() == "拒绝删除" && visible("buffer:compare:review:$id") }
+        assertEquals(listOf("delete_bill"), server.tools)
+        assertTrue("R1" in server.updated)
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertEquals("R2", drive { db.mcpWriteAuditDao().activeForBill(local.id).single().remoteBillId })
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        server.reply = """{"success":true}"""
+        click("buffer:compare:review:$id")
+        node("buffer:resolve:DISCARD_BOTH").assertIsNotSelected()
+        click("buffer:resolve:DISCARD_BOTH")
+        node("buffer:confirm").performClick()
+        await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
+        assertEquals(listOf("delete_bill", "delete_bill", "delete_bill"), server.tools)
+        assertTrue("R2" in server.updated)
+        assertNull(drive { BillAPI.get(local.id) })
+        assertTrue(drive { db.mcpWriteAuditDao().activeForBill(local.id).isEmpty() })
+    }
+
+    @Test fun discardChecksLinkedBillsEvenAfterTheCaptureWasEditedAgain() {
+        val local = bill(BillState.Synced)
+        drive {
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = local.id, remoteBillId = "R2"))
+            BillAPI.put(local.copy(state = BillState.Edited, remark = "核对后修改"))
+        }
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:DISCARD_BOTH")
+        node("buffer:effect").assertIsDisplayed().assertTextEquals(app.getString(R.string.buffer_effect_delete_linked))
+        assertTrue(server.tools.isEmpty())
+        drive { db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = local.id, remoteBillId = "R3")) }
+        node("buffer:confirm").assertIsDisplayed().performClick()
+        await { ShadowToast.getTextOfLatestToast() == "账单已变更，请刷新后重试" }
+        assertTrue(server.tools.isEmpty())
+        assertEquals(BillState.Edited, drive { BillAPI.get(local.id)?.state })
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
+    }
+
+    @Test fun keepRemoteAfterRevertingEditsClosesLocallyEvenIfMcpIsDisabled() {
+        val local = bill(BillState.Edited)
+        val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
+        open(pending = true)
+        click("buffer:compare:review:$id")
+        click("buffer:resolve:KEEP_REMOTE")
+        click("buffer:adjust")
+        correct("remark", "暂改")
+        node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_correct))
+        correct("remark", "Morning")
+        node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_keep))
+        PrefManager.yimuMcpEnabled = false
+        node("buffer:confirm").performClick()
+        await { drive { db.externalBillDao().byId(id)?.reviewState == "ignored" } }
+        assertEquals(BillState.Synced, drive { BillAPI.get(local.id)?.state })
+        assertEquals("Morning", drive { db.externalBillDao().byId(id)?.remark })
+        assertEquals(0, license.requestCount)
+    }
+
     @Test fun keepRemoteEditsOnlyTheRemoteSideAndPreservesTheCapturedBill() {
         val local = bill(BillState.Edited)
         val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
@@ -1176,6 +1364,9 @@ class BillBufferPageTest : AppServerTestBase() {
         open(pending = true)
         click("buffer:compare:review:$id")
         click("buffer:resolve:KEEP_REMOTE")
+        // 只有确实要把修改写回一木，才需在线核对远端金额。
+        click("buffer:adjust")
+        correct("remark", "更正备注")
         server.queryById = {
             """{"bills":[{"bill_id":"R1","time":$now,"amount":75,"type":"expense","category":"Other"}]}"""
         }
@@ -1215,10 +1406,10 @@ class BillBufferPageTest : AppServerTestBase() {
     }
 
     @Test fun keepRemoteArchivesDraftWithoutWriting() = resolve(DuplicateResolution.KEEP_REMOTE)
-    @Test fun keepLocalUpdatesTheRemoteBill() = resolve(DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL)
-    @Test fun keepBothCreatesOnlyOneAdditionalBill() = resolve(DuplicateResolution.KEEP_BOTH)
+    @Test fun keepLocalUpdatesTheRemoteBill() = resolve(DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL, "update_bill")
+    @Test fun keepBothCreatesOnlyOneAdditionalBill() = resolve(DuplicateResolution.KEEP_BOTH, "add_bill")
 
-    private fun resolve(choice: DuplicateResolution) {
+    private fun resolve(choice: DuplicateResolution, vararg tools: String) {
         val local = bill(BillState.Edited, "duplicate")
         val id = review("duplicate_suspected", """{"localBillId":${local.id},"recommended":"local"}""")
         if (choice == DuplicateResolution.KEEP_BOTH) server.reply = """{"success":true,"bill_id":"R2"}"""
@@ -1231,11 +1422,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(server.tools.isEmpty())
         node("buffer:confirm").performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
-        val expected = when (choice) {
-            DuplicateResolution.KEEP_REMOTE -> listOf("query_bills")
-            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> listOf("update_bill")
-            DuplicateResolution.KEEP_BOTH -> listOf("add_bill")
-        }
+        val expected = tools.toList()
         assertEquals(expected, server.tools)
         assertEquals("", drive { BillAPI.get(local.id)!!.syncError })
         assertEquals(if (choice == DuplicateResolution.KEEP_BOTH) "R2" else "R1",

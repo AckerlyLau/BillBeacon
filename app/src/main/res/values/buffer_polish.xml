@@ -16,6 +16,12 @@
     <string name="buffer_decide_keep">Keep original</string>
     <string name="buffer_decide_both">Keep both</string>
     <string name="buffer_decide_apply">Apply to YiMu</string>
+    <string name="buffer_discard_both">Keep neither</string>
+    <string name="buffer_delete_both">Delete both</string>
+    <string name="buffer_delete_remote">Delete YiMu bill</string>
+    <string name="buffer_effect_delete_both">This will delete the YiMu bill and the local record. This cannot be undone.</string>
+    <string name="buffer_effect_delete_remote">No local record remains. This will delete the YiMu bill and clear this review.</string>
+    <string name="buffer_effect_delete_linked">This will delete the YiMu bill, the local record and any other linked YiMu bills.</string>
     <string name="buffer_effect_update">Update the YiMu bill with the captured details.</string>
     <string name="buffer_effect_linked">Keep the captured bill. The YiMu duplicate may be deleted.</string>
     <string name="buffer_effect_keep">Keep the YiMu bill without adding another.</string>

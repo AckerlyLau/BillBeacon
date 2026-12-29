@@ -1,6 +1,6 @@
 # Room 数据层
 
-BillBeacon v1.3.0 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
+BillBeacon v1.3.1 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
 
 ## 如何读写
 
@@ -14,6 +14,12 @@ BillBeacon v1.3.0 使用 **Room v26**。运行中的库由 `context.getDatabaseP
 | `mcp_write_audit`、`refund_match` | 前者维护本地与远端账单的关联，后者记录退款匹配。自动清理时要考虑仍有效的关联。 |
 | `rule_change_audit` | 记录助手对规则、映射等配置的变更及前后快照，供查看和回滚。 |
 | `SettingModel` | 持有同步给核心的非凭据设置，包括模型档案元数据和两个用途的 ID。设备密钥由宿主提供。 |
+
+## 疑似重复项如何结案
+
+- [本地结案](../ledger/yimu/YiMuRemoteBills.kt)将复核状态改为 `ignored`，在 `suggestedPatchJson` 中保留合并依据。有待提交的关联父单时，建立关联并标为 `Synced`，避免它重新进入待提交队列。该状态表示已处理，不代表新增过一笔一木账单。
+- 选择「两笔都不保留」时，按当前连接核对 `mcp_write_audit` 中的有效关联和退款保护。已删除或确认不存在的远端账单清理相应镜像。全部目标清理成功后，在本地事务中删除识别父单、合并子单及其关联。中途被拒时保留本地账单。
+- URI 调起后的短期回执只存内存。[批次匹配](../ledger/yimu/YiMuSelfWrites.kt)沿用现有镜像状态，无需增加表或字段。
 
 ## 缓存何时清理
 
@@ -32,7 +38,7 @@ BillBeacon v1.3.0 使用 **Room v26**。运行中的库由 `context.getDatabaseP
 | v24 → v25 | `external_bill` 新增 `isNotBudget`、`location`、`currency`，旧行初值为 0、空串和空串。 |
 | v25 → v26 | 相比 [25.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/25.json)，仅 `BillInfoModel` 增加 `categoryTrace TEXT NOT NULL DEFAULT ''`。`MIGRATION_25_26` 为旧行保留空串，不推测过去的分类依据。 |
 
-从 v1.2.2 到 v1.3.0 沿用 v26。模型的两个用途 ID 与助手附加指令（`ai_agent_extra_prompt`）都使用现有设置表，无需新表或新列。
+从 v1.2.2 到 v1.3.1 沿用 v26。模型的两个用途 ID 与助手附加指令（`ai_agent_extra_prompt`）都使用现有设置表，无需新表或新列。
 
 v1.3.0 的 `bill_result_click_action` 只用于界面跳转，由宿主的 [PrefManager](../../../../../../../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 保存在 MMKV，随普通 `.pk` 备份恢复，无需同步到 Room。旧备份缺少该项，或值为空白、无法识别时，使用 `book_app`。
 

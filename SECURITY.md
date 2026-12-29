@@ -1,6 +1,6 @@
 # 烽火识账安全策略
 
-安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.3.0 对应。
+安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.3.1 对应。
 
 ## 私下报告问题
 
@@ -12,7 +12,7 @@
 
 [PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将设备凭据放在 `noBackupFilesDir` 下独立的 MMKV 存储中。模型档案的名称、协议、地址、模型名与两个用途 ID 可同步到 Room。档案密钥通过 `deviceSecret(Setting.AI_PROFILE_KEYS)` 读取，识别端兼容键 `API_KEY` 也属于设备凭据。请把密钥填在专用字段，勿写进档案名、URL、提示词或规则。
 
-| 操作 | v1.3.0 的处理 | 建议 |
+| 操作 | v1.3.1 的处理 | 建议 |
 | --- | --- | --- |
 | 改 AI 档案 | [编辑器](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 比较协议和解析后的地址。切换协议或改变地址会清空草稿中继承的密钥，单改名称或模型不会。取消编辑不改已保存的档案。 | 先确定协议与地址，再填密钥。手动输入的新密钥不再视为继承值，继续改地址时请自行核对。 |
 | 恢复普通备份中的模型档案 | 本机已有密钥仅在档案 ID、协议和基础地址都对应时沿用。恢复旧格式配置另按旧配置迁移。 | 换机后重新输入密钥，分别测试识别和助手。 |
@@ -31,6 +31,12 @@
 - **工具和诊断。** [AgentPrivacy](core/src/main/java/org/ezbook/server/agent/AgentPrivacy.kt) 和 [LogPrivacy](app/src/main/java/net/ankio/auto/storage/LogPrivacy.kt) 遮蔽凭据等敏感内容。工具结果仍可能含账户、商户、金额、地点或备注。分享前请逐项复查。助手的改账与规则提案要单独确认，查询时已有可能使用账务数据。
 - **外部应用。** URI 记账把字段交给目标应用，一木 MCP 可读取或修改远端账本。WebDAV 备份和 [NAS 账单导出](app/src/main/java/net/ankio/auto/export/BillExporter.kt) 是两条独立的数据传输路径。NAS 可导出已同步、待同步和待编辑的本地父单，备份加密开关不控制 NAS 导出。接收端重定向不能跨协议、主机或端口。
 - **上游服务。** 云规则下载和激活由 AutoAccounting 作者提供。「系统设置 › 规则与上游服务 › 启用上游规则上报」初始关闭。开启后在待识别数据页主动上报会把样本发给 `bin.ankio.net`。请先去除个人内容。
+
+## 一木冲突复核与删除
+
+多选忽略疑似重复项，以及保留一木原单且未改字段，都只在本机结束复核。选择[两笔都不保留](README.md#多源自动合并与去重)前，请核对两侧来源和关联记录。该操作会请求一木删除原单及识别账单已关联的其他一木记录。
+
+烽火先检查所有目标的本地退款记录。远端删除逐笔执行，无法随本地事务一起回滚。明确提示目标账单不存在时，可继续清理。遇到拒删或连接失败时，烽火保留本地识别账单。请先在一木核对哪些账单仍存在，再决定下一步。
 
 ## 保管本机数据和备份
 

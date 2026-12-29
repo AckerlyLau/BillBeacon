@@ -30,16 +30,40 @@ class YiMuReviewPipeline(
             val db = Db.get()
             db.withTransaction {
                 val dao = db.externalBillDao()
-                val row = requireNotNull(dao.byId(externalBillId))
-                require(row.source == "yimu_mcp" && row.reviewState in listOf("pending", "duplicate_suspected"))
+                // 旧分类卡打开期间可能新增了冲突。必须由冲突入口核对本地快照、归档关联草稿。
+                val row = dao.byId(externalBillId) ?: changedBill()
+                if (row.source != "yimu_mcp" || row.reviewState != "pending") changedBill()
                 dao.update(row.copy(reviewState = "ignored", suggestedPatchJson = row.reviewData().evidence().toString()))
                 YiMuSyncBatch.mirrorChanged(row.remoteId)
             }
         }
     }
 
+    private fun ExternalBillModel.unreviewedHistory() = origin == "history" && reviewState == "none"
+
+    private fun ExternalBillModel.skipReview(incremental: Boolean) =
+        reviewState == "duplicate_suspected" || incremental && (reviewState != "none" || suggestedPatchJson == BASELINE)
+
+    /** 与逐笔处理共用已见判断，避免已有归属的账单抢走另一笔新单的 URI 回执。 */
+    internal suspend fun matchUriWrites(
+        incoming: List<ExternalBillModel>, firstPull: Boolean, incremental: Boolean,
+    ): Set<String> = reviewGate.withLock {
+        YiMuSelfWrites.consumeBatch(incoming) { remote ->
+            if (!remote.belongsToEndpoint(endpointChangedAt) || YiMuSyncBatch.stale(remote.remoteId)) return@consumeBatch false
+            val db = Db.get()
+            val old = db.externalBillDao().find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
+            if (old != null) {
+                if (old.origin == "self_written" || old.skipReview(incremental)) return@consumeBatch false
+                if (firstPull && !old.unreviewedHistory()) return@consumeBatch false
+            }
+            db.mcpWriteAuditDao().activeForRemote(remote.remoteId, endpointChangedAt).none { it.action != "link" }
+        }
+    }
+
     /** 初次接入只同步镜像。普通账单页也会写 history，不能把单纯浏览当成哨兵已见。 */
-    internal suspend fun cacheHistory(remote: ExternalBillModel, started: Long, overlapping: Boolean): Unit = reviewGate.withLock {
+    internal suspend fun cacheHistory(
+        remote: ExternalBillModel, started: Long, overlapping: Boolean, uriMatches: Set<String>,
+    ): Unit = reviewGate.withLock {
         val db = Db.get()
         db.withTransaction<Unit> {
             if (!remote.belongsToEndpoint(endpointChangedAt) || YiMuSyncBatch.stale(remote.remoteId)) return@withTransaction
@@ -47,9 +71,9 @@ class YiMuReviewPipeline(
             val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             val row = remote.mergeRemote(old, started, endpointChangedAt) ?: return@withTransaction
             dao.upsert(when {
-                row.origin != "history" || row.reviewState != "none" -> row
+                !row.unreviewedHistory() -> row
                 db.mcpWriteAuditDao().activeForRemote(row.remoteId, endpointChangedAt).any { it.action != "link" } ||
-                    YiMuSelfWrites.consume(row) -> row.copy(origin = "self_written")
+                    row.remoteId in uriMatches -> row.copy(origin = "self_written")
                 overlapping -> row.copy(suggestedPatchJson = BASELINE)
                 else -> row
             })
@@ -59,6 +83,7 @@ class YiMuReviewPipeline(
     /** 同一个远端 ID 的复核只创建一次；已处理的单仍可静默认领迟到的本地来源。 */
     suspend fun process(
         remote: ExternalBillModel, queryStarted: Long = Long.MAX_VALUE, incremental: Boolean = false,
+        uriMatches: Set<String>? = null,
     ): ExternalBillModel? {
         require(remote.source == "yimu_mcp" && remote.remoteId.isNotBlank())
         if (!remote.belongsToEndpoint(endpointChangedAt)) return null
@@ -69,15 +94,16 @@ class YiMuReviewPipeline(
             val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             val merged = remote.mergeRemote(old, queryStarted, endpointChangedAt) ?: return null
             // 自动增量的五分钟回看只补漏单，不重新分析已见 ID 或认领同金额的新来源。
-            if (old?.reviewState == "duplicate_suspected" ||
-                incremental && old != null && (old.reviewState != "none" || old.suggestedPatchJson == BASELINE)
-            ) {
+            if (old?.skipReview(incremental) == true) {
                 dao.upsert(merged)
                 return null
             }
             // 自动认领不等于本机新增。后续独立的微信/短信父单仍能提供互补信息。
             val links = db.mcpWriteAuditDao().activeForRemote(remote.remoteId, endpointChangedAt)
-            if (links.any { it.action != "link" } || old?.origin == "self_written" || YiMuSelfWrites.consume(remote)) {
+            // 空集合也代表本批已经分配完毕，只有单条直调才即时消费回执。
+            if (links.any { it.action != "link" } || old?.origin == "self_written" ||
+                (uriMatches?.contains(remote.remoteId) ?: YiMuSelfWrites.consume(remote))
+            ) {
                 dao.upsert(merged.copy(origin = "self_written"))
                 return null
             }

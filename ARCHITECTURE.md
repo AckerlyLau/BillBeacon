@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.0。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.1。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -59,12 +59,17 @@ flowchart TD
 | [首页月统计](app/src/main/java/net/ankio/auto/ui/screen/home/home/cards/month/MonthlyCardViewModel.kt) | 本地使用 `BillAPI.getMonthlyStats`。双向模式通过 `monthlyStatsOrNull` 读取一木汇总，失败时可复用同来源、月份和本位币的完整月报。同源刷新失败保留已有有效总额，不把最近几笔当作全月数据。 |
 | [增量拉取](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuBillPuller.kt) | 首次自动拉取回看 7 天并建立历史基线。增量从上次水位回退 5 分钟，按本地日期分页后按毫秒筛选，窗口完整才推进水位。设置页手动拉取可回溯近 7 天。 |
 | [写前查重](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuDuplicateReview.kt) | 普通本地新单提交前实时查重。查询失败不继续盲写或仅凭旧镜像确认。只有异常允许安全降级且用户启用降级时，才可因该异常转用 URI。 |
+| [URI 回执](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuSelfWrites.kt) | 在内存保留 3 分钟。首次、增量与手动拉取都先对整批合格候选匹配交易指纹，再按时间差由小到大匹配剩余同方向、同额候选。一条回执只标记一笔 `self_written`，其余候选继续正常复核。 |
 | [来源融合](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuFusion.kt) | 通过 `reviewGate` 串行裁决。检查方向、金额、时间、币种、卡尾号、既有关联和退款。合并保留远端金额，记录关联及双侧快照。已合并的交易仍可有分类建议。 |
 | [复核](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewPipeline.kt) | 没有差异可记作 `reviewed`，有建议为 `pending`，疑似重复为 `duplicate_suspected`。单边新单和多来源融合的自动应用条件不同，见[用户指南](docs/user-guide/accounting-app-selection.md#多渠道合并与分类复核)。 |
-| [远端编辑与删除](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuRemoteBills.kt) | 用远端 ID 操作原单。直接编辑外币原单沿用原币金额。删除成功清理对应镜像和关联，保留本地识别历史。 |
+| [远端编辑与删除](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuRemoteBills.kt) | 用远端 ID 操作原单。直接编辑外币原单沿用原币金额。账单页删除成功清理对应镜像和关联，保留本地识别历史。冲突对比页的「两笔都不保留」另有清理流程。 |
 | [退款](core/src/main/java/org/ezbook/server/refund/) | 候选优先读一木，查询失败可用镜像补充。执行前重新核对原单和可退余额。按策略冲减原消费，或标记原消费并记退款收入。 |
 
 [BillBufferViewModel](app/src/main/java/net/ankio/auto/ui/screen/bill/BillBufferViewModel.kt) 把本地父单和外部复核项整理为列表。合并卡保留两侧详情。自动合并条只在「全部」或「待复核」有候选且未进入多选时出现，作用范围为全部疑似重复候选。缓存保留和数据库恢复详见[数据层](core/src/main/java/org/ezbook/server/db/README.md)。
+
+对疑似重复项，多选忽略和未改字段的 `KEEP_REMOTE` 在本地结束复核。提交前核对当前连接、待复核项和本地快照。修改了原单字段才需要在线回读并校验。
+
+加载对比卡时批量读取当前连接的活跃关联。已同步的账单再次编辑后也可能关联另一笔一木账单。选择 `DISCARD_BOTH` 后，先核对待删编号集合与展示时一致，再检查所有目标的退款关联，最后逐笔请求删除。只有全部目标确认删除或明确不存在，才清理本地识别账单及其合并子单。此路径不涉及金额换算或 URI 新增。
 
 ## 模型档案与路由
 

@@ -16,6 +16,12 @@
     <string name="buffer_decide_keep">保留原单</string>
     <string name="buffer_decide_both">两笔都留</string>
     <string name="buffer_decide_apply">写回一木</string>
+    <string name="buffer_discard_both">两笔都不保留</string>
+    <string name="buffer_delete_both">删除两笔</string>
+    <string name="buffer_delete_remote">删除一木原单</string>
+    <string name="buffer_effect_delete_both">将删除一木原单和本地识别记录，此操作无法撤销。</string>
+    <string name="buffer_effect_delete_remote">本地识别记录已不存在。将删除一木原单并清除此待复核项。</string>
+    <string name="buffer_effect_delete_linked">将删除一木原单和本地识别记录。若另有关联的一木账单，也会一并删除。</string>
     <string name="buffer_effect_update">用识别结果更新一木原单</string>
     <string name="buffer_effect_linked">保留识别账单，可能删除一木重复单</string>
     <string name="buffer_effect_keep">保留一木原单，不新增账单</string>

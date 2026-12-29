@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -32,7 +35,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.BaseSheetDialog
@@ -57,6 +63,7 @@ import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
+import net.ankio.theme.compat.ThemeCustomButton
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemePrimaryButton
@@ -74,25 +81,37 @@ private class ReviewDraft(val original: BillInfoModel) {
     var bill by mutableStateOf(original)
     var categoryRule by mutableStateOf(false)
     var assetMap by mutableStateOf(false)
+    val fieldsChanged get() = bill != original
 
-    fun edits(parents: List<BillInfoModel>) =
-        ReviewEdits(bill.withRecognition(original, parents), categoryRule, assetMap && PrefManager.featureAssetManage)
+    // 补充记忆规则的识别来源不属于用户修改的一木字段。
+    fun edits(parents: List<BillInfoModel>) = ReviewEdits(
+        bill.withRecognition(original, parents), categoryRule, assetMap && PrefManager.featureAssetManage, fieldsChanged,
+    )
 }
 
 /** 摘要和确认键共用固定操作栏，选择项滚出屏幕后仍能核对写入结果。 */
 @Composable
 private fun ReviewActions(
     @StringRes effect: Int, @StringRes submit: Int, tag: String, onDismiss: () -> Unit,
-    enabled: Boolean = true, onConfirm: () -> Unit,
+    enabled: Boolean = true, destructive: Boolean = false, onConfirm: () -> Unit,
 ) {
     val d = AnkioTheme.design
+    val tint = when {
+        destructive -> d.colors.danger
+        effect == R.string.buffer_effect_linked -> d.colors.warning
+        else -> d.colors.text
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ThemeText(stringResource(effect), d.type.rowSub,
-            if (effect == R.string.buffer_effect_linked) d.colors.warning else d.colors.text,
-            Modifier.testTag("buffer:effect"))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ThemeText(stringResource(effect), d.type.rowSub, tint,
+            Modifier.testTag("buffer:effect").semantics { liveRegion = LiveRegionMode.Polite })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             ThemeSecondaryButton(onDismiss, stringResource(R.string.btn_cancel), Modifier.weight(.4f).testTag("buffer:cancel"))
-            ThemePrimaryButton(onConfirm, stringResource(submit), Modifier.weight(.6f).testTag(tag), enabled = enabled)
+            val confirm = Modifier.weight(.6f).testTag(tag)
+            if (destructive) {
+                ThemeCustomButton(onConfirm, stringResource(submit), d.colors.danger, AnkioTheme.colorScheme.onError,
+                    confirm, enabled)
+            } else ThemePrimaryButton(onConfirm, stringResource(submit), confirm, enabled)
         }
     }
 }
@@ -105,7 +124,8 @@ fun CompareSheet(
 ) {
     val d = AnkioTheme.design
     val local = row.local
-    var choice by remember(row) { mutableStateOf(row.recommendation) }
+    var selection by remember(row) { mutableStateOf(row.recommendation) }
+    val choice = selection
     var adjusting by remember(row) { mutableStateOf(false) }
     val captured = remember(row) { local?.let(::ReviewDraft) }
     val remote = remember(row) { ReviewDraft(row.displayBill) }
@@ -114,8 +134,13 @@ fun CompareSheet(
         BillDecisionDetailSheet(it) { details = null }
         return
     }
-    val draft = if (choice == DuplicateResolution.KEEP_REMOTE || captured == null) remote else captured
-    val edited = adjusting && draft.bill != draft.original
+    val discard = choice == DuplicateResolution.DISCARD_BOTH
+    val draft = when (choice) {
+        DuplicateResolution.KEEP_REMOTE -> remote
+        DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL, DuplicateResolution.KEEP_BOTH -> captured
+        DuplicateResolution.DISCARD_BOTH -> null
+    }
+    val edited = adjusting && draft?.fieldsChanged == true
     val (submit, effect) = when (choice) {
         DuplicateResolution.KEEP_REMOTE -> if (edited) {
             R.string.buffer_decide_apply to R.string.buffer_effect_correct
@@ -127,11 +152,18 @@ fun CompareSheet(
             edited -> R.string.buffer_effect_existing_edit
             else -> R.string.buffer_effect_existing
         }
+        DuplicateResolution.DISCARD_BOTH -> when {
+            local == null -> R.string.buffer_delete_remote to R.string.buffer_effect_delete_remote
+            row.snapshot.hasOtherRemote || local.state == BillState.Synced ->
+                R.string.buffer_delete_both to R.string.buffer_effect_delete_linked
+            else -> R.string.buffer_delete_both to R.string.buffer_effect_delete_both
+        }
     }
     ThemeBottomSheet(onDismissRequest = onDismiss) {
         FormSheetLayout(actions = {
-            ReviewActions(effect, submit, "buffer:confirm", onDismiss) {
-                onResolve(choice, if (adjusting) draft.edits(listOfNotNull(local)) else null)
+            ReviewActions(effect, submit, "buffer:confirm", onDismiss, destructive = discard) {
+                // 切换选项后必须等确认按钮与影响提示同步更新，不能沿用上一项的确认。
+                if (selection == choice) onResolve(choice, if (adjusting) draft?.edits(listOfNotNull(local)) else null)
             }
         }) {
             SheetTitle(stringResource(R.string.buffer_compare))
@@ -144,27 +176,36 @@ fun CompareSheet(
                 }
             }
             RowDivider(0.dp)
+            // 删除提示在窄屏上会多占一行，操作栏增高后仍需完整展示选中的决议。
+            val deleteOption = remember { BringIntoViewRequester() }
+            if (discard) LaunchedEffect(deleteOption) { deleteOption.bringIntoView() }
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (option in DuplicateResolution.entries) {
                     val title = when (option) {
                         DuplicateResolution.KEEP_REMOTE -> R.string.buffer_keep_remote
                         DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.buffer_keep_local
                         DuplicateResolution.KEEP_BOTH -> R.string.buffer_keep_both
+                        DuplicateResolution.DISCARD_BOTH -> R.string.buffer_discard_both
                     }
                     val selected = choice == option
-                    val enabled = local != null || option == DuplicateResolution.KEEP_REMOTE
+                    val delete = option == DuplicateResolution.DISCARD_BOTH
+                    val enabled = local != null || option == DuplicateResolution.KEEP_REMOTE || delete
+                    val foreground = if (delete) d.colors.danger else d.colors.accent
+                    val background = if (delete) d.colors.dangerSoft else d.colors.accentSoft
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .then(if (selected) Modifier.background(d.colors.accentSoft) else Modifier)
+                        .then(if (selected) Modifier.background(background) else Modifier)
+                        .then(if (delete) Modifier.bringIntoViewRequester(deleteOption) else Modifier)
                         .testTag("buffer:resolve:$option")
-                        .selectable(selected, enabled = enabled, role = Role.RadioButton) { choice = option }
-                        .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        .selectable(selected, enabled = enabled, role = Role.RadioButton) { selection = option }
+                        .heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         ThemeText(stringResource(title), d.type.body,
-                            if (selected) d.colors.accent else if (enabled) d.colors.text else d.colors.muted,
+                            if (selected || delete) foreground else if (enabled) d.colors.text else d.colors.muted,
                             Modifier.weight(1f))
-                        if (selected) ThemeIcon(Icons.Filled.CheckCircle, null, tint = d.colors.accent)
+                        if (selected) ThemeIcon(Icons.Filled.CheckCircle, null, tint = foreground)
                     }
                 }
             }
+            if (draft == null) return@FormSheetLayout
             if (!adjusting) {
                 ThemeSecondaryButton({ adjusting = true }, stringResource(R.string.review_adjust),
                     Modifier.fillMaxWidth().testTag("buffer:adjust"))

@@ -26,6 +26,7 @@ import org.ezbook.server.ledger.yimu.YiMuRemoteBills
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.ledger.yimu.duplicateLocalId
 import org.ezbook.server.ledger.yimu.mergePendingDuplicates
 import org.ezbook.server.ledger.yimu.reviewGate
 import org.ezbook.server.ledger.yimu.reviewMergedSources
@@ -68,8 +69,24 @@ object YiMuMcpAPI {
     suspend fun bufferReviews(sinceMillis: Long, endpointChangedAt: Long = 0L): List<ExternalBillModel> =
         Db.get().externalBillDao().bufferReviews(sinceMillis).filter { it.belongsToEndpoint(endpointChangedAt) }
 
+    /** 本地已入账的记录再次编辑后仍可能保留远端关联。批量取出对比页需要确认的范围。 */
+    suspend fun duplicateLinks(reviews: List<ExternalBillModel>, endpointChangedAt: Long): Map<Long, List<String>> {
+        val ids = reviews.filter { it.reviewState == "duplicate_suspected" }.mapNotNull { it.duplicateLocalId() }
+        return ids.distinct().chunked(400).flatMap {
+            Db.get().mcpWriteAuditDao().ledgerLinks(it, emptyList(), endpointChangedAt)
+        }.groupBy({ it.localBillId }, { it.remoteBillId })
+    }
+
     suspend fun linkedLocalBills(remoteId: String, endpointChangedAt: Long = 0L): List<BillInfoModel> =
         Db.get().mcpWriteAuditDao().contexts(listOf(remoteId), endpointChangedAt).map { it.local }
+
+    /** 忽略冲突仅在本地结案，与未修改一木内容的「保留一木」共用同一把锁。 */
+    suspend fun ignoreDuplicate(
+        config: YiMuMcpConfig, externalBillId: Long, snapshot: DuplicateSnapshot,
+        options: LedgerSyncOptions = LedgerSyncOptions(),
+    ): LedgerSyncResult = resolveDuplicate(
+        config, externalBillId, DuplicateResolution.KEEP_REMOTE, options, snapshot = snapshot,
+    )
 
     suspend fun resolveDuplicate(
         config: YiMuMcpConfig, externalBillId: Long, resolution: DuplicateResolution,

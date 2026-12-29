@@ -17,7 +17,7 @@ data class LedgerCapabilities(
     val supportsDirectRemoteEdit: Boolean get() = supportsBillQuery && supportsRefundUpdate
 }
 
-enum class DuplicateResolution { KEEP_REMOTE, UPDATE_REMOTE_WITH_LOCAL, KEEP_BOTH }
+enum class DuplicateResolution { KEEP_REMOTE, UPDATE_REMOTE_WITH_LOCAL, KEEP_BOTH, DISCARD_BOTH }
 
 fun interface UriLauncher {
     suspend fun launch(uri: Uri): Boolean

@@ -125,16 +125,29 @@ object AppAdapterManager {
         return adapters.firstOrNull { it.pkg == selected } ?: adapters.first()
     }
 
+    /** 本地结案无需连接一木，但等待复核锁期间切换端点后不能再处理旧记录。 */
+    suspend fun ignoreDuplicate(id: Long, snapshot: DuplicateSnapshot): LedgerSyncResult {
+        val config = PrefManager.yimuConfig()
+        val options = LedgerSyncOptions(isCurrent = { PrefManager.yimuEndpointChangedAt == config.endpointChangedAt })
+        return YiMuMcpAPI.ignoreDuplicate(config, id, snapshot, options)
+    }
+
     suspend fun resolveDuplicate(
         id: Long, choice: DuplicateResolution, editedBill: BillInfoModel? = null, snapshot: DuplicateSnapshot? = null,
     ): LedgerSyncResult {
+        if (choice == DuplicateResolution.KEEP_REMOTE && editedBill == null && snapshot != null) {
+            return ignoreDuplicate(id, snapshot)
+        }
         if (!adapter().capabilities.isBidirectionalMcp) {
             return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
         }
         val config = PrefManager.yimuConfig()
         val options = syncOptions().copy(isCurrent = {
-            PrefManager.usesYiMuLedger() && PrefManager.yimuConfig().endpointChangedAt == config.endpointChangedAt
+            PrefManager.usesYiMuLedger() && PrefManager.yimuEndpointChangedAt == config.endpointChangedAt
         })
+        if (choice == DuplicateResolution.DISCARD_BOTH) {
+            return YiMuMcpAPI.resolveDuplicate(config, id, choice, options, snapshot = snapshot)
+        }
         return YiMuMcpAPI.resolveDuplicate(config, id, choice, options, editedBill, snapshot,
             prepareForSync = { BillTool.prepareBillForSync(it, options.featureFee, options.featureAssetManage) })
     }

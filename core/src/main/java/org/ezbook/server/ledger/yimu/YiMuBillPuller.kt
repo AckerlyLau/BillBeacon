@@ -82,12 +82,17 @@ class YiMuBillPuller(
         val rows = window.bills
         // 先校验全部页面，缺少时间的行无法判断归属，不能当作窗口外的旧单跳过。
         if (rows.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() }) invalidResponse()
-        val incoming = rows.filter { it.time in start..end }.distinctBy { it.remoteId }.sortedBy { it.time }
+        val incoming = rows.filter { it.time in start..end }.distinctBy { it.remoteId }
+        val incremental = days == null && !firstPull
+        val uriMatches = if (incoming.isEmpty()) emptySet() else pipeline.matchUriWrites(incoming, firstPull, incremental)
+        // 先保存已消费回执的镜像，再按时间进行可能被中断的分类和融合。
+        val ordered = if (uriMatches.isEmpty()) incoming.sortedBy { it.time }
+            else incoming.sortedWith(compareBy({ it.remoteId !in uriMatches }, { it.time }))
         val fresh = if (firstPull) {
             // 不把接入前的存量当成新单。回看窗口内也要区分已见的旧 ID 与稍后才到的交易。
-            for (row in incoming) pipeline.cacheHistory(row, queryStarted, row.time >= end - OVERLAP_MS)
+            for (row in ordered) pipeline.cacheHistory(row, queryStarted, row.time >= end - OVERLAP_MS, uriMatches)
             emptyList()
-        } else incoming.mapNotNull { pipeline.process(it, queryStarted, incremental = days == null) }
+        } else ordered.mapNotNull { pipeline.process(it, queryStarted, incremental, uriMatches) }
         if (window.complete) state.billsSynced(end)
         val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
         return PullResult(fresh, incoming.size).also {
