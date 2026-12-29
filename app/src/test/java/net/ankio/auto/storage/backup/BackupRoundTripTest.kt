@@ -62,7 +62,10 @@ class BackupRoundTripTest : AppServerTestBase() {
             PromptEntry.ASSET to "",
             PromptEntry.CATEGORY to "先看相似订单",
             PromptEntry.SUMMARY to "",
+            PromptEntry.AGENT to "  先给结论\n\n    用表格比较 <本期> & <上期>  \n",
         )
+        assertEquals(PromptEntry.entries.toSet(), expected.keys)
+        assertFalse(Setting.AI_AGENT_EXTRA_PROMPT in Setting.credentialKeys)
         expected.forEach { (entry, text) -> store.setStr(entry.key, text) }
         drive { PrefManager.syncAllToBackend() }
         // 模拟升级后还没再次同步就备份，打包本身也要规范化旧值。
@@ -78,6 +81,7 @@ class BackupRoundTripTest : AppServerTestBase() {
             assertEquals(text, store.str(entry.key))
             assertEquals(text, setting(entry.type.key))
         }
+        assertEquals(expected.getValue(PromptEntry.AGENT), drive { SettingUtils.aiAgentExtraPrompt() })
     }
 
     @Test fun legacyV203RestoresRawPromptsAndNormalizesOnlyDefaultsOnSync() {
@@ -102,9 +106,12 @@ class BackupRoundTripTest : AppServerTestBase() {
         }
         val archive = app.cacheDir.resolve("v127-prompts.pk")
         ZipUtils.zipAll(source, archive.path, excludeRootDir = true)
+        PrefManager.aiAgentExtraPrompt = "恢复前的附加指令"
         drive { BackupFileManager(app).unpackData(archive) }
         val restored = reloadPromptPreferences()
-        assertEquals(legacy.keys, PromptEntry.entries.map { it.type.key }.toSet())
+        assertEquals(legacy.keys, PromptEntry.entries.filterNot { it.type.appendOnly }.map { it.type.key }.toSet())
+        assertFalse(restored.contains(Setting.AI_AGENT_EXTRA_PROMPT))
+        assertEquals("", PrefManager.aiAgentExtraPrompt)
         legacy.forEach { (key, raw) -> assertEquals(key, raw, restored.getString(key, null)) }
         assertEquals(DefaultData.AI_SUMMARY_PROMPT, setting("ai_summary_prompt"))
 
@@ -112,7 +119,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         val store = AiAssistantPrefs.store()
         for (entry in PromptEntry.entries) {
             val expected = if (entry == PromptEntry.CATEGORY) custom else ""
-            assertEquals(expected, restored.getString(entry.type.key, null))
+            if (entry == PromptEntry.AGENT) assertFalse(restored.contains(entry.type.key))
+            else assertEquals(expected, restored.getString(entry.type.key, null))
             assertEquals(expected, store.str(entry.key))
             assertEquals(expected, setting(entry.type.key))
         }
@@ -121,6 +129,7 @@ class BackupRoundTripTest : AppServerTestBase() {
             assertEquals(DefaultData.AI_ASSET_MAPPING_PROMPT, SettingUtils.aiAssetMappingPrompt())
             assertEquals(custom, SettingUtils.aiCategoryRecognitionPrompt())
             assertEquals(DefaultData.AI_SUMMARY_PROMPT, SettingUtils.aiSummaryPrompt())
+            assertEquals("", SettingUtils.aiAgentExtraPrompt())
         }
     }
 

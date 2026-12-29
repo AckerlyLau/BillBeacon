@@ -167,6 +167,7 @@ object Setting {
     const val AI_CATEGORY_RECOGNITION_PROMPT: String =
         "ai_category_recognition_prompt" // 自定义AI分类识别Prompt
     const val AI_SUMMARY_PROMPT: String = "ai_summary_prompt"      // 自定义AI总结Prompt
+    const val AI_AGENT_EXTRA_PROMPT = "ai_agent_extra_prompt"      // 助手附加指令
 
     // -------- AI功能 --------
     const val AI_MONTHLY_SUMMARY: String = "ai_monthly_summary"     // 使用AI进行账单总结（月度）

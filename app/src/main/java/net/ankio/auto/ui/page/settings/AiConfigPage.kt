@@ -120,6 +120,7 @@ internal object AgentSettings {
                 temperature = agentTemperature, thinking = agentThinkingEnabled, mode = agentToolMode,
                 contextLength = agentContextLength, maxOutputTokens = agentMaxOutputTokens,
                 compactThreshold = agentCompactThreshold,
+                extraInstructions = aiAgentExtraPrompt,
             ) to profile
         }
         AgentLlmClient(AgentProfileResolver.resolve(options, selected), cache)

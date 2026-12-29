@@ -316,6 +316,7 @@ object PrefManager {
             Setting.AI_CATEGORY_RECOGNITION_PROMPT,
             { aiCategoryRecognitionPrompt }),
         AI_SUMMARY_PROMPT(Setting.AI_SUMMARY_PROMPT, { aiSummaryPrompt }),
+        AI_AGENT_EXTRA_PROMPT(Setting.AI_AGENT_EXTRA_PROMPT, { aiAgentExtraPrompt }),
         AI_MONTHLY_SUMMARY(Setting.AI_MONTHLY_SUMMARY, { aiMonthlySummary.toString() }),
         RULE_MATCH_INCLUDE_DISABLED(
             Setting.RULE_MATCH_INCLUDE_DISABLED,
@@ -1192,6 +1193,11 @@ object PrefManager {
     var aiSummaryPrompt: String
         get() = readPrompt(AiPrompt.SUMMARY)
         set(value) = writePrompt(AiPrompt.SUMMARY, value)
+
+    /** 只存助手的附加偏好。工具协议和安全规则由核心在请求时拼接。 */
+    var aiAgentExtraPrompt: String
+        get() = readPrompt(AiPrompt.AGENT)
+        set(value) = writePrompt(AiPrompt.AGENT, value)
 
     // -------- AI功能 --------
     /** 使用AI进行账单总结（月度） - 生成月度财务总结 */

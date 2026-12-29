@@ -1,5 +1,6 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.ai.ModelReply
 import org.ezbook.server.ai.Turn
@@ -37,9 +38,10 @@ class AgentContextCompactionTest : CoreTestBase() {
     private fun client(
         protocol: String = "native", context: Int = 128_000, output: Int = 8192,
         model: String = if (protocol == "gemini") "gemini-2.5-flash" else "example-model",
+        instructions: String = "",
     ) = AgentLlmClient(AgentProfile(if (protocol == "gemini") "Gemini" else "DeepSeek",
         server.url("/v1").toString(), key, model, mode = if (protocol == "react") "react" else "auto",
-        contextLength = context, maxOutputTokens = output))
+        contextLength = context, maxOutputTokens = output, extraInstructions = instructions))
 
     private fun loop(api: AgentLlmClient = client()) = AgentLoop(api, tools, meter)
     private fun pairs(n: Int) = (1..n).map { ConversationPair("提问-$it", "答复-$it") }
@@ -56,6 +58,67 @@ class AgentContextCompactionTest : CoreTestBase() {
     private fun sse(vararg frames: JsonObject) {
         val content = frames.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setChunkedBody(content, 17))
+    }
+
+    @Test fun selectedAndLegacyProfilesPreserveTheSameInstructions() = runBlocking {
+        val extra = "  请按周归纳。\n  金额列对齐。\n"
+        val options = AgentOptions(extraInstructions = extra)
+        val saved = AiModelProfile("daily", "日常", AiProtocol.OPENAI_CHAT, server.url("/v1").toString(), "demo")
+        assertEquals(extra, AgentProfileResolver.resolve(options, saved to key).extraInstructions)
+        assertEquals(extra, AgentProfileResolver.resolve(options).extraInstructions)
+        assertEquals(extra, AgentProfileResolver.resolve(AgentOptions(custom = true, extraInstructions = extra)).extraInstructions)
+        assertEquals("", AgentProfileResolver.resolve(AgentOptions(extraInstructions = "  \n")).extraInstructions)
+    }
+
+    @Test fun nativeAndReactAppendPreferencesToTheRealSystemPromptAndCountThemOnce() = runBlocking {
+        val extra = "  先给出结论。\n    分析时区分固定支出和日常支出。\n"
+        val question = "对比支出"
+        val base = systemPrompt(true)
+        for (native in listOf(true, false)) {
+            val mode = if (native) "native" else "react"
+            val agent = loop(client(mode, instructions = extra))
+            val estimate = agent.estimateContext(emptyList(), "", question)
+            assertTrue(estimate > loop(client(mode)).estimateContext(emptyList(), "", question))
+            assertEquals(systemPrompt(native), systemPrompt(native, " \t\n"))
+            ok(if (native) reply("收到") else reply("""{"action":"final","answer":"收到"}"""))
+            val events = agent.run(question).toList()
+            assertEquals(AgentEvent.Finished, events.last())
+            val body = next()
+            val prompt = body.messages().first()
+            assertEquals(listOf(systemPrompt(native, extra), question), body.messages())
+            assertTrue(prompt.startsWith(base))
+            assertTrue("用户确认后执行" in prompt.substringAfter(base).substringBefore(extra))
+            assertEquals(prompt.indexOf(extra), prompt.lastIndexOf(extra))
+            if (native) assertTrue(prompt.endsWith(extra))
+            else assertTrue("每次仅返回一个 JSON 对象" in prompt.substringAfter(extra, ""))
+            assertEquals(native, body.has("tools"))
+            assertEquals(body.promptEstimate(), estimate)
+            assertEquals(estimate, events.filterIsInstance<AgentEvent.ContextUsage>().single().usedTokens)
+        }
+    }
+
+    @Test fun probeExcludesPreferencesInNativeAndFallbackRequests() = runBlocking {
+        val api = client(instructions = "仅显示生活费账本")
+        error(400, "tools not supported")
+        ok(reply("连通"))
+        assertFalse(api.probe())
+        for (native in listOf(true, false)) {
+            val body = next()
+            assertEquals(native, body.has("tools"))
+            assertEquals(systemPrompt(native), body.messages().first())
+            assertFalse(api.profile.extraInstructions in body.toString())
+        }
+    }
+
+    @Test fun preferencesUseConversationCredentialRedactionBeforeTransmission() = runBlocking {
+        val marker = "账本名称偏好"
+        val api = client(instructions = "$marker $key $token")
+        ok()
+        assertEquals(AgentEvent.Finished, loop(api).run("查账").toList().last())
+        val sent = next().messages().first()
+        assertTrue(marker in sent)
+        assertFalse(key in sent || token in sent)
+        assertTrue(ShadowLog.getLogs().none { marker in it.msg || key in it.msg || token in it.msg })
     }
 
     @Test fun retainedContextIsNotLimitedByPairCountOrOldTextLengths() = runBlocking {
@@ -78,10 +141,22 @@ class AgentContextCompactionTest : CoreTestBase() {
     }
 
     @Test fun summarySharesFirstUserTurnForEveryProtocolIncludingEmptyHistory() = runBlocking {
+        val preferences = "分别汇总周末消费"
+        assertEquals(0, loop().estimateContext(emptyList(), "", ""))
         for (protocol in AiProtocol.entries) {
-            val api = AgentLlmClient(AgentProfile(protocol.id, server.url("/").toString(), key, "demo"))
+            val api = AgentLlmClient(AgentProfile(protocol.id, server.url("/").toString(), key, "demo",
+                extraInstructions = preferences))
+            assertTrue(loop(api).estimateContext(emptyList(), "", "") > 0)
             for (count in 0..1) {
                 val request = ConversationContext(api, AgentPrivacy(key, token), pairs(count), "旧约定", "追问").payload(true)
+                val system = when (protocol) {
+                    AiProtocol.OPENAI_CHAT -> request.messages().first()
+                    AiProtocol.OPENAI_RESPONSES -> request["instructions"].asString
+                    AiProtocol.ANTHROPIC -> request["system"].asString
+                    AiProtocol.GEMINI -> request.getAsJsonObject("systemInstruction").getAsJsonArray("parts")
+                        .single().asJsonObject["text"].asString
+                }
+                assertEquals(systemPrompt(true, preferences), system)
                 val turns = (request["messages"] ?: request["contents"] ?: request["input"]).asJsonArray
                     .map { it.asJsonObject }.filter { it["role"].asString != "system" }
                 val roles = turns.map { it["role"].asString }
@@ -216,19 +291,24 @@ class AgentContextCompactionTest : CoreTestBase() {
         val history = pairs(5)
         ok(reply("<think>隐藏</think>归纳结论"))
         ok()
-        val events = loop(client(context = 4096, output = 1024)).run("新问题", history, "上次摘要").toList()
+        val extra = "请用短句概括每个分类。"
+        val api = client(context = 4096, output = 1024, instructions = extra)
+        val events = loop(api).run("新问题", history, "上次摘要").toList()
         val event = events.filterIsInstance<AgentEvent.ContextCompacted>().single()
         assertEquals(3, event.compactedTurns)
         assertEquals("归纳结论", event.summary)
         assertTrue(events.none { it is AgentEvent.ThinkingDelta })
         assertEquals("正常", events.filterIsInstance<AgentEvent.TextDelta>().single().text)
         val summary = next()
+        assertFalse(extra in summary.toString())
+        assertTrue("只输出摘要" in summary.messages().first())
         assertFalse(summary.has("tools"))
         assertFalse(summary.has("thinking") || summary.has("reasoning"))
         assertFalse("工具定义" in summary.toString())
         for (marker in listOf("上次摘要", "提问-1", "答复-3")) assertTrue(marker in summary.toString())
         for (marker in listOf("提问-4", "答复-5", "新问题")) assertFalse(marker in summary.toString())
         val actual = next()
+        assertEquals(systemPrompt(true, extra), actual.messages().first())
         assertTrue(actual.has("tools"))
         assertFalse(actual.has("thinking") || actual.has("enable_thinking"))
         assertTrue("归纳结论" in actual.toString())

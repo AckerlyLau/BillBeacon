@@ -8,13 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiPromptTest : CoreTestBase() {
-    @Test fun absentBlankAndCustomSettingsResolveAcrossAllFourCallers() = runBlocking {
+    @Test fun absentBlankAndCustomSettingsResolveAcrossAllPromptSlots() = runBlocking {
         val readers = mapOf(
             AiPrompt.BILL to SettingUtils::aiBillRecognitionPrompt,
             AiPrompt.ASSET to SettingUtils::aiAssetMappingPrompt,
             AiPrompt.CATEGORY to SettingUtils::aiCategoryRecognitionPrompt,
             AiPrompt.SUMMARY to SettingUtils::aiSummaryPrompt,
+            AiPrompt.AGENT to SettingUtils::aiAgentExtraPrompt,
         )
+        assertEquals(AiPrompt.entries.toSet(), readers.keys)
         for ((prompt, read) in readers) {
             assertEquals(prompt.defaultText, read())
             for (saved in listOf("", "  \t\n　", prompt.defaultText)) {
@@ -25,6 +27,20 @@ class AiPromptTest : CoreTestBase() {
             db.settingDao().set(prompt.key, custom)
             assertEquals(custom, read())
         }
+    }
+
+    @Test fun agentPreferencesHaveAnIndependentAppendOnlySlot() = runBlocking {
+        val agent = AiPrompt.AGENT
+        assertEquals("ai_agent_extra_prompt", agent.key)
+        assertEquals("", agent.defaultText)
+        assertEquals(listOf(agent), AiPrompt.entries.filter { it.appendOnly })
+        val preference = "  先列结论\n    再列明细\n"
+        SettingUtils.setAiAgentExtraPrompt(preference)
+        assertEquals(preference, db.settingDao().query(agent.key)?.value)
+        assertEquals(preference, SettingUtils.aiAgentExtraPrompt())
+        SettingUtils.setAiAgentExtraPrompt(" \t　\n")
+        assertEquals("", db.settingDao().query(agent.key)?.value)
+        assertEquals("", SettingUtils.aiAgentExtraPrompt())
     }
 
     @Test fun samplesUseRealInputSectionsAndOnlySyntheticData() {
@@ -47,5 +63,7 @@ class AiPromptTest : CoreTestBase() {
         assertEquals("咖啡", data["expenseByCategory"].asJsonArray.single().asJsonObject["category"].asString)
         assertEquals("餐饮 - 咖啡", data["bills"].asJsonArray.single().asJsonObject["category"].asString)
         assertEquals("晴川咖啡", data["bills"].asJsonArray.single().asJsonObject["merchant"].asString)
+        val agent = PromptExamples.userInput(AiPrompt.AGENT)
+        assertTrue("本月" in agent && "上月" in agent && "支出" in agent)
     }
 }

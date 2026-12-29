@@ -29,6 +29,7 @@ object PromptExamples {
             "餐饮 - 其他", listOf("餐饮", CATEGORY, "餐饮 - 午餐", "交通"),
         )
         AiPrompt.SUMMARY -> summary()
+        AiPrompt.AGENT -> "请对比本月和上月的支出，列出变化最大的三个分类。"
     }
 
     private fun summary(): String {

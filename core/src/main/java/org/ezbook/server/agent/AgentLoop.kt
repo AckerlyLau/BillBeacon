@@ -46,7 +46,8 @@ class AgentLoop(
 
     /** 切换模型后用新协议的请求结构重新估算，不发请求，也不复用上个模型的实测值。 */
     fun estimateContext(history: List<ConversationPair>, summary: String, analysis: String): Int {
-        if (history.isEmpty() && summary.isBlank() && analysis.isBlank()) return 0
+        if (history.isEmpty() && summary.isBlank() && analysis.isBlank() &&
+            client.profile.extraInstructions.isBlank()) return 0
         val privacy = AgentPrivacy(client.profile.key, "")
         val context = ConversationContext(client, privacy, history, summary, analysis.ifBlank { null })
         return context.payload(nativeTools()).promptEstimate()

@@ -77,6 +77,11 @@ class AiAssistantPrefsTest {
 
     @Test fun managementIsAvailableEvenWhenRecognitionIsOff() {
         assertFalse(store.bool("featureAiAvailable"))
+        assertEquals(listOf(PromptEntry.BILL, PromptEntry.ASSET, PromptEntry.CATEGORY, PromptEntry.SUMMARY,
+            PromptEntry.AGENT), PromptEntry.entries)
+        assertEquals("aiAgentExtraPrompt", PromptEntry.AGENT.key)
+        assertEquals("ai_agent_extra_prompt", PromptEntry.AGENT.type.key)
+        assertEquals(PromptEntry.AGENT, PromptEntry.entries.single { it.type.appendOnly })
         PromptEntry.entries.forEach { c.click(c.find(it.key)) }
         assertEquals(PromptEntry.entries, prompts)
         assertNull(c.editing)

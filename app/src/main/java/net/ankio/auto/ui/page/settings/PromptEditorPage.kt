@@ -33,7 +33,12 @@ class PromptEditorPage : ComposePage() {
             onCopy = { SystemUtils.copyToClipboard(it) },
             onSave = { text ->
                 store.setStr(entry.key, text)
-                ToastUtils.success(if (text.isEmpty()) R.string.prompt_restored else R.string.prompt_saved)
+                val message = when {
+                    text.isNotEmpty() -> R.string.prompt_saved
+                    entry.type.appendOnly -> R.string.prompt_agent_cleared
+                    else -> R.string.prompt_restored
+                }
+                ToastUtils.success(message)
                 navigateUp()
             },
         )

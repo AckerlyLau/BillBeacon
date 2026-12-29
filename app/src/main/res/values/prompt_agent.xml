@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="setting_ai_agent_extra_prompt">AI chat instructions</string>
+    <string name="prompt_agent_placeholder">Add preferences after the built-in prompt. Tool permissions and safety rules stay in effect.\n\nTry a language, tone or format. For example, start with the conclusion and compare spending in a table.\n\nThese instructions are sent with your chat. Keep keys and passwords out.</string>
+    <string name="prompt_agent_reset_message">Clear your instructions? Save to use only the built-in prompt.</string>
+    <string name="prompt_agent_cleared">Chat instructions cleared</string>
+    <string name="prompt_agent_unset">No extra instructions. Only the built-in prompt applies.</string>
+    <string name="prompt_agent_system">System · Read-only</string>
+    <string name="prompt_agent_extra">Your instructions</string>
+    <string name="prompt_agent_native">Native tools</string>
+    <string name="prompt_agent_react">JSON ReAct</string>
+    <string name="prompt_agent_native_scope">Built-in rules govern native tool calls. Your instructions cannot change tool permissions, write confirmation or the response format.</string>
+    <string name="prompt_agent_react_scope">The assistant uses JSON for tool calls and answers. Format rules come after your instructions. Writes still need your approval.</string>
+    <string name="prompt_agent_user">User question</string>
+    <string name="prompt_agent_fields">Sample question · No chat history</string>
+</resources>

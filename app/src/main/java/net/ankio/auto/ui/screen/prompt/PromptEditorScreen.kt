@@ -121,8 +121,8 @@ internal fun PromptEditorScreen(
                 }
             }
             when (mode) {
-                ViewMode.EDIT -> NumberedEditor(field, scroll)
-                ViewMode.DIFF -> PromptComparison(prompt.defaultText, text)
+                ViewMode.EDIT -> NumberedEditor(field, scroll, prompt.appendOnly)
+                ViewMode.DIFF -> PromptComparison(prompt, text)
                 ViewMode.PREVIEW -> PromptPreview(prompt, text)
             }
         }
@@ -142,7 +142,7 @@ internal fun PromptEditorScreen(
         )
         Confirmation.RESET -> ConfirmSheet(
             title = stringResource(R.string.prompt_reset),
-            message = stringResource(R.string.prompt_reset_message),
+            message = stringResource(if (prompt.appendOnly) R.string.prompt_agent_reset_message else R.string.prompt_reset_message),
             onConfirm = {
                 confirmation = null
                 mode = ViewMode.EDIT
@@ -161,7 +161,7 @@ internal fun PromptEditorScreen(
 }
 
 @Composable
-private fun NumberedEditor(field: TextFieldState, scroll: ScrollState) {
+private fun NumberedEditor(field: TextFieldState, scroll: ScrollState, appendOnly: Boolean) {
     val d = AnkioTheme.design
     val numbers = rememberTextMeasurer(cacheSize = 64)
     val numberStyle = d.type.caption.copy(fontFamily = FontFamily.Monospace, color = d.colors.muted)
@@ -190,7 +190,10 @@ private fun NumberedEditor(field: TextFieldState, scroll: ScrollState) {
         }
         Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 14.dp)) {
             if (field.text.isBlank()) {
-                ThemeText(stringResource(R.string.prompt_blank), d.type.body, d.colors.muted)
+                ThemeText(
+                    stringResource(if (appendOnly) R.string.prompt_agent_placeholder else R.string.prompt_blank),
+                    d.type.body, d.colors.muted,
+                )
             }
             BasicTextField(
                 state = field,

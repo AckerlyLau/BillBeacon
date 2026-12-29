@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="setting_ai_agent_extra_prompt">AI 助手附加指令</string>
+    <string name="prompt_agent_placeholder">这里只追加个人偏好，不能覆盖内置工具和安全规则。\n\n可填写回复语言、语气或格式偏好。例如，先说结论，再用表格对比支出。\n\n附加指令会随对话发送，请勿填写密钥。</string>
+    <string name="prompt_agent_reset_message">清空附加指令？保存后将仅使用内置提示词。</string>
+    <string name="prompt_agent_cleared">已清空附加指令</string>
+    <string name="prompt_agent_unset">未设置附加指令，仅使用内置提示词。</string>
+    <string name="prompt_agent_system">系统提示词 · 只读</string>
+    <string name="prompt_agent_extra">你的附加指令</string>
+    <string name="prompt_agent_native">原生工具</string>
+    <string name="prompt_agent_react">JSON ReAct</string>
+    <string name="prompt_agent_native_scope">助手按内置规则调用原生工具。附加指令不能改变工具权限、写入确认或输出格式。</string>
+    <string name="prompt_agent_react_scope">助手用 JSON 请求工具或返回回答。格式要求放在附加指令之后，写入仍需你确认。</string>
+    <string name="prompt_agent_user">用户提问</string>
+    <string name="prompt_agent_fields">示例提问 · 不含历史对话</string>
+</resources>

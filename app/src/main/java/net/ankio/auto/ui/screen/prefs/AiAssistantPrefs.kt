@@ -25,14 +25,15 @@ enum class PromptEntry(val key: String, val type: AiPrompt, @StringRes val title
     BILL("aiBillRecognitionPrompt", AiPrompt.BILL, R.string.setting_ai_bill_recognition_prompt),
     ASSET("aiAssetMappingPrompt", AiPrompt.ASSET, R.string.setting_ai_asset_mapping_prompt),
     CATEGORY("aiCategoryRecognitionPrompt", AiPrompt.CATEGORY, R.string.setting_ai_category_recognition_prompt),
-    SUMMARY("aiSummaryPrompt", AiPrompt.SUMMARY, R.string.setting_ai_summary_prompt);
+    SUMMARY("aiSummaryPrompt", AiPrompt.SUMMARY, R.string.setting_ai_summary_prompt),
+    AGENT("aiAgentExtraPrompt", AiPrompt.AGENT, R.string.setting_ai_agent_extra_prompt);
 
     fun status(text: String) =
         if (type.stored(text).isEmpty()) R.string.prompt_default else R.string.prompt_custom
 }
 
 internal fun Context.promptStats(text: String): String {
-    val lines = text.lineSequence().count()
+    val lines = if (text.isEmpty()) 0 else text.lineSequence().count()
     val chars = text.codePointCount(0, text.length)
     return resources.getQuantityString(R.plurals.prompt_lines, lines, lines) + " · " +
         resources.getQuantityString(R.plurals.prompt_chars, chars, chars)
@@ -57,6 +58,7 @@ object AiAssistantPrefs {
             PromptEntry.ASSET.key to ({ PrefManager.aiAssetMappingPrompt } to { v: String -> PrefManager.aiAssetMappingPrompt = v }),
             PromptEntry.CATEGORY.key to ({ PrefManager.aiCategoryRecognitionPrompt } to { v: String -> PrefManager.aiCategoryRecognitionPrompt = v }),
             PromptEntry.SUMMARY.key to ({ PrefManager.aiSummaryPrompt } to { v: String -> PrefManager.aiSummaryPrompt = v }),
+            PromptEntry.AGENT.key to ({ PrefManager.aiAgentExtraPrompt } to { v: String -> PrefManager.aiAgentExtraPrompt = v }),
         ),
     )
 

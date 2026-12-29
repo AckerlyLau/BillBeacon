@@ -1,6 +1,6 @@
 # 烽火识账安全策略
 
-安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.2.4 对应。
+安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.2.9 对应。
 
 ## 私下报告问题
 
@@ -12,7 +12,7 @@
 
 [PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将设备凭据放在 `noBackupFilesDir` 下独立的 MMKV 存储中。模型档案的名称、协议、地址、模型名与两个用途 ID 可同步到 Room。档案密钥通过 `deviceSecret(Setting.AI_PROFILE_KEYS)` 读取，识别端兼容键 `API_KEY` 也属于设备凭据。请把密钥填在专用字段，勿写进档案名、URL、提示词或规则。
 
-| 操作 | v1.2.4 的处理 | 建议 |
+| 操作 | v1.2.9 的处理 | 建议 |
 | --- | --- | --- |
 | 改 AI 档案 | [编辑器](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 比较协议和解析后的地址。切换协议或改变地址会清空草稿中继承的密钥，单改名称或模型不会。取消编辑不改已保存的档案。 | 先确定协议与地址，再填密钥。手动输入的新密钥不再视为继承值，继续改地址时请自行核对。 |
 | 恢复普通备份中的模型档案 | 本机已有密钥仅在档案 ID、协议和基础地址都对应时沿用。恢复旧格式配置另按旧配置迁移。 | 换机后重新输入密钥，分别测试识别和助手。 |
@@ -27,13 +27,14 @@
 ## 什么数据会离开手机
 
 - **识别和助手。** 本地 OCR 可以在设备上运行。开启相应 AI 功能后，文字、图像、账单、相似历史样本或会话上下文可能传到[各自选中的模型服务](README.md#ai-账务助手与模型档案)。切换 AI 助手模型会保留当前会话。若不想把原有上下文带给另一家服务，先新建会话。
+- **助手附加指令。** 这段文字作为普通设置随 `.pk` 备份，也会随对话发给所选的助手模型。请勿填写口令、令牌或其他秘密。输入预览使用离线示例，不会请求模型。
 - **工具和诊断。** [AgentPrivacy](core/src/main/java/org/ezbook/server/agent/AgentPrivacy.kt) 和 [LogPrivacy](app/src/main/java/net/ankio/auto/storage/LogPrivacy.kt) 遮蔽凭据等敏感内容。工具结果仍可能含账户、商户、金额、地点或备注。分享前请逐项复查。助手的改账与规则提案要单独确认，查询时已有可能使用账务数据。
 - **外部应用。** URI 记账把字段交给目标应用，一木 MCP 可读取或修改远端账本。WebDAV 备份和 [NAS 账单导出](app/src/main/java/net/ankio/auto/export/BillExporter.kt) 是两条独立的数据传输路径。NAS 可导出已同步、待同步和待编辑的本地父单，备份加密开关不控制 NAS 导出。接收端重定向不能跨协议、主机或端口。
 - **上游服务。** 云规则下载和激活由 AutoAccounting 作者提供。「系统设置 › 规则与上游服务 › 启用上游规则上报」初始关闭。开启后在待识别数据页主动上报会把样本发给 `bin.ankio.net`。请先去除个人内容。
 
 ## 保管本机数据和备份
 
-只给需要的功能授权。记账结果通知可显示分类和金额，可在「交互设置」关闭，或在系统设置中隐藏锁屏通知内容。助手问答与压缩摘要保存在应用私有目录，可在助手里清空或删除会话。
+只给需要的功能授权。展开的记账结果通知可能显示分类、金额、账户、商户和账本。可在「交互设置」关闭，或在系统设置中隐藏锁屏通知内容。助手问答与压缩摘要保存在应用私有目录，可在助手里清空或删除会话。
 
 [系统备份规则](app/src/main/res/xml/data_extraction_rules.xml) 排除了云备份和设备迁移。应用自己的 [`.pk` 备份](app/src/main/java/net/ankio/auto/storage/backup/BackupFileManager.kt) 不包含助手会话，**普通备份仍含账单、原始识别数据和设置**。如需保护这些内容，请在创建备份前开启「加密新备份」，并把恢复码与文件分开保存。
 

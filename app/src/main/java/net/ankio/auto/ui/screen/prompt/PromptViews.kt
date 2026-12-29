@@ -25,16 +25,20 @@ import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignChip
+import net.ankio.auto.ui.screen.common.Segmented
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeText
+import org.ezbook.server.agent.systemPrompt
 import org.ezbook.server.analysis.PromptExamples
 import org.ezbook.server.settings.AiPrompt
 
 @Composable
-internal fun PromptComparison(original: String, draft: String) {
+internal fun PromptComparison(prompt: AiPrompt, draft: String) {
     val d = AnkioTheme.design
-    val lines = remember(original, draft) { diffLines(original, draft) }
+    val lines = remember(prompt, draft) {
+        diffLines(prompt.defaultText, if (prompt.appendOnly) prompt.stored(draft) else draft)
+    }
     val changes = remember(lines) { lines.filter { it.changed } }
     var onlyChanges by rememberSaveable { mutableStateOf(lines.size > 50) }
     val code = d.type.body.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
@@ -42,7 +46,8 @@ internal fun PromptComparison(original: String, draft: String) {
         Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
             ThemeIcon(Icons.Outlined.CheckCircle, null, Modifier.size(36.dp), d.colors.accent)
             Spacer(Modifier.height(10.dp))
-            ThemeText(stringResource(R.string.prompt_no_changes), d.type.body, d.colors.muted)
+            val empty = if (prompt.appendOnly) R.string.prompt_agent_unset else R.string.prompt_no_changes
+            ThemeText(stringResource(empty), d.type.body, d.colors.muted)
         }
         return
     }
@@ -82,12 +87,18 @@ internal fun PromptComparison(original: String, draft: String) {
 internal fun PromptPreview(prompt: AiPrompt, draft: String) {
     val d = AnkioTheme.design
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var native by rememberSaveable { mutableStateOf(true) }
+    val effective = prompt.effective(draft)
+    val system = remember(prompt, effective, native) {
+        if (prompt.appendOnly) systemPrompt(native, effective) else effective
+    }
     val code = d.type.body.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
     val hint = when (prompt) {
         AiPrompt.BILL -> R.string.prompt_bill_fields
         AiPrompt.ASSET -> R.string.prompt_asset_fields
         AiPrompt.CATEGORY -> R.string.prompt_category_fields
         AiPrompt.SUMMARY -> R.string.prompt_summary_fields
+        AiPrompt.AGENT -> R.string.prompt_agent_fields
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -97,20 +108,44 @@ internal fun PromptPreview(prompt: AiPrompt, draft: String) {
             stringResource(R.string.prompt_example_hint), d.type.rowSub, d.colors.accent,
             Modifier.fillMaxWidth().background(d.colors.accentSoft, RoundedCornerShape(14.dp)).padding(12.dp),
         )
+        if (prompt.appendOnly) {
+            // 只切换预览，不读取模型配置，也不改变聊天的工具模式。
+            Segmented(
+                listOf(true, false), native, onSelect = { native = it },
+                label = { stringResource(if (it) R.string.prompt_agent_native else R.string.prompt_agent_react) },
+                tag = { if (it) "prompt:native" else "prompt:react" },
+            )
+        }
         DesignCard {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ThemeText(stringResource(R.string.prompt_system), d.type.rowTitle, d.colors.text, Modifier.weight(1f))
+                    val title = if (prompt.appendOnly) R.string.prompt_agent_system else R.string.prompt_system
+                    ThemeText(stringResource(title), d.type.rowTitle, d.colors.text, Modifier.weight(1f))
                     CompactActionButton(
                         if (expanded) R.string.prompt_collapse else R.string.prompt_expand,
                         ActionTone.SECONDARY, "prompt:expand",
                     ) { expanded = !expanded }
                 }
-                if (draft.isBlank()) ThemeText(stringResource(R.string.prompt_blank), d.type.rowSub, d.colors.warm)
-                ThemeText(
-                    prompt.effective(draft), code, d.colors.text, Modifier.testTag("prompt:system"),
-                    maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                )
+                if (draft.isBlank()) {
+                    val empty = if (prompt.appendOnly) R.string.prompt_agent_unset else R.string.prompt_blank
+                    ThemeText(stringResource(empty), d.type.rowSub, d.colors.warm)
+                }
+                if (prompt.appendOnly && !expanded) {
+                    val scope = if (native) R.string.prompt_agent_native_scope else R.string.prompt_agent_react_scope
+                    ThemeText(stringResource(scope), d.type.body, d.colors.text)
+                    if (effective.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Column(Modifier.fillMaxWidth().background(d.colors.tonalLow, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                            ThemeText(stringResource(R.string.prompt_agent_extra), d.type.rowSub, d.colors.accent)
+                            ThemeText(effective, code, d.colors.text, Modifier.testTag("prompt:extra"))
+                        }
+                    }
+                } else {
+                    ThemeText(
+                        system, code, d.colors.text, Modifier.testTag("prompt:system"),
+                        maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         InputCard(prompt, hint)
@@ -124,7 +159,8 @@ private fun InputCard(prompt: AiPrompt, fields: Int, withImage: Boolean = false)
     val input = remember(prompt, withImage) { PromptExamples.userInput(prompt, withImage) }
     DesignCard {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeText(stringResource(R.string.prompt_user), d.type.rowTitle, d.colors.text)
+            val title = if (prompt.appendOnly) R.string.prompt_agent_user else R.string.prompt_user
+            ThemeText(stringResource(title), d.type.rowTitle, d.colors.text)
             ThemeText(stringResource(fields), d.type.rowSub, d.colors.accent)
             ThemeText(
                 input, d.type.body.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp), d.colors.text,

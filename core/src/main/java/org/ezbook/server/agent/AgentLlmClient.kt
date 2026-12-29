@@ -40,8 +40,10 @@ class AgentLlmClient(
         return supported
     }
 
-    fun stream(prompt: String, native: Boolean = profile.mode != "react"): Flow<AgentDelta> =
-        stream(listOf(Turn("user", AgentPrivacy(profile.key, "").conversation(prompt))), native, ModelReply(profile.thinking))
+    fun stream(prompt: String, native: Boolean = profile.mode != "react"): Flow<AgentDelta> {
+        val context = ConversationContext(this, AgentPrivacy(profile.key, ""), emptyList(), "", prompt)
+        return stream(context.payload(native), native, ModelReply(profile.thinking))
+    }
 
     private val id by lazy { profile.cacheId() }
 

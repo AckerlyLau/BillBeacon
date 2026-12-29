@@ -14,6 +14,7 @@ import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.page.settings.AgentSettings
 import okhttp3.mockwebserver.MockResponse
+import org.ezbook.server.agent.systemPrompt
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.constant.Setting
@@ -196,6 +197,38 @@ class AiProfilesTest : AppServerTestBase() {
             assertTrue("mask *** and ***" in body)
             assertFalse("fixture-" in body)
         }
+    }
+
+    @Test fun chatInstructionsReachBothToolModesImmediatelyAndStayOutOfRecognition() {
+        val active = AiModelProfile("book", "Receipt", AiProtocol.OPENAI_CHAT, license.url("/book").toString(), "small")
+        val pinned = active.copy(id = "chat", name = "Chat", baseUrl = license.url("/chat").toString(), model = "large")
+        PrefManager.saveAiProfile(active, "fixture-read-key")
+        PrefManager.saveAiProfile(pinned, "fixture-chat-key")
+        fun enqueue() = license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        fun systemMessage(): String {
+            val request = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+            val messages = JsonParser.parseString(request.body.readUtf8()).asJsonObject["messages"].asJsonArray
+            return messages.single { it.asJsonObject["role"].asString == "system" }.asJsonObject["content"].asString
+        }
+
+        assertEquals("", drive { AgentSettings.client().profile.extraInstructions })
+        for (native in listOf(true, false)) {
+            PrefManager.selectAgentAiProfile(if (native) "" else pinned.id)
+            val extra = if (native) "  先给结论\n    金额保留两位  " else "按周比较支出"
+            PrefManager.aiAgentExtraPrompt = extra
+            val client = drive { AgentSettings.client() }
+            assertEquals(if (native) active.id else pinned.id, client.profile.profileId)
+            assertEquals(extra, client.profile.extraInstructions)
+            enqueue()
+            drive { client.stream("对比收支", native).toList() }
+            assertEquals(systemPrompt(native, extra), systemMessage())
+        }
+        enqueue()
+        drive { AiAPI.request("识账专用", "合成通知").getOrThrow() }
+        assertEquals("识账专用", systemMessage())
+
+        PrefManager.aiAgentExtraPrompt = " \t\n　"
+        assertEquals("", drive { AgentSettings.client().profile.extraInstructions })
     }
 
     @Test fun agentAndRecognitionUseTheSameSnapshotIncludingEditsWithoutWaitingForRoom() {

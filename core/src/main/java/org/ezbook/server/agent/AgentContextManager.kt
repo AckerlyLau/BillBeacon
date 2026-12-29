@@ -66,6 +66,7 @@ internal class ConversationContext(
     question: String? = null,
 ) {
     private val profile = client.profile
+    private val instructions = profile.extraInstructions.takeIf { it.isNotBlank() }?.let(privacy::conversation).orEmpty()
     private var pairs = history.map { ConversationPair(privacy.conversation(it.question), privacy.conversation(it.answer)) }
     private var memory = safeSummary(summary)
     private val current = question?.let(privacy::conversation)
@@ -92,7 +93,7 @@ internal class ConversationContext(
             if (current != null) user(current)
             addAll(steps)
         }
-        return profile.request(turns, native)
+        return profile.request(turns, native, instructions = instructions)
     }
 
     fun foldTools() {

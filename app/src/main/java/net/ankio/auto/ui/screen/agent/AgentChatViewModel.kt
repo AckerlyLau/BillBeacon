@@ -133,6 +133,7 @@ internal class AgentChatViewModel : ViewModel() {
     private var estimateJob: Job? = null
     private var profileId = ""
     private var endpoint = ""
+    private var extraInstructions = ""
     private var initialized = false
     private var handoff: Job? = null
 
@@ -159,9 +160,11 @@ internal class AgentChatViewModel : ViewModel() {
         val profile = client.profile
         val protocol = profile.protocol.takeIf { profile.model.isNotBlank() }
         if (profileId == profile.profileId && endpoint == profile.endpoint && custom == profile.custom &&
-            model == profile.model && modelProtocol == protocol && contextLength == profile.contextLength) return
+            model == profile.model && modelProtocol == protocol && contextLength == profile.contextLength &&
+            extraInstructions == profile.extraInstructions) return
         profileId = profile.profileId
         endpoint = profile.endpoint
+        extraInstructions = profile.extraInstructions
         custom = profile.custom
         model = profile.model
         modelProtocol = protocol

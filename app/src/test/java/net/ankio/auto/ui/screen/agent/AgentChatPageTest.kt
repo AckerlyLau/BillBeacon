@@ -529,6 +529,32 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("ai:choices").assertDoesNotExist()
     }
 
+    @Test fun returningFromInstructionsReestimatesTheSameModelWithoutSending() {
+        val vm = AgentChatViewModel()
+        val resume = mutableStateOf(0)
+        compose.setContent {
+            LaunchedEffect(resume.value) { vm.refresh("") }
+            TestTheme { AgentChatScreen(vm, null) {} }
+        }
+        waitUntil { vm.model == "custom-m" }
+        ask("本月交通", "示例答复", 30720)
+        assertTrue(vm.usageMeasured)
+        compose.runOnIdle {
+            PrefManager.aiAgentExtraPrompt = "先列出变化最大的三项。"
+            resume.value++
+        }
+        waitUntil { !vm.usageMeasured && vm.usedTokens > 0 }
+        val withInstructions = vm.usedTokens
+        compose.runOnIdle {
+            PrefManager.aiAgentExtraPrompt = ""
+            resume.value++
+        }
+        waitUntil { vm.usedTokens in 1 until withInstructions }
+        assertEquals("custom-m", vm.model)
+        compose.onNodeWithText("示例答复").assertExists()
+        assertEquals(1, license.requestCount)
+    }
+
     @Test fun modelChipSwitchesOnlyTheAssistantResetsUsageAndKeepsTheConversation() {
         PrefManager.saveAiProfile(AiModelProfile("independent", "Personal", AiProtocol.GEMINI,
             license.url("/gem/v1beta").toString(), "custom-m"), "only-for-agent")

@@ -195,6 +195,9 @@ object SettingUtils {
     suspend fun aiSummaryPrompt(): String = prompt(AiPrompt.SUMMARY)
     suspend fun setAiSummaryPrompt(value: String) = setPrompt(AiPrompt.SUMMARY, value)
 
+    suspend fun aiAgentExtraPrompt(): String = prompt(AiPrompt.AGENT)
+    suspend fun setAiAgentExtraPrompt(value: String) = setPrompt(AiPrompt.AGENT, value)
+
     // —— AI 接入参数 ——
 
     /** 后端统一 API Key */

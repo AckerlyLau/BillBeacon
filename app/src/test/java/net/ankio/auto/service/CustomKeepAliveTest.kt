@@ -66,6 +66,7 @@ class CustomKeepAliveTest : AppServerTestBase() {
             Setting.AI_PROFILES, Setting.AI_ACTIVE_PROFILE_ID, Setting.AI_AGENT_PROFILE_ID,
             Setting.API_PROVIDER, Setting.API_URI, Setting.API_MODEL, Setting.AI_BILL_RECOGNITION_PROMPT,
             Setting.AI_ASSET_MAPPING_PROMPT, Setting.AI_CATEGORY_RECOGNITION_PROMPT, Setting.AI_SUMMARY_PROMPT,
+            Setting.AI_AGENT_EXTRA_PROMPT,
             Setting.AI_MONTHLY_SUMMARY, Setting.RULE_MATCH_INCLUDE_DISABLED, Setting.DEBUG_MODE,
         )
         assertEquals(expected, body.keys)

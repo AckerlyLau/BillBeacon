@@ -22,6 +22,7 @@ class AgentOptions(
     val contextLength: Int = DefaultData.AGENT_CONTEXT_LENGTH,
     val maxOutputTokens: Int = DefaultData.AGENT_MAX_OUTPUT_TOKENS,
     val compactThreshold: Int = DefaultData.AGENT_COMPACT_THRESHOLD,
+    val extraInstructions: String = "",
 )
 
 class AgentProfile(
@@ -32,6 +33,7 @@ class AgentProfile(
     val maxOutputTokens: Int = DefaultData.AGENT_MAX_OUTPUT_TOKENS,
     val compactThreshold: Int = DefaultData.AGENT_COMPACT_THRESHOLD,
     val profileId: String = "",
+    val extraInstructions: String = "",
 ) {
     internal val outputLimit = maxOutputTokens.takeIf { it in 1 until contextLength }
     val maxOutputReserve = outputReserve(contextLength, maxOutputTokens)
@@ -77,6 +79,7 @@ object AgentProfileResolver {
             options.maxOutputTokens,
             options.compactThreshold.takeIf { it in 50..95 } ?: DefaultData.AGENT_COMPACT_THRESHOLD,
             profileId = profile?.id.orEmpty(),
+            extraInstructions = options.extraInstructions.ifBlank { "" },
         )
     }
 }
