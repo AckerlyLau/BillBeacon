@@ -7,11 +7,18 @@ import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.Lifecycle
 import net.ankio.auto.R
 import net.ankio.auto.service.BillNotification
@@ -21,7 +28,9 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.page.settings.InteractionPreferencePage
 import net.ankio.auto.ui.page.settings.openLiveUpdateSettings
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.BillResultClickAction
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.constant.Setting
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -30,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 
@@ -41,6 +51,54 @@ class InteractionLiveUpdateTest : AppServerTestBase() {
     @After fun cancelPreview() = BillNotification.cancelTestLiveUpdate()
 
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun resultTapChoicesFitNarrowChineseScreen() = checkResultTapChoices()
+
+    @Test
+    @Config(qualifiers = "en-rUS-w320dp-h680dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun resultTapChoicesFitNarrowEnglishScreen() = checkResultTapChoices()
+
+    private fun checkResultTapChoices() {
+        val page = InteractionPreferencePage()
+        compose.setContent { page.Render(null) }
+        val toggle = compose.onNodeWithTag(PrefsTags.item("billResultNotification"))
+        val action = compose.onNodeWithTag(PrefsTags.item("billResultClickAction"))
+        val prefs = app.getSharedPreferences("it", 0)
+        fun checkLabel(label: Int) {
+            val text = app.getString(label)
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            val layout = layouts.single()
+            assertEquals(text, 1, layout.lineCount)
+            assertFalse(text, layout.isLineEllipsized(0))
+            assertEquals(text, text.length, layout.getLineEnd(0))
+        }
+        fun choose(option: Int, label: Int, value: String) {
+            action.performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText(app.getString(option)).assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            checkLabel(label)
+            assertEquals(value, prefs.getString(Setting.BILL_RESULT_CLICK_ACTION, null))
+            assertEquals(value, PrefManager.billResultClickAction)
+        }
+
+        action.performScrollTo().assertIsEnabled()
+        checkLabel(R.string.bill_result_target_book_app)
+        choose(R.string.bill_result_open_bills, R.string.bill_result_target_bills, BillResultClickAction.BILLS)
+        choose(R.string.bill_result_open_buffer, R.string.bill_result_target_buffer, BillResultClickAction.BUFFER)
+        toggle.performScrollTo().performClick()
+        action.performScrollTo().assertIsNotEnabled().assertHasNoClickAction()
+        checkLabel(R.string.bill_result_target_buffer)
+        toggle.performScrollTo().performClick()
+        action.performScrollTo().assertIsEnabled()
+        checkLabel(R.string.bill_result_target_buffer)
+        choose(R.string.bill_result_open_book_app, R.string.bill_result_target_book_app, BillResultClickAction.BOOK_APP)
+    }
 
     @Test fun permissionRecheckedWhenReturningAndTestPostsOnlyWhenAllowed() {
         ToastUtils.init(app)

@@ -15,7 +15,7 @@ tasks.register<Delete>("clean") {
 
 // 版本号：CI 可通过 -PversionName=... / -PversionCode=... 覆盖
 extra.set("appVersionName",
-    providers.gradleProperty("versionName").orElse("1.2.9").get()
+    providers.gradleProperty("versionName").orElse("1.3.0").get()
 )
 extra.set("appVersionCode",
     providers.gradleProperty("versionCode").map { it.toInt() }.orElse(

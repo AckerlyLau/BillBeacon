@@ -18,6 +18,7 @@ import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.screen.prefs.AiAssistantPrefs
 import net.ankio.auto.ui.screen.prefs.PromptEntry
+import net.ankio.auto.utils.BillResultClickAction
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -47,11 +48,11 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     private fun setting(k: String) = runBlocking { Db.get().settingDao().query(k)?.value }
 
-    private fun reloadPromptPreferences(): SharedPreferences {
+    private fun reloadPreferences(): SharedPreferences {
         // 模拟重启，避免继续使用恢复前缓存的偏好对象。
         val installed = app.dataDir.resolve("shared_prefs/settings.xml")
-        installed.copyTo(installed.resolveSibling("restored-prompts.xml"))
-        return app.getSharedPreferences("restored-prompts", 0).also { PrefManager.useForTest(it) }
+        installed.copyTo(installed.resolveSibling("restored-settings.xml"))
+        return app.getSharedPreferences("restored-settings", 0).also { PrefManager.useForTest(it) }
     }
 
     @Test fun promptDefaultsAndCustomTextSurviveBackupAndRestore() {
@@ -75,7 +76,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         drive { BackupFileManager(app).packData(archive.path) }
         expected.keys.forEach { store.setStr(it.key, "恢复前的值") }
         drive { BackupFileManager(app).unpackData(archive) }
-        val restored = reloadPromptPreferences()
+        val restored = reloadPreferences()
         expected.forEach { (entry, text) ->
             assertEquals(text, restored.getString(entry.type.key, null))
             assertEquals(text, store.str(entry.key))
@@ -108,7 +109,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         ZipUtils.zipAll(source, archive.path, excludeRootDir = true)
         PrefManager.aiAgentExtraPrompt = "恢复前的附加指令"
         drive { BackupFileManager(app).unpackData(archive) }
-        val restored = reloadPromptPreferences()
+        val restored = reloadPreferences()
         assertEquals(legacy.keys, PromptEntry.entries.filterNot { it.type.appendOnly }.map { it.type.key }.toSet())
         assertFalse(restored.contains(Setting.AI_AGENT_EXTRA_PROMPT))
         assertEquals("", PrefManager.aiAgentExtraPrompt)
@@ -133,6 +134,44 @@ class BackupRoundTripTest : AppServerTestBase() {
         }
     }
 
+    @Test fun billResultDestinationRoundTripsAsAnOrdinarySettingWithoutRoom() {
+        val key = Setting.BILL_RESULT_CLICK_ACTION
+        val manager = BackupFileManager(app)
+        val archive = app.cacheDir.resolve("notification.pk")
+        PrefManager.billResultClickAction = BillResultClickAction.BUFFER
+        drive { PrefManager.syncAllToBackend() }
+        assertNull(setting(key))
+        drive { manager.packData(archive.path) }
+        PrefManager.billResultClickAction = BillResultClickAction.BILLS
+        drive { manager.unpackData(archive) }
+        val restored = reloadPreferences()
+        assertEquals("buffer", restored.getString(key, null))
+        assertEquals(BillResultClickAction.BUFFER, PrefManager.billResultClickAction)
+        drive { PrefManager.syncAllToBackend() }
+        assertNull(setting(key))
+    }
+
+    @Test fun v129BackupRestoresNotificationsWithoutInheritingANewerTapDestination() {
+        val source = app.cacheDir.resolve("v129-notifications").apply { mkdirs() }
+        source.resolve("auto.index").writeText(
+            """{"version":203,"versionName":"1.2.9","packageName":"com.ackerly.billbeacon"}"""
+        )
+        PreferencesSnapshot.backup(app.dataDir, source, mapOf(
+            "setting_bill_result_notification" to false,
+            "bill_live_update" to true,
+        ))
+        drive { DatabaseAPI.exportSnapshot(source.resolve("auto.db")) }
+        val archive = app.cacheDir.resolve("v129-notifications.pk")
+        ZipUtils.zipAll(source, archive.path, excludeRootDir = true)
+
+        PrefManager.billResultClickAction = BillResultClickAction.BILLS
+        drive { BackupFileManager(app).unpackData(archive) }
+        assertFalse(reloadPreferences().contains(Setting.BILL_RESULT_CLICK_ACTION))
+        assertEquals("book_app", PrefManager.billResultClickAction)
+        assertFalse(PrefManager.billResultNotification)
+        assertTrue(PrefManager.billLiveUpdate)
+    }
+
     @Test fun liveUpdatePreferenceRoundTripsWithoutMirroringIntoRoom() {
         PrefManager.billLiveUpdate = true
         drive { PrefManager.syncAllToBackend() }
@@ -141,10 +180,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         drive { BackupFileManager(app).packData(archive.path) }
         PrefManager.billLiveUpdate = false
         drive { BackupFileManager(app).unpackData(archive) }
-        // 模拟重启后从实际安装的 settings.xml 导入，避免沿用测试进程的内存偏好。
-        val settings = app.dataDir.resolve("shared_prefs/settings.xml")
-        settings.copyTo(settings.resolveSibling("restored-live.xml"))
-        PrefManager.useForTest(app.getSharedPreferences("restored-live", 0))
+        reloadPreferences()
         assertTrue(PrefManager.billLiveUpdate)
         assertNull(setting(Setting.BILL_LIVE_UPDATE))
     }
@@ -217,14 +253,15 @@ class BackupRoundTripTest : AppServerTestBase() {
             comment = recovery?.let { BackupKey.ARCHIVE_TAG })
         net.lingala.zip4j.ZipFile(archive).use { assertEquals(encrypted, it.isEncrypted) }
         assertNull(drive { BillAPI.get(id) })
+        PrefManager.billResultClickAction = BillResultClickAction.BILLS
+        app.getSharedPreferences("settings", 0).edit()
+            .putString(Setting.BILL_RESULT_CLICK_ACTION, BillResultClickAction.BILLS).commit()
         drive { manager.unpackData(archive, recovery) }
         assertEquals(12.5, drive { BillAPI.get(id) }!!.money, 0.0)
-        // 宿主不启动新进程。用新名称让 Android 重新读取已还原的 XML，绕过旧偏好对象的缓存。
-        val installed = File(app.applicationInfo.dataDir, "shared_prefs")
-        installed.resolve("settings.xml").copyTo(installed.resolve("reloaded.xml"))
-        val restored = app.getSharedPreferences("reloaded", 0)
+        val restored = reloadPreferences()
         assertEquals(selected, restored.getString(Setting.BOOK_APP_ID, null))
-        PrefManager.useForTest(restored)
+        assertFalse(restored.contains(Setting.BILL_RESULT_CLICK_ACTION))
+        assertEquals("book_app", PrefManager.billResultClickAction)
         val expected = if (selected == "net.ankio.auto") BuildConfig.APPLICATION_ID else selected
         assertEquals(expected, PrefManager.bookApp)
         assertEquals(expected, AppAdapterManager.adapter().pkg)
@@ -654,7 +691,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.lastBackupTime = 4_000_000_000L
         PrefManager.autoBackup = true
         PrefManager.aiBillRecognitionPrompt = "A < B & C\n你好"
-        app.getSharedPreferences("it", 0).edit().putBoolean("_mmkv_migrated_v1", true).commit()
+        app.getSharedPreferences("it", 0).edit().putBoolean("_mmkv_migrated_v1", true)
+            .putString(Setting.BILL_RESULT_CLICK_ACTION, "unknown").commit()
         app.filesDir.resolve("mmkv").apply { mkdirs() }.resolve("settings").writeText("dead-$password")
         val id = drive {
             val id = BillAPI.put(BillInfoModel(money = 23.0, remark = "order-$password"))
@@ -673,6 +711,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(4_000_000_000L, prefs.getLong(Setting.LAST_BACKUP_TIME, 0L))
         assertTrue(prefs.getBoolean(Setting.AUTO_BACKUP, false))
         assertEquals(PrefManager.aiBillRecognitionPrompt, prefs.getString(Setting.AI_BILL_RECOGNITION_PROMPT, ""))
+        assertEquals("book_app", prefs.getString(Setting.BILL_RESULT_CLICK_ACTION, null))
         assertFalse(prefs.contains("_mmkv_migrated_v1"))
         assertTrue(Setting.credentialKeys.none(prefs::contains))
         drive { manager.unpackData(file) }

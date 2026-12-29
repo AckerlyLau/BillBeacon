@@ -78,6 +78,7 @@ object DefaultData {
     // -------- 通知设置 --------
     const val TOAST_STYLE = "system"
     const val BILL_RESULT_NOTIFICATION = true
+    const val BILL_RESULT_CLICK_ACTION = "book_app"
     const val BILL_ATTENTION_NOTIFICATION = true
     const val BILL_LIVE_UPDATE = false
     val TOAST_POSITION: String = "bottom"                           // 提醒默认位置：底部

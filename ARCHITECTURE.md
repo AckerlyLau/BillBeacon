@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.2.9。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.0。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -18,7 +18,9 @@
 
 ## 页面与主题
 
-[HomeActivity](app/src/main/java/net/ankio/auto/ui/activity/HomeActivity.kt) 承载 [HomeScreen](app/src/main/java/net/ankio/auto/ui/screen/home/HomeScreen.kt)。底栏依次为首页、账单、AI、设置。子页由 [NavRegistry](app/src/main/java/net/ankio/auto/ui/nav/NavRegistry.kt) 注册，入栈从右侧滑入，返回时向右滑出。点记账结果通知会优先拉起当前外部记账应用，本地模式或启动失败时回到缓冲区的「已提交」。待办通知按动作定位缓冲区筛选项或回到前台发起同步。
+[HomeActivity](app/src/main/java/net/ankio/auto/ui/activity/HomeActivity.kt) 承载 [HomeScreen](app/src/main/java/net/ankio/auto/ui/screen/home/HomeScreen.kt)。底栏依次为首页、账单、AI、设置。子页由 [NavRegistry](app/src/main/java/net/ankio/auto/ui/nav/NavRegistry.kt) 注册，入栈从右侧滑入，返回时向右滑出。
+
+[BillNotification](app/src/main/java/net/ankio/auto/service/BillNotification.kt) 发送的普通记账结果通知和结果胶囊共用 `ACTION_RESULT`。冷启动和 `onNewIntent` 都由 `HomeActivity` 先撤下结果通知，再读取 `PrefManager.billResultClickAction`。默认的 `book_app` 复用[账单页的外部启动逻辑](app/src/main/java/net/ankio/auto/ui/page/BillPage.kt)，本地账本或启动失败时回退到已提交记录。`bills` 回到 `NavRegistry.TABS` 并选中 `HomeTabs.ORDER`，`buffer` 直接打开 `BufferFilter.COMMITTED`。应用内导航用递增序号区分对同一目标的多次点击。待复核、同步失败与待前台同步各自按原动作处理。
 
 - **主题层**集中在 [net.ankio.theme](app/src/main/java/net/ankio/theme/)。[Theme.kt](app/src/main/java/net/ankio/theme/Theme.kt) 负责官方 Material 3 接入及显示比例，[DesignTokens.kt](app/src/main/java/net/ankio/theme/DesignTokens.kt) 定义 Beacon Tonal 的颜色、排版和尺寸。固定配色支持浅深色，外观设置还提供动态取色、自选主题色和 AMOLED 黑色模式。
 - **通用组件**从 `AnkioTheme.design` 取值。[Design.kt](app/src/main/java/net/ankio/auto/ui/screen/common/Design.kt) 提供页头、卡片、状态标签和宫格。业务页复用这些组件和主题封装，不直接导入 Material 3。窄屏下优先保证金额、可点击区域和确认按钮可见。

@@ -49,6 +49,17 @@ import org.ezbook.server.ledger.yimu.YiMuMergeLevel
 import org.ezbook.server.settings.CaptureConfigMirror
 import org.ezbook.server.settings.SettingUtils
 
+internal object BillResultClickAction {
+    const val BOOK_APP = DefaultData.BILL_RESULT_CLICK_ACTION
+    const val BILLS = "bills"
+    const val BUFFER = "buffer"
+
+    fun normalize(value: String?): String = when (value) {
+        BILLS -> BILLS
+        BUFFER -> BUFFER
+        else -> BOOK_APP
+    }
+}
 
 /**
  * 偏好设置管理器
@@ -208,6 +219,7 @@ object PrefManager {
                     in booleanSettings -> store.getBoolean(key, false)
                     in integerSettings -> store.getInt(key, 0)
                     Setting.LAST_BACKUP_TIME, YIMU_ENDPOINT_CHANGED_AT -> store.getLong(key, 0L)
+                    Setting.BILL_RESULT_CLICK_ACTION -> billResultClickAction
                     else -> {
                         val raw = store.getString(key, null) ?: continue
                         AiPrompt.entries.firstOrNull { it.key == key }?.stored(raw) ?: raw
@@ -1044,6 +1056,10 @@ object PrefManager {
     var billResultNotification: Boolean
         get() = getBoolean(Setting.BILL_RESULT_NOTIFICATION, DefaultData.BILL_RESULT_NOTIFICATION)
         set(value) = putBoolean(Setting.BILL_RESULT_NOTIFICATION, value)
+
+    var billResultClickAction: String
+        get() = BillResultClickAction.normalize(getString(Setting.BILL_RESULT_CLICK_ACTION, BillResultClickAction.BOOK_APP))
+        set(value) = putString(Setting.BILL_RESULT_CLICK_ACTION, BillResultClickAction.normalize(value))
 
     var billAttentionNotification: Boolean
         get() = getBoolean(Setting.BILL_ATTENTION_NOTIFICATION, DefaultData.BILL_ATTENTION_NOTIFICATION)

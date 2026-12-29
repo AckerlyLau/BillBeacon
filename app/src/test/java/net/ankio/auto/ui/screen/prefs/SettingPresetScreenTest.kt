@@ -3,7 +3,9 @@ package net.ankio.auto.ui.screen.prefs
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +21,7 @@ import net.ankio.auto.ui.page.settings.AIAssistantPreferencePage
 import net.ankio.auto.ui.page.settings.InteractionPreferencePage
 import net.ankio.auto.ui.page.settings.RecordingPreferencePage
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.BillResultClickAction
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.db.model.RuleModel
 import org.junit.Assert.*
@@ -115,6 +118,34 @@ class SettingPresetScreenTest : AppServerTestBase() {
         assertTrue(PrefManager.billLiveUpdate)
         assertFalse(PrefManager.billResultNotification)
         assertTrue(PrefManager.landscapeDnd)
+    }
+
+    @Config(sdk = [36], shadows = [PromotionManager::class])
+    @Test fun resultDestinationIsIndependentOfNotificationPresets() {
+        PromotionManager.allowed = true
+        PrefManager.billLiveUpdate = false
+        PrefManager.billResultClickAction = BillResultClickAction.BILLS
+        val page = InteractionPreferencePage()
+        compose.setContent { page.Render(null) }
+        val action = PrefsTags.item("billResultClickAction")
+        fun applyPreset(id: String) {
+            select("notificationPreset", id)
+            compose.onNodeWithTag("preset:diff:billResultClickAction").assertDoesNotExist()
+            click("preset:apply")
+        }
+
+        applyPreset("live")
+        assertEquals(BillResultClickAction.BILLS, PrefManager.billResultClickAction)
+        click(action)
+        compose.onNodeWithText(app.getString(R.string.bill_result_open_buffer)).performClick()
+        compose.onNodeWithTag(PrefsTags.item("notificationPreset")).performScrollTo()
+            .assertTextContains(app.getString(R.string.preset_live))
+        applyPreset("quiet")
+        compose.onNodeWithTag(action).assertIsNotEnabled()
+        assertEquals(BillResultClickAction.BUFFER, PrefManager.billResultClickAction)
+        applyPreset("full")
+        compose.onNodeWithTag(action).performScrollTo().assertTextContains(app.getString(R.string.bill_result_target_buffer))
+        assertEquals(BillResultClickAction.BUFFER, PrefManager.billResultClickAction)
     }
 
     @Config(sdk = [36], shadows = [PromotionManager::class])

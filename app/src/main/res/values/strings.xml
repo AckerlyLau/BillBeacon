@@ -857,7 +857,14 @@
     <string name="setting_toast_style_summary">System toasts may be hidden in the background. Without overlay permission, color bubbles use system toasts.</string>
     <string name="setting_toast_position_summary">Applies to floating bubbles and duplicate bill alerts.</string>
     <string name="setting_bill_result_notification">Notify when a bill is recorded</string>
-    <string name="setting_bill_result_notification_summary">Tap the notification to open your ledger app or view submitted bills.</string>
+    <string name="setting_bill_result_notification_summary">Choose what opens when you tap a result notification.</string>
+    <string name="setting_bill_result_click_action">Tap to open</string>
+    <string name="bill_result_open_book_app">Open your current ledger app (default)</string>
+    <string name="bill_result_open_bills">Open the BillBeacon bill list</string>
+    <string name="bill_result_open_buffer">Open submitted bills in BillBeacon’s buffer</string>
+    <string name="bill_result_target_book_app">Current ledger app</string>
+    <string name="bill_result_target_bills">BillBeacon bill list</string>
+    <string name="bill_result_target_buffer">Submitted bills</string>
     <string name="setting_bill_attention_notification_summary">Notify me about bills that need review, pending sync and sync failures.</string>
     <string name="toast_position_top">Top</string>
     <string name="toast_position_center">Center</string>

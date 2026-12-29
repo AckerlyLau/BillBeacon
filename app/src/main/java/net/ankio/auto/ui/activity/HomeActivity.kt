@@ -47,8 +47,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import net.ankio.auto.ui.screen.bill.BufferFilter
 import net.ankio.auto.ui.screen.home.HomeScreen
+import net.ankio.auto.ui.screen.home.HomeTabs
 import net.ankio.auto.ui.vm.HomeActivityVm
 import net.ankio.auto.update.RuleUpdateHelper
+import net.ankio.auto.utils.BillResultClickAction
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 
@@ -66,33 +68,40 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
     private var syncRequested = false
 
+    private sealed interface Destination {
+        data class Tab(val tab: HomeTabs) : Destination
+        data class Buffer(val filter: BufferFilter) : Destination
+    }
+
     private var navigationToken = 0
-    private var pendingNavigation by mutableStateOf<Pair<Int, BufferFilter>?>(null)
+    private var pendingNavigation by mutableStateOf<Pair<Int, Destination>?>(null)
 
     private fun readNotification(intent: Intent, coldStart: Boolean = false) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val filter = when (intent.action) {
+        val destination = when (intent.action) {
             BillNotification.ACTION_RESULT -> {
                 BillNotification.cancelResult(this)
-                if (launchExternalLedger(this, PrefManager.bookApp)) {
+                val action = PrefManager.billResultClickAction
+                if (action == BillResultClickAction.BOOK_APP && launchExternalLedger(this, PrefManager.bookApp)) {
                     intent.action = null
                     pendingNavigation = null
                     if (coldStart && isTaskRoot) finish()
                     return
                 }
-                BufferFilter.COMMITTED
+                if (action == BillResultClickAction.BILLS) Destination.Tab(HomeTabs.ORDER)
+                else Destination.Buffer(BufferFilter.COMMITTED)
             }
-            BillNotification.ACTION_REVIEW -> BufferFilter.PENDING_REVIEW
+            BillNotification.ACTION_REVIEW -> Destination.Buffer(BufferFilter.PENDING_REVIEW)
             BillNotification.ACTION_UNCOMMITTED -> {
                 BillNotification.cancelSyncFailed(this)
-                BufferFilter.UNCOMMITTED
+                Destination.Buffer(BufferFilter.UNCOMMITTED)
             }
             BillNotification.ACTION_PENDING_SYNC -> null
             else -> return
         }
         intent.action = null
-        if (filter == null) syncRequested = true
-        else pendingNavigation = ++navigationToken to filter
+        if (destination == null) syncRequested = true
+        else pendingNavigation = ++navigationToken to destination
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,16 +160,24 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
         val controller = rememberNavController()
         navController = controller
-        // 导航图由 HomeScreen 安装。只消费前台最新的一次点击，同一筛选也能再次到达。
-        val request = pendingNavigation
-        LaunchedEffect(controller, request) {
-            if (request != null) lifecycle.withResumed {
-                if (pendingNavigation == request) {
-                    navigator.navigate(R.id.billBufferPage, BillBufferPage.filterArgs(request.second))
-                    pendingNavigation = null
+        CompositionLocalProvider(LocalAppNavigator provides navigator) {
+            HomeScreen(controller) { switchTab -> HandleNotification(switchTab) }
+        }
+    }
+
+    /** 仅前台消费最新一次点击，递增序号让相同目的地也可再次到达。 */
+    @Composable
+    private fun HandleNotification(switchTab: (HomeTabs) -> Unit) {
+        val request = pendingNavigation ?: return
+        LaunchedEffect(request) {
+            lifecycle.withResumed {
+                if (pendingNavigation != request) return@withResumed
+                when (val target = request.second) {
+                    is Destination.Tab -> switchTab(target.tab)
+                    is Destination.Buffer -> navigator.navigate(R.id.billBufferPage, BillBufferPage.filterArgs(target.filter))
                 }
+                pendingNavigation = null
             }
         }
-        CompositionLocalProvider(LocalAppNavigator provides navigator) { HomeScreen(controller) }
     }
 }

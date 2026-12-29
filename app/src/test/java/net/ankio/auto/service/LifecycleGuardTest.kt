@@ -14,23 +14,33 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.navigation.NavHostController
 import net.ankio.auto.BuildConfig
+import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.FloatingWindowTriggerActivity
 import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.activity.MainActivity
+import net.ankio.auto.ui.nav.NavRegistry
 import net.ankio.auto.ui.page.launchExternalLedger
+import net.ankio.auto.ui.screen.bill.BillTags
 import net.ankio.auto.ui.screen.bill.BufferFilter
+import net.ankio.auto.ui.screen.home.HomeTabs
 import net.ankio.auto.ui.utils.ToastUtils
+import net.ankio.auto.utils.BillResultClickAction
 import net.ankio.auto.utils.PrefManager
 import net.ankio.tap.TapBackDetector
 import net.ankio.tap.TapBuiltinModel
@@ -46,6 +56,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -183,23 +194,125 @@ class LifecycleGuardTest : AppServerTestBase() {
         return target
     }
 
+    private fun resultClick(): Intent {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        BillNotification.showResult(app, BillInfoModel(money = 18.0))
+        return Intent(shadowOf(shadowOf(manager).getNotification(7201).contentIntent).savedIntent)
+    }
+
+    private fun startWithInternalResult(action: String): ActivityController<HomeActivity> {
+        PrefManager.autoCheckRuleUpdate = false
+        PrefManager.helpDocumentationOpened = true
+        PrefManager.bookApp = "test.billbeacon.ledger"
+        installLedger(PrefManager.bookApp)
+        PrefManager.billResultClickAction = action
+        ToastUtils.init(app)
+        val home = Robolectric.buildActivity(HomeActivity::class.java, resultClick())
+        shadowOf(home.get()).setIsTaskRoot(true)
+        return home.setup()
+    }
+
+    private fun assertInternalResult(home: HomeActivity) {
+        assertNull(shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(7201))
+        assertNull(home.intent.action)
+        assertFalse(home.isFinishing)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun billsResultReturnsToOneTabOnColdStartRepeatAndPausedNestedPages() {
+        val home = startWithInternalResult(BillResultClickAction.BILLS)
+        fun tab(tab: HomeTabs) = compose.onNode(
+            hasText(app.getString(tab.titleResId)) and hasAnyAncestor(hasTestTag("home:tabs"))
+        )
+        fun expectBills() {
+            tab(HomeTabs.ORDER).assertIsSelected()
+            compose.onNodeWithTag(BillTags.SEARCH).assertIsDisplayed()
+            assertInternalResult(home.get())
+        }
+        try {
+            expectBills()
+            val nav = getField<NavHostController>(home.get(), "navController")
+            val tabs = compose.runOnIdle { nav.currentBackStackEntry!! }
+            assertEquals(NavRegistry.TABS, tabs.destination.route)
+            home.newIntent(resultClick())
+            expectBills()
+            compose.runOnIdle { assertSame(tabs, nav.currentBackStackEntry) }
+
+            compose.onNodeWithTag(BillTags.BUFFER).performClick()
+            compose.onNodeWithTag("buffer:filter:ALL").assertIsSelected()
+            home.newIntent(resultClick())
+            expectBills()
+            compose.runOnIdle { assertSame(tabs, nav.currentBackStackEntry) }
+
+            tab(HomeTabs.SETTING).performClick()
+            compose.runOnIdle { home.get().navigator.navigate(R.id.interactionPreferencePage) }
+            compose.runOnIdle { home.get().navigator.navigate(R.id.pageSignaturesPage) }
+            val top = compose.runOnIdle { nav.currentBackStackEntry!! }
+            assertEquals(NavRegistry.PAGE, top.destination.route)
+            home.pause().newIntent(resultClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertSame(top, nav.currentBackStackEntry)
+            home.resume()
+            expectBills()
+            compose.runOnIdle {
+                assertSame(tabs, nav.currentBackStackEntry)
+                assertNull(nav.previousBackStackEntry)
+            }
+
+            tab(HomeTabs.SETTING).performClick()
+            home.newIntent(resultClick().addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+            tab(HomeTabs.SETTING).assertIsSelected()
+            home.recreate()
+            tab(HomeTabs.SETTING).assertIsSelected()
+            home.newIntent(resultClick())
+            expectBills()
+        } finally {
+            home.pause().stop().destroy()
+        }
+    }
+
+    @Test fun bufferResultSkipsInstalledLedgerAndExternalSuccessSupersedesPausedNavigation() {
+        val home = startWithInternalResult(BillResultClickAction.BUFFER)
+        try {
+            val committed = compose.onNodeWithTag("buffer:filter:COMMITTED")
+            committed.assertIsSelected()
+            assertInternalResult(home.get())
+            compose.onNodeWithTag("buffer:filter:ALL").performScrollTo().performClick()
+            home.newIntent(resultClick())
+            committed.assertIsSelected()
+            assertInternalResult(home.get())
+
+            home.pause()
+            PrefManager.billResultClickAction = BillResultClickAction.BILLS
+            home.newIntent(resultClick())
+            PrefManager.billResultClickAction = BillResultClickAction.BOOK_APP
+            home.newIntent(resultClick())
+            assertEquals(PrefManager.bookApp, shadowOf(app).nextStartedActivity.component?.packageName)
+            home.resume()
+            committed.assertIsSelected()
+            assertInternalResult(home.get())
+        } finally {
+            home.pause().stop().destroy()
+        }
+    }
+
     @Test fun resultOpensExternalLedgerAndFinishesOnlyTheColdRoot() {
         PrefManager.autoCheckRuleUpdate = false
         PrefManager.bookApp = "test.billbeacon.ledger"
         val target = installLedger(PrefManager.bookApp)
         val manager = app.getSystemService(NotificationManager::class.java)
-        BillNotification.showResult(app, BillInfoModel(money = 18.0))
-        val click = Intent(shadowOf(shadowOf(manager).getNotification(7201).contentIntent).savedIntent)
-        val home = Robolectric.buildActivity(HomeActivity::class.java, click)
-        shadowOf(home.get()).setIsTaskRoot(true)
-        home.create()
-        try {
-            assertEquals(target, shadowOf(app).nextStartedActivity.component)
-            assertNull(shadowOf(manager).getNotification(7201))
-            assertNull(home.get().intent.action)
-            assertTrue(home.get().isFinishing)
-        } finally {
-            home.destroy()
+        for (isRoot in listOf(true, false)) {
+            val home = Robolectric.buildActivity(HomeActivity::class.java, resultClick())
+            shadowOf(home.get()).setIsTaskRoot(isRoot)
+            home.create()
+            try {
+                assertEquals(target, shadowOf(app).nextStartedActivity.component)
+                assertNull(shadowOf(manager).getNotification(7201))
+                assertNull(home.get().intent.action)
+                assertEquals(isRoot, home.get().isFinishing)
+            } finally {
+                home.destroy()
+            }
         }
     }
 
@@ -253,8 +366,10 @@ class LifecycleGuardTest : AppServerTestBase() {
             BillNotification.showResult(app, row)
             home.newIntent(tap(7201))
             expect(BufferFilter.COMMITTED, "local:$saved")
+            PrefManager.billResultClickAction = BillResultClickAction.BILLS
             home.newIntent(tap(7203))
             expect(BufferFilter.PENDING_REVIEW, "review:$review")
+            PrefManager.billResultClickAction = BillResultClickAction.BOOK_APP
             PrefManager.bookApp = "test.billbeacon.ledger"
             BillNotification.showResult(app, row)
             home.newIntent(tap(7201))
@@ -271,6 +386,7 @@ class LifecycleGuardTest : AppServerTestBase() {
             assertNull(home.get().intent.action)
             compose.waitForIdle()
             expect(BufferFilter.PENDING_REVIEW, "review:$review")
+            PrefManager.billResultClickAction = BillResultClickAction.BILLS
             PrefManager.bookApp = BuildConfig.APPLICATION_ID
             val failure = tap(7205)
             home.newIntent(Intent(failure))

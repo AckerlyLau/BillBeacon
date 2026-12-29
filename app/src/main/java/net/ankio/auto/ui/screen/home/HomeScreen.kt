@@ -81,13 +81,16 @@ enum class HomeTabs(
 
 /** HomeActivity 顶层：NavHost（Tab 页 + 所有子页面） */
 @Composable
-fun HomeScreen(navController: NavHostController) {
+fun HomeScreen(
+    navController: NavHostController,
+    navigationEffect: @Composable (switchTab: (HomeTabs) -> Unit) -> Unit = {},
+) {
     var currentTab by rememberSaveable { mutableStateOf(HomeTabs.HOME) }
     val switchTab: (HomeTabs) -> Unit = { tab ->
-        currentTab = tab
         if (navController.currentDestination?.route != NavRegistry.TABS) {
             navController.popBackStack(NavRegistry.TABS, false)
         }
+        currentTab = tab
     }
     NavHost(
         navController = navController,
@@ -137,6 +140,8 @@ fun HomeScreen(navController: NavHostController) {
             }
         }
     }
+    // 安装导航图后再处理外部请求，沿用底栏的切换动作和选中状态。
+    navigationEffect(switchTab)
 }
 
 /** 从首页或子页面切换至底栏目的地，不重复创建目的地 */

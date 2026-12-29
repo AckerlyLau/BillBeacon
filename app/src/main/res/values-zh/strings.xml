@@ -778,7 +778,14 @@
     <string name="setting_toast_style_summary">系统原生提示在后台可能受限。彩色悬浮气泡需授权，否则使用系统提示。</string>
     <string name="setting_toast_position_summary">仅影响彩色悬浮气泡和重复账单提示。</string>
     <string name="setting_bill_result_notification">记账结果系统通知</string>
-    <string name="setting_bill_result_notification_summary">记账成功后，点通知打开记账软件或查看已提交的账单。</string>
+    <string name="setting_bill_result_notification_summary">记账成功后发送通知，可在下方选择点击后打开的页面。</string>
+    <string name="setting_bill_result_click_action">点击结果通知</string>
+    <string name="bill_result_open_book_app">打开当前记账软件（默认）</string>
+    <string name="bill_result_open_bills">打开烽火账单页</string>
+    <string name="bill_result_open_buffer">打开烽火已提交记录（缓冲区）</string>
+    <string name="bill_result_target_book_app">当前记账软件</string>
+    <string name="bill_result_target_bills">烽火账单页</string>
+    <string name="bill_result_target_buffer">烽火已提交记录</string>
     <string name="setting_bill_attention_notification_summary">待复核、待前台同步或同步失败时通知。</string>
     <string name="toast_position_top">顶部</string>
     <string name="toast_position_center">中间</string>

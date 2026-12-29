@@ -62,6 +62,7 @@ class PrefManagerTest {
             "AgentTemperature" -> "1.1"
             "AgentToolMode" -> "react"
             "ToastStyle" -> "overlay"
+            "BillResultClickAction" -> BillResultClickAction.BUFFER
             "YimuAutoMergeLevel" -> "conservative"
             else -> "v_${p.name}"
         }
@@ -212,6 +213,32 @@ class PrefManagerTest {
         PrefManager.toastStyle = "unknown"
         assertEquals("system", PrefManager.toastStyle)
         assertEquals("system", prefs.getString(Setting.TOAST_STYLE, null))
+    }
+
+    @Test fun billResultClickActionUsesOnlyKnownPortableDestinations() {
+        val key = Setting.BILL_RESULT_CLICK_ACTION
+        assertEquals("bill_result_click_action", key)
+        assertFalse(key in Setting.credentialKeys)
+        prefs.edit().putBoolean("_mmkv_migrated_v1", true).commit()
+        assertEquals("book_app", PrefManager.billResultClickAction)
+        for (value in listOf("bills", "buffer", "book_app")) {
+            PrefManager.billResultClickAction = value
+            assertEquals(value, prefs.getString(key, null))
+            PrefManager.useForTest(prefs)
+            assertEquals(value, PrefManager.billResultClickAction)
+            assertEquals(value, PrefManager.settingsForBackup()[key])
+        }
+        for (invalid in listOf("", "  ", "bills ", "unknown")) {
+            // 旧快照可绕过 setter。实际读取和再次备份都必须使用默认去向。
+            prefs.edit().putString(key, invalid).commit()
+            assertEquals("book_app", PrefManager.billResultClickAction)
+            assertEquals("book_app", PrefManager.settingsForBackup()[key])
+            PrefManager.billResultClickAction = invalid
+            assertEquals("book_app", prefs.getString(key, null))
+        }
+        prefs.edit().putBoolean(key, true).commit()
+        assertEquals("book_app", PrefManager.billResultClickAction)
+        assertEquals("book_app", PrefManager.settingsForBackup()[key])
     }
 
     @Test fun independentAgentDefaultsAndBounds() {

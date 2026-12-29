@@ -16,6 +16,7 @@
 package net.ankio.auto.ui.screen.prefs
 
 import net.ankio.auto.R
+import net.ankio.auto.utils.BillResultClickAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -37,9 +38,11 @@ class InteractionPrefsTest {
     @Test fun notificationControlsAreGroupedInOrderAndWorkIndependently() {
         val section = c.sections.single { it.title == R.string.setting_category_notification_settings }
         val switches = listOf("showSuccessPopup", "billResultNotification", "billAttentionNotification", "showDuplicatedPopup")
-        assertEquals(listOf("notificationPreset", "toastStyle", "toastPosition") + switches.take(3) +
-            listOf("billLiveUpdate", "billLivePermission", "billLiveTest", "landscapeDnd", "showDuplicatedPopup"),
-            section.items.map { it.key })
+        assertEquals(listOf(
+            "notificationPreset", "toastStyle", "toastPosition", "showSuccessPopup",
+            "billResultNotification", "billResultClickAction", "billAttentionNotification",
+            "billLiveUpdate", "billLivePermission", "billLiveTest", "landscapeDnd", "showDuplicatedPopup",
+        ), section.items.map { it.key })
         c.choose(c.find("toastStyle") as ChoicePref, "overlay")
         c.choose(c.find("toastPosition") as ChoicePref, "center")
         for (key in switches + "landscapeDnd") {
@@ -52,6 +55,20 @@ class InteractionPrefsTest {
         assertEquals("overlay", store.str("toastStyle"))
         assertEquals("center", store.str("toastPosition"))
         assertEquals(0, restarts)
+    }
+
+    @Test fun onlyResultNotificationsEnableTheTapDestination() {
+        val action = c.find("billResultClickAction") as ChoicePref
+        store.setStr(action.key, BillResultClickAction.BUFFER)
+        c.click(c.find("billAttentionNotification"))
+        c.choose(action, BillResultClickAction.BILLS)
+        assertEquals(BillResultClickAction.BUFFER, action.get())
+        c.click(c.find("billResultNotification"))
+        c.choose(action, BillResultClickAction.BILLS)
+        assertEquals(BillResultClickAction.BILLS, action.get())
+        c.click(c.find("billResultNotification"))
+        c.choose(action, BillResultClickAction.BOOK_APP)
+        assertEquals(BillResultClickAction.BILLS, action.get())
     }
 
     @Test fun android15DisablesLiveControlsEvenWithRestoredPreference() {

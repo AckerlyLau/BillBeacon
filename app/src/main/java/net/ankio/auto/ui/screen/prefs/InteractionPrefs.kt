@@ -16,10 +16,13 @@
 package net.ankio.auto.ui.screen.prefs
 
 import net.ankio.auto.R
+import net.ankio.auto.utils.BillResultClickAction
 import net.ankio.auto.utils.PrefManager
 
 /** 交互设置 */
 object InteractionPrefs {
+
+    private const val RESULT_CLICK_ACTION = "billResultClickAction"
 
     private fun b(get: () -> Boolean, set: (Boolean) -> Unit) = get to set
     private fun s(get: () -> String, set: (String) -> Unit) = get to set
@@ -39,6 +42,7 @@ object InteractionPrefs {
             "confirmDeleteBill" to b({ PrefManager.confirmDeleteBill }, { PrefManager.confirmDeleteBill = it }),
         ),
         strs = mapOf(
+            RESULT_CLICK_ACTION to s({ PrefManager.billResultClickAction }, { PrefManager.billResultClickAction = it }),
             "floatTimeoutAction" to s({ PrefManager.floatTimeoutAction }, { PrefManager.floatTimeoutAction = it }),
             "floatClick" to s({ PrefManager.floatClick }, { PrefManager.floatClick = it }),
             "floatLongClick" to s({ PrefManager.floatLongClick }, { PrefManager.floatLongClick = it }),
@@ -80,6 +84,22 @@ object InteractionPrefs {
                 sw("showSuccessPopup", R.drawable.ic_notifications, R.string.setting_bill_auto_record, R.string.setting_bill_auto_record_summary),
                 sw("billResultNotification", R.drawable.ic_notifications, R.string.setting_bill_result_notification,
                     R.string.setting_bill_result_notification_summary),
+                ChoicePref(
+                    RESULT_CLICK_ACTION, R.drawable.setting_icon_click, R.string.setting_bill_result_click_action,
+                    options = { ctx -> listOf(
+                        ctx.getString(R.string.bill_result_open_book_app) to BillResultClickAction.BOOK_APP,
+                        ctx.getString(R.string.bill_result_open_bills) to BillResultClickAction.BILLS,
+                        ctx.getString(R.string.bill_result_open_buffer) to BillResultClickAction.BUFFER,
+                    ) },
+                    get = { store.str(RESULT_CLICK_ACTION) },
+                    set = { store.setStr(RESULT_CLICK_ACTION, it) },
+                    enabled = { store.bool("billResultNotification") },
+                    compactLabels = mapOf(
+                        BillResultClickAction.BOOK_APP to R.string.bill_result_target_book_app,
+                        BillResultClickAction.BILLS to R.string.bill_result_target_bills,
+                        BillResultClickAction.BUFFER to R.string.bill_result_target_buffer,
+                    ),
+                ),
                 sw("billAttentionNotification", R.drawable.ic_notifications, R.string.bill_attention_channel,
                     R.string.setting_bill_attention_notification_summary),
                 SwitchPref("billLiveUpdate", R.drawable.ic_notifications, R.string.bill_live_switch,

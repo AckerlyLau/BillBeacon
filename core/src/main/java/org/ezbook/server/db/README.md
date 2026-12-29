@@ -1,6 +1,6 @@
 # Room 数据层
 
-BillBeacon v1.2.9 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
+BillBeacon v1.3.0 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
 
 ## 如何读写
 
@@ -32,7 +32,11 @@ BillBeacon v1.2.9 使用 **Room v26**。运行中的库由 `context.getDatabaseP
 | v24 → v25 | `external_bill` 新增 `isNotBudget`、`location`、`currency`，旧行初值为 0、空串和空串。 |
 | v25 → v26 | 相比 [25.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/25.json)，仅 `BillInfoModel` 增加 `categoryTrace TEXT NOT NULL DEFAULT ''`。`MIGRATION_25_26` 为旧行保留空串，不推测过去的分类依据。 |
 
-从 v1.2.2 到 v1.2.9 沿用 v26。模型的两个用途 ID 与助手附加指令（`ai_agent_extra_prompt`）都使用现有设置表，无需新表或新列。后续若调整结构，应增补迁移和新版本快照，并保留旧文件。
+从 v1.2.2 到 v1.3.0 沿用 v26。模型的两个用途 ID 与助手附加指令（`ai_agent_extra_prompt`）都使用现有设置表，无需新表或新列。
+
+v1.3.0 的 `bill_result_click_action` 只用于界面跳转，由宿主的 [PrefManager](../../../../../../../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 保存在 MMKV，随普通 `.pk` 备份恢复，无需同步到 Room。旧备份缺少该项，或值为空白、无法识别时，使用 `book_app`。
+
+后续若调整结构，应增补迁移和新版本快照，并保留旧文件。
 
 ## 导出与恢复
 

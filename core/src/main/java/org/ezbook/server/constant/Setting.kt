@@ -119,6 +119,7 @@ object Setting {
     // -------- 通知设置 --------
     const val TOAST_STYLE = "setting_toast_style"
     const val BILL_RESULT_NOTIFICATION = "setting_bill_result_notification"
+    const val BILL_RESULT_CLICK_ACTION = "bill_result_click_action"
     const val BILL_ATTENTION_NOTIFICATION = "setting_bill_attention_notification"
     const val BILL_LIVE_UPDATE = "bill_live_update"
     const val TOAST_POSITION = "setting_toast_position"             // 提醒位置（top/center/bottom）
