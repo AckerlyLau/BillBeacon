@@ -7,7 +7,12 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.DrawableRes
+import androidx.annotation.MainThread
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,10 +22,15 @@ import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.ui.activity.HomeActivity
+import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.log.containsSensitiveText
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
@@ -40,24 +50,56 @@ object BillNotification {
     private const val ACTION_DISMISS = "${BuildConfig.APPLICATION_ID}.DISMISS_BILL_REMINDER"
     private const val EXTRA_ID = "notification_id"
 
-    private data class Message(val body: String, val chip: String)
+    private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+    private val previewHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    private data class Message(
+        val title: String,
+        val body: String,
+        val chip: String,
+        val subText: String? = null,
+        @DrawableRes val icon: Int? = null,
+    )
 
     fun showResult(context: Context, bill: BillInfoModel) {
         result(context, bill, test = false)
     }
 
-    /** 只预览通知，不经过识账、入库或同步。不能提升时向设置页返回具体原因。 */
+    /** 回到桌面后仍能收到预览。每次点击替换上次请求，发送时再核验一次权限和开关。 */
+    @MainThread
+    @StringRes
+    fun scheduleTestLiveUpdate(context: Context): Int {
+        cancelTestLiveUpdate()
+        val app = context.applicationContext
+        val manager = try {
+            app.getSystemService(NotificationManager::class.java)
+        } catch (_: SecurityException) {
+            return R.string.bill_live_notifications_disabled
+        }
+        notificationBlocker(manager, result = true)?.let { return it }
+        liveBlocker(app, manager)?.let { return it }
+        previewHandler.postDelayed({ testLiveUpdate(app) }, 3_000L)
+        return R.string.bill_live_test_scheduled
+    }
+
+    @MainThread
+    internal fun cancelTestLiveUpdate() = previewHandler.removeCallbacksAndMessages(null)
+
+    /** 只预览通知，不经过识账、入库或同步。 */
     @StringRes
     fun testLiveUpdate(context: Context): Int? = result(
         context, BillInfoModel(
             type = BillType.Expend, money = 18.0, currency = "CNY",
             cateName = context.getString(R.string.bill_live_sample_category),
+            accountNameFrom = context.getString(R.string.bill_live_sample_account),
+            shopName = context.getString(R.string.bill_live_sample_merchant),
+            bookName = context.getString(R.string.bill_live_sample_book),
+            time = System.currentTimeMillis(),
         ), test = true,
     )
 
     private fun result(context: Context, bill: BillInfoModel, test: Boolean): Int? {
-        val title = if (test) R.string.bill_live_test_title else R.string.bill_result_title
-        return post(context, RESULT, ACTION_RESULT, title, test) {
+        return post(context, RESULT, ACTION_RESULT, test) {
             val type = BillTool.getType(bill.type)
             val category = when (type) {
                 BillType.Transfer -> context.getString(R.string.bill_result_transfer)
@@ -72,39 +114,63 @@ object BillNotification {
             }
             val code = if (bill.currency.isBlank()) PrefManager.baseCurrency else bill.currencyCode()
             val symbol = if (code.length == 3 && code.all { it in 'A'..'Z' }) BillTool.currencySymbol(code) else ""
+            val chipSymbol = if (code == "USD") "$" else symbol
             val amount = abs(bill.money)
             val compact = String.format(Locale.ROOT, "%.2f", amount).removeSuffix(".00")
-            Message("$category · $sign$symbol${BillTool.formatAmount(amount)}", "$sign$symbol$compact")
+            val transfer = type == BillType.Transfer
+            // 借入、收回的转出方是往来人，收款账户为空时也不能用人名补位。
+            val account = when (bill.type) {
+                BillType.IncomeLending, BillType.IncomeRepayment -> bill.accountNameTo
+                else -> bill.accountNameFrom
+            }
+            val body = listOfNotNull(
+                summary(account, 24),
+                summary(if (transfer) bill.accountNameTo else bill.shopName, 24),
+            ).joinToString(if (transfer) " → " else " · ").ifEmpty { context.getString(R.string.bill_result_title) }
+            val book = summary(bill.bookName, 24) ?: summary(PrefManager.defaultBook, 24)
+            val timestamp = bill.time.takeIf { it > 0 } ?: System.currentTimeMillis()
+            val time = clock.format(Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()))
+            Message(
+                title = "$category · $sign$symbol${BillTool.formatAmount(amount)}",
+                body = body,
+                chip = "$sign$chipSymbol$compact",
+                subText = listOfNotNull(book, time).joinToString(" · "),
+                icon = CategoryIconResolver.resolveByName(category, bill.type),
+            )
         }
     }
 
     fun showReview(context: Context, duplicate: Boolean) {
         val title = if (duplicate) R.string.bill_duplicate_review_title else R.string.bill_review_title
-        post(context, REVIEW, ACTION_REVIEW, title) {
+        post(context, REVIEW, ACTION_REVIEW) {
             val chip = if (duplicate) R.string.bill_live_duplicate else R.string.bill_live_review
-            Message(context.getString(R.string.yimu_notice_body), context.getString(chip))
+            Message(context.getString(title), context.getString(R.string.yimu_notice_body), context.getString(chip))
         }
     }
 
     fun showPendingUriSync(context: Context) {
-        post(context, PENDING_SYNC, ACTION_PENDING_SYNC, R.string.pending_sync_title) {
-            Message(context.getString(R.string.pending_sync_body), context.getString(R.string.bill_live_sync))
+        post(context, PENDING_SYNC, ACTION_PENDING_SYNC) {
+            Message(context.getString(R.string.pending_sync_title), context.getString(R.string.pending_sync_body),
+                context.getString(R.string.bill_live_sync))
         }
     }
 
     fun showSyncFailed(context: Context, reason: String) {
-        post(context, SYNC_FAILED, ACTION_UNCOMMITTED, R.string.bill_sync_failed_title) {
+        post(context, SYNC_FAILED, ACTION_UNCOMMITTED) {
             val body = summary(reason, 80) ?: context.getString(R.string.buffer_submit_failed)
-            Message(body, context.getString(R.string.bill_live_failed))
+            Message(context.getString(R.string.bill_sync_failed_title), body, context.getString(R.string.bill_live_failed))
         }
     }
 
     // 先完整检测再截短，避免只露出密钥前缀。分类路径、I/O 和版本号中的斜杠是正常文字。
-    private val unsafe = Regex("""(?i)https?://|[{\[]\s*["']|authorization|bearer\s|api[_ -]?key|token\s*[:=]""")
+    private val unsafe = Regex(
+        """(?i)://|www\.|[{}]|\[\s*["']|^\s*\[.*]\s*$|authorization|bearer\s|api[_ -]?key|token\s*[:=]""" +
+            """|(?:\d[ -]?){12}|[a-z0-9_+=-]{32,}"""
+    )
 
     private fun summary(value: String, limit: Int): String? {
         val text = value.trim()
-        if (text.isEmpty() || text.any(Char::isISOControl) || unsafe.containsMatchIn(text) ||
+        if (text.isEmpty() || containsSensitiveText(value) { it.any(Char::isISOControl) || unsafe.containsMatchIn(it) } ||
             LogPrivacy.clean(text) != text) return null
         return if (text.length <= limit) text else text.take(limit - 1).trimEnd { it.isHighSurrogate() } + "…"
     }
@@ -129,6 +195,18 @@ object BillNotification {
     }
 
     @StringRes
+    private fun notificationBlocker(manager: NotificationManager, result: Boolean): Int? = try {
+        val enabled = if (result) PrefManager.billResultNotification else PrefManager.billAttentionNotification
+        when {
+            !manager.areNotificationsEnabled() -> R.string.bill_live_notifications_disabled
+            !enabled -> R.string.bill_live_result_disabled
+            else -> null
+        }
+    } catch (_: SecurityException) {
+        R.string.bill_live_notifications_disabled
+    }
+
+    @StringRes
     private fun liveBlocker(context: Context, manager: NotificationManager): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return R.string.bill_live_requires_android_16
         if (!PrefManager.billLiveUpdate) return R.string.bill_live_enable_first
@@ -143,15 +221,13 @@ object BillNotification {
 
     @StringRes
     private inline fun post(
-        context: Context, id: Int, action: String, @StringRes title: Int,
+        context: Context, id: Int, action: String,
         test: Boolean = false, message: () -> Message,
     ): Int? {
         val result = id == RESULT
-        val enabled = if (result) PrefManager.billResultNotification else PrefManager.billAttentionNotification
-        if (!enabled) return R.string.bill_live_result_disabled
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
-            if (!manager.areNotificationsEnabled()) return R.string.bill_live_notifications_disabled
+            notificationBlocker(manager, result)?.let { return it }
             val blocker = liveBlocker(context, manager)
             if (test && blocker != null) return blocker
             val live = blocker == null
@@ -173,12 +249,15 @@ object BillNotification {
             val content = message()
             val builder = Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.icon_auto)
-                .setContentTitle(context.getString(title))
+                .setColor(0xFF50559E.toInt())
+                .setContentTitle(content.title)
                 .setContentText(content.body)
                 .setVisibility(visibility)
                 .setContentIntent(open)
                 .setOnlyAlertOnce(live || id == PENDING_SYNC)
-                .setAutoCancel(true)
+                .setAutoCancel(!live)
+            content.subText?.let { builder.setSubText(it) }
+            content.icon?.let { builder.setLargeIcon(Icon.createWithResource(context, it)) }
             if (live && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                 builder.setOngoing(true).setShortCriticalText(content.chip)
                 // 36.1 起有原生 Builder 方法。36.0 通过 AndroidX 的兼容键传递同一请求。

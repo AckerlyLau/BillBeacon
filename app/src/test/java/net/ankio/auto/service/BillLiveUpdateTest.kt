@@ -12,7 +12,7 @@ import net.ankio.auto.R
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.HomeActivity
-import net.ankio.auto.utils.BillTool
+import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -58,6 +58,8 @@ class BillLiveUpdateTest : AppServerTestBase() {
         assertEquals("bill-live", n.channelId)
         assertTrue(n.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertTrue(n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertEquals(0, n.flags and Notification.FLAG_AUTO_CANCEL)
+        assertEquals(0xFF50559E.toInt(), n.color)
         // 36.0 的系统镜像按旧版彩色通知判断资格，36.1 起可直接核对实时更新契约。
         assertTrue(NotificationCompat.isRequestPromotedOngoing(n))
         assertFalse(n.extras.getBoolean(Notification.EXTRA_COLORIZED))
@@ -82,7 +84,8 @@ class BillLiveUpdateTest : AppServerTestBase() {
     @Test fun silentChannelAndMinimalSignedAmounts() {
         BillNotification.showResult(app, bill)
         val first = checkLive(7201, "-¥25")
-        assertEquals("餐饮 · -¥25.00", first.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("餐饮 · -¥25.00", first.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("私密账户 · 示例商户", first.extras.getString(Notification.EXTRA_TEXT))
         val channel = manager.getNotificationChannel("bill-live")
         assertEquals("记账实时更新", channel.name)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
@@ -98,9 +101,28 @@ class BillLiveUpdateTest : AppServerTestBase() {
             checkLive(7201, expected)
         }
         PrefManager.yimuMcpToken = "synthetic-test-marker"
-        BillNotification.showResult(app, bill.copy(currency = "USD", cateName = "synthetic-test-marker"))
-        val foreign = checkLive(7201, "-${BillTool.currencySymbol("USD")}25")
+        BillNotification.showResult(app, bill.copy(currency = "USD", money = 12.5, cateName = "synthetic-test-marker"))
+        val foreign = checkLive(7201, "-$12.50")
+        assertFalse(foreign.extras.getString(Notification.EXTRA_TITLE).orEmpty().contains("synthetic-test-marker"))
         assertFalse(foreign.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("synthetic-test-marker"))
+    }
+
+    @Test fun debtResultsUseTheAccountAndNeverFallBackToTheCounterparty() {
+        fun body(type: BillType, from: String, to: String, chip: String): String? {
+            BillNotification.showResult(app, bill.copy(
+                type = type, accountNameFrom = from, accountNameTo = to, shopName = "",
+            ))
+            return checkLive(7201, chip).extras.getString(Notification.EXTRA_TEXT)
+        }
+        assertEquals("收款钱包", body(BillType.Income, "收款钱包", "", "+¥25"))
+        for (type in listOf(BillType.IncomeLending, BillType.IncomeRepayment)) {
+            assertEquals("收款钱包", body(type, "示例甲", "收款钱包", "+¥25"))
+            assertEquals(app.getString(R.string.bill_result_title), body(type, "示例甲", "", "+¥25"))
+            assertEquals(app.getString(R.string.bill_result_title), body(type, "示例甲", "Bearer sample", "+¥25"))
+        }
+        for (type in listOf(BillType.ExpendLending, BillType.ExpendRepayment)) {
+            assertEquals("付款钱包", body(type, "付款钱包", "示例乙", "-¥25"))
+        }
     }
 
     @Test fun onlyAuthorizedReminderActionsDismissTheirOwnNotification() {
@@ -160,6 +182,9 @@ class BillLiveUpdateTest : AppServerTestBase() {
             val n = notice(id)
             assertEquals(if (id == 7201) "bill-result" else "bill-attention", n.channelId)
             assertEquals(0, n.flags and Notification.FLAG_ONGOING_EVENT)
+            assertTrue(n.flags and Notification.FLAG_AUTO_CANCEL != 0)
+            assertEquals(0xFF50559E.toInt(), n.color)
+            assertFalse(n.extras.getBoolean(Notification.EXTRA_COLORIZED))
             assertFalse(NotificationCompat.isRequestPromotedOngoing(n))
             assertEquals(0L, n.timeoutAfter)
             assertNull(n.shortCriticalText)
@@ -182,6 +207,7 @@ class BillLiveUpdateTest : AppServerTestBase() {
         manager.createNotificationChannel(NotificationChannel("bill-live", "live", importance))
         checkFallback()
         assertEquals(importance, manager.getNotificationChannel("bill-live").importance)
+        assertEquals(R.string.bill_live_channel_blocked, BillNotification.scheduleTestLiveUpdate(app))
         assertEquals(R.string.bill_live_channel_blocked, BillNotification.testLiveUpdate(app))
     }
 
@@ -199,7 +225,10 @@ class BillLiveUpdateTest : AppServerTestBase() {
         PrefManager.baseCurrency = "USD"
         assertNull(BillNotification.testLiveUpdate(app))
         val n = checkLive(7201, "-¥18")
-        assertEquals("餐饮 - 午餐 · -¥18.00", n.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("餐饮 - 午餐 · -¥18.00", n.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("招商银行 · 北岸咖啡", n.extras.getString(Notification.EXTRA_TEXT))
+        assertTrue(n.extras.getString(Notification.EXTRA_SUB_TEXT).orEmpty().matches(Regex("""日常账本 · \d{2}:\d{2}""")))
+        assertEquals(CategoryIconResolver.resolveByName("餐饮 - 午餐", BillType.Expend), n.getLargeIcon().resId)
     }
 
     @Test fun homeConsumesResultAndFailureWithoutDismissingPendingUriWork() {

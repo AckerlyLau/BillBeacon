@@ -35,16 +35,25 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 
+private fun isExternalLedger(pkg: String) = pkg.isNotBlank() && pkg != BuildConfig.APPLICATION_ID
+
+/** 账单页与通知共用启动入口，失败后由调用方决定提示或回退。 */
+internal fun launchExternalLedger(context: Context, pkg: String): Boolean {
+    if (!isExternalLedger(pkg)) return false
+    return try {
+        val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: RuntimeException) {
+        // 查询与启动之间应用可能已卸载，或系统不允许启动该入口。
+        false
+    }
+}
+
 internal fun openLedgerAction(context: Context, pkg: String): (() -> Unit)? {
-    if (pkg.isBlank() || pkg == BuildConfig.APPLICATION_ID) return null
+    if (!isExternalLedger(pkg)) return null
     return {
-        try {
-            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-            if (launch != null) context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            else ToastUtils.warn(R.string.bill_open_app_unavailable)
-        } catch (_: RuntimeException) {
-            ToastUtils.warn(R.string.bill_open_app_unavailable)
-        }
+        if (!launchExternalLedger(context, pkg)) ToastUtils.warn(R.string.bill_open_app_unavailable)
     }
 }
 

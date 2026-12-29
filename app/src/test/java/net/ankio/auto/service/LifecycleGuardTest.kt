@@ -3,7 +3,11 @@ package net.ankio.auto.service
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.AssetManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -24,6 +28,7 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.FloatingWindowTriggerActivity
 import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.activity.MainActivity
+import net.ankio.auto.ui.page.launchExternalLedger
 import net.ankio.auto.ui.screen.bill.BufferFilter
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
@@ -170,6 +175,50 @@ class LifecycleGuardTest : AppServerTestBase() {
         assertNull(home.get().intent.action)
     }
 
+    private fun installLedger(pkg: String): ComponentName {
+        val target = ComponentName(pkg, "$pkg.Main")
+        val pm = shadowOf(app.packageManager)
+        pm.addActivityIfNotPresent(target)
+        pm.addIntentFilterForActivity(target, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        return target
+    }
+
+    @Test fun resultOpensExternalLedgerAndFinishesOnlyTheColdRoot() {
+        PrefManager.autoCheckRuleUpdate = false
+        PrefManager.bookApp = "test.billbeacon.ledger"
+        val target = installLedger(PrefManager.bookApp)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        BillNotification.showResult(app, BillInfoModel(money = 18.0))
+        val click = Intent(shadowOf(shadowOf(manager).getNotification(7201).contentIntent).savedIntent)
+        val home = Robolectric.buildActivity(HomeActivity::class.java, click)
+        shadowOf(home.get()).setIsTaskRoot(true)
+        home.create()
+        try {
+            assertEquals(target, shadowOf(app).nextStartedActivity.component)
+            assertNull(shadowOf(manager).getNotification(7201))
+            assertNull(home.get().intent.action)
+            assertTrue(home.get().isFinishing)
+        } finally {
+            home.destroy()
+        }
+    }
+
+    @Test fun externalLaunchFailureSignalsBufferFallback() {
+        val target = installLedger("test.billbeacon.denied")
+        for (failure in listOf(SecurityException(), ActivityNotFoundException())) {
+            var attempted = false
+            val blocked = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) {
+                    assertEquals(target, intent.component)
+                    attempted = true
+                    throw failure
+                }
+            }
+            assertFalse(launchExternalLedger(blocked, target.packageName))
+            assertTrue(attempted)
+        }
+    }
+
     @Test fun notificationTapsReachTheRequestedBufferEvenOnReentry() {
         PrefManager.autoCheckRuleUpdate = false
         PrefManager.helpDocumentationOpened = true
@@ -206,6 +255,23 @@ class LifecycleGuardTest : AppServerTestBase() {
             expect(BufferFilter.COMMITTED, "local:$saved")
             home.newIntent(tap(7203))
             expect(BufferFilter.PENDING_REVIEW, "review:$review")
+            PrefManager.bookApp = "test.billbeacon.ledger"
+            BillNotification.showResult(app, row)
+            home.newIntent(tap(7201))
+            expect(BufferFilter.COMMITTED, "local:$saved")
+            assertNull(shadowOf(manager).getNotification(7201))
+            home.newIntent(tap(7203))
+            expect(BufferFilter.PENDING_REVIEW, "review:$review")
+            val target = installLedger(PrefManager.bookApp)
+            BillNotification.showResult(app, row)
+            home.newIntent(tap(7201))
+            assertEquals(target, shadowOf(app).nextStartedActivity.component)
+            assertNull(shadowOf(manager).getNotification(7201))
+            assertFalse(home.get().isFinishing)
+            assertNull(home.get().intent.action)
+            compose.waitForIdle()
+            expect(BufferFilter.PENDING_REVIEW, "review:$review")
+            PrefManager.bookApp = BuildConfig.APPLICATION_ID
             val failure = tap(7205)
             home.newIntent(Intent(failure))
             expect(BufferFilter.UNCOMMITTED, "local:$draft")

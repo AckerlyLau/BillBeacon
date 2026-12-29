@@ -857,7 +857,7 @@
     <string name="setting_toast_style_summary">System toasts may be hidden in the background. Without overlay permission, color bubbles use system toasts.</string>
     <string name="setting_toast_position_summary">Applies to floating bubbles and duplicate bill alerts.</string>
     <string name="setting_bill_result_notification">Notify when a bill is recorded</string>
-    <string name="setting_bill_result_notification_summary">Show a system notification when a bill is recorded. Tap it to see submitted bills.</string>
+    <string name="setting_bill_result_notification_summary">Tap the notification to open your ledger app or view submitted bills.</string>
     <string name="setting_bill_attention_notification_summary">Notify me about bills that need review, pending sync and sync failures.</string>
     <string name="toast_position_top">Top</string>
     <string name="toast_position_center">Center</string>
@@ -1024,9 +1024,12 @@
     <string name="bill_live_allowed">Allowed</string>
     <string name="bill_live_not_allowed">Not allowed. Tap to open system settings.</string>
     <string name="bill_live_test">Send test capsule</string>
-    <string name="bill_live_test_summary">Show a sample expense for 10 seconds without recording a bill.</string>
-    <string name="bill_live_test_title">Bill notification test</string>
+    <string name="bill_live_test_summary">Return to Home to see a sample expense in 3 seconds. It disappears after 10 seconds and is never recorded.</string>
+    <string name="bill_live_test_scheduled">Sending test capsule in 3s. Return to Home to preview.</string>
     <string name="bill_live_sample_category">Dining - Lunch</string>
+    <string name="bill_live_sample_account">China Merchants Bank</string>
+    <string name="bill_live_sample_merchant">North Shore Coffee</string>
+    <string name="bill_live_sample_book">Everyday</string>
     <string name="bill_live_settings_unavailable">Could not open settings. Check the notification settings for this app.</string>
     <string name="bill_live_notifications_disabled">Allow BillBeacon to send notifications in system settings first.</string>
     <string name="bill_live_result_disabled">Turn on “Notify when a bill is recorded” first.</string>

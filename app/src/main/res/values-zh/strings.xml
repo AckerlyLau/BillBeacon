@@ -778,7 +778,7 @@
     <string name="setting_toast_style_summary">系统原生提示在后台可能受限。彩色悬浮气泡需授权，否则使用系统提示。</string>
     <string name="setting_toast_position_summary">仅影响彩色悬浮气泡和重复账单提示。</string>
     <string name="setting_bill_result_notification">记账结果系统通知</string>
-    <string name="setting_bill_result_notification_summary">记账成功后，点通知查看已提交的账单。</string>
+    <string name="setting_bill_result_notification_summary">记账成功后，点通知打开记账软件或查看已提交的账单。</string>
     <string name="setting_bill_attention_notification_summary">待复核、待前台同步或同步失败时通知。</string>
     <string name="toast_position_top">顶部</string>
     <string name="toast_position_center">中间</string>
@@ -885,9 +885,12 @@
     <string name="bill_live_allowed">已开启</string>
     <string name="bill_live_not_allowed">未开启，点此前往系统设置</string>
     <string name="bill_live_test">发送测试胶囊</string>
-    <string name="bill_live_test_summary">展示一笔模拟支出，10 秒后消失，不会入账。</string>
-    <string name="bill_live_test_title">记账结果测试</string>
+    <string name="bill_live_test_summary">点击后 3 秒发送，请返回桌面查看。模拟支出展示 10 秒，不会入账。</string>
+    <string name="bill_live_test_scheduled">3 秒后发送测试胶囊，请返回桌面查看</string>
     <string name="bill_live_sample_category">餐饮 - 午餐</string>
+    <string name="bill_live_sample_account">招商银行</string>
+    <string name="bill_live_sample_merchant">北岸咖啡</string>
+    <string name="bill_live_sample_book">日常账本</string>
     <string name="bill_live_settings_unavailable">无法打开系统设置，请在应用通知设置中查看</string>
     <string name="bill_live_notifications_disabled">请先在系统设置中允许烽火识账发送通知</string>
     <string name="bill_live_result_disabled">请先开启「记账结果系统通知」</string>

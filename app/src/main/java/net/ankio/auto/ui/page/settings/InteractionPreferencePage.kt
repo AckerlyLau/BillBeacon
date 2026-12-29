@@ -38,7 +38,7 @@ class InteractionPreferencePage : PrefsPage() {
         // PrefsPage.onResume 会刷新动态摘要，返回页面时重新读取系统授权。
         canPromote = { BillNotification.canPromote(requireContext()) },
         openLiveSettings = { openLiveUpdateSettings(requireContext()) },
-        testLiveUpdate = { BillNotification.testLiveUpdate(requireContext())?.let { ToastUtils.info(it) } },
+        testLiveUpdate = { ToastUtils.info(BillNotification.scheduleTestLiveUpdate(requireContext())) },
     )
 }
 

@@ -36,6 +36,7 @@ import net.ankio.auto.service.BillNotification
 import net.ankio.auto.service.YiMuSentinelCoordinator
 import net.ankio.auto.R
 import net.ankio.auto.ui.page.BillBufferPage
+import net.ankio.auto.ui.page.launchExternalLedger
 import net.ankio.auto.ui.api.BaseComposeActivity
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.dialog.UpdateDialog
@@ -49,6 +50,7 @@ import net.ankio.auto.ui.screen.home.HomeScreen
 import net.ankio.auto.ui.vm.HomeActivityVm
 import net.ankio.auto.update.RuleUpdateHelper
 import net.ankio.auto.utils.BillTool
+import net.ankio.auto.utils.PrefManager
 
 class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     private var navController: NavHostController? = null
@@ -59,7 +61,7 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupUpdateListeners()
-        if (savedInstanceState == null) readNotification(intent)
+        if (savedInstanceState == null) readNotification(intent, coldStart = true)
     }
 
     private var syncRequested = false
@@ -67,11 +69,17 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
     private var navigationToken = 0
     private var pendingNavigation by mutableStateOf<Pair<Int, BufferFilter>?>(null)
 
-    private fun readNotification(intent: Intent) {
+    private fun readNotification(intent: Intent, coldStart: Boolean = false) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val filter = when (intent.action) {
             BillNotification.ACTION_RESULT -> {
                 BillNotification.cancelResult(this)
+                if (launchExternalLedger(this, PrefManager.bookApp)) {
+                    intent.action = null
+                    pendingNavigation = null
+                    if (coldStart && isTaskRoot) finish()
+                    return
+                }
                 BufferFilter.COMMITTED
             }
             BillNotification.ACTION_REVIEW -> BufferFilter.PENDING_REVIEW

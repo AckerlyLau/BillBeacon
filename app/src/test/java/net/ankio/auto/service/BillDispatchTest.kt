@@ -99,7 +99,8 @@ class BillDispatchTest : AppServerTestBase() {
         assertEquals(listOf("add_bill"), server.tools)
         assertEquals(setOf(7201, 7203), manager.activeNotifications.map { it.id }.toSet())
         val result = manager.activeNotifications.single { it.id == 7201 }.notification
-        assertEquals(app.getString(R.string.bill_result_title), result.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("${app.getString(R.string.type_for_income)} · +¥9.50", result.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(app.getString(R.string.bill_result_title), result.extras.getString(Notification.EXTRA_TEXT))
         assertNull(ShadowToast.getTextOfLatestToast())
         assertNull(shadowOf(app).nextStartedActivity)
     }

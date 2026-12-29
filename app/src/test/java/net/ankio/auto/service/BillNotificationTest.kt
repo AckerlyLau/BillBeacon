@@ -21,6 +21,7 @@ import net.ankio.auto.ui.activity.HomeActivity
 import net.ankio.auto.ui.screen.bill.BufferFilter
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.ui.screen.bill.loadBuffer
+import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillState
@@ -38,6 +39,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
@@ -50,6 +55,7 @@ class BillNotificationTest : AppServerTestBase() {
     private fun notice(id: Int) = manager.activeNotifications.single { it.id == id }.notification
     private fun text(id: Int) = notice(id).extras.getString(Notification.EXTRA_TEXT)
     private fun title(id: Int) = notice(id).extras.getString(Notification.EXTRA_TITLE)
+    private fun subText() = notice(7201).extras.getString(Notification.EXTRA_SUB_TEXT)
 
     private fun attention() {
         BillNotification.showReview(app, duplicate = false)
@@ -72,7 +78,9 @@ class BillNotificationTest : AppServerTestBase() {
         assertNull(manager.getNotificationChannel("bill-live"))
         assertEquals(app.getString(R.string.bill_result_channel), manager.getNotificationChannel("bill-result").name)
         assertEquals(app.getString(R.string.bill_attention_channel), manager.getNotificationChannel("bill-attention").name)
-        assertEquals(app.getString(R.string.bill_result_title), title(7201))
+        assertEquals("餐饮 · -¥25.00", title(7201))
+        assertEquals("付款账户 · 私密商户", text(7201))
+        assertEquals(CategoryIconResolver.resolveByName("餐饮", BillType.Expend), notice(7201).getLargeIcon().resId)
         assertEquals(app.getString(R.string.bill_review_title), title(7203))
         assertEquals(app.getString(R.string.yimu_notice_body), text(7203))
         assertEquals(app.getString(R.string.pending_sync_body), text(7204))
@@ -84,6 +92,8 @@ class BillNotificationTest : AppServerTestBase() {
             assertEquals(if (id == 7201) "bill-result" else "bill-attention", n.channelId)
             assertEquals(if (id == 7204) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE, n.visibility)
             assertTrue(n.flags and Notification.FLAG_AUTO_CANCEL != 0)
+            assertEquals(0xFF50559E.toInt(), n.color)
+            assertFalse(n.extras.getBoolean(Notification.EXTRA_COLORIZED))
             assertEquals(0, n.flags and Notification.FLAG_ONGOING_EVENT)
             assertFalse(NotificationCompat.isRequestPromotedOngoing(n))
             assertEquals(0L, n.timeoutAfter)
@@ -104,33 +114,73 @@ class BillNotificationTest : AppServerTestBase() {
         assertEquals(setOf(7201), ids())
     }
 
-    @Test fun resultShowsOnlyCategoryAndSignedOriginalCurrencyAmount() {
+    @Test fun resultTitleShowsCategoryAndSignedOriginalCurrencyAmount() {
         fun result(row: BillInfoModel, expected: String) {
             BillNotification.showResult(app, row)
-            assertEquals(expected, text(7201))
+            assertEquals(expected, title(7201))
         }
         result(bill, "餐饮 · -¥25.00")
         val usd = CurrencyModel(code = "USD", rate = 7.0).toJson()
         val dollar = BillTool.currencySymbol("USD")
         result(bill.copy(type = BillType.Income, currency = usd, cateName = "工资"), "工资 · +${dollar}25.00")
         result(bill.copy(type = BillType.Transfer), "${app.getString(R.string.bill_result_transfer)} · ¥25.00")
+        assertEquals("付款账户 → 收款账户", text(7201))
+        assertEquals(R.drawable.cate_icon_transfer, notice(7201).getLargeIcon().resId)
         result(bill.copy(type = BillType.IncomeRefund, cateName = ""), "${app.getString(R.string.type_for_income)} · +¥25.00")
         PrefManager.baseCurrency = "USD"
         result(bill.copy(cateName = ""), "${app.getString(R.string.type_for_pay)} · -${dollar}25.00")
         result(bill.copy(currency = "CNY", money = -5.5), "餐饮 · -¥5.50")
     }
 
+    @Test fun resultUsesLocalBillTimeAndOmitsMissingFieldsWithoutDanglingSeparators() {
+        val time = LocalDateTime.of(2026, 3, 16, 12, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val row = bill.copy(bookName = "日常账本", time = time, accountNameFrom = "")
+        BillNotification.showResult(app, row)
+        assertEquals("日常账本 · 12:30", subText())
+        assertEquals("私密商户", text(7201))
+        PrefManager.defaultBook = "备用账本"
+        BillNotification.showResult(app, row.copy(bookName = "  ", type = BillType.Transfer))
+        assertEquals("备用账本 · 12:30", subText())
+        assertEquals("收款账户", text(7201))
+        PrefManager.defaultBook = ""
+        BillNotification.showResult(app, bill.copy(bookName = "", time = time, shopName = ""))
+        assertEquals("12:30", subText())
+        assertEquals("付款账户", text(7201))
+        val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+        val before = LocalDateTime.now().format(clock)
+        BillNotification.showResult(app, row.copy(bookName = "", time = 0, shopName = ""))
+        assertTrue(subText() in setOf(before, LocalDateTime.now().format(clock)))
+        assertEquals(app.getString(R.string.bill_result_title), text(7201))
+    }
+
+    @Test fun confidentialFieldsAreDiscardedBeforeShorteningInEachResultSlot() {
+        PrefManager.yimuMcpToken = "sample-credential-839"
+        PrefManager.defaultBook = "https://example.org/ledger"
+        for (unsafe in listOf("安全".repeat(30) + "sample-credential-839", "Bearer example",
+            "api_key=sample", "https://example.org/path", "https%3A%2F%2Fexample.org", """{"account":"示例"}""", "[1,2]",
+            "账户\n备注", "示例银行 0000 0000 0000 0000", "a".repeat(50))) {
+            val row = bill.copy(accountNameFrom = unsafe, accountNameTo = unsafe, shopName = unsafe,
+                bookName = unsafe, cateName = unsafe)
+            BillNotification.showResult(app, row)
+            assertEquals("${app.getString(R.string.type_for_pay)} · -¥25.00", title(7201))
+            assertEquals(app.getString(R.string.bill_result_title), text(7201))
+            assertTrue(subText().orEmpty().matches(Regex("""\d{2}:\d{2}""")))
+            BillNotification.showResult(app, row.copy(type = BillType.Transfer, accountNameFrom = "钱包"))
+            assertEquals("钱包", text(7201))
+        }
+    }
+
     @Test fun slashCategoriesAndLongSafeMessagesStayReadable() {
         for (category in listOf("餐饮/外卖", "水/电/煤")) {
             BillNotification.showResult(app, bill.copy(cateName = category))
-            assertEquals("$category · -¥25.00", text(7201))
+            assertEquals("$category · -¥25.00", title(7201))
         }
         for (reason in listOf("HTTP/1.1 503", "I/O 错误")) {
             BillNotification.showSyncFailed(app, reason)
             assertEquals(reason, text(7205))
         }
         BillNotification.showResult(app, bill.copy(cateName = "水".repeat(30) + "🍵/电"))
-        assertEquals("水".repeat(30) + "… · -¥25.00", text(7201))
+        assertEquals("水".repeat(30) + "… · -¥25.00", title(7201))
         BillNotification.showSyncFailed(app, "失败".repeat(60))
         assertEquals("失败".repeat(60).take(79) + "…", text(7205))
     }
@@ -144,7 +194,7 @@ class BillNotificationTest : AppServerTestBase() {
             assertEquals(fallback, text(7205))
         }
         BillNotification.showResult(app, bill.copy(cateName = "sample-credential-839"))
-        assertEquals("${app.getString(R.string.type_for_pay)} · -¥25.00", text(7201))
+        assertEquals("${app.getString(R.string.type_for_pay)} · -¥25.00", title(7201))
     }
 
     @Test fun notificationSwitchesAndSystemPermissionAreIndependent() {
@@ -246,7 +296,7 @@ class BillNotificationTest : AppServerTestBase() {
         drive { done.await() }
         assertEquals(BillState.Synced, row.state)
         assertEquals(listOf("query_bills"), server.tools)
-        assertTrue(text(7201).orEmpty().startsWith("餐饮 - 午餐"))
+        assertTrue(title(7201).orEmpty().startsWith("餐饮 - 午餐"))
         assertEquals("旧分类", row.cateName)
     }
 

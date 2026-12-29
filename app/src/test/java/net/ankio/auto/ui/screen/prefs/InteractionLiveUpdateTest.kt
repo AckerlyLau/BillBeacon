@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import net.ankio.auto.R
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.service.PromotionManager
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
@@ -20,6 +22,7 @@ import net.ankio.auto.ui.page.settings.InteractionPreferencePage
 import net.ankio.auto.ui.page.settings.openLiveUpdateSettings
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -28,11 +31,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = TestApp::class, shadows = [PromotionManager::class])
 class InteractionLiveUpdateTest : AppServerTestBase() {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @After fun cancelPreview() = BillNotification.cancelTestLiveUpdate()
+
+    private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     @Test fun permissionRecheckedWhenReturningAndTestPostsOnlyWhenAllowed() {
         ToastUtils.init(app)
@@ -57,10 +65,53 @@ class InteractionLiveUpdateTest : AppServerTestBase() {
         PromotionManager.allowed = true
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText(app.getString(R.string.bill_live_allowed)).assertExists()
+        advance(3_000)
+        assertTrue(manager.activeNotifications.isEmpty())
         click("billLiveTest")
+        assertEquals(app.getString(R.string.bill_live_test_scheduled), ShadowToast.getTextOfLatestToast())
+        assertTrue(manager.activeNotifications.isEmpty())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        advance(3_000)
         assertEquals("-¥18", manager.activeNotifications.single().notification.shortCriticalText)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         click("billLivePermission")
         assertEquals(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    @Test fun onlyLastTapSendsAfterThreeSecondsAndRechecksPermission() {
+        PromotionManager.allowed = true
+        PrefManager.billLiveUpdate = true
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun schedule() = BillNotification.scheduleTestLiveUpdate(compose.activity)
+        assertEquals(R.string.bill_live_test_scheduled, schedule())
+        advance(1_500)
+        assertEquals(R.string.bill_live_test_scheduled, schedule())
+        advance(2_999)
+        assertTrue(manager.activeNotifications.isEmpty())
+        advance(1)
+        assertEquals("-¥18", manager.activeNotifications.single().notification.shortCriticalText)
+        BillNotification.cancelResult(app)
+        assertEquals(R.string.bill_live_test_scheduled, schedule())
+        PromotionManager.allowed = false
+        advance(3_000)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test fun failedPreflightDoesNotEnqueueEvenIfUserThenEnablesNotifications() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        PromotionManager.allowed = true
+        PrefManager.billLiveUpdate = true
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertEquals(R.string.bill_live_notifications_disabled, BillNotification.scheduleTestLiveUpdate(app))
+        shadowOf(manager).setNotificationsEnabled(true)
+        PrefManager.billResultNotification = false
+        assertEquals(R.string.bill_live_result_disabled, BillNotification.scheduleTestLiveUpdate(app))
+        PrefManager.billResultNotification = true
+        PrefManager.billLiveUpdate = false
+        assertEquals(R.string.bill_live_enable_first, BillNotification.scheduleTestLiveUpdate(app))
+        PrefManager.billLiveUpdate = true
+        advance(3_000)
+        assertTrue(manager.activeNotifications.isEmpty())
     }
 
     @Test fun devicesWithoutPromotionScreenFallBackToAppNotifications() {
