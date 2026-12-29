@@ -30,7 +30,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -91,7 +91,7 @@ class HomePageScreenTest {
             compose.onNodeWithTag(BookCardTags.action(action)).assertIsDisplayed().assertTextEquals(label)
             val results = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(label, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
             val text = results.single()
             assertFalse("$label ${text.size} paragraph=${text.multiParagraph.width}x${text.multiParagraph.height}",
                 text.hasVisualOverflow || (0 until text.lineCount).any(text::isLineEllipsized))

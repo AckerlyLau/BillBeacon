@@ -17,7 +17,7 @@ package net.ankio.auto.ui.screen.datafilter
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import net.ankio.auto.testing.field
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -54,7 +54,7 @@ class DataFilterScreenTest {
         val whitelist = compose.field(DataFilterTags.WHITELIST)
         whitelist.performTextReplacement("微信\n\n支付宝")
         val layouts = mutableListOf<TextLayoutResult>()
-        whitelist.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        whitelist.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         assertEquals(3, layouts.single().lineCount)
         compose.field(DataFilterTags.BLACKLIST).performTextReplacement("红包")
         compose.onNodeWithTag(DataFilterTags.SAVE).performClick()

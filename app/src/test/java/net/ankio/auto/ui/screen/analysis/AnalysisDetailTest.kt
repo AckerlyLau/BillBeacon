@@ -27,11 +27,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.R
@@ -69,6 +70,7 @@ class AnalysisDetailViewModelTest {
         assertTrue(wrapLegacyHtml("<b>x</b>", B).contains("<div class=\"content\"><b>x</b></div>"))
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun states() = runTest {
         fun vm(r: String?) = AnalysisDetailViewModel(1, { task(r) }) { B }.also { it.load() }
         val json = vm("{\"a\":1}"); val legacy = vm("<p>x</p>"); val empty = vm("{}"); val bad = vm("{oops"); val none = vm(null)
@@ -199,7 +201,7 @@ class AnalysisReportScreenTest {
             for ((tag, amount) in amounts) {
                 val node = compose.onNodeWithTag(tag, useUnmergedTree = true).assertTextEquals(amount)
                 val results = mutableListOf<TextLayoutResult>()
-                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
                 val line = results.single()
                 assertEquals(tag, 1, line.lineCount)
                 assertEquals(tag, amount.length, line.getLineEnd(0))

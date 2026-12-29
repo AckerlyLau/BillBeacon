@@ -7,7 +7,7 @@ import android.os.Bundle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -267,7 +267,7 @@ class SettingsLifecycleTest : AppServerTestBase() {
         fun singleLine(key: String, value: String) {
             val lines = mutableListOf<TextLayoutResult>()
             compose.onNode(hasText(value) and hasAnyAncestor(hasTestTag(PrefsTags.item(key))), useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(lines)) }
             val text = lines.single()
             assertEquals(value, 1, text.lineCount)
             assertEquals(value, value.length, text.getLineEnd(0))

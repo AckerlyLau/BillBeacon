@@ -2,7 +2,7 @@ package net.ankio.auto.ui.screen.intro
 
 import android.app.Application
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.screen.intro.success.SuccessScreen

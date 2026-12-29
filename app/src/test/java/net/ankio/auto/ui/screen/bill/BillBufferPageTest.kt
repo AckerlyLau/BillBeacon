@@ -9,7 +9,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
@@ -132,7 +132,7 @@ class BillBufferPageTest : AppServerTestBase() {
     private fun assertMergedAmounts(key: String, both: Boolean) {
         for (side in listOf("winner", "loser")) {
             val layouts = mutableListOf<TextLayoutResult>()
-            detail("amount:buffer:$key:$side").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            detail("amount:buffer:$key:$side").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
             val line = layouts.single()
             assertEquals(!both && side == "loser", line.layoutInput.style.textDecoration == TextDecoration.LineThrough)
             assertFalse(line.isLineEllipsized(0))
@@ -405,7 +405,7 @@ class BillBufferPageTest : AppServerTestBase() {
             button.assertHeightIsAtLeast(32.dp)
             if (fontScale == 1f) button.assertHeightIsEqualTo(32.dp)
             val layouts = mutableListOf<TextLayoutResult>()
-            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
             val text = layouts.single()
             assertEquals(1, text.lineCount)
             assertFalse("$action $r text=${text.size}, paragraph=${text.multiParagraph.width}x${text.multiParagraph.height}, " +

@@ -53,7 +53,11 @@ internal class HostJsWorker : RuleScriptEngine, AutoCloseable {
             it.process.destroyForcibly().waitFor(2, TimeUnit.SECONDS)
             it.drain.join(1000)
             it.reader.close()
-            runCatching { it.writer.close() }
+            try {
+                it.writer.close()
+            } catch (_: IOException) {
+                // 强制结束进程后，管道可能已关闭。
+            }
         }
         worker = null
     }
@@ -66,7 +70,7 @@ internal class HostJsWorker : RuleScriptEngine, AutoCloseable {
         @Volatile var diagnostic = "empty"
         // 只汇总错误类型，不回显子进程可能带出的脚本、账单或凭据。
         val drain = thread(isDaemon = true, name = "host-js-stderr") {
-            runCatching {
+            try {
                 process.errorStream.bufferedReader().forEachLine { line ->
                     diagnostic = when {
                         "ModuleNotFoundError" in line -> "missing module"
@@ -75,6 +79,8 @@ internal class HostJsWorker : RuleScriptEngine, AutoCloseable {
                         else -> if (diagnostic == "empty") "worker error" else diagnostic
                     }
                 }
+            } catch (_: IOException) {
+                // 关闭工作进程也会中断错误流读取。
             }
         }
         fun exit() = if (process.isAlive) null else process.exitValue()

@@ -17,10 +17,11 @@ package net.ankio.auto.ui.screen.ruleedit
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import com.google.gson.JsonObject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.R
@@ -85,6 +86,7 @@ class RuleEditV3ViewModelTest {
             assertEquals(literal, bill[name].asString)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun ignoreRemainsIgnoreWhenTheEditorReturnsLegacyFields() = runTest {
         val repo = FakeRepo()
         val draft = RuleModel().apply {
@@ -99,6 +101,7 @@ class RuleEditV3ViewModelTest {
         assertTrue("ignore: true" in saved.js && !saved.autoRecord)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun failedEditKeepsDraftAndDoesNotNavigateUntilSaved() = runTest {
         val repo = FakeRepo().apply { failSave = true }
         val events = mutableListOf<RuleEditEvent>()
@@ -124,6 +127,7 @@ class RuleEditV3ViewModelTest {
         assertTrue("catch" !in executable)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun repeatedSaveOnlyCommitsOnceAndReleasesScript() = runTest {
         val repo = FakeRepo()
         val events = mutableListOf<RuleEditEvent>()
@@ -137,6 +141,7 @@ class RuleEditV3ViewModelTest {
         assertEquals(1, events.count { it == RuleEditEvent.Saved })
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun actions() = runTest {
         val repo = FakeRepo(); val events = mutableListOf<RuleEditEvent>(); val js = mutableListOf<String>()
         val vm = RuleEditV3ViewModel(RuleModel().apply { struct = "{}" }, repo) { events += it }

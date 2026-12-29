@@ -39,7 +39,9 @@ class FloatingWindowTriggerActivityTest {
         PrefManager.useForTest(app.getSharedPreferences("trigger", Context.MODE_PRIVATE))
         try {
             val intent = app.resources.getXml(R.xml.shortcuts).use { xml ->
-                while (xml.next() != XmlPullParser.END_DOCUMENT && xml.name != "intent") Unit
+                while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                    if (xml.eventType == XmlPullParser.START_TAG && xml.name == "intent") break
+                }
                 assertEquals(XmlPullParser.START_TAG, xml.eventType)
                 Intent.parseIntent(app.resources, xml, xml)
             }

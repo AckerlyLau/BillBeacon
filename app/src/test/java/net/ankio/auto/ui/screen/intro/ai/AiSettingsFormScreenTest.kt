@@ -24,7 +24,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -95,7 +95,7 @@ class AiSettingsFormScreenTest {
         for (text in listOf("测试文本", "测试视觉")) {
             val lines = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(text, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(lines)) }
             assertEquals(1, lines.single().lineCount)
         }
     }

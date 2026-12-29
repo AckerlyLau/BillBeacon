@@ -15,7 +15,7 @@
 package net.ankio.auto.ui.screen.common
 
 import android.app.Application
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.screen.sheet.SheetBuilderContent

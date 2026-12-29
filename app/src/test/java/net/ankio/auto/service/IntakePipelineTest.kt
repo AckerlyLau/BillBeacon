@@ -2,9 +2,7 @@ package net.ankio.auto.service
 
 import android.app.Notification
 import android.content.Intent
-import android.os.Process
 import android.provider.Telephony
-import android.service.notification.StatusBarNotification
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
@@ -14,7 +12,15 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+
+/** 通过监听器的通知列表构造系统回调，保留来源、通知 ID 和发送时间。 */
+internal fun postTestNotification(pkg: String, id: Int, notification: Notification) {
+    val listener = NotificationService()
+    val key = shadowOf(listener).addActiveNotification(pkg, id, notification)
+    listener.onNotificationPosted(listener.getActiveNotifications(arrayOf(key)).single())
+}
 
 /** 通知/短信入口：白名单、关键字、黑名单、去重过滤后才发起识别请求，且参数正确 */
 @RunWith(RobolectricTestRunner::class)
@@ -31,11 +37,9 @@ class IntakePipelineTest : AppServerTestBase() {
     private var lastId = 0L
     private fun next() = waitForData(lastId)?.also { lastId = it.id }
 
-    @Suppress("DEPRECATION")
     private fun post(pkg: String, title: String, text: String, id: Int, `when`: Long) {
         val n = Notification.Builder(app, "c").setContentTitle(title).setContentText(text).setWhen(`when`).build()
-        val sbn = StatusBarNotification(pkg, pkg, id, null, Process.myUid(), 0, 0, n, Process.myUserHandle(), `when`)
-        NotificationService().onNotificationPosted(sbn)
+        postTestNotification(pkg, id, n)
     }
 
     @Test fun notificationFilteringAndDedup() {
@@ -108,11 +112,9 @@ class IntakePipelineTest : AppServerTestBase() {
         for ((id, pkg) in listOf("com.google.android.apps.messaging", "com.samsung.android.messaging").withIndex()) {
             PrefManager.appWhiteList = mutableListOf(pkg)
             val body = "支付成功 $id #$seq"
-            val notice = Notification.Builder(app, "c").setContentTitle("95588").setContentText(body).build()
+            val notice = Notification.Builder(app, "c").setContentTitle("95588").setContentText(body).setWhen(10L).build()
             notice.extras.putCharSequence(Notification.EXTRA_BIG_TEXT, "   ")
-            NotificationService().onNotificationPosted(StatusBarNotification(
-                pkg, pkg, id, null, Process.myUid(), 0, 0, notice, Process.myUserHandle(), 10L
-            ))
+            postTestNotification(pkg, id, notice)
             val row = next()!!
             assertEquals("DATA", row.type.name)
             assertTrue(row.data.contains(body))

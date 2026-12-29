@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -412,9 +412,13 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
                     repeat(20) { CategoryUrlIcon(null, Modifier.size(18.dp), name = "杂项") }
                 }
             }
-            fun awaitSources(vararg names: String) = compose.waitUntil(6000) {
-                ShadowLooper.idleMainLooper()
-                mappings.value.sources("杂项") == names.toList()
+            fun awaitSources(vararg names: String) {
+                // 先完成重组和订阅变更，再等待 IO 观察流更新或过期。
+                compose.waitForIdle()
+                compose.waitUntil(6000) {
+                    ShadowLooper.idleMainLooper()
+                    mappings.value.sources("杂项") == names.toList()
+                }
             }
             awaitSources("宠物")
             compose.runOnIdle { visible.value = false }

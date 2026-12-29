@@ -17,10 +17,11 @@ package net.ankio.auto.ui.screen.rule
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.R
@@ -40,6 +41,7 @@ import org.robolectric.annotation.Config
 
 private val FMT: (Int, List<String>) -> String = { r, a -> if (a.isEmpty()) "s$r" else "$r:${a.joinToString(",")}" }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CategoryRuleEditViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 

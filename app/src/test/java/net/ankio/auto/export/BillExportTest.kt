@@ -134,10 +134,10 @@ class BillExportTest : AppServerTestBase() {
         enable()
         BillExportScheduler.configure(app)
         val times = alarms.scheduledAlarms.map {
-            ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(it.triggerAtTime), zone).let { t -> t.hour to t.minute }
+            ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(it.triggerAtMs), zone).let { t -> t.hour to t.minute }
         }.toSet()
         assertEquals(setOf(21 to 20, 0 to 30), times)
-        assertTrue(alarms.scheduledAlarms.all { it.triggerAtTime > System.currentTimeMillis() })
+        assertTrue(alarms.scheduledAlarms.all { it.triggerAtMs > System.currentTimeMillis() })
         val periodic = WorkManager.getInstance(app).getWorkInfosForUniqueWork("bill-export-hourly").get()
         assertTrue(periodic.single().state.toString(), periodic.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING))
 

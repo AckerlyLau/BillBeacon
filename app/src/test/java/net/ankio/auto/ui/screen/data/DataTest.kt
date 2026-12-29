@@ -37,10 +37,11 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import net.ankio.auto.testing.MainDispatcherRule
@@ -95,6 +96,7 @@ class DataViewModelTest {
         for (body in listOf(b, b2)) assertTrue(body.contains("烽火识账（BillBeacon）版本"))
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun filtersDeleteClear() = runTest {
         val repo = FakeDataRepo(data(1), data(2, "com.b", DataType.OCR, "[r]x"))
         val vm = DataViewModel(repo, 0)
@@ -170,7 +172,7 @@ class DataScreenTest {
             val row = compose.onNodeWithTag(DataTags.row(1)).getUnclippedBoundsInRoot()
             assertTrue(bounds.left >= row.left && bounds.right <= row.right)
             val layouts = mutableListOf<TextLayoutResult>()
-            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
             val text = layouts.single()
             assertTrue(
                 "${text.layoutInput.text} ${text.size} width=${text.multiParagraph.width} height=${text.multiParagraph.height} $bounds",

@@ -1,7 +1,7 @@
 package net.ankio.auto.update
 
 import androidx.activity.ComponentActivity
-import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.storage.ZipUtils
 import net.ankio.auto.testing.AppServerTestBase
@@ -120,11 +120,9 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         db.categoryMapDao().insert(CategoryMapModel().apply { name = "过期"; mapName = "过期" })
 
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.IO) {
-            RuleUpdateHelper.updateRule(activity, UpdateModel("log", "2026-10-16", "v1.2.0"))
-        }
-        drive { kotlinx.coroutines.withTimeout(10_000) { job.join() } }
-        job.await()
+        assertTrue(drive {
+            withTimeout(10_000) { RuleUpdateHelper.updateRule(activity, UpdateModel("log", "2026-10-16", "v1.2.0")) }
+        })
 
         assertEquals("v1.2.0", PrefManager.ruleVersion)
         assertEquals("2026-10-16", PrefManager.ruleUpdate)
@@ -208,16 +206,15 @@ class RuleUpdateHelperTest : AppServerTestBase() {
         }
     }
 
-    @Test fun failedDownloadKeepsVersion() = runBlocking {
+    @Test fun failedDownloadKeepsVersion() {
         license.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(500)
         }
         PrefManager.ruleVersion = "v1.0.0"
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.IO) {
-            RuleUpdateHelper.updateRule(activity, UpdateModel("log", "d", "v2.0.0"))
-        }
-        drive { kotlinx.coroutines.withTimeout(10_000) { job.join() } }
+        assertFalse(drive {
+            withTimeout(10_000) { RuleUpdateHelper.updateRule(activity, UpdateModel("log", "d", "v2.0.0")) }
+        })
         assertEquals("v1.0.0", PrefManager.ruleVersion)
     }
 

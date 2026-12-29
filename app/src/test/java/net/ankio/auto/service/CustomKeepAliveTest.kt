@@ -3,9 +3,7 @@ package net.ankio.auto.service
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
-import android.os.Process
 import android.provider.Telephony
-import android.service.notification.StatusBarNotification
 import android.text.SpannableString
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.runBlocking
@@ -89,7 +87,6 @@ class CustomKeepAliveTest : AppServerTestBase() {
     }
 
     @Test
-    @Suppress("DEPRECATION")
     fun notificationServiceReadsSpannableCharSequenceExtras() {
         PrefManager.appWhiteList = mutableListOf("com.tencent.mm")
         PrefManager.dataFilter = "支付"
@@ -102,11 +99,7 @@ class CustomKeepAliveTest : AppServerTestBase() {
             .setContentText(text)
             .setWhen(1_700_000_000_123L)
             .build()
-        val sbn = StatusBarNotification(
-            "com.tencent.mm", "com.tencent.mm", 99, null,
-            Process.myUid(), 0, 0, notification, Process.myUserHandle(), 1_700_000_000_123L
-        )
-        NotificationService().onNotificationPosted(sbn)
+        postTestNotification("com.tencent.mm", 99, notification)
 
         assertTrue(waitForData()?.data.orEmpty().contains("12.34"))
     }
