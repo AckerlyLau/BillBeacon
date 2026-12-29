@@ -200,7 +200,7 @@ class AgentChatPageTest : AppServerTestBase() {
     @Test fun groupedShortcutsAndLibraryUseTheSameEditablePromptWithoutSending() {
         open()
         val expected = listOf("write_local_rule", "block_false_capture", "tune_remark_template",
-            "consolidate_category_rules", "fix_unmapped_assets", "migrate_cleanup_category",
+            "consolidate_category_rules", "fix_unmapped_assets", "migrate_cleanup_category", "assign_category_icons",
             "triage_buffer_pending", "compare_monthly_spending", "reconcile_and_audit")
         assertEquals(expected, AgentSkill.entries.map { it.id })
         for (group in SkillGroup.entries) {
@@ -223,6 +223,15 @@ class AgentChatPageTest : AppServerTestBase() {
         for (tool in quick.tools) compose.onNodeWithText(tool).assertExists()
         click("agent:use:${quick.id}")
         compose.field("agent:input").assertTextContains(quick.prompt(app)).performTextReplacement("编辑技能指令")
+        compose.onNodeWithTag("agent:send").assertIsEnabled()
+        val icons = AgentSkill.ASSIGN_CATEGORY_ICONS
+        assertEquals(SkillGroup.MAPPING, icons.group)
+        assertEquals(listOf("list_builtin_icons", "list_category_icons", "propose_rule_changes"), icons.tools)
+        click("agent:all-skills")
+        list.performScrollToNode(hasTestTag("agent:skill:${icons.id}"))
+        click("agent:skill:${icons.id}")
+        click("agent:use:${icons.id}")
+        compose.field("agent:input").assertTextContains(icons.prompt(app)).performTextReplacement("只匹配交通分类")
         compose.onNodeWithTag("agent:send").assertIsEnabled()
         assertEquals(0, license.requestCount)
     }

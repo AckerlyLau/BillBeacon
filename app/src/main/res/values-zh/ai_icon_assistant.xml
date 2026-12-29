@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="skill_assign_category_icons">匹配分类图标</string>
+    <string name="skill_assign_category_icons_note">为缺少图标的分类配图，逐项预览后确认。</string>
+    <string name="skill_assign_category_icons_prompt">用 list_category_icons 查缺图标的收支分类，按路径从 list_builtin_icons 各选一枚，用 propose_rule_changes 交我逐项确认。</string>
+    <string name="category_ai_icons">AI 配图标</string>
+    <string name="category_ai_icons_book">请只看「%1$s」。</string>
+    <string name="category_ai_icons_empty">此账本中没有待配图标的分类。</string>
+    <string name="category_ai_icons_busy">助手正在处理其他任务，请稍后再试。</string>
+    <string name="category_ai_icons_expand">在 AI 助手中全屏查看</string>
+    <string name="agent_builtin_icons">正在查找内置图标…</string>
+    <string name="agent_category_icons">正在查询分类图标…</string>
+    <string name="agent_icon_unset">未设置</string>
+    <string name="agent_icon_existing">已有图标</string>
+    <string name="agent_icon_replace">更换为</string>
+</resources>

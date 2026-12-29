@@ -38,6 +38,7 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
         val appDataId = arguments?.getLong("appDataId") ?: 0L
         // 业务页复用当前会话，编辑器独立，不将业务提示写入底栏草稿。
         val editor = when {
+            arguments?.getBoolean(RESUME_ICONS) == true -> vm.iconDraft
             skill != null -> remember(skill, appDataId, vm.active.id) {
                 mutableStateOf(skill.prompt(requireContext(), appDataId))
             }
@@ -56,6 +57,10 @@ class AiAssistantChatPage(private val asTab: Boolean = false) : ComposePage() {
     }
 
     companion object {
+        private const val RESUME_ICONS = "resumeCategoryIcons"
+
+        internal fun iconTaskArgs() = Bundle().apply { putBoolean(RESUME_ICONS, true) }
+
         fun skillArgs(skill: AgentSkill, appDataId: Long = 0L) = Bundle().apply {
             putString("skill", skill.id)
             if (appDataId > 0) putLong("appDataId", appDataId)

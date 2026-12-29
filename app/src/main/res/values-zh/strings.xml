@@ -336,7 +336,10 @@
     <string name="setting_ai_config">AI 配置</string>
     <string name="setting_ai_config_summary">管理模型档案与账务助手设置</string>
     <string name="ai_config_base">模型档案库</string>
-    <string name="ai_config_shared_note">点选档案可切换识别模型，用于识账、分类复核、资产映射、退款匹配和月度总结。</string>
+    <string name="ai_config_shared_note">点选档案切换识别模型。对话、报告与选图标用 AI 助手模型。</string>
+    <string name="ai_profile_usage">两种模型如何分工？</string>
+    <string name="ai_profile_automatic">系统自动发起\n识别账单文本与截图、自动分类与一木分类复核、映射资产、匹配一木退款。</string>
+    <string name="ai_profile_manual">你主动发起，未单独指定时跟随识别模型\n对话与技能、财务报告与深入分析、编写和调整规则、分类迁移清理、单个或批量选图标。</string>
     <string name="agent_options">AI 账务助手</string>
     <string name="setting_ai_feature_available">启用 AI 功能</string>
     <string name="setting_ai_feature_available_summary">AI 功能总开关，关闭后将禁用识别与分析</string>
@@ -620,6 +623,12 @@
     <string name="no_parent_category">无父级（顶级）</string>
     <string name="book_info_label">账本</string>
     <string name="search_icon_hint">按名称或关键词搜索图标</string>
+    <string name="category_icon_search">搜索图标</string>
+    <string name="category_icon_suggest">AI 帮我选</string>
+    <string name="category_icon_picking">正在匹配图标…</string>
+    <string name="category_icon_picks">AI 推荐</string>
+    <string name="category_icon_preview">已预选，可更换，保存后生效</string>
+    <string name="category_icon_no_match">未获得有效的内置图标，请重试或手动选择。</string>
     <string name="cate_label_dining">餐饮</string>
     <string name="cate_label_meal">正餐</string>
     <string name="cate_label_takeout">外卖</string>
@@ -842,7 +851,7 @@
     <string name="setting_ai_asset_mapping">使用 AI 映射资产</string>
     <string name="setting_ai_asset_mapping_summary">自动将账单映射到相应的资产账户</string>
     <string name="setting_ai_monthly_summary">AI 月度总结</string>
-    <string name="setting_ai_monthly_summary_summary">生成财务分析和摘要报告</string>
+    <string name="setting_ai_monthly_summary_summary">使用 AI 助手模型生成你发起的财务报告</string>
 
     <!-- AI Advanced Settings -->
     <string name="prompt_default">默认</string>
@@ -1450,7 +1459,7 @@
     <string name="agent_privacy">模型按需读取脱敏报文和账单样本、统计、规则、目录及采集设置。查询只读，修改前由你确认。</string>
     <string name="agent_custom">AI 助手专属模型</string>
     <string name="agent_shared">跟随识别模型</string>
-    <string name="agent_key_note">默认仅保存在本机，可选择随加密备份迁移。</string>
+    <string name="agent_key_note">API 密钥默认仅保存在本机，可选择随加密备份迁移。</string>
     <string name="agent_advanced">高级选项</string>
     <string name="agent_advanced_open">展开高级选项</string>
     <string name="agent_advanced_close">收起高级选项</string>
@@ -1480,7 +1489,7 @@
     <string name="agent_react_ok">连接成功，将使用 JSON ReAct</string>
     <string name="agent_connection_error">助手请求失败，请检查模型配置与网络</string>
     <string name="agent_limit">已达到本轮调用或内容上限，请缩小范围后重试。</string>
-    <string name="agent_history">规则变更记录</string>
+    <string name="agent_history">变更记录</string>
     <string name="agent_clear">清空会话</string>
     <string name="agent_welcome">想记账、查账，还是调整规则？</string>
     <string name="agent_mapping_prompt">帮我检查「%1$s」并提出调整建议</string>
@@ -1534,7 +1543,7 @@
     <string name="agent_impact">近 30 天 · 命中 %1$d 笔 · 变更 %2$d · 改分类 %3$d</string>
     <string name="agent_no_history">还没有已应用的变更</string>
     <string name="agent_rollback">撤销本批变更</string>
-    <string name="agent_undo_note">将恢复本批规则、映射和采集设置的原始状态，已修改的一木账单保持不变。</string>
+    <string name="agent_undo_note">将恢复本批变更涉及的规则、映射、分类图标和采集设置，已修改的一木账单保持不变。</string>
     <string name="agent_more">加载更多</string>
     <string name="restore_archive_failed">无法恢复，请检查备份文件和恢复码。</string>
     <string name="backup_include_credentials">备份中包含服务凭据</string>

@@ -1,6 +1,6 @@
 # Room 数据层
 
-BillBeacon v1.3.2 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
+BillBeacon v1.3.3 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
 
 ## 如何读写
 
@@ -38,7 +38,9 @@ BillBeacon v1.3.2 使用 **Room v26**。运行中的库由 `context.getDatabaseP
 | v24 → v25 | `external_bill` 新增 `isNotBudget`、`location`、`currency`，旧行初值为 0、空串和空串。 |
 | v25 → v26 | 相比 [25.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/25.json)，仅 `BillInfoModel` 增加 `categoryTrace TEXT NOT NULL DEFAULT ''`。`MIGRATION_25_26` 为旧行保留空串，不推测过去的分类依据。 |
 
-从 v1.2.2 到 v1.3.2 沿用 v26。模型的两个用途 ID 与助手附加指令（`ai_agent_extra_prompt`）都使用现有设置表，无需新表或新列。
+从 v1.2.2 到 v1.3.3 沿用 v26。模型的两个用途 ID 与助手附加指令（`ai_agent_extra_prompt`）都使用现有设置表，无需新表或新列。
+
+v1.3.3 仍用 `CategoryModel.icon` 保存 [97 枚内置图标](../constant/CategoryIconCatalog.kt)的稳定值 `builtin:cate_icon_<key>`。手动推荐在保存前不落库。批量匹配按真实分类 ID 在事务中更新图标，前后快照存入 `RuleChangeAuditModel`。确认及按批撤销时均需验证目标仍匹配，避免覆盖之后的手动修改。模型用途变更沿用现有助手档案 ID，无需迁移。
 
 v1.3.2 在 `AI_PROFILES` 的档案 JSON 内增加可选的 [budget](../ai/AiBudgetConfig.kt)，保存单价、币种、周期限额、预警比例和暂停选项。旧备份缺少该字段时计费设置为空。档案密钥仍由宿主单独保管。
 

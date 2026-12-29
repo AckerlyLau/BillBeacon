@@ -3,6 +3,7 @@ package org.ezbook.server.agent
 import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.rule.CategoryRuleCompiler
@@ -17,7 +18,9 @@ class RuleChangeValidator(
         summary: String, operations: List<JsonObject>, privacy: AgentPrivacy = AgentPrivacy("", ""),
     ): RuleChangePlan {
         if (summary.isBlank() || summary.length > 300) invalid("summary")
-        if (operations.size !in 1..20) invalid("operations")
+        if (operations.size !in 1..50) invalid("operations")
+        val icons = operations.count { it.changeType() == ChangeType.UPDATE_CATEGORY_ICON }
+        if (icons != 0 && icons != operations.size || icons == 0 && operations.size > 20) invalid("operations")
         val scope = RuleScope.forOperations(operations)
         val snapshot = db.withTransaction { scope.state(db) }
         val (rows, catalog) = snapshot
@@ -27,7 +30,7 @@ class RuleChangeValidator(
         return RuleChangePlan(privacy.captureText(summary), changes.mapIndexed { i, change ->
             PlannedChange(change.index, change.type,
                 describe(change.before, change.after), describe(change.after, change.before),
-                change.type.isDelete || change.after?.enabled == false, result.impacts[i])
+                change.type.isDelete || change.after?.enabled == false, result.impacts[i], change.iconPreview(privacy))
         }, result.corrections, changes)
     }
 
@@ -53,6 +56,14 @@ class RuleChangeValidator(
             fun build(before: RuleRow?, after: RuleRow?) = Mutation(index, type, input.toString(), before, after)
             fun existing() = old ?: invalid("id")
             when (type) {
+                ChangeType.UPDATE_CATEGORY_ICON -> {
+                    input.fields("type", "id", "iconKey")
+                    val row = existing()
+                    val category = requireNotNull(row.categoryIcon)
+                    val value = CategoryIconCatalog.byKey(input.string("iconKey").orEmpty())?.value ?: invalid("iconKey")
+                    if (value == category.icon?.trim()) invalid("iconKey")
+                    build(row, row.copy(categoryIcon = category.copy(icon = value)))
+                }
                 ChangeType.CREATE_LOCAL_RULE, ChangeType.UPDATE_LOCAL_RULE,
                 ChangeType.DELETE_LOCAL_RULE, ChangeType.TOGGLE_RECOGNITION_RULE -> {
                     val next = recognitionChange(index, type, input, old, approved[index]?.after)

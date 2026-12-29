@@ -17,8 +17,9 @@
 
 [设置常量](constant/Setting.kt) 中的 `AI_PROFILES` 保存档案元数据。宿主 [PrefManager](../../../../../../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将密钥另存到设备凭据区。核心读取配对的档案与密钥，不能从 Room 设置表取密钥。
 
-- **识别模型**由 `AI_ACTIVE_PROFILE_ID` 指定。[AiManager](ai/AiManager.kt) 负责识账链路，涵盖文本和视觉识别、分类、资产映射、退款匹配与总结。
+- **识别模型**由 `AI_ACTIVE_PROFILE_ID` 指定。[AiManager.getInstance()](ai/AiManager.kt) 负责自动任务，涵盖文本和视觉识别、分类复核、资产映射与退款匹配。
 - **AI 助手模型**由 `AI_AGENT_PROFILE_ID` 指定，空值跟随识别模型。宿主 [AgentSettings.client()](../../../../../../../app/src/main/java/net/ankio/auto/ui/page/settings/AiConfigPage.kt) 获取生效档案。[AgentProfileResolver.resolve(options, selected)](agent/AgentProfileResolver.kt) 将档案、密钥和助手选项组装为一次调用使用的配置。没有档案时保留旧配置回退。
+- 用户主动发起的[财务报告](analysis/AnalysisTaskService.kt)和[单个分类选图](ai/tools/CategoryIconTool.kt)通过 `AiManager.assistant()` 使用同一助手档案。批量选图走助手会话与提案，单个和批量都只接受 [CategoryIconCatalog](constant/CategoryIconCatalog.kt) 内的 key。
 - 两条路径共用 [AiProtocol](ai/AiProtocol.kt)，支持 OpenAI Chat、OpenAI Responses、Google Gemini 和 Anthropic Claude。[AgentLoop](agent/AgentLoop.kt) 的 `maxSteps` 为 16，单轮工具调用总数也限制为 16。上下文估算、压缩和工具结果折叠见 [AgentContextManager](agent/AgentContextManager.kt)。
 - 宿主在配置和聊天两处复用 [AiProfilePicker](../../../../../../../app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiProfilePicker.kt)。切换后使用 `AgentLoop.estimateContext(...)` 重新估算，沿用对话内容。Beacon Tonal 和官方 Material 3 的实现留在 [`:app` 主题层](../../../../../../../app/src/main/java/net/ankio/theme/)。
 

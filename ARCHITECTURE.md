@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.2。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.3。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -77,8 +77,10 @@ flowchart TD
 
 | 用途 | 持久化与取值 | 请求路径 |
 | --- | --- | --- |
-| 识别模型 | `AI_ACTIVE_PROFILE_ID` → `activeAiProfile()` | `bindAi()` 向核心注入档案与密钥快照。[AiManager](core/src/main/java/org/ezbook/server/ai/AiManager.kt) 通过 `activeAiTarget()` 获取识别、分类、资产、退款、总结所用目标。 |
+| 识别模型 | `AI_ACTIVE_PROFILE_ID` → `activeAiProfile()` | `bindAi()` 安装档案与密钥提供者。[AiManager.getInstance()](core/src/main/java/org/ezbook/server/ai/AiManager.kt) 用于自动文本与视觉识账、分类和一木复核、资产映射、退款匹配。 |
 | AI 助手模型 | `AI_AGENT_PROFILE_ID` → `effectiveAgentAiProfile()`。空 ID 跟随识别模型。 | [AgentSettings.client()](app/src/main/java/net/ankio/auto/ui/page/settings/AiConfigPage.kt) 读取助手参数和生效档案，由 [AgentProfileResolver.resolve(options, selected)](core/src/main/java/org/ezbook/server/agent/AgentProfileResolver.kt) 组装 `AgentLlmClient`。无档案时保留旧配置解析路径。 |
+
+[App](app/src/main/java/net/ankio/auto/App.kt) 在恢复待处理报告前调用 `PrefManager.bindAi()`，向 `CoreRuntime` 安装两种用途的档案提供者。[AnalysisTaskService](core/src/main/java/org/ezbook/server/analysis/AnalysisTaskService.kt) 创建用户要求的财务报告，[CategoryIconTool](core/src/main/java/org/ezbook/server/ai/tools/CategoryIconTool.kt) 为单个分类推荐图标。两者用 `AiManager.assistant()` 取得生效的助手档案。报告解析失败重试时沿用同一快照。两条路径都计入该档案用量，错误交由报告或编辑页呈现，后台暂停开关与后台错误通知不参与。
 
 [AiProfilePicker](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiProfilePicker.kt) 供配置页和聊天页复用。显式选择与识别相同的档案也会固定其 ID。删除或恢复后无效的助手 ID 归为空串。旧的独立助手配置在旧格式迁移分支创建单独档案并绑定。
 
@@ -118,6 +120,14 @@ flowchart TD
 - [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要和分析上下文。恢复后不重建可执行的提案卡片。回复区用 Compose 渲染 Markdown 和图表。
 
 ## 工具与写入确认
+
+### 分类图标
+
+- [CategoryIconCatalog](core/src/main/java/org/ezbook/server/constant/CategoryIconCatalog.kt) 定义 97 个稳定 key、`builtin:cate_icon_<key>` 值和中英文检索词。Android 端按 key 绑定 WebP 和本地化标签。分类编辑页只向助手提供文字目录、分类名、父分类和收支类型。返回的 JSON 数组经精确白名单过滤、去重、保序，最多预览 5 个，保存仍需用户操作。
+- [匹配分类图标](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSkills.kt) 使用 [两个只读工具](core/src/main/java/org/ezbook/server/agent/CategoryIcons.kt)。`list_builtin_icons` 按需查目录，`list_category_icons` 可按账本、方向和缺失状态分页查真实分类。批量修改走 `propose_rule_changes`，每批 1 至 50 个不同的分类 ID，只接受 `UPDATE_CATEGORY_ICON`、`id` 和 `iconKey`。确认与撤销均核对快照，数据库只改对应分类的 `icon` 字段。
+- [分类管理](app/src/main/java/net/ankio/auto/ui/page/CategoryPage.kt) 从当前账本发起匹配。快捷浮层与全屏聊天共用 Activity 的 `ai_tab`，扩大时保留流、提案与勾选。关闭浮层后刷新分类列表。设备进程结束后可回看会话，未确认的提案不会自行执行。
+
+### 账本与规则
 
 [AgentToolRegistry](core/src/main/java/org/ezbook/server/agent/AgentToolRegistry.kt) 分发查询与提案。`AppAdapterManager.agentLedger()` 按当前记账应用选择 [McpLedgerAdapter](core/src/main/java/org/ezbook/server/agent/McpLedgerAdapter.kt) 的一木、本地或 URI 实现。
 

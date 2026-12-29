@@ -35,6 +35,7 @@ import org.ezbook.server.agent.AgentEvent
 import org.ezbook.server.agent.AgentLoop
 import org.ezbook.server.agent.AgentToolRegistry
 import org.ezbook.server.agent.AppliedChanges
+import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.ConversationPair
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import org.ezbook.server.agent.RuleChangeExecutor
@@ -80,6 +81,8 @@ internal class ChatTurn(val question: String) {
 internal class AgentChatViewModel : ViewModel() {
     val turns = mutableStateListOf<ChatTurn>()
     val draft = mutableStateOf("")
+    // 分类浮层和它展开的全屏页共用追问草稿，不占用底栏输入框。
+    val iconDraft = mutableStateOf("")
     var input by draft
     var active by mutableStateOf(SessionInfo())
         private set
@@ -141,7 +144,7 @@ internal class AgentChatViewModel : ViewModel() {
         if (!initialized) {
             sessionAction {
                 val saved = AgentSessions.access { list().firstOrNull()?.let(::read) }
-                if (saved != null && !initialized) restore(saved)
+                if (saved != null && !initialized) restore(saved, keepDraft = true)
                 if (input.isEmpty()) input = initial
                 initialized = true
             }
@@ -216,9 +219,10 @@ internal class AgentChatViewModel : ViewModel() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { sessionAction(block) }
     }
 
-    private fun restore(session: ChatSession) {
+    private fun restore(session: ChatSession, keepDraft: Boolean = false) {
         estimateJob?.cancel()
-        if (session.info.id != active.id) input = ""
+        if (!keepDraft && session.info.id != active.id) input = ""
+        iconDraft.value = ""
         active = session.info
         turns.clear()
         for (message in session.messages) {
@@ -260,6 +264,26 @@ internal class AgentChatViewModel : ViewModel() {
         val fresh = ChatSession()
         AgentSessions.access { save(fresh) }
         restore(fresh)
+    }
+
+    /** 仅由明确点击触发。重开尚未确认的同一任务时保留选择，不重复请求模型。 */
+    suspend fun startIconTask(prompt: String): Boolean {
+        if (!canManageSessions) return false
+        refresh("")
+        if (!initialized || !canManageSessions) return false
+        closeHistory()
+        val sameTask = turns.firstOrNull()?.question == LogPrivacy.sessionText(prompt.trim())
+        if (sameTask) {
+            val pending = turns.any { turn ->
+                turn.applied == null && turn.plan?.changes?.any { it.type == ChangeType.UPDATE_CATEGORY_ICON } == true
+            }
+            if (pending || iconDraft.value.isNotBlank()) return true
+        } else if (turns.isNotEmpty() || analysis.isNotEmpty() || active.period.isNotEmpty()) {
+            // send 将新会话连同首个问题一次持久化，无需先发布空会话。
+            restore(ChatSession(), keepDraft = true)
+        }
+        send(mutableStateOf(prompt))
+        return true
     }
 
     fun selectSession(row: SessionInfo) = editSessions {

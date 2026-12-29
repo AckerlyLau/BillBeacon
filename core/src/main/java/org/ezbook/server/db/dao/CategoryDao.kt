@@ -29,8 +29,36 @@ data class CategorySample(
     val merchant: String, val item: String, val remark: String, val location: String, val channel: String,
 )
 
+/** 图标提案的目标身份与原值。排序等无关属性既不参与冲突判断，也不会在撤销时被覆盖。 */
+data class CategoryIconRow(
+    val id: Long, val name: String, val parent: String, val book: String, val billType: String,
+    val remoteBookId: String, val remoteId: String, val remoteParentId: String, val icon: String?,
+)
+
+private const val ICON_TARGETS = """
+    c.id, c.name, c.type AS billType, c.remoteBookId, c.remoteId, c.remoteParentId,
+    COALESCE((SELECT b.name FROM BookNameModel b WHERE b.remoteId = c.remoteBookId
+              ORDER BY b.id DESC LIMIT 1), '') AS book,
+    COALESCE((SELECT p.name FROM CategoryModel p WHERE p.remoteBookId = c.remoteBookId
+              AND p.type = c.type AND p.remoteId = c.remoteParentId
+              AND p.remoteId NOT IN ('', '-1', '-9998', '-9999') ORDER BY p.id DESC LIMIT 1), '') AS parent
+    FROM CategoryModel c
+    WHERE c.id > 0 AND c.remoteId NOT IN ('-9998', '-9999') AND c.type IN ('Expend', 'Income')
+      AND TRIM(c.name) <> ''
+"""
+
 @Dao
 interface CategoryDao {
+    // 列目录时不加载完整图片或远端地址。确认和回滚按 ID 读取完整原值。
+    @Query("SELECT SUBSTR(c.icon, 1, 80) AS icon, " + ICON_TARGETS + " ORDER BY c.id")
+    suspend fun iconDirectory(): List<CategoryIconRow>
+
+    @Query("SELECT c.icon, " + ICON_TARGETS + " AND c.id IN (:ids) ORDER BY c.id")
+    suspend fun iconTargets(ids: List<Long>): List<CategoryIconRow>
+
+    @Query("UPDATE CategoryModel SET icon = :icon WHERE id = :id")
+    suspend fun updateIcon(id: Long, icon: String?): Int
+
     // 一木与本地已关联的同一笔以远端分类为准，保留本地商户、商品帮助匹配。
     @Query("""
         WITH linked AS (

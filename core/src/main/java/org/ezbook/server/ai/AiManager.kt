@@ -19,14 +19,14 @@ import org.ezbook.server.log.ServerLog
 import org.ezbook.server.log.redactSensitiveFields
 import org.ezbook.server.tools.runCatchingExceptCancel
 
-/** 单轮识账、分类、资产、退款和总结共用入口。单例本身不缓存用户配置。 */
-class AiManager private constructor(private val draft: AiTarget? = null) {
+/** 系统自动任务使用识别模型。主动请求使用调用时选定的助手档案或测试目标。 */
+class AiManager private constructor(private val foregroundTarget: AiTarget? = null) {
     private suspend fun <T> checked(
         stage: String, background: Boolean = false, block: suspend (AiTarget) -> T,
     ): T {
         var profileId = ""
         return runCatchingExceptCancel {
-            val target = draft ?: activeAiTarget()
+            val target = foregroundTarget ?: activeAiTarget()
             profileId = target.profile.id
             if (background) AiUsageLedger.checkBudget(target.profile)
             block(target)
@@ -53,7 +53,7 @@ class AiManager private constructor(private val draft: AiTarget? = null) {
         system: String, user: String, image: String, onChunk: (suspend (String) -> Unit)?,
     ): String = checked(
         if (onChunk == null) "completion" else "stream",
-        background = draft == null && onChunk == null,
+        background = foregroundTarget == null && onChunk == null,
     ) { target ->
         val stream = onChunk != null
         val secrets = AiRuntime.registeredSecrets() + target.key
@@ -76,6 +76,12 @@ class AiManager private constructor(private val draft: AiTarget? = null) {
         )
         private val shared = AiManager()
         fun getInstance(): AiManager = shared
+
+        /** 一次主动操作使用同一份档案和密钥，重试期间不随槽位切换。 */
+        suspend fun assistant(): AiManager {
+            val selected = AiRuntime.assistant?.invoke()
+            return AiManager(selected?.let { (profile, key) -> AiTarget(profile, key.trim()) } ?: activeAiTarget())
+        }
 
         /** 前台调用独立于后台预算开关。未指定密钥时，禁止跨档案、协议或地址继承密钥。 */
         internal suspend fun preview(

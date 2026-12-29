@@ -119,8 +119,8 @@ object AnalysisTaskService {
             dao.updateProgress(taskId, 50)
 
             val prompt = SettingUtils.aiSummaryPrompt()
-            suspend fun request() = AiManager.getInstance().request(prompt, userInput)
-                .getOrThrow()
+            val assistant = AiManager.assistant()
+            suspend fun request() = assistant.request(prompt, userInput).getOrThrow()
             val first = request()
             val content = extractJsonObject(first) ?: run {
                 ServerLog.w("AI分析结果不是合法 JSON，重试一次，ID: $taskId")

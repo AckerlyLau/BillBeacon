@@ -58,6 +58,7 @@ import net.ankio.auto.ui.screen.categoryedit.filterIcons
 import okhttp3.mockwebserver.MockResponse
 import okio.Buffer
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BookNameModel
@@ -87,10 +88,17 @@ class CategoryIconResolverTest {
         val files = File("src/main/res/drawable-nodpi").listFiles()!!
             .filter { it.extension == "webp" && it.name.startsWith("cate_icon_") }
         val icons = CategoryIconResolver.icons
-        assertEquals(49, files.size)
+        assertEquals(97, files.size)
+        assertEquals(CategoryIconCatalog.entries.map { it.key }, icons.map { it.key })
         assertEquals(files.size, icons.size)
         assertEquals(files.map { "builtin:${it.nameWithoutExtension}" }.toSet(), icons.map { it.value }.toSet())
-        assertEquals(49, icons.map { it.drawable }.distinct().size)
+        assertEquals(97, icons.map { it.drawable }.distinct().size)
+        assertEquals(97, icons.map { it.label }.distinct().size)
+        for (folder in listOf("values", "values-zh")) {
+            val labels = File("src/main/res/$folder").listFiles()!!.filter { it.extension == "xml" }
+                .flatMap { file -> Regex("""<string name="cate_label_(\w+)"""").findAll(file.readText()).map { it.groupValues[1] } }
+            assertEquals(folder, icons.map { it.key }.sorted(), labels.sorted())
+        }
         icons.forEach { assertSame(it, CategoryIconResolver.builtin(it.value)) }
         assertNull(CategoryIconResolver.builtin("builtin:cate_icon_missing"))
         assertNull(CategoryIconResolver.builtin("https://example.invalid/cate_icon_meal.webp"))
@@ -98,14 +106,18 @@ class CategoryIconResolverTest {
 
     @Test fun pathOrderKeywordsAndCase() {
         val cases = mapOf(
-            "餐饮 - 早餐" to R.drawable.cate_icon_meal,
+            "餐饮 - 早餐" to R.drawable.cate_icon_breakfast,
+            "餐饮 - 午饭" to R.drawable.cate_icon_meal,
             "餐饮-未知" to R.drawable.cate_icon_dining,
             "购物 - 宠物" to R.drawable.cate_icon_pet,
             "手机费" to R.drawable.cate_icon_telecom,
             "周末瑞幸咖啡" to R.drawable.cate_icon_coffee,
             "星巴克咖啡" to R.drawable.cate_icon_coffee,
-            "小区奶茶" to R.drawable.cate_icon_coffee,
-            "Shopping - Milk Tea" to R.drawable.cate_icon_coffee,
+            "小区奶茶" to R.drawable.cate_icon_milktea,
+            "Shopping - Milk Tea" to R.drawable.cate_icon_milktea,
+            "口腔 - 洗牙" to R.drawable.cate_icon_dental,
+            "AI" to R.drawable.cate_icon_cloud,
+            "房租收入" to R.drawable.cate_icon_rent_income,
             "补货猫粮" to R.drawable.cate_icon_pet,
             "进口狗粮" to R.drawable.cate_icon_pet,
             "通勤滴滴" to R.drawable.cate_icon_taxi,
@@ -127,9 +139,10 @@ class CategoryIconResolverTest {
         assertEquals(R.drawable.cate_icon_pet, resolve("日用", " 宠物 "))
         assertEquals(R.drawable.cate_icon_dining, resolve("干饭", "餐饮"))
         assertEquals(R.drawable.cate_icon_meal, resolve("正餐", "早餐", "午餐"))
-        assertEquals(R.drawable.cate_icon_meal, resolve("餐饮", "早餐", "午餐"))
+        assertEquals(R.drawable.cate_icon_meal, resolve("餐饮", "午餐", "晚餐"))
+        assertEquals(R.drawable.cate_icon_dining, resolve("餐饮", "早餐", "午餐"))
         assertEquals(R.drawable.cate_icon_dining, resolve("餐饮", "早餐", "外卖"))
-        assertEquals(R.drawable.cate_icon_meal, resolve("杂项", "早餐", "外卖"))
+        assertEquals(R.drawable.cate_icon_breakfast, resolve("杂项", "早餐", "外卖"))
         assertEquals(R.drawable.cate_icon_takeout, resolve("杂项", "无匹配", "外卖", "早餐"))
         assertEquals(R.drawable.cate_icon_pet, resolve("日用", "其他", "", "日用", "猫粮"))
         assertEquals(R.drawable.cate_icon_daily, resolve("日用", "其他", "未知项目"))
@@ -222,15 +235,18 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
             val context = app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocale(locale) })
             for (entry in CategoryIconResolver.icons) {
                 assertEquals("cate_icon_${entry.key}", context.resources.getResourceEntryName(entry.drawable))
+                assertEquals("cate_label_${entry.key}", context.resources.getResourceEntryName(entry.label))
+                val meta = requireNotNull(CategoryIconCatalog.byKey(entry.key))
                 val label = context.getString(entry.label)
+                assertEquals(if (locale == Locale.ENGLISH) meta.enName else meta.zhName, label)
                 assertTrue(label.isNotBlank())
                 assertEquals(label, entry.drawable, CategoryIconResolver.resolveByName(label))
             }
         }
         val list = drive { LocalCategoryEditRepository(app).icons() }
-        assertEquals(CategoryIconResolver.icons.map { it.value }, list.take(49).map { it.icon })
-        assertTrue(list.size > 49)
-        for ((query, key) in mapOf("StarBucks" to "coffee", " 奶茶 " to "coffee", "猫粮" to "pet",
+        assertEquals(CategoryIconCatalog.entries.map { it.value }, list.take(97).map { it.icon })
+        assertTrue(list.size > 97)
+        for ((query, key) in mapOf("StarBucks" to "coffee", " 奶茶 " to "milktea", "猫粮" to "pet",
                 "高德打车" to "taxi", "VIP" to "subscription", "Side jobs" to "sidejob")) {
             assertEquals(query, "builtin:cate_icon_$key", filterIcons(list, query).first().icon)
         }
@@ -303,7 +319,7 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
         val icon = mutableStateOf<String?>(null)
         compose.setContent {
             CategoryUrlIcon(icon.value, Modifier.size(64.dp).testTag("sample"),
-                name = "奶茶", tint = Color.Magenta)
+                name = "咖啡", tint = Color.Magenta)
         }
         fun pixels(): List<Int> {
             val image = compose.onNodeWithTag("sample").captureToImage().toPixelMap()
@@ -427,7 +443,7 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
             compose.runOnIdle { visible.value = true }
             awaitSources("早餐", "外卖")
             assertEquals(1, reads.get())
-            assertEquals(R.drawable.cate_icon_meal, CategoryIconResolver.resolveWithMappings(
+            assertEquals(R.drawable.cate_icon_breakfast, CategoryIconResolver.resolveWithMappings(
                 "杂项", mappings.value.sources("杂项")))
 
             // AI 批量操作可直接在 Room 事务里改表，不能只观察 CategoryMapAPI.put/remove。

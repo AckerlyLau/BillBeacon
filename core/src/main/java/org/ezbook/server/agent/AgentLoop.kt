@@ -152,7 +152,7 @@ class AgentLoop(
             val historyCalls = mutableListOf<ToolRequest>()
             for (request in requests) {
                 if (++used > maxSteps) throw AiFailure("limit")
-                val label = toolLabels[request.name]
+                val label = toolLabels[request.name] ?: iconToolLabels[request.name]
                 // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
                 val call = request.copy(id = privacy.redact(request.id), name = if (label == null) "unknown" else request.name,
                     args = "{}", signature = request.signature?.let(privacy::redact))

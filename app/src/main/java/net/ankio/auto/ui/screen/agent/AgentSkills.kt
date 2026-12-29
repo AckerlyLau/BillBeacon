@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Merge
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.ui.graphics.vector.ImageVector
 import net.ankio.auto.R
 
@@ -69,6 +70,11 @@ enum class AgentSkill(
         R.string.skill_migrate_prompt, listOf("list_catalog", "query_yimu_bills", "search_category_rules",
             "search_category_maps", "propose_ledger_writes", "propose_rule_changes"),
         Icons.Outlined.Category,
+    ),
+    ASSIGN_CATEGORY_ICONS(
+        "assign_category_icons", SkillGroup.MAPPING, R.string.skill_assign_category_icons,
+        R.string.skill_assign_category_icons_note, R.string.skill_assign_category_icons_prompt,
+        listOf("list_builtin_icons", "list_category_icons", "propose_rule_changes"), Icons.Outlined.Palette,
     ),
     TRIAGE_BUFFER_PENDING(
         "triage_buffer_pending", SkillGroup.LEDGER, R.string.skill_triage, R.string.skill_triage_note,

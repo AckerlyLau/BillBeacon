@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import org.ezbook.server.ai.Turn
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsMapModel
@@ -141,6 +142,52 @@ class AgentLoopTest : CoreTestBase() {
         val retry = next().getAsJsonArray("messages").last().asJsonObject
         assertTrue(retry["content"].asString.contains("餐饮 - 饮品"))
         assertTrue(db.ruleRows().isEmpty())
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun iconToolsAreScopedToIconQuestionsAndFollowUpsInBothProtocols() {
+        val profile = client().profile
+        val task = listOf(Turn("user", "换一下我的早餐图标"))
+        val followUp = task + Turn("assistant", "好的") + Turn("user", "换成吐司")
+        for (native in listOf(false, true)) {
+            val normal = profile.request(listOf(Turn("user", "本月支出")), native).toString()
+            val first = profile.request(task, native).toString()
+            val second = profile.request(followUp, native).toString()
+            val english = profile.request(listOf(Turn("user", "Match category icons")), native).toString()
+            for (field in listOf(BUILTIN_ICONS, CATEGORY_ICONS, "UPDATE_CATEGORY_ICON", "iconKey")) {
+                assertFalse(field in normal)
+                assertTrue(field in first && field in second && field in english)
+            }
+        }
+    }
+
+    @Test fun iconCatalogIsOnlySentOnRequestAndProposalsStopBeforeWriting() = runBlocking {
+        val target = db.categoryDao().all().single { it.name == "饮品" }
+        val calls = listOf(call(BUILTIN_ICONS), call(CATEGORY_ICONS, index = 1))
+        enqueue(choice(obj("tool_calls" to calls)))
+        val op = obj("type" to "UPDATE_CATEGORY_ICON", "id" to target.id, "iconKey" to "coffee")
+        val args = obj("summary" to "给饮品配图", "operations" to listOf(op))
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, args.toString())))))
+        val events = AgentLoop(client(), registry).run("给饮品配图").toList()
+        val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals(CategoryIconPreview("餐饮 - 饮品", "日常", "", "builtin:cate_icon_coffee"),
+            plan.changes.single().categoryIcon)
+        val first = next()
+        val tools = first.getAsJsonArray("tools").map { it.asJsonObject["function"].asJsonObject }
+            .associateBy { it["name"].asString }
+        assertTrue(tools.getValue(BUILTIN_ICONS).toString().contains("keyword"))
+        assertTrue(tools.getValue(CATEGORY_ICONS).toString().contains("missingOnly"))
+        assertTrue(tools.getValue(PROPOSE).toString().contains("iconKey"))
+        val sample = org.ezbook.server.constant.CategoryIconCatalog.byKey("coffee")!!.keywords
+        assertFalse(first.toString().contains(sample))
+        assertFalse(systemPrompt(native = false).contains(sample))
+        val results = next().getAsJsonArray("messages").map { it.asJsonObject }
+            .filter { it["role"].asString == "tool" }
+            .map { JsonParser.parseString(it["content"].asString).asJsonObject.getAsJsonArray("items") }
+        assertEquals(97, results.first().size())
+        assertTrue(results.last().any { it.asJsonObject["id"].asLong == target.id })
+        assertNull(db.categoryDao().getById(target.id)!!.icon)
         assertTrue(db.ruleChangeAuditDao().list().isEmpty())
     }
 

@@ -72,6 +72,22 @@ class AiConfigAdvancedTest : AppServerTestBase() {
     private fun request() = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
 
     @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
+    @Test fun helpExplainsTheTwoRolesWithoutChangingSelectionOrStartingATest() {
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        compose.onNodeWithTag("ai:usage-help")
+            .assertContentDescriptionEquals(app.getString(R.string.ai_profile_usage)).performClick()
+        compose.onNodeWithTag("ai:usage-sheet").assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.ai_profile_automatic)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.ai_profile_manual)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("ai:usage-close").performClick()
+        compose.onNodeWithTag("ai:usage-sheet").assertDoesNotExist()
+        assertEquals("base", PrefManager.activeAiProfileId)
+        assertEquals("", PrefManager.agentAiProfileId)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
     @Test fun profileCardsHaveOneSelectionAndEditsAndDeletionRequireConfirmation() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }

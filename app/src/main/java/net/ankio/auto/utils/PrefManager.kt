@@ -157,6 +157,7 @@ object PrefManager {
             CaptureConfigMirror.install(null)
             CoreRuntime.setAiSecretProvider(null)
             CoreRuntime.setAiProfileProvider(null)
+            CoreRuntime.setAssistantProfileProvider(null)
             AiUsageLedger.setProfiles(null)
             CoreRuntime.setApiKeyProvider { "" }
             CoreRuntime.setBoundApiKeyProvider(null)
@@ -729,6 +730,7 @@ object PrefManager {
         CoreRuntime.setApiKeyProvider { apiKey }
         CoreRuntime.setBoundApiKeyProvider(::boundApiKey)
         CoreRuntime.setAiSecretProvider(::aiSecrets)
+        CoreRuntime.setAssistantProfileProvider(::effectiveAgentAiProfile)
         CoreRuntime.setAiProfileProvider {
             synchronized(this) {
                 // An intentionally empty selection must not resurrect a stale Room mirror.

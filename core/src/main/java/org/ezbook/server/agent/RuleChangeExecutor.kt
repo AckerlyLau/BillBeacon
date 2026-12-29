@@ -48,7 +48,7 @@ class RuleChangeExecutor(
             val before = changes.mapNotNull { it.before }
             val after = replace(before, changes.mapNotNull { it.after })
             val audit = RuleChangeAuditModel(
-                summary = plan.summary,
+                summary = plan.appliedSummary(selectedIds),
                 operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
                 beforeJson = json.toJson(before), afterJson = json.toJson(after),
             )

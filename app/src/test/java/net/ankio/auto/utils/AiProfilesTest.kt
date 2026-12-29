@@ -26,6 +26,9 @@ import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.ai.AiUsageSnapshot
 import org.ezbook.server.ai.TokenUsage
+import org.ezbook.server.ai.tools.CategoryIconTool
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.runtime.CoreRuntime
 import org.junit.Assert.*
@@ -40,6 +43,43 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Config(sdk = [35], application = TestApp::class)
 class AiProfilesTest : AppServerTestBase() {
     private val prefs get() = app.getSharedPreferences("it", 0)
+
+    @Test fun iconRequestsUseTheEffectiveAssistantProfileAndMeterTheCorrectSlot() {
+        val base = AiModelProfile("rec", "识账", AiProtocol.OPENAI_CHAT, license.url("/rec/v1").toString(), "rec-model")
+        val chat = base.copy(id = "chat", model = "chat-model", baseUrl = license.url("/chat/v1").toString(),
+            budget = AiBudgetConfig(1.0, period = AiBudgetPeriod.MONTHLY, limitAmount = 0.001, pauseBackgroundOnLimit = true))
+        PrefManager.saveAiProfile(base, "recognition-fixture")
+        PrefManager.saveAiProfile(chat, "assistant-fixture")
+        PrefManager.selectAgentAiProfile(chat.id)
+        AiUsageLedger.record(chat, TokenUsage(1000))
+        assertTrue(AiUsageLedger.backgroundPaused(chat))
+        fun pick() {
+            license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"[\"milktea\"]"}}],
+                "usage":{"prompt_tokens":55,"completion_tokens":2}}"""))
+            val icons = drive { CategoryIconTool.suggest("茶铺", "饮料", BillType.Expend) }
+            assertEquals("milktea", icons.single().key)
+        }
+        pick()
+        val first = checkNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/chat/v1/chat/completions", first.path)
+        assertEquals("Bearer assistant-fixture", first.getHeader("Authorization"))
+        val payload = JsonParser.parseString(first.body.readUtf8()).asJsonObject
+        val messages = payload["messages"].asJsonArray
+        val catalog = messages[0].asJsonObject["content"].asString
+        CategoryIconCatalog.entries.forEach { assertTrue("${it.key} | ${it.zhName} |" in catalog) }
+        val user = messages[1].asJsonObject["content"].asString
+        assertTrue("饮料" in user && "茶铺" in user && "支出" in user)
+        assertEquals(TokenUsage(1055, 0, 2), AiUsageLedger.snapshot(chat).tokens)
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        assertEquals("ok", drive { AiManager.getInstance().request("分类", "茶铺").getOrThrow() })
+        assertEquals("/rec/v1/chat/completions", license.takeRequest(2, TimeUnit.SECONDS)?.path)
+        PrefManager.selectAgentAiProfile("")
+        pick()
+        val last = checkNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/rec/v1/chat/completions", last.path)
+        assertEquals("Bearer recognition-fixture", last.getHeader("Authorization"))
+        assertEquals(TokenUsage(55, 0, 2), AiUsageLedger.snapshot(base).tokens)
+    }
 
     @Test fun inFlightReplyBelongsToItsOriginalProfileOnlyWhileItStillExists() {
         val first = AiModelProfile("metered", "识账", AiProtocol.OPENAI_CHAT, license.url("/v1").toString(), "demo",

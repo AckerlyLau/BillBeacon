@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="skill_assign_category_icons">Match category icons</string>
+    <string name="skill_assign_category_icons_note">Preview icons for categories that don’t have one.</string>
+    <string name="skill_assign_category_icons_prompt">Find categories missing icons with list_category_icons. Use each path to choose one icon from list_builtin_icons. Show me each change via propose_rule_changes before applying it.</string>
+    <string name="category_ai_icons">AI icons</string>
+    <string name="category_ai_icons_book">Use only “%1$s”.</string>
+    <string name="category_ai_icons_empty">No categories in this ledger need icons.</string>
+    <string name="category_ai_icons_busy">The assistant is busy. Please try again shortly.</string>
+    <string name="category_ai_icons_expand">Open in the full AI assistant</string>
+    <string name="agent_builtin_icons">Finding built-in icons…</string>
+    <string name="agent_category_icons">Checking category icons…</string>
+    <string name="agent_icon_unset">Not set</string>
+    <string name="agent_icon_existing">Existing icon</string>
+    <string name="agent_icon_replace">Replace with</string>
+</resources>

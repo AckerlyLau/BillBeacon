@@ -353,7 +353,10 @@
     <string name="setting_ai_config">AI Configuration</string>
     <string name="setting_ai_config_summary">Manage model profiles and assistant settings</string>
     <string name="ai_config_base">Model profiles</string>
-    <string name="ai_config_shared_note">Tap a profile to change the recognition model for bills, categories, accounts, refunds and monthly summaries.</string>
+    <string name="ai_config_shared_note">Tap a profile to switch the recognition model. Chat, reports and icon suggestions use the AI assistant model.</string>
+    <string name="ai_profile_usage">Which model handles each task?</string>
+    <string name="ai_profile_automatic">Automatic tasks\nReads text and screenshots, assigns categories, reviews YiMu categories, maps accounts and matches YiMu refunds.</string>
+    <string name="ai_profile_manual">Tasks you start. Follows the recognition model unless you choose another profile.\nHandles chat, skills, reports, in-depth analysis, rule changes, category cleanup and individual or bulk icon suggestions.</string>
     <string name="agent_options">AI ledger assistant</string>
     <string name="setting_ai_feature_available">Enable AI Features</string>
     <string name="setting_ai_feature_available_summary">Master switch for AI recognition and analysis</string>
@@ -691,6 +694,12 @@
     <string name="no_parent_category">No Parent (Top Level)</string>
     <string name="book_info_label">Book</string>
     <string name="search_icon_hint">Search icons by name or keyword</string>
+    <string name="category_icon_search">Search icons</string>
+    <string name="category_icon_suggest">Ask AI</string>
+    <string name="category_icon_picking">Matching icons…</string>
+    <string name="category_icon_picks">AI picks</string>
+    <string name="category_icon_preview">Preview only. Save to apply.</string>
+    <string name="category_icon_no_match">No matching built-in icons found. Try again or choose one yourself.</string>
     <string name="cate_label_dining">Dining</string>
     <string name="cate_label_meal">Meals</string>
     <string name="cate_label_takeout">Takeout</string>
@@ -964,7 +973,7 @@
     <string name="setting_ai_asset_mapping">AI asset mapping</string>
     <string name="setting_ai_asset_mapping_summary">Automatically map bills to corresponding asset accounts</string>
     <string name="setting_ai_monthly_summary">AI monthly summary</string>
-    <string name="setting_ai_monthly_summary_summary">Generate financial analysis and summary reports</string>
+    <string name="setting_ai_monthly_summary_summary">Use the AI assistant model for reports you request</string>
 
     <!-- AI Advanced Settings -->
     <string name="prompt_default">Default</string>
@@ -1473,14 +1482,14 @@
     <string name="agent_context_usage_estimated">Estimated context usage and capacity: %1$s</string>
     <string name="agent_context_usage_measured">Measured context usage and capacity: %1$s</string>
     <string name="agent_compact_failed">Could not compact the conversation. Try again later.</string>
-    <string name="agent_title">AI ledger assistant</string>
+    <string name="agent_title">AI assistant</string>
     <string name="agent_open">Open AI ledger assistant</string>
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">Tune with AI</string>
     <string name="agent_privacy">Your model can read masked messages and bill samples, totals, rules, catalog entries and capture settings. Queries are read-only. You confirm changes.</string>
     <string name="agent_custom">Dedicated AI assistant model</string>
     <string name="agent_shared">Follow recognition model</string>
-    <string name="agent_key_note">Stored on this device. Only included in encrypted backups when selected.</string>
+    <string name="agent_key_note">API keys stay on this device unless you include them in an encrypted backup.</string>
     <string name="agent_advanced">Advanced options</string>
     <string name="agent_advanced_open">Expand advanced options</string>
     <string name="agent_advanced_close">Collapse advanced options</string>
@@ -1510,7 +1519,7 @@
     <string name="agent_react_ok">Connected. Using JSON ReAct.</string>
     <string name="agent_connection_error">Request failed. Check the model settings and network.</string>
     <string name="agent_limit">Request limit reached. Try a narrower question.</string>
-    <string name="agent_history">Rule change history</string>
+    <string name="agent_history">Change history</string>
     <string name="agent_clear">Clear conversation</string>
     <string name="agent_welcome">Record a bill, review your finances or tune your rules</string>
     <string name="agent_mapping_prompt">Review my %1$s and suggest changes</string>
@@ -1545,7 +1554,7 @@
     <string name="agent_listening">Listening. Tap to cancel.</string>
     <string name="agent_voice_error">Speech recognition unavailable. Check microphone access or type instead.</string>
     <string name="agent_apply">Apply selected (%1$d)</string>
-    <string name="agent_applied">Applied · Undo rules</string>
+    <string name="agent_applied">Applied · Undo</string>
     <string name="agent_undone">Undone</string>
     <string name="agent_correct">Correct %1$d recent YiMu bills</string>
     <string name="agent_correct_note">Check and update categories in YiMu. Undoing rules will not restore changed bills.</string>
@@ -1564,7 +1573,7 @@
     <string name="agent_impact">30 days · %1$d hits · %2$d changes · %3$d recategorized</string>
     <string name="agent_no_history">No changes applied yet</string>
     <string name="agent_rollback">Undo batch</string>
-    <string name="agent_undo_note">Restore the previous rules, mappings and capture settings. Changes to bills in YiMu will remain.</string>
+    <string name="agent_undo_note">Restore the rules, mappings, category icons and capture settings changed by this batch. Changes to bills in YiMu will remain.</string>
     <string name="agent_more">Load more</string>
     <string name="restore_archive_failed">Unable to restore. Check the archive and recovery code.</string>
     <string name="backup_include_credentials">Include service credentials</string>

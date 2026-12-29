@@ -61,6 +61,7 @@ object CategoryTags {
     const val SWITCH_BOOK = "category:switchBook"
     const val RESTORE = "category:restore"
     const val AI = "category:ai"
+    const val AI_ICONS = "category:aiIcons"
     fun type(t: BillType) = "category:type:${t.name}"
     fun parent(id: Long) = "category:parent:$id"
     fun edit(id: Long) = "category:edit:$id"
@@ -80,6 +81,7 @@ fun CategoryScreen(
     onBack: () -> Unit,
     onSwitchBook: () -> Unit,
     onMigrate: (() -> Unit)? = null,
+    onAiIcons: (() -> Unit)? = null,
     onEdit: (CategoryEditTarget) -> Unit,
 ) {
     val c = AnkioTheme.colorScheme
@@ -98,8 +100,15 @@ fun CategoryScreen(
                 listOf(BillType.Expend to R.string.expend_category, BillType.Income to R.string.income_category).forEach { (t, res) ->
                     TagChip(stringResource(res), Modifier.testTag(CategoryTags.type(t)), selected = vm.type == t, onClick = { vm.selectType(t) })
                 }
-                if (onMigrate != null) {
-                    CompactActionButton(R.string.skill_ai_migrate, ActionTone.SECONDARY, CategoryTags.AI, onClick = onMigrate)
+                if (onMigrate != null || onAiIcons != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onMigrate != null) {
+                            CompactActionButton(R.string.skill_ai_migrate, ActionTone.SECONDARY, CategoryTags.AI, onClick = onMigrate)
+                        }
+                        if (onAiIcons != null) {
+                            CompactActionButton(R.string.category_ai_icons, ActionTone.SECONDARY, CategoryTags.AI_ICONS, onClick = onAiIcons)
+                        }
+                    }
                 }
             }
             if (vm.loaded && vm.parents.isEmpty()) EmptyHint()

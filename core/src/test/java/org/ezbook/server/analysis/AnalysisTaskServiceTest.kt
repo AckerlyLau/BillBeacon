@@ -11,6 +11,12 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.ezbook.server.ai.AiBudgetConfig
+import org.ezbook.server.ai.AiBudgetPeriod
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
+import org.ezbook.server.ai.AiUsageLedger
+import org.ezbook.server.ai.TokenUsage
 import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DefaultData
@@ -50,6 +56,46 @@ class AnalysisTaskServiceTest : CoreTestBase() {
         db.invalidationTracker.createFlow("AnalysisTaskModel")
             .map { checkNotNull(dao.getById(id)) }
             .first { it.status == AnalysisTaskStatus.COMPLETED || it.status == AnalysisTaskStatus.FAILED }
+    }
+
+    @Test fun reportsUseTheAssistantEvenWhenPausedAndFollowRecognitionIfUnassigned() = runBlocking<Unit> {
+        MockWebServer().use { recognition ->
+            MockWebServer().use { assistant ->
+                enableSummary(recognition)
+                val base = AiModelProfile("base", "识别", AiProtocol.OPENAI_CHAT, recognition.url("/").toString(), "base")
+                val manual = base.copy(id = "report", model = "report", baseUrl = assistant.url("/").toString(),
+                    budget = AiBudgetConfig(1.0, period = AiBudgetPeriod.MONTHLY,
+                        limitAmount = 0.001, pauseBackgroundOnLimit = true))
+                AiUsageLedger.record(manual, TokenUsage(1000))
+                assertTrue(AiUsageLedger.backgroundPaused(manual))
+                val notices = mutableListOf<String>()
+                CoreRuntime.setAiProfileProvider { base to "primary-fixture" }
+                CoreRuntime.setAssistantProfileProvider { manual to "secondary-fixture" }
+                CoreRuntime.setAiNoticeHandler { _, code -> notices.add(code) }
+                try {
+                    db.billInfoDao().insert(BillInfoModel(money = 8.0, time = 1L))
+                    val answer = response("""{"period":"本月"}""")
+                    assistant.enqueue(answer)
+                    assistant.enqueue(MockResponse().setResponseCode(403))
+                    recognition.enqueue(answer)
+                    suspend fun submit(end: Long) = awaitTerminal(checkNotNull(AnalysisTaskAPI.createTask("本月", 1, end)))
+                    assertEquals(AnalysisTaskStatus.COMPLETED, submit(2).status)
+                    assertEquals("Bearer secondary-fixture", assistant.takeRequest(2, TimeUnit.SECONDS)?.getHeader("Authorization"))
+                    assertEquals(2L, AiUsageLedger.snapshot(manual).requests)
+                    assertEquals(0, recognition.requestCount)
+                    assertEquals(AnalysisTaskStatus.FAILED, submit(3).status)
+                    assertTrue(notices.isEmpty())
+                    CoreRuntime.setAssistantProfileProvider { null }
+                    assertEquals(AnalysisTaskStatus.COMPLETED, submit(4).status)
+                    assertEquals("Bearer primary-fixture", recognition.takeRequest(2, TimeUnit.SECONDS)?.getHeader("Authorization"))
+                    assertEquals(1L, AiUsageLedger.snapshot(base).requests)
+                } finally {
+                    CoreRuntime.setAiProfileProvider(null)
+                    CoreRuntime.setAssistantProfileProvider(null)
+                    CoreRuntime.setAiNoticeHandler(null)
+                }
+            }
+        }
     }
 
     @Test fun duplicateTimeRangesAreClaimedOnlyOnce() = runBlocking<Unit> {

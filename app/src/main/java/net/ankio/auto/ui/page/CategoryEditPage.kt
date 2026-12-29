@@ -32,6 +32,7 @@ import net.ankio.auto.ui.screen.categoryedit.CategoryEditViewModel
 import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import net.ankio.auto.ui.utils.CategoryUtils
 import net.ankio.auto.ui.utils.ToastUtils
+import org.ezbook.server.ai.tools.CategoryIconTool
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.CategoryModel
 
@@ -50,6 +51,8 @@ internal class LocalCategoryEditRepository(context: Context) : CategoryEditRepos
     }
 
     override suspend fun get(id: Long) = CategoryAPI.getById(id)
+    override suspend fun suggestIcons(name: String, parent: String, type: BillType) =
+        withContext(Dispatchers.IO) { CategoryIconTool.suggest(name, parent, type) }
     override suspend fun save(model: CategoryModel) = CategoryAPI.save(model)
 }
 

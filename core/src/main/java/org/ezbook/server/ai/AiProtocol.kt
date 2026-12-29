@@ -36,6 +36,7 @@ data class AiModelProfile(
 internal object AiRuntime {
     @Volatile var secrets: (() -> Collection<String>)? = null
     @Volatile var active: (() -> Pair<AiModelProfile, String>?)? = null
+    @Volatile var assistant: (() -> Pair<AiModelProfile, String>?)? = null
     @Volatile var noticeHandler: ((String, String) -> Unit)? = null
     fun registeredSecrets() = secrets?.invoke().orEmpty()
 

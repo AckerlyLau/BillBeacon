@@ -125,9 +125,12 @@ internal fun AgentChatScreen(
         return
     }
     Box(Modifier.fillMaxSize()) {
-        Conversation(vm, back, editor, settings, drawerOpen, ::openSkills) {
-            focus.clearFocus()
-            drawerOpen = true
+        AgentConversation(vm, editor, drawerOpen, ::openSkills) { compact ->
+            ChatHeader(vm, back, editor) {
+                focus.clearFocus()
+                drawerOpen = true
+            }
+            ContextBar(vm, vm.ready, settings, compact)
         }
         AgentDrawer(vm, drawerOpen, settings, ::openSkills) {
             focus.clearFocus()
@@ -137,14 +140,12 @@ internal fun AgentChatScreen(
 }
 
 @Composable
-private fun Conversation(
+internal fun AgentConversation(
     vm: AgentChatViewModel,
-    back: (() -> Unit)?,
     editor: MutableState<String>,
-    settings: () -> Unit,
-    drawerOpen: Boolean,
-    openSkills: () -> Unit,
-    openDrawer: () -> Unit,
+    drawerOpen: Boolean = false,
+    openSkills: (() -> Unit)? = null,
+    header: @Composable (compact: () -> Unit) -> Unit,
 ) {
     val d = AnkioTheme.design
     val color = d.colors
@@ -164,27 +165,9 @@ private fun Conversation(
         enteringPeriod = false
         manualTurn = null
     }
-    val sessionId = vm.active.id
-    var confirmClear by remember(sessionId, editor) { mutableStateOf(false) }
-    val hasContent = vm.turns.isNotEmpty() || editor.value.isNotEmpty() ||
-        vm.analysis.isNotEmpty() || vm.conversationSummary.isNotEmpty()
-    if (confirmClear) {
-        ConfirmSheet(
-            title = stringResource(R.string.agent_clear_title),
-            message = stringResource(R.string.agent_clear_body),
-            onConfirm = {
-                confirmClear = false
-                if (vm.active.id == sessionId && hasContent) vm.clear(editor)
-            },
-            onDismiss = { confirmClear = false },
-            confirmText = stringResource(R.string.agent_clear_confirm),
-            cancelText = stringResource(R.string.btn_cancel),
-        )
-    }
     Column(Modifier.fillMaxSize().background(color.bg).imePadding()
         .semantics { if (drawerOpen) hideFromAccessibility() }) {
-        ChatHeader(vm, back, openDrawer, vm.canClear && hasContent) { confirmClear = true }
-        ContextBar(vm, ready, settings) {
+        header {
             manualTurn = last?.id
             vm.compactNow()
         }
@@ -210,7 +193,7 @@ private fun Conversation(
                     AgentMarkdownText(vm.analysis, d.type.body, color.text, Modifier.testTag("agent:period"))
                 }
             }
-            if (vm.turns.isEmpty()) item {
+            if (vm.turns.isEmpty() && openSkills != null) item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (vm.analysis.isEmpty()) AssistantHeading(stringResource(R.string.agent_welcome))
                     ThemeText(stringResource(R.string.agent_privacy), d.type.rowSub, color.muted)
@@ -251,6 +234,8 @@ private fun Conversation(
         if (vm.running || vm.saving) {
             val progress = if (vm.compacting) R.string.agent_compacting else when (last?.tool) {
                 "list_catalog" -> R.string.agent_catalog
+                "list_builtin_icons" -> R.string.agent_builtin_icons
+                "list_category_icons" -> R.string.agent_category_icons
                 "search_category_rules" -> R.string.agent_rules
                 "search_asset_maps", "search_category_maps" -> R.string.agent_maps
                 "search_recent_bills" -> R.string.agent_samples
@@ -341,10 +326,27 @@ internal fun AssistantMark() {
 private fun ChatHeader(
     vm: AgentChatViewModel,
     back: (() -> Unit)?,
+    editor: MutableState<String>,
     openDrawer: () -> Unit,
-    canClear: Boolean,
-    clear: () -> Unit,
 ) {
+    val sessionId = vm.active.id
+    var confirmClear by remember(sessionId, editor) { mutableStateOf(false) }
+    val hasContent = vm.turns.isNotEmpty() || editor.value.isNotEmpty() ||
+        vm.analysis.isNotEmpty() || vm.conversationSummary.isNotEmpty()
+    val canClear = vm.canClear && hasContent
+    if (confirmClear) {
+        ConfirmSheet(
+            title = stringResource(R.string.agent_clear_title),
+            message = stringResource(R.string.agent_clear_body),
+            onConfirm = {
+                confirmClear = false
+                if (vm.active.id == sessionId && hasContent) vm.clear(editor)
+            },
+            onDismiss = { confirmClear = false },
+            confirmText = stringResource(R.string.agent_clear_confirm),
+            cancelText = stringResource(R.string.btn_cancel),
+        )
+    }
     val d = AnkioTheme.design
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -367,7 +369,7 @@ private fun ChatHeader(
                 tint = if (vm.canManageSessions) d.colors.text else d.colors.muted)
         }
         Spacer(Modifier.width(4.dp))
-        ThemeIconButton(clear, Modifier.size(48.dp).testTag("agent:clear")
+        ThemeIconButton({ confirmClear = true }, Modifier.size(48.dp).testTag("agent:clear")
             .semantics { if (!canClear) disabled() }, enabled = canClear) {
             ThemeIcon(R.drawable.menu_icon_clear, stringResource(R.string.agent_clear),
                 tint = if (canClear) d.colors.text else d.colors.muted)
@@ -471,7 +473,8 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
     var confirm by remember(turn.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(colors.card, corner).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ThemeText(plan.summary, text.title4, colors.text)
+        val title = if (applied == null) plan.summary else plan.appliedSummary(turn.selected)
+        ThemeText(title, text.title4, colors.text)
         for (change in plan.changes) {
             val selected = change.id in turn.selected
             if (applied == null || selected) ChangeRow(change, selected, applied == null && ready) {
@@ -531,6 +534,7 @@ internal fun ChangeRow(change: PlannedChange, chosen: Boolean, enabled: Boolean,
         ChangeType.DELETE_LOCAL_RULE -> R.string.agent_local_delete
         ChangeType.TOGGLE_RECOGNITION_RULE -> R.string.agent_recognition_toggle
         ChangeType.UPDATE_CAPTURE_CONFIG -> R.string.agent_config_update
+        ChangeType.UPDATE_CATEGORY_ICON -> return CategoryIconChange(change, chosen, enabled, select)
     }
     Column(Modifier.fillMaxWidth().testTag("agent:change:${change.id}")
         .background(colors.tonalLow, RoundedCornerShape(14.dp)).padding(10.dp),

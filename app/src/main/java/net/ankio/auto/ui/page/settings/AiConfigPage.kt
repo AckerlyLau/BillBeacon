@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -98,6 +99,7 @@ import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeSwitch
 import net.ankio.theme.compat.ThemeText
+import net.ankio.theme.sheet.ThemeBottomSheet
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.agent.AgentCapabilities
 import org.ezbook.server.agent.AgentLlmClient
@@ -146,7 +148,13 @@ internal fun AiProfilesScreen(vm: AiViewModel, back: () -> Unit) {
     }
     BackHandler(enabled = editing) { vm.cancelEdit() }
     DisposableEffect(vm) { onDispose { vm.cancelRequest() } }
-    ListPage(stringResource(title), if (editing) vm::cancelEdit else back) {
+    var help by remember { mutableStateOf(false) }
+    if (help) ModelUsageHelp { help = false }
+    ListPage(stringResource(title), if (editing) vm::cancelEdit else back, actions = {
+        if (!editing) ThemeIconButton({ help = true }, Modifier.testTag("ai:usage-help")) {
+            ThemeIcon(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.ai_profile_usage), tint = d.colors.accent)
+        }
+    }) {
         val scroll = key(editing) { rememberScrollState() }
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(scroll)
@@ -168,6 +176,39 @@ internal fun AiProfilesScreen(vm: AiViewModel, back: () -> Unit) {
             }
             AssistantParameters(vm)
         }
+    }
+}
+
+@Composable
+private fun ModelUsageHelp(close: () -> Unit) {
+    val d = AnkioTheme.design
+    ThemeBottomSheet(onDismissRequest = close) { dismiss ->
+        ThemeText(stringResource(R.string.ai_profile_usage), d.type.subPageTitle, d.colors.text)
+        Column(
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+                .padding(vertical = 16.dp).testTag("ai:usage-sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            for (assistant in listOf(false, true)) {
+                val c = d.colors
+                Column(
+                    Modifier.fillMaxWidth().background(if (assistant) c.warmSoft else c.accentSoft,
+                        RoundedCornerShape(d.dimens.fieldRadius)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val tint = if (assistant) c.warm else c.accent
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeIcon(if (assistant) Icons.Outlined.AutoAwesome else Icons.Outlined.DocumentScanner,
+                            null, Modifier.size(20.dp), tint)
+                        ThemeText(stringResource(if (assistant) R.string.ai_assistant_model else R.string.ai_recognition_model),
+                            d.type.cardTitle, tint)
+                    }
+                    ThemeText(stringResource(if (assistant) R.string.ai_profile_manual else R.string.ai_profile_automatic),
+                        d.type.rowSub, c.text)
+                }
+            }
+        }
+        ThemePrimaryButton(dismiss, stringResource(R.string.cancel_msg), Modifier.fillMaxWidth().testTag("ai:usage-close"))
     }
 }
 

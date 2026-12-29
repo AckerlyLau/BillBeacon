@@ -31,14 +31,23 @@ private val writeFields = billFields + mapOf(
     "add" to "array", "remove" to "array", "create_tags" to "boolean",
 )
 
-private fun schema(fields: Map<String, String>, required: List<String> = emptyList(), writes: Boolean = false): JsonObject {
+private val iconChangeFields = changeFields + ("iconKey" to "string")
+private val standardChanges = ChangeType.entries.filterNot { it == ChangeType.UPDATE_CATEGORY_ICON }
+
+private fun schema(
+    fields: Map<String, String>,
+    required: List<String> = emptyList(),
+    writes: Boolean = false,
+    icons: Boolean = false,
+): JsonObject {
     val props = JsonObject()
     fields.forEach { (name, type) ->
         val field = if (name == "rule") schema(recognitionFields) else obj("type" to type)
         when (name) {
             "operations" -> field.add("items", if (writes) schema(writeFields, listOf("action"))
-                else schema(changeFields, listOf("type")))
+                else schema(if (icons) iconChangeFields else changeFields, listOf("type")))
             "key" -> field.add("enum", json.toJsonTree(CaptureKey.entries.map { it.field }))
+            "billType" -> if ("missingOnly" in fields) field.add("enum", json.toJsonTree(listOf("Expend", "Income")))
             "creator" -> field.add("enum", json.toJsonTree(listOf("all", "user", "system")))
             "matched" -> field.add("enum", json.toJsonTree(listOf("all", "true", "false")))
             "action" -> field.add("enum", json.toJsonTree(if (fields === recognitionFields)
@@ -50,7 +59,8 @@ private fun schema(fields: Map<String, String>, required: List<String> = emptyLi
             "type" -> {
                 val choices = when {
                     "app" in fields -> DataType.entries.map { it.name }
-                    "conditions" in fields -> ChangeType.entries.map { it.name }
+                    fields === changeFields -> standardChanges.map { it.name }
+                    fields === iconChangeFields -> ChangeType.entries.map { it.name }
                     "metric" in fields -> (directions + investmentDirections).distinct()
                     "amount" in fields -> directions
                     "offset" in fields -> directions + "all"
@@ -66,9 +76,17 @@ private fun schema(fields: Map<String, String>, required: List<String> = emptyLi
     return obj("type" to "object", "properties" to props, "required" to required.takeIf { it.isNotEmpty() })
 }
 
-internal val declarations = toolLabels.map { (name, label) ->
+private fun declarations(icons: Boolean) =
+    (if (icons) toolLabels + iconToolLabels else toolLabels).map { (name, label) -> declaration(name, label, icons) }
+
+private fun declaration(name: String, label: String, icons: Boolean): JsonObject {
     val fields = mutableMapOf("keyword" to "string", "limit" to "integer", "offset" to "integer")
     when (name) {
+        BUILTIN_ICONS -> fields.keys.retainAll(setOf("keyword"))
+        CATEGORY_ICONS -> {
+            fields.remove("keyword")
+            fields.putAll(mapOf("book" to "string", "billType" to "string", "missingOnly" to "boolean"))
+        }
         RAW_DATA -> fields.putAll(mapOf("id" to "integer", "app" to "string", "type" to "string", "matched" to "string"))
         RECOGNITION_RULES -> fields.putAll(mapOf("creator" to "string", "app" to "string",
             "type" to "string", "enabledOnly" to "boolean"))
@@ -94,16 +112,25 @@ internal val declarations = toolLabels.map { (name, label) ->
             fields.putAll(mapOf("summary" to "string", "operations" to "array"))
         }
     }
-    obj("name" to name, "description" to label, "parameters" to schema(fields,
+    return obj("name" to name, "description" to label, "parameters" to schema(fields,
         when (name) {
             PROPOSE, PROPOSE_WRITES -> listOf("summary", "operations")
             STATS -> listOf("metric")
             else -> emptyList()
-        }, writes = name == PROPOSE_WRITES))
+        }, writes = name == PROPOSE_WRITES, icons = icons))
 }
 
+internal val declarations = declarations(icons = false)
+private val declarationsWithIcons by lazy { declarations(icons = true) }
+private const val iconInstructions = "\n    另可单独提交 UPDATE_CATEGORY_ICON（1..50 项）。先查 list_category_icons（可选 book、" +
+    "billType=Expend/Income，missingOnly 默认 true，续查 offset=nextOffset）和 list_builtin_icons（可选 keyword）。" +
+    "按分类路径各选一枚，仅填 type、真实分类 id 和目录 key 对应的 iconKey。不得传图片、URL 或改名，须等用户勾选确认。"
+
+// 只在配图对话里声明专用工具与操作，普通查账、能力探测和摘要不携带额外协议。追问继承本次会话的配图请求。
+private val iconRequest = Regex("[图圖][标標示案]|[配插小][图圖]|icon|emoji|pictogram", RegexOption.IGNORE_CASE)
+
 /** 编辑器预览与实际对话共用。附加内容不参与内置协议的缩进处理。 */
-fun systemPrompt(native: Boolean, extraInstructions: String = ""): String = """
+fun systemPrompt(native: Boolean, extraInstructions: String = "", icons: Boolean = false): String = """
     你是烽火识账的记账、查账、对账与规则助手。今天是 ${java.time.LocalDate.now()}。用用户的语言简短回答。
     按所选记账应用查询。local_ledger 仅含本地已提交记录，local_cache 为一木离线缓存。balancesAvailable=false 时仅有资产名录。unsupported_by_ledger 表示不支持该操作。
     所有统计数字、趋势和对账结论必须来自本轮工具结果，不能编造。degraded=true 或 yimuOnline=false 时明确告知用户当前基于本地缓存，可能不完整。available=false 时说明无法查询，不得当作零。truncated=true 时样本不代表全部。
@@ -119,7 +146,7 @@ fun systemPrompt(native: Boolean, extraInstructions: String = ""): String = """
     可用 Markdown。图表数据严格来自本轮工具返回值，不得估造。用三个反引号加 chart 独立围栏包裹 JSON，type 选 pie/bar/line/rank。示例 {"type":"bar","title":"分类","labels":["甲","乙"],"values":[1,2],"unit":"元"}，双序列用 series 数组替代 values，每项含 name 和 values。
     查账与对账严格只读。若用户希望调整分类规则，先查 list_catalog 和 search_category_rules，再调用 propose_rule_changes。未经用户在卡片逐项确认绝不声称已执行。
     不输出密钥、JS、脚本或原始账单。每步优先调用一个工具。检索截断时用关键词或 offset。校验失败用合法候选修正。
-    提案 propose_rule_changes(summary, operations) 每次 1..20 项，目标不重复，每项 type 为 ${ChangeType.entries.joinToString()}。
+    提案 propose_rule_changes(summary, operations) 每次 1..20 项，目标不重复，每项 type 为 ${standardChanges.joinToString()}。${if (icons) iconInstructions else ""}
     编辑、删除、禁用、排序用查询到的数值 id，新建省略 id。开关填 enabled，排序填整数 sort（越小越优先，分类规则可为负数）。
     rule_requires_update 表示旧规则的脚本或收支方向需要修正，请使用 UPDATE_CATEGORY_RULE 单独生成更新预览。
     先用 search_raw_data 查报文（id=appDataId），search_recognition_rules 查规则。CREATE_LOCAL_RULE 或 UPDATE_LOCAL_RULE 在操作内填 appDataId 和 rule 对象，优先用真实样本。rule 含 name、app 包名、type(NOTICE/DATA/OCR)、action(record/ignore)、regex 字符串；记账填 money 等模板（$1 表示第一个捕获组）和 billType(Expend/Income 等)。ignore 会优先屏蔽。云端只可 TOGGLE_RECOGNITION_RULE，开关与 autoRecord 在操作顶层。
@@ -130,7 +157,7 @@ fun systemPrompt(native: Boolean, extraInstructions: String = ""): String = """
     映射用 name 和 mapName，资产可选 regex、sort。禁止杜撰目标。只返回草案，随后等待确认。
 """.trimIndent() + userPreferences(extraInstructions, native) + if (native) "" else """
     每次仅返回一个 JSON 对象。工具调用 {"action":"tool","name":"工具名","args":{...}} 或最终回答 {"action":"final","answer":"..."}。
-    工具定义 ${json.toJson(declarations)}
+    工具定义 ${json.toJson(if (icons) declarationsWithIcons else declarations)}
 """.trimIndent()
 
 private fun userPreferences(text: String, native: Boolean): String {
@@ -158,11 +185,15 @@ internal fun AgentProfile.request(
     history: List<Turn>, native: Boolean, summarizing: Boolean = false,
     instructions: String = "",
 ): JsonObject {
+    val icons = !summarizing && history.any { turn ->
+        (turn.role == "user" && iconRequest.containsMatchIn(turn.text)) ||
+            turn.calls.any { it.name in iconToolLabels }
+    }
     return ModelRequest(
         model = model,
-        prompt = if (summarizing) SUMMARY_PROMPT else systemPrompt(native, instructions),
+        prompt = if (summarizing) SUMMARY_PROMPT else systemPrompt(native, instructions, icons),
         turns = if (native) history else history.flatMap { it.toReactTurns() },
-        tools = declarations.takeIf { native && !summarizing },
+        tools = (if (icons) declarationsWithIcons else declarations).takeIf { native && !summarizing },
         thinking = thinking && !summarizing,
         temperature = temperature,
         outputLimit = outputLimit,

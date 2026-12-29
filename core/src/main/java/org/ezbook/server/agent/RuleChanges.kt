@@ -6,6 +6,7 @@ import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.analysis.resolveBookName
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.AppDatabase
+import org.ezbook.server.db.dao.CategoryIconRow
 import org.ezbook.server.db.model.AssetsMapModel
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
@@ -23,10 +24,11 @@ enum class ChangeType {
     DELETE_CATEGORY_RULE, REORDER_CATEGORY_RULE,
     UPSERT_CATEGORY_MAP, DELETE_CATEGORY_MAP, UPSERT_ASSET_MAP, DELETE_ASSET_MAP,
     CREATE_LOCAL_RULE, UPDATE_LOCAL_RULE, DELETE_LOCAL_RULE,
-    TOGGLE_RECOGNITION_RULE, UPDATE_CAPTURE_CONFIG;
+    TOGGLE_RECOGNITION_RULE, UPDATE_CAPTURE_CONFIG, UPDATE_CATEGORY_ICON;
 
     val isDelete get() = name.startsWith("DELETE_")
     internal val table get() = when {
+        this == UPDATE_CATEGORY_ICON -> RuleTable.CATEGORY_ICON
         this == UPDATE_CAPTURE_CONFIG -> RuleTable.CAPTURE_CONFIG
         this == TOGGLE_RECOGNITION_RULE || name.endsWith("LOCAL_RULE") -> RuleTable.DATA_RULE
         name.endsWith("CATEGORY_RULE") -> RuleTable.RULE
@@ -36,7 +38,7 @@ enum class ChangeType {
 }
 
 internal enum class RuleTable {
-    RULE, CATEGORY, ASSET, DATA_RULE, CAPTURE_CONFIG;
+    RULE, CATEGORY, ASSET, DATA_RULE, CAPTURE_CONFIG, CATEGORY_ICON;
 
     val appliesToBills get() = this == RULE || this == CATEGORY || this == ASSET
     val isMapping get() = this == CATEGORY || this == ASSET
@@ -50,10 +52,12 @@ internal data class RuleRow(
     val js: String = "", val element: String = "",
     val recognition: RecognitionState? = null,
     val missing: Boolean = false, // 配置原本不存在时，撤销应删除键并向 MMKV 发布默认值。
+    val categoryIcon: CategoryIconRow? = null,
 ) {
     val key get() = table to id
 
     fun description(other: RuleRow? = null): String = when (table) {
+        RuleTable.CATEGORY_ICON -> requireNotNull(categoryIcon).description()
         RuleTable.DATA_RULE -> recognitionDescription()
         RuleTable.CAPTURE_CONFIG -> if (name == CaptureKey.NOTE.field || other == null) {
             "$name → $mapName"
@@ -80,6 +84,7 @@ internal data class RuleRow(
 
     suspend fun remove(db: AppDatabase) {
         when (table) {
+            RuleTable.CATEGORY_ICON -> Unit // 分类始终原位更新，不删除再重建。
             RuleTable.DATA_RULE -> db.ruleDao().delete(id.toInt())
             RuleTable.CAPTURE_CONFIG -> Unit // 同键增量更新，恢复时由 missing 区分缺省与显式空值。
             RuleTable.RULE -> db.categoryRuleDao().delete(id)
@@ -89,6 +94,10 @@ internal data class RuleRow(
     }
 
     suspend fun insert(db: AppDatabase): Long = when (table) {
+        RuleTable.CATEGORY_ICON -> {
+            check(db.categoryDao().updateIcon(id, requireNotNull(categoryIcon).icon) == 1)
+            id
+        }
         RuleTable.DATA_RULE -> db.ruleDao().insert(recognitionModel())
         RuleTable.CAPTURE_CONFIG -> {
             val key = CaptureKey.parse(name).setting
@@ -135,6 +144,10 @@ internal class RuleScope(private val keys: Set<Pair<RuleTable, Long>>) {
         if (usesBills) addAll(db.ruleRows())
         val ids = keys.filter { it.first == RuleTable.DATA_RULE && it.second > 0 }.map { it.second.toInt() }
         if (ids.isNotEmpty()) db.ruleDao().byIds(ids).forEach { add(it.recognitionRow()) }
+        val categories = keys.filter { it.first == RuleTable.CATEGORY_ICON }.map { it.second }
+        if (categories.isNotEmpty()) db.categoryDao().iconTargets(categories).forEach {
+            add(RuleRow(RuleTable.CATEGORY_ICON, it.id, categoryIcon = it))
+        }
         for (key in CaptureKey.entries) if ((RuleTable.CAPTURE_CONFIG to key.id) in keys) add(key.row(db))
     }
 
@@ -148,6 +161,7 @@ internal class RuleScope(private val keys: Set<Pair<RuleTable, Long>>) {
         fun forOperations(operations: List<JsonObject>) = RuleScope(operations.map { input ->
             val table = input.changeType().table
             val id = when (table) {
+                RuleTable.CATEGORY_ICON -> input.integer("id")?.takeIf { it > 0 } ?: invalid("id")
                 RuleTable.CAPTURE_CONFIG -> CaptureKey.parse(input.string("key")).id
                 RuleTable.DATA_RULE -> input.integer("id")?.also { if (it !in 1..Int.MAX_VALUE.toLong()) invalid("id") } ?: 0L
                 else -> 0L
@@ -228,9 +242,11 @@ data class ChangeImpact(
     val hits: Int, val changed: Int, val samples: List<ChangeSample>, val categoryChanges: Int,
     val recognition: RecognitionPreview? = null,
 )
+data class CategoryIconPreview(val path: String, val book: String, val before: String, val after: String)
 data class PlannedChange(
     val id: Int, val type: ChangeType, val before: String?, val after: String?,
     val destructive: Boolean, val impact: ChangeImpact,
+    val categoryIcon: CategoryIconPreview? = null,
 )
 /** 只在当前会话中保留试跑依据，不把一木备注、金额或商家写入规则审计。 */
 class HistoryCorrection internal constructor(row: ExternalBillModel, sample: BillInfoModel, val category: String) {
@@ -260,7 +276,15 @@ class HistoryCorrection internal constructor(row: ExternalBillModel, sample: Bil
 class RuleChangePlan internal constructor(
     val summary: String, val changes: List<PlannedChange>, val corrections: List<HistoryCorrection>,
     internal val mutations: List<Mutation>,
-)
+) {
+    /** 部分采纳时，模型的原提案摘要可能包含未选分类或错误总数。卡片和撤销历史共用实际选择。 */
+    fun appliedSummary(selected: Set<Int>): String {
+        if (selected.size == changes.size || changes.firstOrNull()?.categoryIcon == null) return summary
+        val icons = changes.filter { it.id in selected }.mapNotNull { it.categoryIcon }
+        val paths = icons.joinToString(" · ", limit = 2, truncated = "…") { it.path }
+        return "${icons.size}/${changes.size} · $paths"
+    }
+}
 class AppliedChanges internal constructor(
     val auditId: Long, val corrections: List<HistoryCorrection>,
 )

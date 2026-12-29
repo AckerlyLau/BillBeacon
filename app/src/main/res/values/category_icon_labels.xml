@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors. SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="cate_label_breakfast">Breakfast</string>
+    <string name="cate_label_bakery">Bakery</string>
+    <string name="cate_label_milktea">Milk tea</string>
+    <string name="cate_label_alcohol">Wine and tea</string>
+    <string name="cate_label_fresh">Fresh food</string>
+    <string name="cate_label_express">Courier</string>
+    <string name="cate_label_moving">Moving</string>
+    <string name="cate_label_bike">Cycling</string>
+    <string name="cate_label_car_service">Car care</string>
+    <string name="cate_label_car_rental">Car rental</string>
+    <string name="cate_label_ship">Ferry</string>
+    <string name="cate_label_hotel">Hotel</string>
+    <string name="cate_label_haircut">Haircut</string>
+    <string name="cate_label_nail">Nail care</string>
+    <string name="cate_label_glasses">Eyewear</string>
+    <string name="cate_label_laundry">Laundry</string>
+    <string name="cate_label_flower">Flowers</string>
+    <string name="cate_label_housekeeping">Housekeeping</string>
+    <string name="cate_label_furniture">Furniture</string>
+    <string name="cate_label_property">Housing fees</string>
+    <string name="cate_label_photography">Photography</string>
+    <string name="cate_label_music">Music</string>
+    <string name="cate_label_art">Art</string>
+    <string name="cate_label_collectible">Collectibles</string>
+    <string name="cate_label_camping">Camping</string>
+    <string name="cate_label_reading">Reading</string>
+    <string name="cate_label_tutoring">Tutoring</string>
+    <string name="cate_label_cloud">Cloud and AI</string>
+    <string name="cate_label_software">Software</string>
+    <string name="cate_label_dental">Dental</string>
+    <string name="cate_label_checkup">Checkup</string>
+    <string name="cate_label_stationery">Stationery</string>
+    <string name="cate_label_tax">Taxes</string>
+    <string name="cate_label_fee">Fees</string>
+    <string name="cate_label_wedding">Wedding</string>
+    <string name="cate_label_charity">Charity</string>
+    <string name="cate_label_social">Social</string>
+    <string name="cate_label_elder">Elders</string>
+    <string name="cate_label_child_edu">Child education</string>
+    <string name="cate_label_secondhand">Secondhand</string>
+    <string name="cate_label_scholarship">Scholarship</string>
+    <string name="cate_label_rent_income">Rental income</string>
+    <string name="cate_label_claim">Insurance claim</string>
+    <string name="cate_label_tax_refund">Tax refund</string>
+    <string name="cate_label_redpacket">Red envelope</string>
+    <string name="cate_label_gold">Gold</string>
+    <string name="cate_label_forex">Currency exchange</string>
+    <string name="cate_label_crypto">Digital assets</string>
+</resources>

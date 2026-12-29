@@ -34,6 +34,10 @@ object CoreRuntime {
         AiRuntime.active = provider
     }
 
+    fun setAssistantProfileProvider(provider: (() -> Pair<AiModelProfile, String>?)?) {
+        AiRuntime.assistant = provider
+    }
+
     fun setAiNoticeHandler(handler: ((String, String) -> Unit)?) {
         AiRuntime.noticeHandler = handler
     }

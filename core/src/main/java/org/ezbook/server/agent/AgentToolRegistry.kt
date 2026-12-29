@@ -37,6 +37,11 @@ internal val toolLabels = linkedMapOf(
     PROPOSE to "验证规则变更并试跑",
 )
 
+internal val iconToolLabels = mapOf(
+    BUILTIN_ICONS to "查询可用的内置分类图标",
+    CATEGORY_ICONS to "查询分类及其当前图标",
+)
+
 class AgentToolRegistry(
     private val db: AppDatabase = Db.get(),
     private val validator: RuleChangeValidator = RuleChangeValidator(db),
@@ -89,6 +94,8 @@ class AgentToolRegistry(
     }
 
     private suspend fun read(name: String, args: JsonObject, privacy: AgentPrivacy): String {
+        if (name == BUILTIN_ICONS) return privacy.builtinIcons(args)
+        if (name == CATEGORY_ICONS) return privacy.categoryIcons(db, args)
         val keyword = args.string("keyword").orEmpty()
         fun match(vararg values: String) = values.any { it.contains(keyword, true) }
         val list: List<Any> = when (name) {
