@@ -41,6 +41,7 @@ abstract class AppServerTestBase {
 
     @After fun stopServers() {
         drive { PrefManager.drainForTest() }
+        drive { net.ankio.auto.ui.screen.agent.AgentSessions.access {} }
         net.ankio.auto.http.api.YiMuMcpAPI.resetForTest()
         drive { net.ankio.auto.http.api.LogAPI.resetForTest() }
         license.shutdown()

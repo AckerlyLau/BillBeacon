@@ -34,16 +34,22 @@ internal data class ChatSession(
 
 /** 索引首项就是当前会话。与 .pk 的数据库和偏好快照完全分开。 */
 internal object AgentSessions {
-    private val folder get() = File(autoApp.filesDir, "agent_sessions")
+    // 按 UI 发起顺序串行读写，避免旧快照晚于切换、清空或删除落盘。
+    private val storage = Dispatchers.IO.limitedParallelism(1)
+
+    // 在调用方线程捕获目标目录，避免跨测试或进程重建切换 autoApp 后，在途 NonCancellable 写入落入新目录。
+    suspend fun <T> access(block: AgentSessionStore.() -> T): T {
+        val dir = File(autoApp.filesDir, "agent_sessions")
+        return withContext(storage) { AgentSessionStore(dir).block() }
+    }
+}
+
+internal class AgentSessionStore(private val folder: File) {
     private val index get() = AtomicFile(File(folder, "index.json"))
     private fun file(id: String): AtomicFile {
         require(UUID.fromString(id).toString() == id)
         return AtomicFile(File(folder, "$id.json"))
     }
-
-    // 按 UI 发起顺序串行读写，避免旧快照晚于切换、清空或删除落盘。
-    private val storage = Dispatchers.IO.limitedParallelism(1)
-    suspend fun <T> access(block: AgentSessions.() -> T): T = withContext(storage) { block() }
 
     private fun AtomicFile.write(json: String) {
         val stream = startWrite()

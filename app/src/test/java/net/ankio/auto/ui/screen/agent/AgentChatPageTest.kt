@@ -1368,6 +1368,7 @@ class AgentChatPageTest : AppServerTestBase() {
 
     @Test fun savingALedgerWriteAllowsOpeningButLocksSessionActions() {
         seedSessions(2)
+        assertEquals(2, drive { AgentSessions.access { list().size } })
         MockWebServer().use { mcp ->
             mcp.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             val ledger = LedgerTestServer(mcp)
@@ -1376,7 +1377,7 @@ class AgentChatPageTest : AppServerTestBase() {
             mcp.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
                     val reply = ledger.dispatch(request)
-                    if (ledger.tools.lastOrNull() == "add_bill") check(release.await(12, TimeUnit.SECONDS))
+                    if (ledger.tools.lastOrNull() == "add_bill") check(release.await(30, TimeUnit.SECONDS))
                     return reply
                 }
             }

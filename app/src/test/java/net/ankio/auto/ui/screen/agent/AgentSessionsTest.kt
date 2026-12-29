@@ -6,6 +6,11 @@ package net.ankio.auto.ui.screen.agent
 
 import java.net.URLEncoder
 import java.util.zip.ZipFile
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import net.ankio.auto.App
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.storage.backup.BackupFileManager
 import net.ankio.auto.testing.AppServerTestBase
@@ -90,6 +95,42 @@ class AgentSessionsTest : AppServerTestBase() {
                     assertFalse("session-only-" in content)
                 }
             }
+        }
+    }
+
+    @Test fun queuedAccessWritesToDirectoryCapturedAtCallSite() {
+        val original = net.ankio.auto.autoApp
+        val otherDir = java.nio.file.Files.createTempDirectory("agent-sessions-other-").toFile()
+        val otherApp = object : App() {
+            override fun getFilesDir() = otherDir
+        }
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        try {
+            drive {
+                coroutineScope {
+                    val blocker = launch(Dispatchers.IO) {
+                        AgentSessions.access {
+                            entered.countDown()
+                            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        }
+                    }
+                    assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    val writer = launch(start = CoroutineStart.UNDISPATCHED) {
+                        AgentSessions.access { save(ChatSession(SessionInfo(title = "旧目录会话"))) }
+                    }
+                    net.ankio.auto.autoApp = otherApp
+                    release.countDown()
+                    blocker.join()
+                    writer.join()
+                }
+            }
+            assertTrue(drive { AgentSessions.access { list().isEmpty() } })
+            net.ankio.auto.autoApp = original
+            assertEquals(listOf("旧目录会话"), drive { AgentSessions.access { list().map { it.title } } })
+        } finally {
+            net.ankio.auto.autoApp = original
+            otherDir.deleteRecursively()
         }
     }
 }
