@@ -592,7 +592,7 @@
     <string name="follow_system">跟随系统</string>
     <string name="dark_theme_follow_system">@string/follow_system</string>
 
-    <string name="settings_language">语言</string>
+    <string name="settings_language">应用语言</string>
     <string name="data_editor">数据脱敏</string>
 
     <string name="hint_raw">查找文本</string>
@@ -824,17 +824,17 @@
     <string name="setting_debug_mode_summary">启用调试日志和功能</string>
     <string name="debug_tag">调试</string>
     <string name="setting_landscape_dnd_summary">当设备处于横屏状态时不会弹窗干扰</string><!-- AI Features -->
-    <string name="setting_ai_bill_recognition">使用AI识别账单</string>
+    <string name="setting_ai_bill_recognition">使用 AI 识别账单</string>
     <string name="setting_ai_bill_recognition_summary">从原始数据自动提取账单信息</string>
-    <string name="setting_ai_vision_recognition">直接将图片发给大模型识别</string>
-    <string name="setting_ai_vision_recognition_summary">跳过 OCR，将截图直接发给大模型。请选择具有视觉能力的模型（如 gpt-4o、gemini-pro-vision、qwen-vl 等）</string>
+    <string name="setting_ai_vision_recognition">使用 AI 识别截图</string>
+    <string name="setting_ai_vision_recognition_summary">跳过本地 OCR，将截图发送给支持识图的识别模型。</string>
     <string name="setting_rule_match_include_disabled">允许禁用规则参与匹配</string>
-    <string name="setting_rule_match_include_disabled_summary">命中禁用规则时直接丢弃，避免调用AI</string>
-    <string name="setting_ai_category_recognition">使用AI进行分类识别</string>
+    <string name="setting_rule_match_include_disabled_summary">命中禁用规则时跳过记账和 AI 识别</string>
+    <string name="setting_ai_category_recognition">使用 AI 识别分类</string>
     <string name="setting_ai_category_recognition_summary">自动为账单分配适当的分类</string>
-    <string name="setting_ai_asset_mapping">使用AI进行资产映射</string>
+    <string name="setting_ai_asset_mapping">使用 AI 映射资产</string>
     <string name="setting_ai_asset_mapping_summary">自动将账单映射到相应的资产账户</string>
-    <string name="setting_ai_monthly_summary">AI分析</string>
+    <string name="setting_ai_monthly_summary">AI 月度总结</string>
     <string name="setting_ai_monthly_summary_summary">生成财务分析和摘要报告</string>
 
     <!-- AI Advanced Settings -->
@@ -1043,8 +1043,8 @@
     <string name="setting_auto_asset_mapping">记住资产映射</string>
     <string name="setting_auto_asset_mapping_summary">自动创建资产映射规则，记住本次账单选择的资产</string>
     <string name="setting_auto_create_category_summary">自动创建分类规则记住上次识别账单的分类</string>
-    <string name="setting_auto_record_bill">全自动记账</string>
-    <string name="setting_auto_record_bill_summary">无需弹窗二次确认</string>
+    <string name="setting_auto_record_bill">规则自动记账</string>
+    <string name="setting_auto_record_bill_summary">命中规则后无需逐笔确认</string>
     <string name="setting_bill_show_rule_summary">编辑账单时显示匹配规则的名称</string>
     <string name="setting_book_app">记账软件</string>
     <string name="setting_book_app_summary">目标记账应用包名</string>
@@ -1100,7 +1100,7 @@
     <string name="setting_title_interaction">交互设置</string>
     <string name="setting_desc_interaction">提醒设置 · OCR识别 · 弹窗风格 · 记账面板</string>
 
-    <string name="setting_title_ai_assistant">AI助理</string>
+    <string name="setting_title_ai_assistant">AI 助理</string>
     <string name="setting_desc_ai_assistant">AI配置 · 提示词管理 · AI功能</string>
 
 
@@ -1197,7 +1197,7 @@
     <string name="setting_title_recognition">识别与规则</string>
     <string name="setting_desc_recognition">识别记录、识别规则</string>
     <string name="recognition_desc_data">从应用与通知中识别到的原始数据</string>
-    <string name="recognition_desc_rule">按应用查看云端规则，管理本地规则</string>
+    <string name="recognition_desc_rule">查看云端规则，管理本地规则</string>
     <string name="home_status_running">服务运行中</string>
     <string name="home_status_missing">缺少权限</string>
     <string name="home_status_missing_overlay_desc">缺少悬浮窗权限 · 点击修复</string>

@@ -67,6 +67,7 @@ import net.ankio.theme.seedColorFromThemeKey
 @Composable
 fun UiSettingsScreen(
     modifier: Modifier = Modifier,
+    moreSettings: @Composable () -> Unit = {},
     onThemeChanged: () -> Unit = {},
 ) {
     var mode by remember { mutableStateOf(ColorMode.fromValue(ThemeSettings.colorMode)) }
@@ -141,6 +142,7 @@ fun UiSettingsScreen(
             modifier = Modifier.testTag("appearance:amoled"),
             position = SettingCardPosition.Last,
         )
+        moreSettings()
         Spacer(Modifier.height(16.dp))
     }
 }

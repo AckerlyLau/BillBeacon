@@ -228,7 +228,11 @@ class YiMuMcpPage : PrefsPage() {
             )),
             PrefSection(R.string.yimu_matching, listOf(
                 SwitchPref("refundAi", icon, R.string.yimu_refund_ai, R.string.yimu_refund_ai_note,
-                    { PrefManager.yimuRefundAiEnabled }, { PrefManager.yimuRefundAiEnabled = it }, mcp),
+                    { PrefManager.yimuRefundAiEnabled }, { PrefManager.yimuRefundAiEnabled = it },
+                    enabled = { mcp() && PrefManager.featureAiAvailable },
+                    dynamicSummary = { ctx ->
+                        ctx.getString(if (PrefManager.featureAiAvailable) R.string.yimu_refund_ai_note else R.string.yimu_refund_ai_requires_ai)
+                    }),
                 ChoicePref("strategy", icon, R.string.yimu_strategy, { ctx -> listOf(
                     ctx.getString(R.string.yimu_strategy_b) to "strategy_b",
                     ctx.getString(R.string.yimu_strategy_a) to "strategy_a",

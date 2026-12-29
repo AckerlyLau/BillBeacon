@@ -10,6 +10,7 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
+import org.ezbook.server.constant.Setting
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,7 +23,7 @@ import org.robolectric.shadows.ShadowToast
 @Config(sdk = [35], application = TestApp::class)
 class AppUpdateHelperTest : AppServerTestBase() {
     @Test fun restoredPreferenceCannotEnableAppRequestsButRuleChecksStillWork() = drive {
-        PrefManager.autoCheckAppUpdate = true
+        app.getSharedPreferences("it", 0).edit().putBoolean(Setting.CHECK_APP_UPDATE, true).apply()
         PrefManager.autoCheckRuleUpdate = true
         PrefManager.ruleVersion = "v0.9.0"
         license.enqueue(MockResponse().setBody("""{"version":"v1.0.0","log":"rules","date":"2026-10-16"}"""))
@@ -35,7 +36,7 @@ class AppUpdateHelperTest : AppServerTestBase() {
         assertEquals("v1.0.0", RuleUpdateHelper.check()?.version)
         assertEquals(1, license.requestCount)
         assertTrue(license.takeRequest().path!!.startsWith("/rule/latest"))
-        assertTrue(PrefManager.autoCheckAppUpdate)
+        assertEquals(true, PrefManager.settingsForBackup()[Setting.CHECK_APP_UPDATE])
     }
 
     @Test fun manualCheckOpensOnlyForkReleasesAndHandlesMissingBrowser() = drive {

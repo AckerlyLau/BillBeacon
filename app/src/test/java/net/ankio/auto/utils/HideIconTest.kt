@@ -12,6 +12,7 @@ import net.ankio.auto.export.BillExportScheduler
 import net.ankio.auto.service.CoreService
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.activity.MainActivity
+import org.ezbook.server.constant.Setting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,8 +39,12 @@ class HideIconTest {
         assertTrue(pm.queryBroadcastReceivers(Intent("net.ankio.auto.BILL_EXPORT_ALARM").setPackage(pkg), 0).isEmpty())
     }
 
-    @Test fun aliasIsTheLauncherEntryAndToggles() {
-        PrefManager.useForTest(app.getSharedPreferences("h", Context.MODE_PRIVATE))
+    @Test fun legacyBackupKeepsBooleanKeysWithoutDisablingTheLauncher() {
+        val preferences = app.getSharedPreferences("h", Context.MODE_PRIVATE)
+        val legacy = listOf(Setting.HIDE_ICON, Setting.CHECK_APP_UPDATE, Setting.IGNORE_ASSET)
+        preferences.edit().apply { legacy.forEach { putBoolean(it, true) } }.apply()
+        PrefManager.useForTest(preferences)
+        for (key in legacy) assertEquals(true, PrefManager.settingsForBackup()[key])
         assertEquals("com.ackerly.billbeacon", BuildConfig.APPLICATION_ID)
         assertEquals(BuildConfig.APPLICATION_ID, app.packageName)
         val pm = app.packageManager
@@ -53,10 +58,7 @@ class HideIconTest {
         assertEquals(R.xml.shortcuts, pm.getActivityInfo(alias, PackageManager.GET_META_DATA)
             .metaData.getInt("android.app.shortcuts"))
 
-        PrefManager.hideIcon = true
-        assertTrue(PrefManager.hideIcon)
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(alias))
-        PrefManager.hideIcon = false
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(alias))
+        assertTrue(entry.enabled)
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, pm.getComponentEnabledSetting(alias))
     }
 }

@@ -15,27 +15,32 @@
 
 package net.ankio.auto.ui.screen.prefs
 
-import android.content.Context
 import net.ankio.auto.R
-import net.ankio.auto.util.LangList
 import net.ankio.auto.utils.PrefManager
-import androidx.core.text.HtmlCompat
-import java.util.Locale
 
 /** 系统设置 */
 object SystemPrefs {
 
     /** 平台副作用 */
     interface Effects {
-        fun applyLocale(tag: String)
         fun clearDatabase()
         fun applyHideFromRecents(enabled: Boolean) {}
         fun applyKeepAliveOverlay(enabled: Boolean) {}
         fun applyNoForegroundService(enabled: Boolean) {}
+        fun configureSync() {}
+        fun applyBackgroundPolicy(noForeground: Boolean, overlay: Boolean) {
+            applyNoForegroundService(noForeground)
+            if (!noForeground) applyKeepAliveOverlay(overlay)
+            configureSync()
+        }
     }
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
+            "ocrAccessibilityKeepAlive" to ({ PrefManager.ocrAccessibilityKeepAlive } to { v: Boolean -> PrefManager.ocrAccessibilityKeepAlive = v }),
+            "ocrBackTapTrigger" to ({ PrefManager.ocrBackTapTrigger } to { v: Boolean -> PrefManager.ocrBackTapTrigger = v }),
+            "yimuMcpEnabled" to ({ PrefManager.yimuMcpEnabled } to { v: Boolean -> PrefManager.yimuMcpEnabled = v }),
+            "yimuSyncWorkEnabled" to ({ PrefManager.yimuSyncWorkEnabled } to { v: Boolean -> PrefManager.yimuSyncWorkEnabled = v }),
             "enableUpstreamRuleReport" to ({ PrefManager.enableUpstreamRuleReport } to { v: Boolean -> PrefManager.enableUpstreamRuleReport = v }),
             "autoCheckRuleUpdate" to ({ PrefManager.autoCheckRuleUpdate } to { v: Boolean -> PrefManager.autoCheckRuleUpdate = v }),
             "hideFromRecents" to ({ PrefManager.hideFromRecents } to { v: Boolean -> PrefManager.hideFromRecents = v }),
@@ -43,32 +48,14 @@ object SystemPrefs {
             "noForegroundService" to ({ PrefManager.noForegroundService } to { v: Boolean -> PrefManager.noForegroundService = v }),
             "debugMode" to ({ PrefManager.debugMode } to { v: Boolean -> PrefManager.debugMode = v }),
         ),
-        strs = mapOf(
-            "language" to ({ PrefManager.language } to { v: String -> PrefManager.language = v }),
-        ),
     )
 
-    fun languageOptions(ctx: Context): List<Pair<String, String>> = LangList.LOCALES.map { tag ->
-        if (tag == "SYSTEM") ctx.getString(R.string.lang_follow_system) to tag
-        else {
-            val l = Locale.forLanguageTag(tag)
-            HtmlCompat.fromHtml(l.getDisplayName(l), HtmlCompat.FROM_HTML_MODE_LEGACY).toString() to tag
-        }
-    }
-
-    fun controller(
-        store: PrefStore,
-        fx: Effects,
-        languages: (Context) -> List<Pair<String, String>> = ::languageOptions,
-    ): PrefsController {
+    fun controller(store: PrefStore, fx: Effects): PrefsController {
         fun sw(key: String, icon: Int, title: Int, summary: Int?, after: (Boolean) -> Unit = {}) =
             SwitchPref(key, icon, title, summary, { store.bool(key) }, { store.setBool(key, it); after(it) })
         return PrefsController(listOf(
-            PrefSection(R.string.setting_category_appearance, listOf(
-                ChoicePref("language", R.drawable.setting2_icon_language, R.string.settings_language, languages,
-                    { store.str("language") }, { v -> if (v != store.str("language")) { store.setStr("language", v); fx.applyLocale(v) } }),
-            )),
             PrefSection(R.string.setting_category_background_keep_alive, listOf(
+                SettingPresets.background(store, fx),
                 sw("hideFromRecents", R.drawable.setting2_icon_anonymous, R.string.setting_hide_from_recents, R.string.setting_hide_from_recents_summary, fx::applyHideFromRecents),
                 sw("keepAliveOverlay", R.drawable.ic_notifications, R.string.setting_keep_alive_overlay, R.string.setting_keep_alive_overlay_summary, fx::applyKeepAliveOverlay),
                 sw("noForegroundService", R.drawable.setting2_icon_debug, R.string.setting_no_foreground_service, R.string.setting_no_foreground_service_summary, fx::applyNoForegroundService),

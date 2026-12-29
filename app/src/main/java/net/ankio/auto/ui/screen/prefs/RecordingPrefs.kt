@@ -57,13 +57,15 @@ object RecordingPrefs {
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
+            "billFlagNotCount" to b({ PrefManager.billFlagNotCount }, { PrefManager.billFlagNotCount = it }),
+            "billFlagNotBudget" to b({ PrefManager.billFlagNotBudget }, { PrefManager.billFlagNotBudget = it }),
+            "yimuMcpEnabled" to b({ PrefManager.yimuMcpEnabled }, { PrefManager.yimuMcpEnabled = it }),
+            "yimuMcpSilentWrite" to b({ PrefManager.yimuMcpSilentWrite }, { PrefManager.yimuMcpSilentWrite = it }),
             "allowBackgroundUriLaunch" to b({ PrefManager.allowBackgroundUriLaunch }, { PrefManager.allowBackgroundUriLaunch = it }),
             "manualSync" to b({ PrefManager.manualSync }, { PrefManager.manualSync = it }),
             "autoRecordBill" to b({ PrefManager.autoRecordBill }, { PrefManager.autoRecordBill = it }),
-            "landscapeDnd" to b({ PrefManager.landscapeDnd }, { PrefManager.landscapeDnd = it }),
             "autoGroup" to b({ PrefManager.autoGroup }, { PrefManager.autoGroup = it }),
             "autoTransferRecognition" to b({ PrefManager.autoTransferRecognition }, { PrefManager.autoTransferRecognition = it }),
-            "ruleMatchIncludeDisabled" to b({ PrefManager.ruleMatchIncludeDisabled }, { PrefManager.ruleMatchIncludeDisabled = it }),
             "showRuleName" to b({ PrefManager.showRuleName }, { PrefManager.showRuleName = it }),
             "featureFee" to b({ PrefManager.featureFee }, { PrefManager.featureFee = it }),
             "featureTag" to b({ PrefManager.featureTag }, { PrefManager.featureTag = it }),
@@ -76,6 +78,8 @@ object RecordingPrefs {
             "featureMultiBook" to b({ PrefManager.featureMultiBook }, { PrefManager.featureMultiBook = it }),
         ),
         strs = mapOf(
+            "yimuReviewMode" to ({ PrefManager.yimuReviewMode } to { v: String -> PrefManager.yimuReviewMode = v }),
+            "yimuAutoMergeLevel" to ({ PrefManager.yimuAutoMergeLevel } to { v: String -> PrefManager.yimuAutoMergeLevel = v }),
             "bookApp" to ({ PrefManager.bookApp } to { v: String -> PrefManager.bookApp = v }),
             "defaultBook" to ({ PrefManager.defaultBook } to { v: String -> PrefManager.defaultBook = v }),
             "noteFormat" to ({ PrefManager.noteFormat } to { v: String -> PrefManager.noteFormat = v }),
@@ -102,6 +106,12 @@ object RecordingPrefs {
         val currencyOn = { on("featureMultiCurrency") }
 
         return PrefsController(listOf(
+            PrefSection(R.string.setting_category_recording_mode, listOf(
+                SettingPresets.recording(store, fx),
+                sw("autoRecordBill", R.drawable.setting_icon_auto, R.string.setting_auto_record_bill, R.string.setting_auto_record_bill_summary) {
+                    fx.onAutoRecordBillChanged(it)
+                },
+            )),
             PrefSection(R.string.setting_category_book_app, listOf(
                 ClickPref("bookApp", R.drawable.ic_apps, R.string.setting_book_app,
                     { bookAppLabel(it, store.str("bookApp")) }, fx::pickBookApp),
@@ -118,12 +128,6 @@ object RecordingPrefs {
                     else ctx.getString(R.string.setting_delayed_sync_threshold_summary, v)
                 },
             )),
-            PrefSection(R.string.setting_category_recording_mode, listOf(
-                sw("autoRecordBill", R.drawable.setting_icon_auto, R.string.setting_auto_record_bill, R.string.setting_auto_record_bill_summary) {
-                    fx.onAutoRecordBillChanged(it)
-                },
-                sw("landscapeDnd", R.drawable.setting_landscape_dnd, R.string.setting_landscape_dnd, R.string.setting_landscape_dnd_summary),
-            )),
             PrefSection(R.string.setting_category_bill_recognition, listOf(
                 sw("autoGroup", R.drawable.setting_icon_repeat, R.string.setting_auto_group, R.string.setting_auto_group_summary),
                 number("autoGroupTimeThreshold", R.drawable.setting_icon_repeat, R.string.setting_auto_group_time_threshold, 1, { on("autoGroup") }) { ctx, v ->
@@ -133,9 +137,10 @@ object RecordingPrefs {
                 number("autoTransferTimeThreshold", R.drawable.ic_swap_horiz, R.string.setting_auto_transfer_time_threshold, 1, { assetOn() && on("autoTransferRecognition") }) { ctx, v ->
                     ctx.resources.getQuantityString(R.plurals.setting_auto_transfer_time_threshold_summary, v, v)
                 },
-                sw("ruleMatchIncludeDisabled", R.drawable.ic_ai, R.string.setting_rule_match_include_disabled, R.string.setting_rule_match_include_disabled_summary),
             )),
             PrefSection(R.string.setting_category_bill_management, listOf(
+                sw("billFlagNotCount", R.drawable.ic_label, R.string.setting_show_not_count, null),
+                sw("billFlagNotBudget", R.drawable.ic_label, R.string.setting_show_not_budget, null),
                 sw("showRuleName", R.drawable.setting2_icon_rule, R.string.setting_bill_show_rule, R.string.setting_bill_show_rule_summary),
                 sw("featureFee", R.drawable.setting_icon_fee, R.string.setting_fee, R.string.setting_fee_summary),
                 sw("featureTag", R.drawable.ic_label, R.string.setting_tag, R.string.setting_tag_summary),

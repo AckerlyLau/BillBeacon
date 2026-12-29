@@ -84,22 +84,25 @@ class LedgerBillPageTest : AppServerTestBase() {
             category = "cached category", time = System.currentTimeMillis()))
     }
 
-    @Test fun savedBadgesRemainVisibleWithEitherEditorSetting() {
-        val row = bill(1).apply { flag = BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET }
-        val prefs = mutableStateOf(BillRowPrefs(flagNotCount = false, flagNotBudget = false))
+    @Test fun badgeVisibilityIsIndependentAndDoesNotChangeTheBill() {
+        val flags = BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_NOT_BUDGET
+        val row = bill(1).apply { flag = flags }
+        val prefs = mutableStateOf(BillRowPrefs())
         compose.setContent { TestTheme { BillRow(row, prefs = prefs.value) } }
-        fun checkBadges() {
-            compose.onNodeWithText(app.getString(R.string.bill_flag_not_count)).assertIsDisplayed()
-            compose.onNodeWithText(app.getString(R.string.bill_flag_not_budget)).assertIsDisplayed()
-        }
-        checkBadges()
-        compose.runOnIdle { prefs.value = prefs.value.copy(flagNotCount = true, flagNotBudget = true) }
-        checkBadges()
+        val totals = compose.onNodeWithText(app.getString(R.string.bill_flag_not_count))
+        val budget = compose.onNodeWithText(app.getString(R.string.bill_flag_not_budget))
+        totals.assertIsDisplayed()
+        budget.assertIsDisplayed()
+        compose.runOnIdle { prefs.value = prefs.value.copy(flagNotCount = false) }
+        totals.assertDoesNotExist()
+        budget.assertIsDisplayed()
+        compose.runOnIdle { prefs.value = prefs.value.copy(flagNotCount = true, flagNotBudget = false) }
+        totals.assertIsDisplayed()
+        budget.assertDoesNotExist()
+        assertEquals(flags, row.flag)
     }
 
     @Test fun remoteTotalExclusionMatchesDayNetAndBudgetOnlyStillCounts() {
-        PrefManager.billFlagNotCount = false
-        PrefManager.billFlagNotBudget = false
         PrefManager.baseCurrency = "CNY"
         val day = LocalDate.now()
         val noon = day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()

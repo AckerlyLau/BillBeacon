@@ -49,8 +49,8 @@ object DefaultData {
     val NOTE_FORMAT: String = "【商户名称】【商品名称】"              // 备注格式默认值
 
     // -------- 账单标记 --------
-    val BILL_FLAG_NOT_COUNT: Boolean = false                        // 不计收支标记默认关闭
-    val BILL_FLAG_NOT_BUDGET: Boolean = false                       // 不计预算标记默认关闭
+    val BILL_FLAG_NOT_COUNT: Boolean = true                         // 未设置时延续账单行原有的徽章显示
+    val BILL_FLAG_NOT_BUDGET: Boolean = true                        // 仅控制徽章，不改变账单标志
 
     // -------- 分类管理 --------
     val AUTO_CREATE_CATEGORY = false                                // 自动创建分类默认关闭

@@ -26,6 +26,7 @@ import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.DatabaseAPI
 import net.ankio.auto.service.CoreService
+import net.ankio.auto.service.YiMuSyncScheduler
 import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.ui.api.PrefsPage
@@ -44,9 +45,7 @@ class SystemPreferencePage : PrefsPage() {
     private var confirmClear by mutableStateOf(false)
 
     private val effects = object : SystemPrefs.Effects {
-        override fun applyLocale(tag: String) {
-            autoApp.applyLocale(tag)
-        }
+        override fun configureSync() = YiMuSyncScheduler.configure(requireContext())
         override fun clearDatabase() { confirmClear = true }
         override fun applyHideFromRecents(enabled: Boolean) {
             RecentsUtils.apply(requireActivity(), enabled)

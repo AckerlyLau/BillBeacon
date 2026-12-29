@@ -188,7 +188,34 @@ class SettingsLifecycleTest : AppServerTestBase() {
         assertEquals("separate", PrefManager.aiProfiles.last().model)
     }
 
+    @Test fun refundMatchingNeedsBothAiAndMcpAndKeepsTheStoredChoice() {
+        PrefManager.yimuMcpEnabled = true
+        PrefManager.yimuRefundAiEnabled = true
+        PrefManager.featureAiAvailable = false
+        val page = YiMuMcpPage()
+        compose.setContent { page.Render(nav) }
+        item("refundAi").performScrollTo().assertIsNotEnabled().performClick()
+        compose.onNodeWithText(app.getString(R.string.yimu_refund_ai_requires_ai)).assertExists()
+        assertTrue(PrefManager.yimuRefundAiEnabled)
+        compose.runOnIdle {
+            PrefManager.featureAiAvailable = true
+            page.onResume()
+        }
+        item("refundAi").assertIsEnabled().performClick()
+        assertFalse(PrefManager.yimuRefundAiEnabled)
+    }
+
+    @Test fun recognitionUsesTheSameCapturePagesAsHome() {
+        val page = RecognitionPage()
+        compose.setContent { page.Render(nav) }
+        compose.onNodeWithTag("recognition_Whitelist").performScrollTo().performClick()
+        assertEquals(R.id.appWhiteListPage, destination)
+        compose.onNodeWithTag("recognition_Filter").performScrollTo().performClick()
+        assertEquals(R.id.dataFilterPage, destination)
+    }
+
     @Test fun yimuGroupsAndAvailabilityFollowTheSwitchImmediately() {
+        PrefManager.featureAiAvailable = true
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         PrefManager.yimuMcpEnabled = false
         PrefManager.yimuSyncWorkEnabled = false
@@ -453,5 +480,15 @@ class SettingsLifecycleTest : AppServerTestBase() {
         val page = UiSettingsPage()
         compose.setContent { page.Render(null) }
         compose.onNode(hasScrollAction()).assertExists()
+        item("language").performScrollTo().assertIsDisplayed()
+        for ((key, read) in listOf(
+            "roundStyle" to { PrefManager.uiRoundStyle },
+            "isExpenseRed" to { PrefManager.isExpenseRed },
+            "isIncomeUp" to { PrefManager.isIncomeUp },
+        )) {
+            val before = read()
+            item(key).performScrollTo().performClick()
+            assertEquals(!before, read())
+        }
     }
 }

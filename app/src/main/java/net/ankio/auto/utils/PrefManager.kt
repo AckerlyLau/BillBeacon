@@ -20,9 +20,7 @@ import net.ankio.auto.service.CurrencySyncWorker
 import net.ankio.auto.service.YiMuSentinelCoordinator
 
 import java.io.File
-import android.content.ComponentName
 import android.content.Context.MODE_PRIVATE
-import android.content.pm.PackageManager
 import androidx.core.content.edit
 import android.content.SharedPreferences
 import com.google.gson.JsonObject
@@ -41,7 +39,6 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.SettingAPI
-import net.ankio.auto.storage.Logger
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.BillCacheCleaner
@@ -63,8 +60,6 @@ object PrefManager {
     private const val MMKV_MIGRATED_FLAG = "_mmkv_migrated_v1"
 
     internal const val LEGACY_PACKAGE_NAME = "net.ankio.auto"
-    // 别名类名由清单的源码命名空间解析，组件所属包由运行时决定。
-    private const val LAUNCHER_ALIAS = "net.ankio.auto.LauncherAlias"
 
     // ======== 类型代理：统一封装 SharedPreferences 读写 ========
     // 使用 runCatching 提供容错机制，避免类型转换异常导致崩溃
@@ -414,12 +409,12 @@ object PrefManager {
         set(value) = putString(Setting.NOTE_FORMAT, value)
 
     // -------- 账单标记 --------
-    /** 不计收支标记开关 - 控制是否启用不计收支的账单标记功能 */
+    /** 不计收支标记开关 - 仅控制账单行徽章显隐 */
     var billFlagNotCount: Boolean
         get() = getBoolean(Setting.BILL_FLAG_NOT_COUNT, DefaultData.BILL_FLAG_NOT_COUNT)
         set(value) = putBoolean(Setting.BILL_FLAG_NOT_COUNT, value)
 
-    /** 不计预算标记开关 - 控制是否启用不计预算的账单标记功能 */
+    /** 不计预算标记开关 - 仅控制账单行徽章显隐 */
     var billFlagNotBudget: Boolean
         get() = getBoolean(Setting.BILL_FLAG_NOT_BUDGET, DefaultData.BILL_FLAG_NOT_BUDGET)
         set(value) = putBoolean(Setting.BILL_FLAG_NOT_BUDGET, value)
@@ -1298,11 +1293,6 @@ object PrefManager {
     // 主题相关（colorMode/followSystemAccent/themeColor）已迁移至 ThemeManager
 
     // -------- 更新设置 --------
-    /** 仅兼容旧版备份。定制版不按此值发起应用更新请求。 */
-    var autoCheckAppUpdate: Boolean
-        get() = getBoolean(Setting.CHECK_APP_UPDATE, DefaultData.CHECK_APP_UPDATE)
-        set(value) = putBoolean(Setting.CHECK_APP_UPDATE, value)
-
     /** 自动检查规则更新开关 */
     var autoCheckRuleUpdate: Boolean
         get() = getBoolean(Setting.CHECK_RULE_UPDATE, DefaultData.CHECK_RULE_UPDATE)
@@ -1390,32 +1380,6 @@ object PrefManager {
     var lastBackupTime: Long
         get() = getLong(Setting.LAST_BACKUP_TIME, DefaultData.LAST_BACKUP_TIME)
         set(value) = putLong(Setting.LAST_BACKUP_TIME, value)
-
-    // -------- 功能模块开关（其他） --------
-    /** 忽略资产开关 - 记账时是否忽略资产变动 */
-    var ignoreAsset: Boolean
-        get() = getBoolean(Setting.IGNORE_ASSET, DefaultData.IGNORE_ASSET)
-        set(value) = putBoolean(Setting.IGNORE_ASSET, value)
-
-    // -------- 系统设置（其他） --------
-    /** 隐藏启动图标开关 - 是否在桌面隐藏应用图标 */
-    var hideIcon: Boolean
-        get() = getBoolean(Setting.HIDE_ICON, DefaultData.HIDE_ICON)
-        set(value) {
-            putBoolean(Setting.HIDE_ICON, value)
-            runCatching {
-                val component = ComponentName(autoApp.packageName, LAUNCHER_ALIAS)
-                // 根据设置值确定组件状态：隐藏时禁用，显示时启用
-                val status =
-                    if (value) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                    else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                autoApp.packageManager.setComponentEnabledSetting(
-                    component,
-                    status,
-                    PackageManager.DONT_KILL_APP
-                )
-            }.onFailure { Logger.w("hideIcon: launcher alias unavailable") }
-        }
 
     /** 引导页进度索引 - 用户完成的引导步骤 */
     var introIndex: Int

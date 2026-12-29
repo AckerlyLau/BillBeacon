@@ -75,17 +75,23 @@ fun PrefsScreen(title: String, controller: PrefsController, onBack: () -> Unit, 
         androidx.compose.runtime.CompositionLocalProvider(net.ankio.theme.settings.LocalSettingIcons provides false) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 header()
-                controller.version // 读取以订阅变化
                 Column(Modifier.padding(horizontal = AnkioTheme.design.dimens.pageMargin)) {
-                    controller.sections.forEach { s ->
-                        ThemeSectionHeader(stringResource(s.title))
-                        s.items.forEachIndexed { i, p -> PrefItem(p, controller, positionOf(i, s.items.size)) }
-                    }
+                    PrefGroups(controller)
                 }
             }
         }
     }
     controller.editing?.let { EditSheet(it, controller) }
+    controller.choosing?.let { PresetSheet(it, controller) }
+}
+
+@Composable
+internal fun PrefGroups(controller: PrefsController) {
+    controller.version // 订阅偏好写入及 onResume 后的刷新
+    controller.sections.forEach { section ->
+        ThemeSectionHeader(stringResource(section.title))
+        section.items.forEachIndexed { i, p -> PrefItem(p, controller, positionOf(i, section.items.size)) }
+    }
 }
 
 // 摘要/可用性来自外部可变状态（PrefManager），参数不变也必须重算，否则 invalidate() 后摘要不刷新
@@ -98,6 +104,7 @@ private fun PrefItem(p: Pref, c: PrefsController, pos: SettingCardPosition) {
         .semantics { if (!on) disabled() }
     val icon: @Composable () -> Unit = { ResIcon(p.icon) }
     when (p) {
+        is PresetPref -> PresetRow(p, p.current(), m, pos) { c.click(p) }
         is SwitchPref -> ThemeSettingSwitch(
             title = stringResource(p.title), checked = p.get(), onCheckedChange = { c.toggle(p, it) },
             startAction = icon, modifier = m, summary = p.dynamicSummary?.invoke(ctx) ?: p.summary?.let { stringResource(it) }, position = pos,

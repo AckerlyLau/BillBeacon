@@ -26,6 +26,7 @@ object InteractionPrefs {
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
+            "landscapeDnd" to b({ PrefManager.landscapeDnd }, { PrefManager.landscapeDnd = it }),
             "showSuccessPopup" to b({ PrefManager.showSuccessPopup }, { PrefManager.showSuccessPopup = it }),
             "billResultNotification" to b({ PrefManager.billResultNotification }, { PrefManager.billResultNotification = it }),
             "billAttentionNotification" to b({ PrefManager.billAttentionNotification }, { PrefManager.billAttentionNotification = it }),
@@ -35,9 +36,6 @@ object InteractionPrefs {
             "ocrAccessibilityAutoTrigger" to b({ PrefManager.ocrAccessibilityAutoTrigger }, { PrefManager.ocrAccessibilityAutoTrigger = it }),
             "ocrShowAnimation" to b({ PrefManager.ocrShowAnimation }, { PrefManager.ocrShowAnimation = it }),
             "ocrAccessibilityKeepAlive" to b({ PrefManager.ocrAccessibilityKeepAlive }, { PrefManager.ocrAccessibilityKeepAlive = it }),
-            "roundStyle" to b({ PrefManager.uiRoundStyle }, { PrefManager.uiRoundStyle = it }),
-            "isExpenseRed" to b({ PrefManager.isExpenseRed }, { PrefManager.isExpenseRed = it }),
-            "isIncomeUp" to b({ PrefManager.isIncomeUp }, { PrefManager.isIncomeUp = it }),
             "confirmDeleteBill" to b({ PrefManager.confirmDeleteBill }, { PrefManager.confirmDeleteBill = it }),
         ),
         strs = mapOf(
@@ -69,8 +67,12 @@ object InteractionPrefs {
             ChoicePref(key, icon, title, { ctx ->
                 ctx.resources.getStringArray(entries).zip(ctx.resources.getStringArray(values))
             }, { store.str(key) }, { store.setStr(key, it) }, summaryRes = summary)
+        fun requestPromotion() {
+            if (!canPromote()) openLiveSettings()
+        }
         return PrefsController(listOf(
             PrefSection(R.string.setting_category_notification_settings, listOf(
+                SettingPresets.notifications(store, supportsLiveUpdates, ::requestPromotion),
                 choice("toastStyle", R.drawable.ic_notifications, R.string.setting_toast_style,
                     R.array.toast_style_texts, R.array.toast_style_values, R.string.setting_toast_style_summary),
                 choice("toastPosition", R.drawable.ic_notifications, R.string.setting_toast_position,
@@ -84,7 +86,7 @@ object InteractionPrefs {
                     if (supportsLiveUpdates) R.string.bill_live_summary else R.string.bill_live_requires_android_16,
                     { store.bool("billLiveUpdate") }, { enabled ->
                         store.setBool("billLiveUpdate", enabled)
-                        if (enabled && !canPromote()) openLiveSettings()
+                        if (enabled) requestPromotion()
                     }, enabled = { supportsLiveUpdates }),
                 ClickPref("billLivePermission", R.drawable.ic_lock, R.string.bill_live_permission,
                     { ctx -> ctx.getString(when {
@@ -95,6 +97,7 @@ object InteractionPrefs {
                 ClickPref("billLiveTest", R.drawable.setting_icon_click, R.string.bill_live_test,
                     { it.getString(R.string.bill_live_test_summary) }, testLiveUpdate,
                     enabled = { supportsLiveUpdates }),
+                sw("landscapeDnd", R.drawable.setting_landscape_dnd, R.string.setting_landscape_dnd, R.string.setting_landscape_dnd_summary),
                 sw("showDuplicatedPopup", R.drawable.ic_notifications, R.string.setting_duplicated, R.string.setting_duplicated_summary),
             )),
             PrefSection(R.string.setting_category_ocr, listOf(
@@ -104,11 +107,6 @@ object InteractionPrefs {
                 sw("ocrShowAnimation", R.drawable.ic_ocr, R.string.setting_ocr_show_animation, R.string.setting_ocr_show_animation_summary),
                 ClickPref("pageSignatures", R.drawable.ic_ocr, R.string.setting_page_signatures,
                     { it.getString(R.string.setting_page_signatures_summary) }, openPageSignatures),
-            )),
-            PrefSection(R.string.setting_category_popup_style_settings, listOf(
-                sw("roundStyle", R.drawable.setting2_icon_round_theme, R.string.setting_round_style, R.string.setting_round_style_summary),
-                sw("isExpenseRed", R.drawable.ic_palette, R.string.settings_expense_red_color, R.string.settings_expense_red_color_summary),
-                sw("isIncomeUp", R.drawable.ic_trending_up, R.string.settings_income_up_arrow, R.string.settings_income_up_arrow_summary),
             )),
             PrefSection(R.string.setting_category_float_badge, listOf(
                 choice("floatGravityPosition", R.drawable.setting_icon_click, R.string.setting_float_badge_position, R.array.float_position_texts, R.array.float_position_values),

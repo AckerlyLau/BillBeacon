@@ -140,9 +140,9 @@ fun billRowData(
         time = time,
         book = bill.bookName.takeIf { it.isNotEmpty() && it != defaultBookName },
         fee = bill.fee,
-        // 偏好只控制编辑入口，账单已有的标记应始终可见。
-        flagNotCount = bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT),
-        flagNotBudget = bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
+        // 显示偏好只影响徽章，原始标记仍用于统计和同步。
+        flagNotCount = prefs.flagNotCount && bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT),
+        flagNotBudget = prefs.flagNotBudget && bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
         tags = bill.getTagList(),
         // 一木可能只返回原币代码；没有汇率快照时不能按 1:1 折算。
         conversion = if (!prefs.multiCurrency || cur.isNullOrEmpty()) null else bill.baseAmountOrNull(prefs.baseCurrency)?.let {

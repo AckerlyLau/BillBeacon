@@ -65,6 +65,15 @@ class AiAssistantPrefsTest {
         assertEquals(1, chats)
     }
 
+    @Test fun presetSitsBelowConfigAndDisabledRulePolicyStaysIndependent() {
+        assertEquals(listOf("aiConfig", "aiPreset", "agentOpen"), c.sections.first().items.map { it.key })
+        val toggles = c.sections[1].items.map { it.key }
+        assertEquals("ruleMatchIncludeDisabled", toggles[toggles.indexOf("aiBillRecognition") + 1])
+        c.click(c.find("ruleMatchIncludeDisabled"))
+        assertTrue(store.bool("ruleMatchIncludeDisabled"))
+        assertFalse(store.bool("featureAiAvailable"))
+    }
+
     @Test fun blankPromptFallsBackToDefault() {
         store.setBool("featureAiAvailable", true)
         val p = c.find("aiSummaryPrompt") as TextPref

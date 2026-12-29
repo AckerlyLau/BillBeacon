@@ -24,16 +24,18 @@ import org.junit.Test
 class SystemPrefsTest {
     private val log = mutableListOf<String>()
     private val fx = object : SystemPrefs.Effects {
-        override fun applyLocale(tag: String) { log += "locale:$tag" }
         override fun clearDatabase() { log += "clear" }
         override fun applyHideFromRecents(enabled: Boolean) { log += "recents:$enabled" }
         override fun applyKeepAliveOverlay(enabled: Boolean) { log += "overlay:$enabled" }
         override fun applyNoForegroundService(enabled: Boolean) { log += "nofgs:$enabled" }
     }
     private val store = MapPrefStore(mutableMapOf("language" to "SYSTEM"))
-    private val c = SystemPrefs.controller(store, fx, languages = { listOf("System" to "SYSTEM", "English" to "en") })
+    private val c = SystemPrefs.controller(store, fx)
 
-    @Test fun languageAppliesOnlyOnChange() {
+    @Test fun appearanceOwnsLanguageAndAppliesItOnlyOnChange() {
+        assertTrue(c.sections.none { it.title == R.string.setting_category_appearance })
+        assertTrue(c.sections.flatMap { it.items }.none { it.key == "language" })
+        val c = AppearancePrefs.controller(store) { log += "locale:$it" }
         val p = c.find("language") as ChoicePref
         c.choose(p, "SYSTEM")
         assertTrue(log.isEmpty())

@@ -642,7 +642,7 @@
     <string name="dark_theme_follow_system">@string/follow_system</string>
 
 
-    <string name="settings_language">Language</string><!-- 金额显示组件相关字符串 -->
+    <string name="settings_language">App language</string><!-- 金额显示组件相关字符串 -->
     <string name="edit_amount">Edit Amount</string>
     <string name="edit_fee">Edit Fee/Discount</string>
     <string name="hint_fee">Negative for fee, positive for discount</string>
@@ -837,8 +837,8 @@
     <string name="setting_category_book_config">Book Configuration</string>
     <string name="setting_book_app">Accounting App</string>
     <string name="setting_book_app_summary">Target accounting application package name</string>
-    <string name="setting_auto_record_bill">Auto Record Bills</string>
-    <string name="setting_auto_record_bill_summary">Record every bill automatically</string>
+    <string name="setting_auto_record_bill">Auto-record rule matches</string>
+    <string name="setting_auto_record_bill_summary">Skip confirmation when a rule matches</string>
     <string name="setting_auto_asset_mapping_disabled">Asset management feature must be enabled first</string>
     <string name="setting_round_style">Use Rounded Popup Style</string>
     <string name="setting_round_style_summary">Enable rounded corners for popup windows</string>
@@ -946,17 +946,17 @@
     <string name="setting_debug_mode_summary">Enable debug logging and features</string>
     <string name="debug_tag">DEBUG</string>
     <string name="setting_landscape_dnd_summary">Disable auto recording in landscape mode</string><!-- AI Features -->
-    <string name="setting_ai_bill_recognition">Automatically use AI for bill recognition</string>
+    <string name="setting_ai_bill_recognition">AI bill recognition</string>
     <string name="setting_ai_bill_recognition_summary">Automatically extract bill information from raw data</string>
-    <string name="setting_ai_vision_recognition">Send image directly to AI for recognition</string>
-    <string name="setting_ai_vision_recognition_summary">Skip OCR and send screenshot to the model. Select a vision-capable model (e.g. gpt-4o, gemini-pro-vision, qwen-vl)</string>
+    <string name="setting_ai_vision_recognition">AI screenshot recognition</string>
+    <string name="setting_ai_vision_recognition_summary">Skip local OCR and send screenshots to a vision-capable recognition model.</string>
     <string name="setting_rule_match_include_disabled">Allow matching with disabled rules</string>
-    <string name="setting_rule_match_include_disabled_summary">If a disabled rule matches, skip AI and discard the bill</string>
-    <string name="setting_ai_category_recognition">AI Category Recognition</string>
+    <string name="setting_rule_match_include_disabled_summary">Skip recording and AI recognition if a disabled rule matches</string>
+    <string name="setting_ai_category_recognition">AI categorization</string>
     <string name="setting_ai_category_recognition_summary">Automatically assign appropriate categories to bills</string>
-    <string name="setting_ai_asset_mapping">AI Asset Mapping</string>
+    <string name="setting_ai_asset_mapping">AI asset mapping</string>
     <string name="setting_ai_asset_mapping_summary">Automatically map bills to corresponding asset accounts</string>
-    <string name="setting_ai_monthly_summary">AI Analysis</string>
+    <string name="setting_ai_monthly_summary">AI monthly summary</string>
     <string name="setting_ai_monthly_summary_summary">Generate financial analysis and summary reports</string>
 
     <!-- AI Advanced Settings -->
@@ -1225,7 +1225,7 @@
     <string name="setting_title_recognition">Recognition &amp; rules</string>
     <string name="setting_desc_recognition">Recognized data, rules</string>
     <string name="recognition_desc_data">Raw data captured from apps and notifications</string>
-    <string name="recognition_desc_rule">Browse cloud rules by app and manage your local rules</string>
+    <string name="recognition_desc_rule">Browse cloud rules and manage local rules</string>
     <string name="home_status_running">Service running</string>
     <string name="home_status_missing">Permission missing</string>
     <string name="home_status_missing_overlay_desc">Overlay permission missing · tap to fix</string>

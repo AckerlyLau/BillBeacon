@@ -36,7 +36,7 @@ class CustomKeepAliveTest : AppServerTestBase() {
         assertFalse(PrefManager.ocrBackTapTrigger)
         assertFalse(PrefManager.hideFromRecents)
         assertFalse(PrefManager.noForegroundService)
-        assertFalse(PrefManager.autoCheckAppUpdate)
+        assertFalse(net.ankio.auto.update.AppUpdateHelper.isAutoCheckEnabled())
         assertTrue(PrefManager.autoCheckRuleUpdate)
     }
 

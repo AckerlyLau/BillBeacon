@@ -18,62 +18,18 @@ package net.ankio.auto.ui.utils
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.storage.Logger
-//import net.ankio.auto.ui.dialog.BillAssetsMapDialog
 import org.ezbook.server.constant.BillType
-import org.ezbook.server.constant.DefaultData
-import org.ezbook.server.constant.Setting
-import org.ezbook.server.db.Db
-import org.ezbook.server.db.model.AssetsMapModel
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.AssetsMapAPI
-import org.ezbook.server.db.model.CategoryModel
 import java.io.IOException
 import java.io.InputStreamReader
 
 object AssetsUtils {
-    suspend fun setMapAssets(
-        context: Context,
-        float: Boolean,
-        billInfoModel: BillInfoModel,
-        callback: () -> Unit
-    ) =
-        withContext(Dispatchers.Main) {
-            val ignoreAssets = PrefManager.ignoreAsset
-            if (ignoreAssets) {
-                callback()
-                return@withContext
-            }
-            val empty = AssetsMapAPI.empty()
-            if (empty.isEmpty()) {
-                callback()
-                return@withContext
-            }
-            val assetItems = AssetsAPI.list()
-            /*  BillAssetsMapDialog(context, float, empty.toMutableList(), assetItems) { items ->
-                  runCatching {
-
-                      items.first { billInfoModel.accountNameFrom.isNotEmpty() && billInfoModel.accountNameFrom == it.name }
-                          .let {
-                              billInfoModel.accountNameFrom = it.mapName
-                          }
-                  }
-                  runCatching {
-                      items.first { billInfoModel.accountNameTo.isNotEmpty() && billInfoModel.accountNameTo == it.name }
-                          .let {
-                              billInfoModel.accountNameTo = it.mapName
-                          }
-                  }
-                  callback()
-              }.show(cancel = true)
-          */
-        }
     /**
      * 计算两个字符串的最长连续相似子串
      */

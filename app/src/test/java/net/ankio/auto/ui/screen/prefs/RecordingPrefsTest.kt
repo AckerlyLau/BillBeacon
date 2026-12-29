@@ -36,9 +36,14 @@ class RecordingPrefsTest {
     private val store = MapPrefStore(mutableMapOf("delayedSyncThreshold" to 30, "autoGroupTimeThreshold" to 5))
     private val c = RecordingPrefs.controller(store, fx)
 
-    @Test fun unusedBillMarkSwitchesAreAbsent() {
+    @Test fun badgeVisibilitySwitchesBelongToBillManagement() {
         assertTrue(c.sections.none { it.title == net.ankio.auto.R.string.setting_category_bill_mark })
-        assertTrue(c.sections.flatMap { it.items }.none { it.key in setOf("billFlagNotCount", "billFlagNotBudget") })
+        val group = c.sections.single { it.title == net.ankio.auto.R.string.setting_category_bill_management }
+        for (key in listOf("billFlagNotCount", "billFlagNotBudget")) {
+            c.click(group.items.single { it.key == key })
+            assertTrue(store.bool(key))
+        }
+        assertTrue(c.sections.flatMap { it.items }.none { it.key in setOf("landscapeDnd", "ruleMatchIncludeDisabled") })
     }
 
     @Test fun backgroundUriLaunchRequiresOptIn() {

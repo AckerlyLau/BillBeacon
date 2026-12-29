@@ -21,16 +21,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import net.ankio.auto.R
+import net.ankio.auto.autoApp
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.prefs.AppearancePrefs
+import net.ankio.auto.ui.screen.prefs.PrefGroups
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.utils.NightMode
 import net.ankio.theme.settings.UiSettingsScreen
 
 class UiSettingsPage : ComposePage() {
+    private val controller by lazy { AppearancePrefs.controller(AppearancePrefs.store()) { autoApp.applyLocale(it) } }
+
     @Composable
     override fun Content() {
         ListPage(getString(R.string.setting_title_appearance), ::navigateUp) {
-            UiSettingsScreen(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            UiSettingsScreen(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                moreSettings = { PrefGroups(controller) },
+            ) {
                 NightMode.apply(requireContext())
                 activity?.recreate()
             }

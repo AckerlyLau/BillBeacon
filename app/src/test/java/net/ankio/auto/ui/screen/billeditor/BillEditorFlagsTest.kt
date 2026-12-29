@@ -80,7 +80,9 @@ class BillEditorFlagsTest : AppServerTestBase() {
         await { present(BillEditorTags.SAVE) }
     }
 
-    @Test fun bothFlagsAreEditableByDefaultAndPersistThroughSaveAndReopen() {
+    @Test fun bothFlagsAreEditableWithHiddenBadgesAndPersistThroughSaveAndReopen() {
+        PrefManager.billFlagNotCount = false
+        PrefManager.billFlagNotBudget = false
         assertFalse(PrefManager.billFlagNotCount || PrefManager.billFlagNotBudget)
         open()
         for (tag in listOf(BillEditorTags.NOT_COUNT, BillEditorTags.NOT_BUDGET)) {

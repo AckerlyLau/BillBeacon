@@ -29,6 +29,8 @@ class RecognitionPage : ComposePage() {
             appNav().navigate(
                 when (e) {
                     RecognitionEntry.Data -> R.id.dataPage
+                    RecognitionEntry.Whitelist -> R.id.appWhiteListPage
+                    RecognitionEntry.Filter -> R.id.dataFilterPage
                     RecognitionEntry.Rules -> R.id.rulePage
                     RecognitionEntry.Mapping -> R.id.mappingPage
                 },

@@ -125,9 +125,9 @@ class BillViewModelTest {
             val prefs = BillRowPrefs(true, "CNY", enabled, enabled, true, false, true)
             fun badges(row: BillInfoModel) = billRowData(row, prefs, "", "") { _, _ -> "" }
                 .let { it.flagNotCount to it.flagNotBudget }
-            assertEquals(true to false, badges(excluded))
-            assertEquals(false to true, badges(outsideBudget))
-            assertEquals(true to true, badges(both))
+            assertEquals(enabled to false, badges(excluded))
+            assertEquals(false to enabled, badges(outsideBudget))
+            assertEquals(enabled to enabled, badges(both))
             assertEquals(false to false, badges(bill(4)))
         }
     }

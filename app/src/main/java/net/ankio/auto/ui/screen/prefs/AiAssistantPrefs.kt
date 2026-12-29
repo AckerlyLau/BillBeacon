@@ -33,6 +33,9 @@ object AiAssistantPrefs {
 
     fun store(): PrefStore = TablePrefStore(
         bools = mapOf(
+            "yimuMcpEnabled" to ({ PrefManager.yimuMcpEnabled } to { v: Boolean -> PrefManager.yimuMcpEnabled = v }),
+            "yimuRefundAiEnabled" to ({ PrefManager.yimuRefundAiEnabled } to { v: Boolean -> PrefManager.yimuRefundAiEnabled = v }),
+            "ruleMatchIncludeDisabled" to ({ PrefManager.ruleMatchIncludeDisabled } to { v: Boolean -> PrefManager.ruleMatchIncludeDisabled = v }),
             "featureAiAvailable" to ({ PrefManager.featureAiAvailable } to { v: Boolean -> PrefManager.featureAiAvailable = v }),
             "aiBillRecognition" to ({ PrefManager.aiBillRecognition } to { v: Boolean -> PrefManager.aiBillRecognition = v }),
             "aiVisionRecognition" to ({ PrefManager.aiVisionRecognition } to { v: Boolean -> PrefManager.aiVisionRecognition = v }),
@@ -67,6 +70,7 @@ object AiAssistantPrefs {
             PrefSection(R.string.agent_title, listOf(
                 ClickPref("aiConfig", R.drawable.ic_ai, R.string.setting_ai_config,
                     { it.getString(R.string.setting_ai_config_summary) }, openAiConfig),
+                SettingPresets.ai(store),
                 ClickPref("agentOpen", R.drawable.ic_ai, R.string.agent_open,
                     { it.getString(R.string.agent_privacy) }, openChat),
             )),
@@ -74,6 +78,8 @@ object AiAssistantPrefs {
                 SwitchPref("featureAiAvailable", R.drawable.ic_ai, R.string.setting_ai_feature_available,
                     R.string.setting_ai_feature_available_summary, available, { store.setBool("featureAiAvailable", it) }),
                 feature("aiBillRecognition", R.drawable.ic_ai, R.string.setting_ai_bill_recognition, R.string.setting_ai_bill_recognition_summary),
+                feature("ruleMatchIncludeDisabled", R.drawable.setting2_icon_rule,
+                    R.string.setting_rule_match_include_disabled, R.string.setting_rule_match_include_disabled_summary) { true },
                 feature("aiVisionRecognition", R.drawable.ic_ai, R.string.setting_ai_vision_recognition, R.string.setting_ai_vision_recognition_summary) {
                     available() && store.bool("aiBillRecognition")
                 },

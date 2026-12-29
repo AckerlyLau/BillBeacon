@@ -37,16 +37,16 @@ class InteractionPrefsTest {
     @Test fun notificationControlsAreGroupedInOrderAndWorkIndependently() {
         val section = c.sections.single { it.title == R.string.setting_category_notification_settings }
         val switches = listOf("showSuccessPopup", "billResultNotification", "billAttentionNotification", "showDuplicatedPopup")
-        assertEquals(listOf("toastStyle", "toastPosition") + switches.take(3) +
-            listOf("billLiveUpdate", "billLivePermission", "billLiveTest", "showDuplicatedPopup"),
+        assertEquals(listOf("notificationPreset", "toastStyle", "toastPosition") + switches.take(3) +
+            listOf("billLiveUpdate", "billLivePermission", "billLiveTest", "landscapeDnd", "showDuplicatedPopup"),
             section.items.map { it.key })
         c.choose(c.find("toastStyle") as ChoicePref, "overlay")
         c.choose(c.find("toastPosition") as ChoicePref, "center")
-        for (key in switches) {
+        for (key in switches + "landscapeDnd") {
             val pref = c.find(key) as SwitchPref
             assertNotNull(pref.summary)
             c.toggle(pref, true)
-            assertEquals(listOf(key), switches.filter(store::bool))
+            assertEquals(listOf(key), (switches + "landscapeDnd").filter(store::bool))
             c.toggle(pref, false)
         }
         assertEquals("overlay", store.str("toastStyle"))

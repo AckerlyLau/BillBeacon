@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import net.ankio.auto.R
 
 /**
  * 声明式设置项，替代 androidx.preference 的 XML + PreferenceDataStore。
@@ -101,6 +102,38 @@ class PrefsController(val sections: List<PrefSection>) {
     var version by mutableIntStateOf(0); private set
     var editing by mutableStateOf<TextPref?>(null); private set
 
+    internal var choosing by mutableStateOf<PresetPref?>(null); private set
+    internal var preview by mutableStateOf<PresetLevel?>(null); private set
+
+    internal fun closePreset() {
+        preview = null
+        choosing = null
+    }
+
+    @StringRes
+    internal fun choosePreset(id: String): Int? {
+        val option = choosing?.levels?.invoke()?.firstOrNull { it.id == id }
+        if (option == null || option.changes.isEmpty()) {
+            closePreset()
+            return if (option == null) R.string.preset_custom_hint else R.string.preset_already
+        }
+        preview = option
+        return null
+    }
+
+    @StringRes
+    internal fun confirmPreset(): Int? {
+        val pref = choosing ?: return null
+        val shown = preview ?: return null
+        // 从系统设置返回或前置条件变化后，绝不执行未经用户预览的差异。
+        val current = pref.levels().firstOrNull { it.id == shown.id }
+        if (current != shown) return choosePreset(shown.id) ?: R.string.preset_changed
+        closePreset()
+        pref.apply(shown)
+        invalidate()
+        return null
+    }
+
     fun find(key: String) = sections.flatMap { it.items }.first { it.key == key }
 
     fun toggle(p: SwitchPref, v: Boolean) { if (!p.enabled()) return; p.set(v); version++ }
@@ -112,6 +145,7 @@ class PrefsController(val sections: List<PrefSection>) {
             is TextPref -> editing = p
             is SwitchPref -> toggle(p, !p.get())
             is ChoicePref -> Unit
+            is PresetPref -> choosing = p
         }
     }
     fun cancelEdit() { editing = null }
