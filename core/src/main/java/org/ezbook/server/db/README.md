@@ -1,16 +1,45 @@
 # Room 数据层
 
-数据库位于应用私有目录，运行时通过 `context.getDatabasePath("autoAccount.db")` 定位。备份内部名为 `auto.db`。
+BillBeacon v1.2.3 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
 
-## 调用边界
+## 如何读写
 
-- 应用启动时由 `CoreRuntime.init` 初始化进程内数据库。核心在挂起函数里使用 `Db.get()` 取得当前实例，宿主通过 `net.ankio.auto.http.api` 门面访问。恢复会替换数据库实例，避免长期保存 DAO。
-- 需要一起提交的数据在短事务中修改。网络请求、鉴权、解压和规则包解析在事务外完成。
-- `BillInfoModel` 保存本地账单及识别上下文。`external_bill` 保存外部账单镜像。旧表 `mcp_write_audit` 仅维护本地与远端账单 ID 的轻量关联，`rule_change_audit` 保存规则和映射变更快照。双向模式只清理整组已过期、已提交且无失败、待复核或退款关联的识别记录。原始数据清理须保留账单及复核引用的 `AppDataModel`。
-- `SettingModel` 仅同步核心需要的设置。设备凭据由宿主提供，禁止把 API Key 或授权头写入设置、诊断日志或备份。
+[CoreRuntime.init](../runtime/CoreRuntime.kt) 初始化 [Db](Db.kt)。核心用 `Db.get()` 获取当前数据库，宿主通过[进程内 API](../../../../net/ankio/auto/http/api/) 访问。恢复时实例会被替换，避免在长生命周期对象中保存旧 DAO。先完成网络读取、规则解析或解压，再在短事务中提交关联变更。
 
-## 迁移和恢复
+| 数据 | 使用方式 |
+| --- | --- |
+| [BillInfoModel](model/BillInfoModel.kt) | 保存本地账单、分组、提交状态、失败原因及分类决策。`appDataId` 指向来源，`categoryTrace` 可为空。 |
+| [AppDataModel](model/AppDataModel.kt) | 保存原始输入及规则命中信息。[清理逻辑](dao/AppDataDao.kt) 保留最近 2000 条，也保护账单及指定复核状态仍引用的更早记录。 |
+| [external_bill](model/ExternalBillModel.kt) | 以外部来源与远端编号识别镜像。`isExcluded` 与 `isNotBudget` 分别表示不计收支和不计预算。`reviewState` 与 `suggestedPatchJson` 承载复核进度、建议和合并依据。 |
+| `mcp_write_audit`、`refund_match` | 前者维护本地与远端账单的关联，后者记录退款匹配。自动清理时要考虑仍有效的关联。 |
+| `rule_change_audit` | 记录助手对规则、映射等配置的变更及前后快照，供查看和回滚。 |
+| `SettingModel` | 持有同步给核心的非凭据设置，包括模型档案元数据和两个用途的 ID。设备密钥由宿主提供。 |
 
-当前为 Room v25。修改实体结构时请添加并注册迁移，导出 `core/schemas/org.ezbook.server.db.AppDatabase/` 中的新版本，使用旧版数据库验证迁移。请保留历史快照。
+## 缓存何时清理
 
-`Db.export` 在独立快照上移除日志和设备凭据。`Db.import` 先在暂存文件上校验及迁移，再替换当前库。偏好安装回调执行时原库仍保留，若安装失败，调用方回滚偏好，核心恢复原库。回归用例应包含 v18、v21、v22、v23、v24 迁移至 v25、v203 备份恢复和文件库回滚。
+[BillCacheCleaner](BillCacheCleaner.kt) 在一木双向模式下按不同期限清理两种数据。缓冲区列表的时间筛选与数据库删除是两个操作。
+
+- [本地识别记录](dao/BillInfoDao.kt) 的保留期可选 7 或 30 天。只清理父单有有效远端关联、整组均已过期且已同步的记录。任一成员有错误、待复核或相关有效退款时保留整组。单凭 `Synced` 不能删除本地账本的账单。
+- [外部镜像](dao/ExternalBillDao.kt) 的到期清理使用 90 天界限，保护开放的复核、相关退款及仍关联待处理账单的记录。镜像和一木原单分开保存。
+
+## 版本差异
+
+以 [AppDatabase.kt](AppDatabase.kt) 的迁移 SQL 和 [Db.kt](Db.kt) 的注册顺序为准。[26.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/26.json) 包含 19 张业务表、174 列、14 个索引。
+
+| 升级 | 变化 |
+| --- | --- |
+| v23 → v24 | `BillInfoModel` 新增 `appDataId` 和 `syncError`，旧行初值为 0 和空串。 |
+| v24 → v25 | `external_bill` 新增 `isNotBudget`、`location`、`currency`，旧行初值为 0、空串和空串。 |
+| v25 → v26 | 相比 [25.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/25.json)，仅 `BillInfoModel` 增加 `categoryTrace TEXT NOT NULL DEFAULT ''`。`MIGRATION_25_26` 为旧行保留空串，不推测过去的分类依据。 |
+
+从 v1.2.2 到 v1.2.3 沿用 v26。两个用途 ID 属于现有设置表的值，无需新表或新列。后续若调整结构，应增补迁移和新版本快照，并保留旧文件。
+
+## 导出与恢复
+
+1. `Db.export` 通过 `VACUUM INTO` 生成独立快照。在副本中清除日志、已知凭据设置和含敏感信息的 AI 地址或档案镜像，再压实并导出。运行库的日志不受影响。
+2. [BackupFileManager](../../../../../../../../app/src/main/java/net/ankio/auto/storage/backup/BackupFileManager.kt) 将 `auto.index`、`auto.db` 和非凭据偏好等打包。[PreferencesSnapshot](../../../../../../../../app/src/main/java/net/ankio/auto/storage/backup/PreferencesSnapshot.kt) 以活跃键值生成 XML，恢复仍兼容旧 MMKV 快照和旧版 `settings.xml`。支持旧应用标识 `net.ankio.auto`。仅显式开启携带凭据的加密备份才另存 `device_credentials.json`。
+3. `Db.import` 在暂存副本中清理、迁移并校验。首次打开后在副本上移除 Room 身份表，重新打开以校验表结构。通过后才关闭当前库并替换。安装偏好期间保留旧库，失败时回滚。
+
+[MigrationTest](../../../../../../test/java/org/ezbook/server/db/MigrationTest.kt) 覆盖 v18 和 v21 至 v25 升到 v26 及导入旧快照。[BackupRoundTripTest](../../../../../../../../app/src/test/java/net/ankio/auto/storage/backup/BackupRoundTripTest.kt) 覆盖备份恢复。变更时同时检查旧记录、偏好、设备凭据和恢复失败后的原库。
+
+[核心模块](../README.md) · [安全策略](../../../../../../../../SECURITY.md)

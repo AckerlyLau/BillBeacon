@@ -2,20 +2,35 @@
 <!-- Copyright (C) 2026 BillBeacon Contributors
      SPDX-License-Identifier: GPL-3.0-only -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <path android:pathData="M54,28.8 C57.2,33 60.4,36.4 60.4,40.3 C60.4,44.1 57.6,46.8 54,46.8 C50.4,46.8 47.6,44.1 47.6,40.3 C47.6,36.4 50.8,33 54,28.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="52"
+                android:startY="29"
+                android:endX="56"
+                android:endY="46">
+                <item android:offset="0" android:color="#FFE7A6" />
+                <item android:offset="0.55" android:color="#FFCB6B" />
+                <item android:offset="1" android:color="#F1B75A" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M54,28.8 C57.2,33 60.4,36.4 60.4,40.3 C60.4,44.1 57.6,46.8 54,46.8 C50.4,46.8 47.6,44.1 47.6,40.3 C47.6,36.4 50.8,33 54,28.8 Z" />
+        android:pathData="M54,35.6 C55.2,37.6 57,39.4 57,41.5 A3,3 0 0,1 51,41.5 C51,39.4 52.8,37.6 54,35.6 Z" />
     <path
-        android:strokeColor="#F0FFF5E0"
+        android:strokeColor="#EEF0FF"
         android:strokeWidth="2.9"
         android:strokeLineCap="round"
         android:pathData="M63.95,33.29 A12,12 0 0,1 64.79,45.26 M43.21,45.26 A12,12 0 0,1 44.05,33.29" />
     <path
-        android:strokeColor="#CCFFEECC"
+        android:strokeColor="#C1C5FF"
         android:strokeWidth="2.9"
         android:strokeLineCap="round"
         android:pathData="M68.34,28.79 A18.2,18.2 0 0,1 70.87,46.82 M37.13,46.82 A18.2,18.2 0 0,1 39.66,28.79" />

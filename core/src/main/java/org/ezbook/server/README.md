@@ -1,15 +1,29 @@
-# 烽火识账（BillBeacon）进程内核心
+# 烽火识账进程内核心
 
-`org.ezbook.server` 是保留的源码包名。核心在应用进程中运行，不监听网络端口。宿主通过 Kotlin 门面调用核心，负责权限、通知、浮窗、导航和外部 Activity 跳转。运行时应用 ID 是 `com.ackerly.billbeacon`。
+`org.ezbook.server` 是历史包名。核心与 Android 宿主同进程，宿主通过 [Kotlin API 门面](../../../net/ankio/auto/http/api/) 调用，核心无需监听 HTTP 端口。访问模型服务和一木 MCP 时，应用作为客户端发起网络请求。
 
-| 入口 | 职责 |
-|---|---|
-| [CoreRuntime](runtime/CoreRuntime.kt) | 初始化数据库、脚本环境和后台任务。 |
-| [BillService](analysis/BillService.kt) 与 [RuleGenerator](engine/RuleGenerator.kt) | 从识别规则和可选模型提取交易，再完成分类、账户映射和去重。 |
-| [Room 数据库](db/AppDatabase.kt) | v25 保存账单、原始输入关联、同步失败原因、外部镜像与规则变更记录。 |
-| [记账适配器](ledger/) 与 [退款处理](refund/) | 按能力区分本地、URI 和一木 MCP。双向模式在线读取一木，离线读镜像，待处理记录单独进入缓冲区。 |
-| [AgentLoop](agent/AgentLoop.kt) 与 [AgentContextManager](agent/AgentContextManager.kt) | 管理助手工具调用、上下文计量和摘要。查账与巡检只读，规则草案需用户确认。 |
+## 从一次操作找代码
 
-测试使用临时 Room 和本机回环模拟服务。保留取消语义，不把凭据、授权头、账单正文或原始响应放进日志、异常或审计。
+| 操作 | 入口与数据流 |
+| --- | --- |
+| 启动与恢复 | [CoreRuntime](runtime/CoreRuntime.kt) 初始化数据库和脚本环境，恢复分析任务。[Db](db/Db.kt) 管理连接、快照和恢复。 |
+| 测试识别规则 | [JsAPI](../../../net/ankio/auto/http/api/JsAPI.kt) 调用 [BillService](analysis/BillService.kt)。[RuleGenerator](engine/RuleGenerator.kt) 生成脚本，[JsExecutor](engine/JsExecutor.kt) 用 QuickJS 运行。历史样本重放返回预览。 |
+| 提交账单 | [ExternalLedger](ledger/ExternalLedger.kt) 声明各应用能力。URI 由宿主调起。[一木适配器](ledger/yimu/YiMuAdapter.kt) 负责写前查重、MCP 写入、退款分流和允许的降级。 |
+| 查看账单 | [BillAPI](../../../net/ankio/auto/http/api/BillAPI.kt) 提供本地账单访问。[YiMuLedgerReader](ledger/yimu/YiMuLedgerReader.kt) 为双向模式提供实时账单与月统计，离线可查本地镜像。 |
+| 排查分类或重复 | [YiMuReviewPipeline](ledger/yimu/YiMuReviewPipeline.kt) 复核新单，[YiMuFusion](ledger/yimu/YiMuFusion.kt) 处理多来源合并。[Room v26](db/README.md) 在 `BillInfoModel.categoryTrace` 记录分类依据，旧记录初值为空串。 |
+| 处理助手工具 | [AgentToolRegistry](agent/AgentToolRegistry.kt) 分发只读查询和提案。确认后分别交给 [LedgerWriteExecutor](agent/LedgerWriteExecutor.kt) 和 [RuleChangeExecutor](agent/RuleChangeExecutor.kt)。 |
 
-[系统架构](../../../../../../../ARCHITECTURE.md) · [识别规则](../../../../../../../docs/rule-engine-design.md) · [返回项目首页](../../../../../../../README.md)
+## 一套档案库，两个模型用途
+
+[设置常量](constant/Setting.kt) 中的 `AI_PROFILES` 保存档案元数据。宿主 [PrefManager](../../../../../../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将密钥另存到设备凭据区。核心读取配对的档案与密钥，不能从 Room 设置表取密钥。
+
+- **识别模型**由 `AI_ACTIVE_PROFILE_ID` 指定。[AiManager](ai/AiManager.kt) 负责识账链路，涵盖文本和视觉识别、分类、资产映射、退款匹配与总结。
+- **AI 助手模型**由 `AI_AGENT_PROFILE_ID` 指定，空值跟随识别模型。宿主 [AgentSettings.client()](../../../../../../../app/src/main/java/net/ankio/auto/ui/page/settings/AiConfigPage.kt) 获取生效档案。[AgentProfileResolver.resolve(options, selected)](agent/AgentProfileResolver.kt) 将档案、密钥和助手选项组装为一次调用使用的配置。没有档案时保留旧配置回退。
+- 两条路径共用 [AiProtocol](ai/AiProtocol.kt)，支持 OpenAI Chat、OpenAI Responses、Google Gemini 和 Anthropic Claude。[AgentLoop](agent/AgentLoop.kt) 的 `maxSteps` 为 16，单轮工具调用总数也限制为 16。上下文估算、压缩和工具结果折叠见 [AgentContextManager](agent/AgentContextManager.kt)。
+- 宿主在配置和聊天两处复用 [AiProfilePicker](../../../../../../../app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiProfilePicker.kt)。切换后使用 `AgentLoop.estimateContext(...)` 重新估算，沿用对话内容。Beacon Tonal 和官方 Material 3 的实现留在 [`:app` 主题层](../../../../../../../app/src/main/java/net/ankio/theme/)。
+
+## 验证
+
+使用[核心测试](../../../../../test/java/org/ezbook/server/)中的临时数据库、合成样本和回环服务。涉及取消、远端写入或恢复时，分别检查本机状态和外部调用次数。诊断只记录必要的阶段与原因，避免输出凭据、原始请求、账单或完整响应。
+
+[系统架构](../../../../../../../ARCHITECTURE.md) · [规则引擎](../../../../../../../docs/rule-engine-design.md) · [项目首页](../../../../../../../README.md)

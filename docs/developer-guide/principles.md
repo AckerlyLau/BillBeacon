@@ -1,67 +1,47 @@
 ---
 title: 烽火识账工作原理
-description: 了解应用如何在进程内识别、保存和同步账单。
+description: 从一笔支付定位采集、识别、合并和提交，再检查助手与识账各自使用的模型。
 tags: [原理, 开发者]
 ---
 
-# 烽火识账（BillBeacon）的工作原理
+# 一笔账如何进入账本
 
-## 从采集到账单
+假设午餐付款后，支付软件先推送通知，银行随后发来短信。应用可能保存两条来源、生成一个本地父单，再关联一木已有的一笔消费。排查时要区分**输入记录、本地账单和目标账本中的交易**。
 
-`master` 主线在同一个 Android 进程中完成采集、分析、入库和浮窗展示。
+## 从来源开始定位
 
-```mermaid
-flowchart LR
-    A[通知 / 短信 / OCR] --> B[应用层筛选]
-    B -->|JsAPI.analysis| C[QuickJS 规则与可选 AI]
-    C --> D[资产映射与分类]
-    D --> E[去重合并与 Room 入库]
-    E --> F[宿主浮窗与记账适配器]
-```
+| 观察到的现象 | 先查哪里 | 原因 |
+| --- | --- | --- |
+| 「待识别」中找不到输入 | [通知服务](../../app/src/main/java/net/ankio/auto/service/NotificationService.kt)、[短信接收器](../../app/src/main/java/net/ankio/auto/service/SmsReceiver.kt) 或 [OCR 服务](../../app/src/main/java/net/ankio/auto/service/OcrService.kt) | 系统权限、监听范围、过滤和重复触发检查可能在建单前结束处理。识别截图还要区分本地 OCR 与 AI 视觉。 |
+| 输入存在但没账单 | [BillService.analyze](../../core/src/main/java/org/ezbook/server/analysis/BillService.kt) 与[规则测试](../../app/src/main/java/net/ankio/auto/ui/page/DataDialogs.kt) | 命中忽略规则、命中参与匹配的禁用规则以及未能提取交易的结果均可能没有账单。按返回码和命中规则名区分。 |
+| 金额正确，分类不对 | [分类与映射](../rule-engine-design.md#分类与映射) | 识别阶段给出的分类可能经过分类规则、目录映射、AI 和合并后的重算。查看最终分类和决策详情。 |
+| 两个来源只显示一张卡 | [账单缓冲区](../../app/src/main/java/net/ankio/auto/ui/screen/bill/BillBufferViewModel.kt) | 本地父子单分组和一木跨来源关联都能折叠记录。合并卡可分别查看两侧的依据。 |
+| 本地已处理，外部找不到 | [AppAdapterManager](../../app/src/main/java/net/ankio/auto/adapter/AppAdapterManager.kt) | 核对所选应用、账本、渠道与同步失败原因。URI 成功调起无法证明外部账本已保存。 |
 
-## 进程内调用
+## 进程内如何协作
 
-`App.onCreate()` 调用 `CoreRuntime.init` 初始化 Room，在后台加载 QuickJS 并恢复待处理的分析任务。只有执行脚本时才需要等待原生库就绪。前台服务用于保活和管理系统能力，关闭它后仍可从通知和短信入口识账。
+[App](../../app/src/main/java/net/ankio/auto/App.kt) 在启动时接入偏好和宿主回调。[CoreRuntime](../../core/src/main/java/org/ezbook/server/runtime/CoreRuntime.kt) 初始化 Room，异步加载脚本环境并恢复分析任务。`net.ankio.auto.http.api` 是进程内 Kotlin 门面。`JsAPI.analysis` 调用核心，执行脚本时等待 QuickJS 就绪。访问在线模型、上游规则、WebDAV 或一木 MCP 才涉及各自的网络连接。
 
-页面调用 `net.ankio.auto.http.api` 中的 Kotlin 门面。门面直接调用 `:core` 的服务与 DAO。AI 文本片段通过 `AiAPI.requestStreamFlow` 返回，调用方取消收集即可停止接收。核心不开放本机网络接口。云规则下载、在线模型、WebDAV 等功能仍按需访问外部服务。
+新输入可先保存为 `AppDataModel`。提取成功后，`BillInfoModel.appDataId` 把本地账单连回输入。重放历史样本可复用提取和分类流程，不重复插入账单。正式处理会保存账单、检查分组，再按需重算父单信息。核心通过回调把结果交回宿主，后者根据配置处理浮窗、确认和提交。
 
-## 规则与记账软件
+## 一木的读取与写入
 
-QuickJS 使用上游云规则的输入、输出和加载格式。账单保存后，宿主通过 `AppAdapterManager` 选择记账软件，向 `ExternalLedger` 提供偏好、账户查询和 URI 启动回调。各适配器通过 `LedgerCapabilities` 声明支持的操作。
+- **浏览和拉取分开。** 双向模式下，账单列表在线读一木并更新镜像。断连时只读缓存。浏览历史不会自动把旧账当成待复核的新单。哨兵与手动拉取使用[增量拉取逻辑](../../core/src/main/java/org/ezbook/server/ledger/yimu/YiMuBillPuller.kt)，仅完整查询成功后推进同步进度。
+- **先查重，再决定写入。** 写前查重与哨兵拉取都会比较方向、金额、时间、币种、账本和账户信息。查重失败不应继续发起 MCP 新增。多来源合并与分类建议可同时存在。详见[合并和复核](../user-guide/accounting-app-selection.md#多渠道合并与分类复核)。
+- **保留交易身份。** 修改和删除使用远端编号。编辑已有外币账单保留原币口径。远端删除成功后清理对应镜像与关联，保留本地识别历史。失败时保留可供用户判断的原因。
+- **退款另走匹配流程。** [候选查找](../../core/src/main/java/org/ezbook/server/refund/RefundCandidateFinder.kt) 优先读一木，必要时由缓存补充未覆盖的时间段。写前重新核对消费与可退余额。用户可换单或解除关联。
 
-一木目录、查询和写入经 YiMuMcpAPI 或 YiMuAdapter 调用。只允许 McpHttpClient 连接本机或用户明确启用的局域网地址。访问令牌留在设备的独立存储中，禁止写入设置表、日志、异常和审计记录。修改账单时只传变动字段，增删标签使用 set_bill_tags。
+## 从界面追到模型请求
 
-分类规则只执行已启用的记录。手动编辑和 AI 草案都通过核心编译器构造表达式。模型不能提交 JS 或直接修改账本。工具输出只提供必要字段，错误使用固定原因码。独立助手密钥留在 MMKV，禁止进入设置表、日志和聊天记录。
+首页、账单、AI、设置共用主 Activity。[HomeScreen](../../app/src/main/java/net/ankio/auto/ui/screen/home/HomeScreen.kt) 管理底栏和页面切换。业务页使用 Beacon Tonal 的 [`AnkioTheme`](../../app/src/main/java/net/ankio/theme/Theme.kt) 和通用组件，官方 Material 3 的引用集中在主题层。AI 标签页的会话状态归 Activity，切换标签可保留正在生成的回复。从规则等页面带入的提示使用独立编辑状态。
 
-提交规则草案需用户明确选择，事务中重新检查目录和目标，保存受影响行的完整前后快照。撤销前核对当前行，遇到后续更改就保留用户编辑。历史账单修正需要额外确认，写入前重新核对远端账单。
-
-## 底栏与助手
-
-首页、账单、AI、设置由主 Activity 承载。底栏 AI 会话的 ViewModel 属于 Activity，离开标签不会清空摘要或取消正在生成的回复。识账与助手共用当前激活的模型档案。在 AI 配置页可切换档案，修改上下文长度、最大输出和压缩阈值。
-
-每次提问在八步以内完成工具查询、校正或提案。达到阈值后，助手将较早的问答压成摘要。界面保留原文，下一次调用只发送摘要和未压缩部分。统计、账单查询与巡检工具只读。离线结果带来源说明，只有完整的在线结果可用于判断远端缺单。
-
-## 一木查询与本地缓存
-
-- 按适配器能力选择账本。双向模式读取远端账单，离线时只读外部缓存。浏览列表可刷新镜像，但不得抢占哨兵复核。未提交账单从缓冲区单独加载。
-- 展示编号与远端编号分开处理。更新、标签差集和经用户确认的删除使用远端编号。失败不得转新增，删除不得清除本地处理历史。
-- 自动清理按父子整组检查状态和引用，保护未同步、失败、待复核及退款关联。在线查询确认的退款候选范围内，只使用远端仍存在的账单。扩大查询窗口失败时，仅从未覆盖的时间段补充镜像。
-
-## 复核与退款的状态约束
-
-- 一木通知、有效支付通知、首页恢复和可选周期任务都通过同一个拉取入口。关闭 MCP 时取消周期任务。禁止后台常驻轮询，通知正文不进入定时任务参数。支付通知需要核对交易方向及包含千分位的完整金额，拉取遇到无法解析的日期时保留原游标。
-- 使用来源与远端 ID 识别同一张单，重复拉取保留复核状态和累计退款。新增前和哨兵拉取时共用 `DuplicateDetector` 的时间窗、方向、本币金额、币种、账本和卡尾号校验。仅用户明确选择保留两笔时放行该重复提交。
-- 退款候选只允许合法的支出。检查时间、排除标记和可退余额，模型选择返回后与写入前都要复核。提示词用临时序号，禁止上传原单 ID、令牌或完整卡号。置信度至少 0.85 才能预选，0.50 起可置顶推荐。
-- 宿主通过 YiMuMcpAPI 组合退款执行器与一木适配器。原消费候选优先使用远端结果，离线时查缓存。保留冲减与新增退款收入两种策略，失败原因在缓冲区展示。
+1. 在 [PrefManager](../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 查两项选择。`AI_ACTIVE_PROFILE_ID` 选择**识别模型**，用于识账、视觉、分类、资产映射、退款和总结。`AI_AGENT_PROFILE_ID` 选择 **AI 助手模型**，空字符串表示跟随识别模型。两者读取同一套 `AI_PROFILES`，密钥按档案 ID 从设备凭据区取得。
+2. 在 [AI 配置页](../../app/src/main/java/net/ankio/auto/ui/page/settings/AiConfigPage.kt) 查测试目标。文本和视觉测试使用识别模型。获取上下文上限和探测工具能力使用 AI 助手模型。编辑档案期间这些操作都针对草稿。正常对话由 `AgentSettings.client()` 取生效的助手档案，再调用 [AgentProfileResolver.resolve(options, selected)](../../core/src/main/java/org/ezbook/server/agent/AgentProfileResolver.kt)。
+3. 在 [AiProfilePicker](../../app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiProfilePicker.kt) 和 [AgentChatViewModel](../../app/src/main/java/net/ankio/auto/ui/screen/agent/AgentChatViewModel.kt) 查快捷切换。生成、保存或载入会话时不可切换。切换后若目标或模式改变，清除旧的用量校准并用 `AgentLoop.estimateContext(...)` 重估占用。聊天页的选择不改识别模型。
+4. [AgentLoop](../../core/src/main/java/org/ezbook/server/agent/AgentLoop.kt) 通过客户端支持 OpenAI Chat、OpenAI Responses、Google Gemini、Anthropic Claude。单轮主循环最多 **16 步**，工具请求累计最多 16 次。压缩和重试可能另发请求。接近阈值时可折叠旧工具结果、把早期问答压成摘要。查账可直接返回，改账和改规则要等用户确认。
 
 ## 数据兼容
 
-Room v25 保留 v24 的 19 张表，在 `external_bill` 上增加不计预算标记、地点和币种。其他账本的类别路径、标签和标记由各自的适配器转换。应用内备份格式为 `.pk` v203。导出清除快照中的日志和本机凭据，恢复时先在独立副本上迁移和检查完整性，再替换原库。
+Room **v26** 在 `BillInfoModel` 新增 `categoryTrace TEXT NOT NULL DEFAULT ''`。升级后过去的记录可能没有分类依据。应用内 `.pk` 备份使用格式 203。恢复先迁移并验证数据库副本，再替换运行库。旧本地账本标识 `net.ankio.auto` 兼容映射到 `com.ackerly.billbeacon`。换机后需要单独核对权限、服务地址和凭据。
 
-新应用 ID 为 `com.ackerly.billbeacon`，与保留的源码命名空间分离。恢复旧备份时，旧的本地账本标识会映射到新包名。恢复后重新授权，并重新填写仅保存在本机的密钥。
-
-## 规则与上游服务
-
-云规则与激活由上游作者提供。规则下载和样本上报分别设置。默认关闭上报时，数据页隐藏入口，上传方法同样拒绝执行。只用合成数据调试，禁止把真实账单、短信、密钥或原始响应放进日志、截图及公开问题单。
-
-[系统架构](../../ARCHITECTURE.md) · [规则引擎](../rule-engine-design.md) · [适配说明](../user-guide/accounting-app-selection.md) · [返回首页](../../README.md)
+[数据库与恢复](../../core/src/main/java/org/ezbook/server/db/README.md) · [安全策略](../../SECURITY.md) · [系统架构](../../ARCHITECTURE.md) · [返回首页](../../README.md)

@@ -1,24 +1,42 @@
-# 烽火识账（BillBeacon）安全策略
+# 烽火识账安全策略
 
-## 支持版本
+安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.2.3 对应。
 
-当前维护 **BillBeacon 1.x** 的最新发布版。安装包名为 `com.ackerly.billbeacon`。旧定制版与上游原版有各自的包名和发布渠道，报告问题时请写明实际版本、安装来源和 Android 版本。
+## 私下报告问题
 
-## 报告安全问题
+如果发现凭据外泄、未经确认的写账、越权采集或意外上传，请登录 GitHub，在本仓库的 [Security Advisories](https://github.com/AckerlyLau/BillBeacon/security/advisories) 中选择 [Report a vulnerability](https://github.com/AckerlyLau/BillBeacon/security/advisories/new)。若入口不可用，可在 [Issues](https://github.com/AckerlyLau/BillBeacon/issues) 只写受影响的版本和问题类别，请求私下联系。
 
-1. 如果问题可能导致数据泄露、越权读取、误写账本或未授权上传，请优先在 [AckerlyLau/BillBeacon 的 Security Advisories](https://github.com/AckerlyLau/BillBeacon/security/advisories) 中使用 [Report a vulnerability](https://github.com/AckerlyLau/BillBeacon/security/advisories/new) 私下报告。
-2. 如果私密报告入口不可用，请在 [BillBeacon Issues](https://github.com/AckerlyLau/BillBeacon/issues) 请求私下联系，仅说明受影响版本和问题类别。请勿公开漏洞细节或可复现攻击的材料。普通使用问题可直接在 Issues 讨论。
-3. 私密报告请提供触发前提、最短复现步骤、预期与实际结果、影响范围及可用的临时缓解办法。优先使用合成账单、临时账本和本机模拟服务。修复信息会随[项目发布](https://github.com/AckerlyLau/BillBeacon/releases)更新。
+私下提供安装来源、系统版本、必要开关、最短复现步骤以及预期和实际结果。请使用虚构样本，**不要发送真实密钥、恢复码、备份、数据库、原始短信、支付截图、会话或完整日志**。如凭据已经公开，请先在服务端撤销或轮换，再移除公开副本。
 
-**任何报告都不需要真实凭据或账务原文。** 请勿上传数据库、`.pk` 备份、支付截图、原始通知或短信、完整日志、授权头、会话记录、令牌、激活码、密钥或恢复码。若凭据已泄露，请立即在对应服务撤销或轮换，并清理公开副本。
+## 凭据与地址变更
 
-## 使用时的数据边界
+[PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将设备凭据放在 `noBackupFilesDir` 下独立的 MMKV 存储中。模型档案的名称、协议、地址、模型名与两个用途 ID 可同步到 Room。档案密钥通过 `deviceSecret(Setting.AI_PROFILE_KEYS)` 读取，识别端兼容键 `API_KEY` 也属于设备凭据。请把密钥填在专用字段，勿写进档案名、URL、提示词或规则。
 
-- 仅为选用的通知监听、短信、OCR、悬浮窗和语音功能授权。锁屏通知可能显示分类与金额，可在系统中隐藏内容或在交互设置中关闭记账结果通知。
-- 一木本地 MCP 默认限制在本机回环地址。放宽到局域网前，请确认设备与网络可信。避免通过不可信网络传输明文 HTTP。
-- OCR 可在设备处理。开启 AI 视觉、识账、分析或助手后，相关图像、文本或样本可能发往所选服务商。工具样本可以包含账户、商户和备注。更改地址或服务商后保留原密钥，请核对目标端点与服务商的数据政策。
-- 助手的问答、压缩摘要和分析时段保存在应用私有目录，凭据经遮蔽后再写入。会话文件不包含在 `.pk` 备份中。可在助手内清空消息或删除会话，卸载应用也会移除本机历史。
-- 云规则下载与激活由上游作者提供。向上游报告样本默认关闭。开启后若主动上报，数据会传至上游的 `bin.ankio.net`。安全问题请使用上方私密报告渠道。
-- 系统云备份和设备迁移已禁用。应用内本地或 WebDAV 备份默认不加密，仍含账单和识别数据。需要时请开启加密，将恢复码与备份分开保存。只有加密备份可主动包含设备凭据。恢复时包中的非空凭据会替换对应本机值。
+| 操作 | v1.2.3 的处理 | 建议 |
+| --- | --- | --- |
+| 改 AI 档案 | [编辑器](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 比较协议和解析后的地址。切换协议或改变地址会清空草稿中继承的密钥，单改名称或模型不会。取消编辑不改已保存的档案。 | 先确定协议与地址，再填密钥。手动输入的新密钥不再视为继承值，继续改地址时请自行核对。 |
+| 恢复普通备份中的模型档案 | 本机已有密钥仅在档案 ID、协议和基础地址都对应时沿用。恢复旧格式配置另按旧配置迁移。 | 换机后重新输入密钥，分别测试识别和助手。 |
+| 改一木 MCP 地址 | [一木设置页](app/src/main/java/net/ankio/auto/ui/page/settings/YiMuMcpPage.kt) 单改地址会保留令牌。粘贴带令牌的配置可同时替换两者。已使用的连接改址时记录切换时间，隔离旧镜像和关联。 | 测试连接前先确认令牌与新地址配对。优先保留本机回环限制。 |
+| 改 WebDAV 地址或用户名 | 密码绑定到解析后的备份目录和用户名。同一目的地可沿用本机密码。更换目的地或恢复到不匹配的配置后，需重新确认。 | 重新保存密码，匿名服务也要确认空密码。 |
+| 改 NAS 账单导出地址 | 导出令牌绑定上传 URL。地址变更后，旧绑定不再提供令牌。 | 确认接收端后重新保存令牌，再检查上传结果。 |
 
-[返回项目首页](README.md) · [贡献指南](CONTRIBUTING.md)
+使用档案库时，兼容接口 `boundApiKey(provider, uri)` 只在协议和地址都与当前识别档案一致时返回该密钥。AI 助手按自己选中的档案取密钥。恢复普通备份时，[RestoreHandoff](app/src/main/java/net/ankio/auto/storage/backup/RestoreHandoff.kt) 会先记录本机档案信息，重启时据此判断哪些密钥仍可沿用。
+
+一木本地 MCP 通常使用 `127.0.0.1:8067/mcp`。放开回环限制后仍有局域网地址检查。请只连接可信设备。为远程模型、WebDAV 与 NAS 选用可信的 HTTPS 服务，明文 HTTP 可能暴露内容和凭据。
+
+## 什么数据会离开手机
+
+- **识别和助手。** 本地 OCR 可以在设备上运行。开启相应 AI 功能后，文字、图像、账单、相似历史样本或会话上下文可能传到[各自选中的模型服务](README.md#ai-账务助手与模型档案)。切换 AI 助手模型会保留当前会话。若不想把原有上下文带给另一家服务，先新建会话。
+- **工具和诊断。** [AgentPrivacy](core/src/main/java/org/ezbook/server/agent/AgentPrivacy.kt) 和 [LogPrivacy](app/src/main/java/net/ankio/auto/storage/LogPrivacy.kt) 遮蔽凭据等敏感内容。工具结果仍可能含账户、商户、金额、地点或备注。分享前请逐项复查。助手的改账与规则提案要单独确认，查询时已有可能使用账务数据。
+- **外部应用。** URI 记账把字段交给目标应用，一木 MCP 可读取或修改远端账本。WebDAV 备份和 [NAS 账单导出](app/src/main/java/net/ankio/auto/export/BillExporter.kt) 是两条独立的数据传输路径。NAS 可导出已同步、待同步和待编辑的本地父单，备份加密开关不控制 NAS 导出。接收端重定向不能跨协议、主机或端口。
+- **上游服务。** 云规则下载和激活由 AutoAccounting 作者提供。「系统设置 › 规则与上游服务 › 启用上游规则上报」初始关闭。开启后在待识别数据页主动上报会把样本发给 `bin.ankio.net`。请先去除个人内容。
+
+## 保管本机数据和备份
+
+只给需要的功能授权。记账结果通知可显示分类和金额，可在「交互设置」关闭，或在系统设置中隐藏锁屏通知内容。助手问答与压缩摘要保存在应用私有目录，可在助手里清空或删除会话。
+
+[系统备份规则](app/src/main/res/xml/data_extraction_rules.xml) 排除了云备份和设备迁移。应用自己的 [`.pk` 备份](app/src/main/java/net/ankio/auto/storage/backup/BackupFileManager.kt) 不包含助手会话，**普通备份仍含账单、原始识别数据和设置**。如需保护这些内容，请在创建备份前开启「加密新备份」，并把恢复码与文件分开保存。
+
+只有加密且选中「备份中包含服务凭据」时，备份才会另存设备凭据。恢复时，凭据条目中的非空值可替换对应的本机值。应用不会把旧备份普通偏好中的明文凭据当作这类条目导入。恢复前请保留当前备份，恢复后核对服务地址、账号和两个模型用途。
+
+[返回首页](README.md) · [贡献指南](CONTRIBUTING.md)
