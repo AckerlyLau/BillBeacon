@@ -513,8 +513,79 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:voice").performClick()
         assertEquals(app.getString(R.string.agent_voice_error), ShadowToast.getTextOfLatestToast())
         compose.onNodeWithTag("agent:model").performClick()
+        compose.onNodeWithTag("ai:follow").assertIsSelected().assertTextContains("Chat")
+        tap("agent:manage-models")
         assertEquals(R.id.aiConfigPage, destination)
         assertEquals(0, license.requestCount)
+    }
+
+    @Test fun noLibraryOpensSettingsDirectly() {
+        PrefManager.deleteAiProfile("chat")
+        val page = AiAssistantChatPage()
+        compose.setContent { page.Render(nav) }
+        waitUntil { enabled("agent:model") }
+        tap("agent:model")
+        assertEquals(R.id.aiConfigPage, destination)
+        compose.onNodeWithTag("ai:choices").assertDoesNotExist()
+    }
+
+    @Test fun modelChipSwitchesOnlyTheAssistantResetsUsageAndKeepsTheConversation() {
+        PrefManager.saveAiProfile(AiModelProfile("independent", "Personal", AiProtocol.GEMINI,
+            license.url("/gem/v1beta").toString(), "custom-m"), "only-for-agent")
+        val vm = AgentChatViewModel()
+        compose.setContent {
+            LaunchedEffect(vm) { vm.refresh("") }
+            TestTheme { AgentChatScreen(vm, null) {} }
+        }
+        waitUntil { vm.model == "custom-m" }
+        ask("本月交通", "示例答复", 30720)
+        assertTrue(vm.usageMeasured)
+        assertEquals(30720, vm.usedTokens)
+        compose.field("agent:input").performTextInput("继续追问")
+        tap("agent:model")
+        compose.onNodeWithTag("ai:choice:independent").assertTextContains("Google Gemini", substring = true)
+        tap("ai:choice:independent")
+        waitUntil { !vm.usageMeasured && vm.usedTokens > 0 }
+        assertNotEquals(30720, vm.usedTokens)
+        assertEquals("independent", PrefManager.agentAiProfileId)
+        assertEquals("chat", PrefManager.activeAiProfileId)
+        assertEquals(AiProtocol.GEMINI, vm.modelProtocol)
+        assertTrue(vm.custom)
+        compose.onNodeWithTag("agent:model")
+            .assertContentDescriptionContains(app.getString(R.string.agent_custom), substring = true)
+        compose.onNodeWithTag("agent:usage").assertTextContains("≈", substring = true)
+        tap("agent:model")
+        compose.onNodeWithTag("ai:choice:independent").assertIsSelected()
+        tap("ai:follow")
+        waitUntil { vm.modelProtocol == AiProtocol.OPENAI_CHAT && vm.usedTokens > 0 }
+        assertFalse(vm.custom)
+        assertFalse(vm.usageMeasured)
+        assertEquals("", PrefManager.agentAiProfileId)
+        compose.onNodeWithTag("agent:model")
+            .assertContentDescriptionContains(app.getString(R.string.agent_shared), substring = true)
+        assertEquals("继续追问", vm.input)
+        assertEquals("示例答复", vm.turns.single().text)
+        assertEquals(1, license.requestCount)
+    }
+
+    @Test fun cannotSwitchModelWhileARequestIsInFlight() {
+        addBase("/next/v1", "next", "next-key")
+        val vm = AgentChatViewModel()
+        compose.setContent {
+            LaunchedEffect(vm) { vm.refresh("") }
+            TestTheme { AgentChatScreen(vm, null) {} }
+        }
+        waitUntil { vm.model == "custom-m" }
+        license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        compose.field("agent:input").performTextInput("稍后返回")
+        tap("agent:send")
+        waitUntil { vm.running && license.requestCount == 1 }
+        compose.onNodeWithTag("agent:model").assertIsNotEnabled()
+        compose.runOnIdle { vm.selectModel("base") }
+        assertEquals("", PrefManager.agentAiProfileId)
+        assertEquals("custom-m", vm.model)
+        tap("agent:stop")
+        waitUntil { enabled("agent:model") }
     }
 
     @Test fun recognitionRulePromptsStayEditableWithoutSendingOrReplacingTheTabDraft() {

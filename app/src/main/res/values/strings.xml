@@ -353,7 +353,7 @@
     <string name="setting_ai_config">AI Configuration</string>
     <string name="setting_ai_config_summary">Manage model profiles and assistant settings</string>
     <string name="ai_config_base">Model profiles</string>
-    <string name="ai_config_shared_note">Tap a profile to use it for recognition, categories, monthly summaries and chat.</string>
+    <string name="ai_config_shared_note">Tap a profile to change the recognition model for bills, categories, accounts, refunds and monthly summaries.</string>
     <string name="agent_options">AI ledger assistant</string>
     <string name="setting_ai_feature_available">Enable AI Features</string>
     <string name="setting_ai_feature_available_summary">Master switch for AI recognition and analysis</string>
@@ -1410,8 +1410,8 @@
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">Tune with AI</string>
     <string name="agent_privacy">Your model can read masked messages and bill samples, totals, rules, catalog entries and capture settings. Queries are read-only. You confirm changes.</string>
-    <string name="agent_custom">Preview</string>
-    <string name="agent_shared">Active profile</string>
+    <string name="agent_custom">Dedicated AI assistant model</string>
+    <string name="agent_shared">Follow recognition model</string>
     <string name="agent_key_note">Stored on this device. Only included in encrypted backups when selected.</string>
     <string name="agent_advanced">Advanced options</string>
     <string name="agent_advanced_open">Expand advanced options</string>
@@ -1437,7 +1437,7 @@
     <string name="agent_auto">Automatic</string>
     <string name="agent_native">Prefer native tools</string>
     <string name="agent_probe">Check tool support</string>
-    <string name="agent_probe_note">Test these settings without saving the draft. Tool support is cached by endpoint and model.</string>
+    <string name="agent_probe_note">Checks leave your bills unchanged. Tool support is cached by endpoint and model.</string>
     <string name="agent_native_ok">Connected. Native tools available.</string>
     <string name="agent_react_ok">Connected. Using JSON ReAct.</string>
     <string name="agent_connection_error">Request failed. Check the model settings and network.</string>

@@ -2,7 +2,7 @@ package net.ankio.auto.ui.page
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.google.gson.JsonParser
 import net.ankio.auto.R
 import net.ankio.auto.testing.AppServerTestBase
@@ -185,6 +185,11 @@ class AiConfigAdvancedTest : AppServerTestBase() {
     @Test fun textAndVisionUseOnlyActiveCredentialsAndSendAnImageOnlyForVision() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }
+        assertRecognitionRequests()
+        assertEquals(2, license.requestCount)
+    }
+
+    private fun assertRecognitionRequests() {
         for ((button, reply) in listOf(R.string.pref_ai_test_text to "hello", R.string.pref_ai_test_vision to "red")) {
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"$reply"}}]}"""))
             compose.onNodeWithText(app.getString(button)).performScrollTo().performClick()
@@ -194,13 +199,13 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             val req = request()
             assertEquals("/base/v1/chat/completions", req.path)
             assertEquals("Bearer base-fixture", req.getHeader("Authorization"))
+            assertNull(req.getHeader("x-goog-api-key"))
             val body = req.body.readUtf8()
             assertEquals("base-model", JsonParser.parseString(body).asJsonObject["model"].asString)
             assertEquals(button == R.string.pref_ai_test_vision, "data:image/png;base64," in body)
             assertFalse("fixture" in body)
         }
         assertTrue(PrefManager.featureAiAvailable)
-        assertEquals(2, license.requestCount)
     }
 
     private fun fetch(feedback: String) {
@@ -247,7 +252,65 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertEquals(1536, profile.compactTriggerTokens)
     }
 
+    @Config(qualifiers = "zh-rCN-w320dp-h680dp")
+    @Test fun slotsCanBePinnedTogetherOrFollowAndUseExactProductNames() {
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        val recognition = compose.onNodeWithTag("ai:slot:recognition")
+        val agent = compose.onNodeWithTag("ai:slot:assistant")
+        recognition.assertTextContains("识别模型").assertTextContains("Base")
+        agent.assertTextContains("AI 助手模型").assertTextContains("跟随识别模型")
+        compose.onNodeWithText("默认模型", substring = true).assertDoesNotExist()
+        agent.performClick()
+        compose.onNodeWithTag("ai:follow").assertIsSelected().assertTextContains("Base")
+        compose.onNodeWithTag("ai:choice:base").performClick()
+        agent.assertTextContains("Base")
+        recognition.performClick()
+        compose.onNodeWithTag("ai:follow").assertDoesNotExist()
+        compose.onNodeWithTag("ai:choice:second").performClick()
+        recognition.assertTextContains("Secondary")
+        agent.assertTextContains("Base")
+        compose.onNodeWithTag("ai_profile:base").assertContentDescriptionContains(app.getString(R.string.agent_custom))
+        assertEquals("base", PrefManager.agentAiProfileId)
+        assertEquals("second", PrefManager.activeAiProfileId)
+        agent.performClick()
+        compose.onNodeWithTag("ai:follow").assertTextContains("Secondary").performClick()
+        assertEquals("", PrefManager.agentAiProfileId)
+        assertEquals("second", PrefManager.effectiveAgentAiProfile()?.first?.id)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Config(qualifiers = "en-rUS")
+    @Test fun assistantChecksUsePinnedGeminiWhileBothRecognitionTestsKeepChatCredentials() {
+        open()
+        compose.onNodeWithTag("ai:slot:recognition").assertTextContains("Recognition model")
+        compose.onNodeWithText("Default model", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("ai:slot:assistant").performScrollTo()
+            .assertTextContains("AI assistant model").assertTextContains("Follow recognition model").performClick()
+        compose.onNodeWithTag("ai:choice:second").performClick()
+        compose.onNodeWithTag("ai:probe-target").assertTextContains("Secondary", substring = true)
+        license.enqueue(MockResponse().setBody("""{"inputTokenLimit":64000,"outputTokenLimit":2048}"""))
+        fetch(app.getString(R.string.agent_limits_api, 64000))
+        license.enqueue(MockResponse().setBody("""{"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}]}"""))
+        click("agentProbe")
+        waitFor { ShadowToast.getTextOfLatestToast() == app.getString(R.string.agent_react_ok) }
+        val limits = request()
+        val probe = request()
+        assertEquals("/independent/v1beta/models/current-model", limits.path)
+        assertEquals("/independent/v1beta/models/current-model:streamGenerateContent?alt=sse", probe.path)
+        for (req in listOf(limits, probe)) {
+            assertEquals("independent-fixture", req.getHeader("x-goog-api-key"))
+            assertNull(req.getHeader("Authorization"))
+            assertFalse("fixture" in req.body.readUtf8())
+        }
+        assertRecognitionRequests()
+        assertEquals(4, license.requestCount)
+        assertTrue(drive { AgentSettings.client().profile.custom })
+        assertEquals("base-model", PrefManager.apiModel)
+    }
+
     @Test fun sharedDraftFetchAndProbeUseTheSameUnsavedModelAndAllowManualOverride() {
+        PrefManager.selectAgentAiProfile("second")
         open()
         compose.onNodeWithTag("ai_profile_edit:base").performScrollTo().performClick()
         edit(AiFormTags.URI, license.url("/draft/v1").toString())

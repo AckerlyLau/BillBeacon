@@ -398,6 +398,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.saveAiProfile(chat, keys[0])
         PrefManager.saveAiProfile(other, keys[1])
         PrefManager.activateAiProfile("b")
+        PrefManager.selectAgentAiProfile("a")
         drive { PrefManager.syncAllToBackend() }
         val copies = (0..2).map { index ->
             PrefManager.backupEncrypt = index > 0
@@ -409,6 +410,7 @@ class BackupRoundTripTest : AppServerTestBase() {
             val encrypted = ZipUtils.unzip(file.path, opened.path, code)
             val settings = opened.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("settings.xml")
             assertTrue(Setting.AI_PROFILES in settings.readText())
+            assertTrue(Setting.AI_AGENT_PROFILE_ID in settings.readText())
             assertFalse(Setting.AI_PROFILE_KEYS in settings.readText())
             val payload = opened.resolve(RestoreHandoff.CREDENTIALS)
             assertEquals(index == 2, payload.exists())
@@ -437,12 +439,27 @@ class BackupRoundTripTest : AppServerTestBase() {
             PrefManager.useForTest(restored)
             assertEquals(listOf(chat, other), PrefManager.aiProfiles)
             assertEquals("b", PrefManager.activeAiProfileId)
+            assertEquals("a", PrefManager.agentAiProfileId)
+            assertEquals(chat, PrefManager.effectiveAgentAiProfile()?.first)
+            assertEquals(if (index == 2) keys[0] else "", PrefManager.effectiveAgentAiProfile()?.second)
             assertEquals("m2", PrefManager.apiModel)
             assertEquals(if (index == 2) keys[1] else "", PrefManager.apiKey)
             assertEquals(if (index == 2) keys[0] else "", PrefManager.aiProfileKey("a"))
             assertNull(setting(Setting.AI_PROFILE_KEYS))
             assertNull(setting(Setting.API_KEY))
         }
+    }
+
+    @Test fun restoredProfileLibraryDropsAnOrphanedAssistantId() {
+        val profile = AiModelProfile("retained", "Example", AiProtocol.OPENAI_CHAT, license.url("/v1").toString(), "m")
+        PrefManager.saveAiProfile(profile, "fixture-retained")
+        val prefs = app.getSharedPreferences("it", 0)
+        prefs.edit().putString(Setting.AI_AGENT_PROFILE_ID, "missing").commit()
+        PrefManager.migrateAiProfiles(emptyMap(), listOf(profile))
+        assertEquals("", prefs.getString(Setting.AI_AGENT_PROFILE_ID, null))
+        assertEquals(profile, PrefManager.effectiveAgentAiProfile()?.first)
+        drive { PrefManager.syncAiSettings() }
+        assertEquals("", setting(Setting.AI_AGENT_PROFILE_ID))
     }
 
     @Test fun encryptedLegacyArchiveImportsSharedAndFormerAssistantExactlyOnce() {
@@ -481,6 +498,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertFalse(PrefManager.agentUseCustomModel)
         assertNull(RestoreHandoff(app).onStartup())
         assertEquals(original, PrefManager.aiProfiles)
+        assertEquals(original.last().id, PrefManager.agentAiProfileId)
+        assertEquals("old-assistant", PrefManager.effectiveAgentAiProfile()?.first?.model)
         assertEquals("old-billing", PrefManager.apiModel)
     }
 

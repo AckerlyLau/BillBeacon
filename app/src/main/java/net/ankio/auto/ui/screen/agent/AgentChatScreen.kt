@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Menu
@@ -69,7 +70,10 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.screen.billeditor.billTypeLabel
 import net.ankio.auto.ui.screen.common.BackTopBar
 import net.ankio.auto.ui.screen.common.BackTopBarTags
+import net.ankio.auto.ui.screen.intro.ai.AiProfilePicker
+import net.ankio.auto.ui.screen.intro.ai.AiSlot
 import net.ankio.auto.ui.screen.intro.ai.label
+import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.DesignTags
 import net.ankio.auto.adapter.AppAdapterManager
@@ -145,7 +149,7 @@ private fun Conversation(
     val d = AnkioTheme.design
     val color = d.colors
     val text = AnkioTheme.textStyles
-    val ready = !vm.running && !vm.saving && !vm.loadingSession
+    val ready = vm.ready
     val scroll = rememberLazyListState()
     val last = vm.turns.lastOrNull()
     // 手动压缩后展示摘要。自动压缩即便与回答在同一帧完成，也继续跟随最新回复。
@@ -383,17 +387,31 @@ private fun ContextBar(vm: AgentChatViewModel, ready: Boolean, settings: () -> U
     val profile = stringResource(if (vm.custom) R.string.agent_custom else R.string.agent_shared)
     val model = vm.model.ifBlank { stringResource(R.string.agent_config) }
     val full = vm.modelProtocol?.let { "${it.label} · $model" } ?: model
+    val focus = LocalFocusManager.current
+    var choosing by remember(vm, ready) { mutableStateOf(false) }
+    if (choosing) {
+        AiProfilePicker(
+            AiSlot.Assistant, PrefManager.aiProfiles, PrefManager.activeAiProfileId, PrefManager.agentAiProfileId,
+            onSelect = { vm.selectModel(it); choosing = false },
+            onDismiss = { choosing = false },
+            onManage = { choosing = false; settings() },
+        )
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = d.dimens.pageMargin)) {
         val scaled = maxWidth / LocalDensity.current.fontScale
         val stack = scaled < 260.dp
         val chip: @Composable (Modifier) -> Unit = { modifier ->
             Box(modifier.testTag("agent:model").clip(corner)
                 .semantics { contentDescription = "$profile · $full" }
-                .clickable(enabled = ready, role = Role.Button, onClick = settings)
+                .clickable(enabled = ready, role = Role.Button) {
+                    focus.clearFocus()
+                    if (PrefManager.aiProfiles.isEmpty()) settings() else choosing = true
+                }
                 .heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
                 Row(Modifier.background(c.tonal, corner).padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(6.dp).background(if (vm.model.isBlank()) c.muted else c.success, CircleShape))
+                    ThemeIcon(if (vm.custom) Icons.Outlined.AutoAwesome else Icons.Outlined.Link,
+                        null, Modifier.size(15.dp), c.accent)
                     ThemeText(if (stack || scaled >= 352.dp) full else model, d.type.rowSub, c.accent,
                         Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     ThemeIcon(Icons.Filled.ExpandMore, null, Modifier.size(15.dp), c.accent)
@@ -447,7 +465,7 @@ private fun SummaryCard(count: Int, summary: String) {
 private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
     val plan = turn.plan ?: return
     val applied = turn.applied
-    val ready = !vm.running && !vm.saving && !vm.loadingSession
+    val ready = vm.ready
     val colors = AnkioTheme.design.colors
     val text = AnkioTheme.textStyles
     var confirm by remember(turn.id) { mutableStateOf(false) }

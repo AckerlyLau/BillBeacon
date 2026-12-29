@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -71,7 +73,9 @@ import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.SectionLabel
+import net.ankio.auto.ui.screen.intro.ai.AiProfilePicker
 import net.ankio.auto.ui.screen.intro.ai.AiResultCard
+import net.ankio.auto.ui.screen.intro.ai.AiSlot
 import net.ankio.auto.ui.screen.intro.ai.AiSavedConfig
 import net.ankio.auto.ui.screen.intro.ai.AiSettingsForm
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
@@ -107,17 +111,18 @@ internal object AgentSettings {
 
     // 聊天读已生效的配置。设置页探测使用当前表单快照，不保存通用模型草稿。
     suspend fun client(draft: AiSavedConfig? = null): AgentLlmClient = with(PrefManager) {
-        val options = synchronized(PrefManager) {
-            val explicit = draft
+        val (options, selected) = synchronized(PrefManager) {
+            val profile = if (draft == null) effectiveAgentAiProfile() else null
             AgentOptions(
-                custom = explicit != null, provider = explicit?.provider.orEmpty(), uri = explicit?.apiUri.orEmpty(),
-                key = explicit?.apiKey.orEmpty(), model = explicit?.model.orEmpty(),
+                custom = draft != null || profile?.first?.id == agentAiProfileId,
+                provider = draft?.provider.orEmpty(), uri = draft?.apiUri.orEmpty(),
+                key = draft?.apiKey.orEmpty(), model = draft?.model.orEmpty(),
                 temperature = agentTemperature, thinking = agentThinkingEnabled, mode = agentToolMode,
                 contextLength = agentContextLength, maxOutputTokens = agentMaxOutputTokens,
                 compactThreshold = agentCompactThreshold,
-            )
+            ) to profile
         }
-        AgentLlmClient(AgentProfileResolver.resolve(options), cache)
+        AgentLlmClient(AgentProfileResolver.resolve(options, selected), cache)
     }
 }
 
@@ -165,18 +170,39 @@ internal fun AiProfilesScreen(vm: AiViewModel, back: () -> Unit) {
 private fun Profiles(vm: AiViewModel) {
     val d = AnkioTheme.design
     var deleting by remember { mutableStateOf<AiModelProfile?>(null) }
+    var choosing by remember { mutableStateOf<AiSlot?>(null) }
+    if (vm.profiles.isNotEmpty()) {
+        val recognition = vm.profiles.find { it.id == vm.activeId }
+        DesignCard {
+            SlotRow(AiSlot.Recognition, recognition?.name ?: stringResource(R.string.ai_profile_unassigned)) {
+                choosing = AiSlot.Recognition
+            }
+            RowDivider(d.dimens.cardPadding)
+            SlotRow(AiSlot.Assistant, vm.assistantProfile?.name.takeIf { vm.agentId.isNotEmpty() }
+                ?: stringResource(R.string.agent_shared)) {
+                choosing = AiSlot.Assistant
+            }
+        }
+        choosing?.let { slot ->
+            AiProfilePicker(slot, vm.profiles, vm.activeId, vm.agentId, onSelect = { id ->
+                if (slot == AiSlot.Recognition) vm.activate(id) else vm.selectAssistant(id)
+                choosing = null
+            }, onDismiss = { choosing = null })
+        }
+    }
     SectionLabel(stringResource(R.string.ai_config_base))
-    ThemeText(stringResource(R.string.ai_config_shared_note), d.type.rowSub, d.colors.muted)
+    ThemeText(stringResource(if (vm.profiles.isEmpty()) R.string.ai_profile_empty else R.string.ai_config_shared_note),
+        d.type.rowSub, d.colors.muted)
     vm.profiles.forEach { profile ->
         key(profile.id) {
-            ProfileCard(profile, profile.id == vm.activeId, { vm.activate(profile.id) },
+            ProfileCard(profile, profile.id == vm.activeId, profile.id == vm.agentId, { vm.activate(profile.id) },
                 { vm.edit(profile.id) }, { deleting = profile })
         }
     }
     ThemePrimaryButton(vm::beginNew, text = stringResource(R.string.ai_profile_new),
         modifier = Modifier.fillMaxWidth().testTag("ai_profile_new"))
     if (vm.activeId.isNotEmpty()) {
-        SectionLabel(stringResource(R.string.ai_test_connection))
+        SectionLabel(stringResource(R.string.ai_recognition_test, vm.draft.name))
         AiTestActions(vm.testResult, vm.isLoading, vm::testTextAi, vm::testVisionAi)
     }
     deleting?.let { profile ->
@@ -190,8 +216,34 @@ private fun Profiles(vm: AiViewModel) {
 }
 
 @Composable
+private fun SlotRow(slot: AiSlot, value: String, choose: () -> Unit) {
+    val d = AnkioTheme.design
+    val c = d.colors
+    val assistant = slot == AiSlot.Assistant
+    Row(
+        Modifier.fillMaxWidth().testTag(slot.tag).clickable(role = Role.Button, onClick = choose)
+            .padding(horizontal = d.dimens.cardPadding, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ThemeIcon(
+            if (assistant) Icons.Outlined.AutoAwesome else Icons.Outlined.DocumentScanner, null,
+            Modifier.size(d.dimens.rowAvatar).background(if (assistant) c.warmSoft else c.accentSoft,
+                RoundedCornerShape(d.dimens.rowAvatarRadius)).padding(9.dp),
+            if (assistant) c.warm else c.accent,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            ThemeText(stringResource(slot.title), d.type.rowSub, c.muted)
+            ThemeText(value, d.type.cardTitle, c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        ThemeIcon(Icons.Filled.ExpandMore, null, Modifier.size(20.dp), c.muted)
+    }
+}
+
+@Composable
 private fun ProfileCard(
-    profile: AiModelProfile, active: Boolean, activate: () -> Unit, edit: () -> Unit, delete: () -> Unit,
+    profile: AiModelProfile, active: Boolean, assistant: Boolean,
+    activate: () -> Unit, edit: () -> Unit, delete: () -> Unit,
 ) {
     val d = AnkioTheme.design
     val frame = if (active) Modifier.border(1.dp, d.colors.accent, RoundedCornerShape(d.dimens.cardRadius)) else Modifier
@@ -201,6 +253,10 @@ private fun ProfileCard(
                 if (active) {
                     ThemeIcon(Icons.Filled.CheckCircle, stringResource(R.string.ai_profile_active),
                         Modifier.padding(end = 6.dp).size(20.dp), tint = d.colors.accent)
+                }
+                if (assistant) {
+                    ThemeIcon(Icons.Outlined.AutoAwesome, stringResource(R.string.agent_custom),
+                        Modifier.padding(end = 6.dp).size(20.dp), tint = d.colors.warm)
                 }
                 ThemeText(profile.name, d.type.rowTitle, d.colors.text, Modifier.weight(1f),
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -250,7 +306,15 @@ private fun AssistantParameters(active: AiViewModel) {
         "react" to "JSON ReAct",
     )
     fun validTemperature() = temp.toDoubleOrNull()?.let { it in 0.0..1.5 } == true
+    val draft = active.draft.takeIf { active.editing }
+    val target = active.assistantProfile
+    val valid = draft?.valid ?: (target != null && AiSavedConfig(target, "").valid)
     SectionLabel(stringResource(R.string.agent_options))
+    ThemeText(
+        if (draft != null) stringResource(R.string.ai_probe_draft)
+        else stringResource(R.string.ai_probe_target, target?.name ?: stringResource(R.string.ai_profile_unassigned)),
+        d.type.rowSub, d.colors.muted, Modifier.testTag("ai:probe-target"),
+    )
     DesignCard {
         Column(Modifier.padding(horizontal = d.dimens.cardPadding)) {
             FormRow(stringResource(R.string.agent_temperature), PrefsTags.item("agentTemp")) {
@@ -281,14 +345,14 @@ private fun AssistantParameters(active: AiViewModel) {
     }
 
     var budget by remember { mutableStateOf(BudgetDraft()) }
-    AdvancedOptions(active, budget) {
+    AdvancedOptions(active, budget, valid) {
         budget = it
         it.saveIfValid()
     }
 
     // 切换档案或修改参数时取消在途探测。
-    key(active, active.draft, temp, thinking, mode, budget) {
-        CapabilityProbe(active.draft, active.draft.valid && validTemperature() && budget.trigger != null)
+    key(active, draft, target, temp, thinking, mode, budget) {
+        CapabilityProbe(draft, valid && validTemperature() && budget.trigger != null)
     }
 }
 
@@ -316,7 +380,7 @@ private data class BudgetDraft(
 }
 
 @Composable
-private fun AdvancedOptions(active: AiViewModel, budget: BudgetDraft, edit: (BudgetDraft) -> Unit) {
+private fun AdvancedOptions(active: AiViewModel, budget: BudgetDraft, valid: Boolean, edit: (BudgetDraft) -> Unit) {
     val d = AnkioTheme.design
     var expanded by remember { mutableStateOf(false) }
     val action = stringResource(if (expanded) R.string.agent_advanced_close else R.string.agent_advanced_open)
@@ -345,8 +409,8 @@ private fun AdvancedOptions(active: AiViewModel, budget: BudgetDraft, edit: (Bud
                 InlineField(budget.context, { edit(budget.copy(context = it.trim())) }, "128000",
                     R.string.agent_context_length, Modifier.weight(1f), KeyboardType.Number)
                 // 切换模型、手动编辑预算或收起卡片时取消旧请求，输入框本身保留焦点。
-                key(active, active.draft, budget) {
-                    FetchLimits(active) { length, suggested -> edit(budget.withLimits(length, suggested)) }
+                key(active, active.draft, active.editing, active.assistantProfile, budget) {
+                    FetchLimits(active, valid) { length, suggested -> edit(budget.withLimits(length, suggested)) }
                 }
             }
             if (budget.length == null) BudgetNote(R.string.agent_context_invalid, error = true)
@@ -381,8 +445,9 @@ private fun BudgetNote(message: Int, error: Boolean = false) {
 }
 
 @Composable
-private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
-    val draft = active.draft
+private fun FetchLimits(active: AiViewModel, valid: Boolean, apply: (Int, Int?) -> Unit) {
+    val draft = active.draft.takeIf { active.editing }
+    val target = active.assistantProfile
     val d = AnkioTheme.design
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -402,7 +467,7 @@ private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
                 }
                 ensureActive()
                 // 表单可能已修改，而取消旧作用域的下一次重组还没执行。
-                if (active.draft != draft) return@launch
+                if (active.draft.takeIf { active.editing } != draft || active.assistantProfile != target) return@launch
                 val length = limits.contextLength
                 if (limits.source == LimitsSource.NONE || length == null || length !in PrefManager.agentContextRange) {
                     ToastUtils.warn(R.string.agent_limits_none)
@@ -413,7 +478,7 @@ private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
                 ToastUtils.info(context.getString(source, length))
             }
         },
-        enabled = draft.valid && !loading,
+        enabled = valid && !loading,
         modifier = Modifier.size(44.dp).testTag(PrefsTags.item("agentFetchLimits"))
             .semantics(mergeDescendants = true) { if (loading) disabled() },
     ) {
@@ -423,7 +488,7 @@ private fun FetchLimits(active: AiViewModel, apply: (Int, Int?) -> Unit) {
 }
 
 @Composable
-private fun CapabilityProbe(draft: AiSavedConfig, enabled: Boolean) {
+private fun CapabilityProbe(draft: AiSavedConfig?, enabled: Boolean) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var issue by remember { mutableStateOf<AiNotice?>(null) }

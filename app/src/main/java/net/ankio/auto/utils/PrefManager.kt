@@ -300,6 +300,7 @@ object PrefManager {
         FEATURE_AI_AVAILABLE(Setting.FEATURE_AI_AVAILABLE, { featureAiAvailable.toString() }),
         AI_PROFILES(Setting.AI_PROFILES, { AiProfiles.encode(aiProfiles) }),
         AI_ACTIVE_PROFILE_ID(Setting.AI_ACTIVE_PROFILE_ID, { activeAiProfileId }),
+        AI_AGENT_PROFILE_ID(Setting.AI_AGENT_PROFILE_ID, { agentAiProfileId }),
         API_PROVIDER(Setting.API_PROVIDER, { apiProvider }),
         API_URI(Setting.API_URI, { apiUri }),
         API_MODEL(Setting.API_MODEL, { apiModel }),
@@ -733,15 +734,33 @@ object PrefManager {
     val activeAiProfileId: String
         @Synchronized get() = getString(Setting.AI_ACTIVE_PROFILE_ID, "")
 
+    /** 空 ID 表示始终跟随识别模型。显式选择同一档案则固定使用它。 */
+    val agentAiProfileId: String
+        @Synchronized get() = getString(Setting.AI_AGENT_PROFILE_ID, "")
+
     @Synchronized
     fun aiProfileKey(id: String): String = profileKeys()[id].orEmpty()
 
     /** Read metadata and its key under the same monitor, independent of asynchronous Room mirrors. */
     @Synchronized
-    internal fun activeAiProfile(): Pair<AiModelProfile, String>? {
-        val id = activeAiProfileId
+    internal fun activeAiProfile(): Pair<AiModelProfile, String>? = profileWithKey(activeAiProfileId)
+
+    @Synchronized
+    fun agentAiProfile(): Pair<AiModelProfile, String>? = profileWithKey(agentAiProfileId)
+
+    @Synchronized
+    fun effectiveAgentAiProfile(): Pair<AiModelProfile, String>? = agentAiProfile() ?: activeAiProfile()
+
+    private fun profileWithKey(id: String): Pair<AiModelProfile, String>? {
+        if (id.isBlank()) return null
         val profile = aiProfiles.find { it.id == id } ?: return null
         return profile to aiProfileKey(id)
+    }
+
+    @Synchronized
+    fun selectAgentAiProfile(id: String) {
+        if (id == agentAiProfileId || (id.isNotEmpty() && aiProfiles.none { it.id == id })) return
+        putString(Setting.AI_AGENT_PROFILE_ID, id)
     }
 
     @Synchronized
@@ -770,7 +789,8 @@ object PrefManager {
     }
 
     private fun storeProfiles(
-        profiles: List<AiModelProfile>, active: String, keys: Map<String, String>, notify: Boolean = true,
+        profiles: List<AiModelProfile>, active: String, keys: Map<String, String>,
+        assistant: String = agentAiProfileId, notify: Boolean = true,
     ) {
         val selected = profiles.find { it.id == active }
         val credentials = JsonObject()
@@ -785,6 +805,8 @@ object PrefManager {
         pref.edit(commit = true) {
             putString(Setting.AI_PROFILES, AiProfiles.encode(profiles))
             putString(Setting.AI_ACTIVE_PROFILE_ID, selected?.id.orEmpty())
+            // 删除、备份恢复和旧版升级都在替换档案时清除失效的绑定。
+            putString(Setting.AI_AGENT_PROFILE_ID, profiles.find { it.id == assistant }?.id.orEmpty())
             putString(Setting.API_PROVIDER, selected?.protocol?.id.orEmpty())
             putString(Setting.API_URI, selected?.baseUrl.orEmpty())
             putString(Setting.API_MODEL, selected?.model.orEmpty())
@@ -801,6 +823,7 @@ object PrefManager {
                 mapOf(
                     Setting.AI_PROFILES to AiProfiles.encode(aiProfiles),
                     Setting.AI_ACTIVE_PROFILE_ID to activeAiProfileId,
+                    Setting.AI_AGENT_PROFILE_ID to agentAiProfileId,
                     Setting.API_PROVIDER to apiProvider, Setting.API_URI to apiUri, Setting.API_MODEL to apiModel,
                 )
             }
@@ -852,11 +875,12 @@ object PrefManager {
         val active = profiles.firstOrNull()?.id.orEmpty()
         val oldKey = if (restored == null) agentApiKey.ifBlank { AiProfiles.legacyKey(agentApiUri) }
             else restored[Setting.AGENT_API_KEY].orEmpty()
-        if (agentUseCustomModel && (agentApiUri.isNotBlank() || agentApiModel.isNotBlank() || oldKey.isNotBlank())) {
+        val assistant = if (agentUseCustomModel && (agentApiUri.isNotBlank() || agentApiModel.isNotBlank() || oldKey.isNotBlank())) {
             add(autoApp.getString(R.string.ai_profile_previous_assistant), agentApiProvider, agentApiUri, agentApiModel, oldKey)
-        }
+            profiles.last().id
+        } else ""
         if (profiles.isNotEmpty()) {
-            storeProfiles(profiles, active, keys, notify = false)
+            storeProfiles(profiles, active, keys, assistant, notify = false)
             if (agentUseCustomModel) {
                 pref.edit(commit = true) {
                     remove(Setting.AGENT_USE_CUSTOM_MODEL)
@@ -866,6 +890,8 @@ object PrefManager {
                 }
                 agentApiKey = ""
             }
+        } else if (agentAiProfileId.isNotEmpty()) {
+            pref.edit(commit = true) { remove(Setting.AI_AGENT_PROFILE_ID) }
         }
         if (agentApiUri != AiProfiles.cleanEndpoint(agentApiUri)) agentApiUri = AiProfiles.cleanEndpoint(agentApiUri)
     }

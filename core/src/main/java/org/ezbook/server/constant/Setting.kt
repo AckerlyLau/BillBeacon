@@ -23,6 +23,7 @@ object Setting {
 
     const val AI_PROFILES = "setting_ai_profiles"
     const val AI_ACTIVE_PROFILE_ID = "setting_ai_active_profile_id"
+    const val AI_AGENT_PROFILE_ID = "setting_ai_agent_profile_id"
     const val AI_PROFILE_KEYS = "setting_ai_profile_keys"
 
     const val AGENT_USE_CUSTOM_MODEL = "setting_agent_use_custom_model"

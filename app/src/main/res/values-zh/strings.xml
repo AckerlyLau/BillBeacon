@@ -335,8 +335,8 @@
     <string name="setting_title_ai_config">AI 配置</string>
     <string name="setting_ai_config">AI 配置</string>
     <string name="setting_ai_config_summary">管理模型档案与账务助手设置</string>
-    <string name="ai_config_base">模型档案</string>
-    <string name="ai_config_shared_note">点选档案即可切换。识账、分类、月度总结和账务助手共用当前模型。</string>
+    <string name="ai_config_base">模型档案库</string>
+    <string name="ai_config_shared_note">点选档案可切换识别模型，用于识账、分类复核、资产映射、退款匹配和月度总结。</string>
     <string name="agent_options">AI 账务助手</string>
     <string name="setting_ai_feature_available">启用 AI 功能</string>
     <string name="setting_ai_feature_available_summary">AI 功能总开关，关闭后将禁用识别与分析</string>
@@ -1382,8 +1382,8 @@
     <string name="agent_config">@string/setting_ai_config</string>
     <string name="agent_tune">AI 帮我调</string>
     <string name="agent_privacy">模型按需读取脱敏报文和账单样本、统计、规则、目录及采集设置。查询只读，修改前由你确认。</string>
-    <string name="agent_custom">临时测试</string>
-    <string name="agent_shared">当前模型档案</string>
+    <string name="agent_custom">AI 助手专属模型</string>
+    <string name="agent_shared">跟随识别模型</string>
     <string name="agent_key_note">默认仅保存在本机，可选择随加密备份迁移。</string>
     <string name="agent_advanced">高级选项</string>
     <string name="agent_advanced_open">展开高级选项</string>
@@ -1409,7 +1409,7 @@
     <string name="agent_auto">自动检测</string>
     <string name="agent_native">优先使用原生工具</string>
     <string name="agent_probe">探测工具调用能力</string>
-    <string name="agent_probe_note">按当前配置探测，不保存草稿。工具能力按地址和模型缓存。</string>
+    <string name="agent_probe_note">探测不会修改账单。工具能力按地址和模型缓存。</string>
     <string name="agent_native_ok">连接成功，支持原生工具调用</string>
     <string name="agent_react_ok">连接成功，将使用 JSON ReAct</string>
     <string name="agent_connection_error">助手请求失败，请检查模型配置与网络</string>

@@ -31,6 +31,7 @@ class AgentProfile(
     val contextLength: Int = DefaultData.AGENT_CONTEXT_LENGTH,
     val maxOutputTokens: Int = DefaultData.AGENT_MAX_OUTPUT_TOKENS,
     val compactThreshold: Int = DefaultData.AGENT_COMPACT_THRESHOLD,
+    val profileId: String = "",
 ) {
     internal val outputLimit = maxOutputTokens.takeIf { it in 1 until contextLength }
     val maxOutputReserve = outputReserve(contextLength, maxOutputTokens)
@@ -57,8 +58,13 @@ fun compactTriggerTokens(contextLength: Int, maxOutputTokens: Int, compactThresh
 }
 
 object AgentProfileResolver {
-    suspend fun resolve(options: AgentOptions = AgentOptions()): AgentProfile {
-        val current = if (options.custom) null else activeAiTarget()
+    suspend fun resolve(
+        options: AgentOptions = AgentOptions(),
+        selected: Pair<AiModelProfile, String>? = null,
+    ): AgentProfile {
+        // 使用宿主已配对的档案与凭据。没有档案时仍支持旧版共享配置和独立草稿。
+        val current = selected?.let { (profile, key) -> AiTarget(profile, key) }
+            ?: if (options.custom) null else activeAiTarget()
         val profile = current?.profile
         return AgentProfile(
             profile?.protocol?.id ?: AiProtocol.from(options.provider).id,
@@ -70,6 +76,7 @@ object AgentProfileResolver {
             options.contextLength.takeIf { it in 4096..2_000_000 } ?: DefaultData.AGENT_CONTEXT_LENGTH,
             options.maxOutputTokens,
             options.compactThreshold.takeIf { it in 50..95 } ?: DefaultData.AGENT_COMPACT_THRESHOLD,
+            profileId = profile?.id.orEmpty(),
         )
     }
 }

@@ -6,12 +6,20 @@
 <resources>
     <string name="ai_profile_new">New model profile</string>
     <string name="ai_profile_edit">Edit model profile</string>
-    <string name="ai_profile_active">Active profile</string>
+    <string name="ai_profile_active">Used for recognition</string>
     <string name="ai_profile_delete">Delete profile</string>
-    <string name="ai_profile_delete_message">Delete “%1$s” and its saved API key? If it is active, the next available profile will take its place.</string>
+    <string name="ai_profile_delete_message">Delete “%1$s” and its API key? If used for recognition, the first remaining profile will take over. If pinned to the assistant, the assistant will follow the recognition model.</string>
     <string name="ai_profile_name">Name</string>
     <string name="ai_profile_name_hint">Defaults to model name</string>
     <string name="ai_profile_previous_assistant">Previous assistant model</string>
     <string name="ai_profile_key_hint">Optional for local servers</string>
     <string name="ai_profile_invalid">Enter a valid base URL and model name. Keep credentials in the API key field only.</string>
+    <string name="ai_recognition_model">Recognition model</string>
+    <string name="ai_assistant_model">AI assistant model</string>
+    <string name="ai_profile_unassigned">Not selected</string>
+    <string name="ai_profile_manage">Manage model profiles</string>
+    <string name="ai_profile_empty">Create a profile for recognition and chat. You can choose a separate profile for the assistant at any time.</string>
+    <string name="ai_recognition_test">Recognition model test · %1$s</string>
+    <string name="ai_probe_target">Model limits and tool checks use “%1$s”.</string>
+    <string name="ai_probe_draft">All tests and tool checks use the current draft.</string>
 </resources>

@@ -18,6 +18,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import net.ankio.auto.storage.LogPrivacy
+import net.ankio.auto.utils.PrefManager
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,6 +88,7 @@ internal class AgentChatViewModel : ViewModel() {
     private var sessionTasks by mutableIntStateOf(0)
     private var pendingSaves by mutableIntStateOf(0)
     val loadingSession get() = sessionTasks > 0
+    val ready get() = !running && !saving && !loadingSession
     private val sessionIdle get() = !saving && !loadingSession && pendingSaves == 0
     val canManageSessions get() = !running && sessionIdle
     // 保留清空时取消正在进行的手动压缩；正常回答和写入期间不可清空。
@@ -128,6 +130,9 @@ internal class AgentChatViewModel : ViewModel() {
     private val executor by lazy { RuleChangeExecutor() }
     private val writer by lazy { LedgerWriteExecutor(current = AppAdapterManager::agentLedger) }
     private var generation: Job? = null
+    private var estimateJob: Job? = null
+    private var profileId = ""
+    private var endpoint = ""
     private var initialized = false
     private var handoff: Job? = null
 
@@ -140,14 +145,45 @@ internal class AgentChatViewModel : ViewModel() {
                 initialized = true
             }
         }
-        val profile = AgentSettings.client().profile
-        if (custom != profile.custom || model != profile.model || contextLength != profile.contextLength) {
-            usageMeasured = false
-        }
+        refreshModel()
+    }
+
+    fun selectModel(id: String) {
+        if (!ready) return
+        PrefManager.selectAgentAiProfile(id)
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { refreshModel() }
+    }
+
+    private suspend fun refreshModel() {
+        val client = AgentSettings.client()
+        val profile = client.profile
+        val protocol = profile.protocol.takeIf { profile.model.isNotBlank() }
+        if (profileId == profile.profileId && endpoint == profile.endpoint && custom == profile.custom &&
+            model == profile.model && modelProtocol == protocol && contextLength == profile.contextLength) return
+        profileId = profile.profileId
+        endpoint = profile.endpoint
         custom = profile.custom
         model = profile.model
-        modelProtocol = profile.protocol.takeIf { model.isNotBlank() }
+        modelProtocol = protocol
         contextLength = profile.contextLength
+        contextManager = AgentContextManager()
+        usageMeasured = false
+        usedTokens = 0
+        estimateJob?.cancel()
+        if (model.isBlank() || endpoint.isBlank() || running) return
+        val history = remainingHistory()
+        val summary = conversationSummary
+        val period = analysis
+        estimateJob = viewModelScope.launch {
+            usedTokens = withContext(Dispatchers.Default) {
+                try {
+                    AgentLoop(client).estimateContext(history, summary, period)
+                } catch (_: IllegalArgumentException) {
+                    // 旧档案的地址可能不完整，等用户补全配置后再估算。
+                    0
+                }
+            }
+        }
     }
 
     fun stop() {
@@ -178,6 +214,7 @@ internal class AgentChatViewModel : ViewModel() {
     }
 
     private fun restore(session: ChatSession) {
+        estimateJob?.cancel()
         if (session.info.id != active.id) input = ""
         active = session.info
         turns.clear()
@@ -286,9 +323,12 @@ internal class AgentChatViewModel : ViewModel() {
         if (canCompact) generate(null)
     }
 
+    // 只在完整问答序列上计数，未完成的气泡不占摘要的轮次，也不重复发送已压缩原文。
+    private fun remainingHistory() = turns.asSequence().mapNotNull { it.pair }.drop(compactedCount).toList()
+
     private fun generate(turn: ChatTurn?) {
-        // 只在完整问答序列上计数，未完成的气泡不占摘要的轮次，也不重复发送已压缩原文。
-        val history = turns.asSequence().mapNotNull { it.pair }.drop(compactedCount).toList()
+        estimateJob?.cancel()
+        val history = remainingHistory()
         compactError = null
         compacting = turn == null
         running = true

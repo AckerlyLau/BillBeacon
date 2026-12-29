@@ -5,6 +5,7 @@
 package net.ankio.auto.utils
 
 import com.google.gson.JsonParser
+import kotlinx.coroutines.flow.toList
 import net.ankio.auto.R
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.AiAPI
@@ -62,7 +63,9 @@ class AiProfilesTest : AppServerTestBase() {
         assertTrue(Setting.credentialKeys.none(prefs::contains))
         PrefManager.useForTest(prefs)
         assertEquals(original, PrefManager.aiProfiles)
-        assertEquals("g1", drive { AgentSettings.client().profile.model })
+        assertEquals(original.last().id, PrefManager.agentAiProfileId)
+        assertEquals("a2", drive { AgentSettings.client().profile.model })
+        assertEquals("g1", PrefManager.apiModel)
         assertEquals("*** ***", LogPrivacy.sessionText("old-accounting old-assistant"))
         PrefManager.activateAiProfile(original.last().id)
         assertEquals("old-assistant", PrefManager.apiKey)
@@ -75,6 +78,7 @@ class AiProfilesTest : AppServerTestBase() {
         assertEquals("anthropic", JsonParser.parseString(rows.getValue(Setting.AI_PROFILES)).asJsonArray[1]
             .asJsonObject["protocol"].asString)
         assertEquals(original.last().id, rows[Setting.AI_ACTIVE_PROFILE_ID])
+        assertEquals(original.last().id, rows[Setting.AI_AGENT_PROFILE_ID])
         assertEquals("a2", rows[Setting.API_MODEL])
         assertFalse(rows.keys.any { it in Setting.credentialKeys })
         assertFalse(rows.values.any { "old-assistant" in it || "old-accounting" in it })
@@ -83,6 +87,8 @@ class AiProfilesTest : AppServerTestBase() {
         assertEquals(listOf(original.first()), PrefManager.aiProfiles)
         assertEquals("old-accounting", PrefManager.apiKey)
         assertTrue(PrefManager.aiProfileKey(original.last().id).isEmpty())
+        assertEquals("", PrefManager.agentAiProfileId)
+        assertEquals("g1", drive { AgentSettings.client().profile.model })
     }
 
     @Test fun assistantOnlyUpgradeNeedsExplicitActivation() {
@@ -93,6 +99,7 @@ class AiProfilesTest : AppServerTestBase() {
             PrefManager.useForTest(prefs)
             assertNull(PrefManager.activeAiProfile())
             assertEquals("old", PrefManager.aiProfiles.single().model)
+            assertEquals("old", drive { AgentSettings.client().profile.model })
         }
         PrefManager.activateAiProfile(PrefManager.aiProfiles.single().id)
         assertEquals("assistant-only", PrefManager.apiKey)
@@ -118,6 +125,76 @@ class AiProfilesTest : AppServerTestBase() {
             assertTrue(runCatching { db.settingDao().set(Setting.AI_PROFILE_KEYS, "{}") }.isFailure)
             assertTrue(runCatching { db.settingDao().set(Setting.API_URI, unsafe) }.isFailure)
             assertFalse(db.settingDao().load().any { "legacy-query-value" in it.value })
+        }
+    }
+
+    @Test fun pinnedSlotSurvivesRecognitionSwitchAndDeletionAndCanFollowAgain() {
+        fun row(id: String) = AiModelProfile(id, id, AiProtocol.OPENAI_CHAT, license.url("/$id").toString(), "m$id")
+        val a = row("a")
+        val b = row("b")
+        val c = row("c")
+        listOf(a, b, c).forEach { PrefManager.saveAiProfile(it, "fixture-key-${it.id}") }
+        assertNull(PrefManager.agentAiProfile())
+        assertEquals(a, PrefManager.effectiveAgentAiProfile()?.first)
+        PrefManager.selectAgentAiProfile("a")
+        PrefManager.activateAiProfile("b")
+        PrefManager.selectAgentAiProfile("unknown")
+        assertEquals("a", PrefManager.agentAiProfileId)
+        assertEquals("fixture-key-b", PrefManager.apiKey)
+        PrefManager.selectAgentAiProfile("c")
+        PrefManager.deleteAiProfile("b")
+        assertEquals(a, PrefManager.activeAiProfile()?.first)
+        assertEquals(c, PrefManager.agentAiProfile()?.first)
+        drive { PrefManager.syncAiSettings() }
+        val rows = drive { db.settingDao().load().associate { it.key to it.value } }
+        assertEquals("a", rows[Setting.AI_ACTIVE_PROFILE_ID])
+        assertEquals("c", rows[Setting.AI_AGENT_PROFILE_ID])
+        assertFalse(rows.values.any { "fixture-key-" in it })
+        assertEquals("*** ***", LogPrivacy.clean("fixture-key-a fixture-key-c"))
+        assertEquals("*** ***", LogPrivacy.sessionText("fixture-key-a fixture-key-c"))
+        PrefManager.selectAgentAiProfile("")
+        assertNull(PrefManager.agentAiProfile())
+        assertFalse(drive { AgentSettings.client().profile.custom })
+        assertEquals("ma", drive { AgentSettings.client().profile.model })
+        PrefManager.selectAgentAiProfile("c")
+        PrefManager.deleteAiProfile("c")
+        assertEquals("", PrefManager.agentAiProfileId)
+        assertEquals(a, PrefManager.effectiveAgentAiProfile()?.first)
+        assertEquals("", PrefManager.aiProfileKey("c"))
+    }
+
+    @Test fun aPinnedAgentAndFollowingClientKeepTheirOwnTargetsAndMaskBothSecrets() {
+        val base = AiModelProfile("receipt", "Receipt", AiProtocol.OPENAI_CHAT, license.url("/read/v1").toString(), "quick")
+        val agent = AiModelProfile("agent", "Assistant", AiProtocol.GEMINI, license.url("/ask/v1beta").toString(), "deep")
+        PrefManager.saveAiProfile(base, "fixture-read-key")
+        PrefManager.saveAiProfile(agent, "fixture-ask-key")
+        PrefManager.selectAgentAiProfile(agent.id)
+        val pinned = drive { AgentSettings.client() }
+        PrefManager.selectAgentAiProfile("")
+        val following = drive { AgentSettings.client() }
+        assertTrue(pinned.profile.custom)
+        assertFalse(following.profile.custom)
+        assertEquals(AiProtocol.GEMINI, pinned.profile.protocol)
+        assertEquals(AiProtocol.OPENAI_CHAT, following.profile.protocol)
+        val prompt = "mask fixture-read-key and fixture-ask-key"
+        license.enqueue(MockResponse().setBody("""{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}"""))
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
+        drive {
+            pinned.stream(prompt).toList()
+            following.stream(prompt).toList()
+        }
+        val first = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        val second = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/ask/v1beta/models/deep:streamGenerateContent?alt=sse", first.path)
+        assertEquals("fixture-ask-key", first.getHeader("x-goog-api-key"))
+        assertNull(first.getHeader("Authorization"))
+        assertEquals("/read/v1/chat/completions", second.path)
+        assertEquals("Bearer fixture-read-key", second.getHeader("Authorization"))
+        assertNull(second.getHeader("x-goog-api-key"))
+        for (request in listOf(first, second)) {
+            val body = request.body.readUtf8()
+            assertTrue("mask *** and ***" in body)
+            assertFalse("fixture-" in body)
         }
     }
 

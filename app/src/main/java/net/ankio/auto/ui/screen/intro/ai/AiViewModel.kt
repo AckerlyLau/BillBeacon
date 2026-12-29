@@ -52,6 +52,10 @@ class AiViewModel : ViewModel() {
         private set
     var activeId by mutableStateOf(PrefManager.activeAiProfileId)
         private set
+    var agentId by mutableStateOf(PrefManager.agentAiProfileId)
+        private set
+    val assistantProfile: AiModelProfile?
+        get() = profiles.find { it.id == agentId.ifEmpty { activeId } }
     var editing by mutableStateOf(false)
         private set
     internal var draft by mutableStateOf(current())
@@ -90,6 +94,7 @@ class AiViewModel : ViewModel() {
     fun cancelEdit() {
         profiles = PrefManager.aiProfiles
         activeId = PrefManager.activeAiProfileId
+        agentId = PrefManager.agentAiProfileId
         loadDraft(current())
         editing = false
     }
@@ -98,6 +103,11 @@ class AiViewModel : ViewModel() {
         if (id == activeId) return
         PrefManager.activateAiProfile(id)
         cancelEdit()
+    }
+
+    fun selectAssistant(id: String) {
+        PrefManager.selectAgentAiProfile(id)
+        agentId = PrefManager.agentAiProfileId
     }
 
     fun delete(id: String) {
