@@ -5,40 +5,28 @@
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path android:pathData="M54,28.8 C57.2,33 60.4,36.4 60.4,40.3 C60.4,44.1 57.6,46.8 54,46.8 C50.4,46.8 47.6,44.1 47.6,40.3 C47.6,36.4 50.8,33 54,28.8 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="52"
-                android:startY="29"
-                android:endX="56"
-                android:endY="46">
-                <item android:offset="0" android:color="#FFE7A6" />
-                <item android:offset="0.55" android:color="#FFCB6B" />
-                <item android:offset="1" android:color="#F1B75A" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M54,35.6 C55.2,37.6 57,39.4 57,41.5 A3,3 0 0,1 51,41.5 C51,39.4 52.8,37.6 54,35.6 Z" />
-    <path
-        android:strokeColor="#EEF0FF"
-        android:strokeWidth="2.9"
-        android:strokeLineCap="round"
-        android:pathData="M63.95,33.29 A12,12 0 0,1 64.79,45.26 M43.21,45.26 A12,12 0 0,1 44.05,33.29" />
-    <path
-        android:strokeColor="#C1C5FF"
-        android:strokeWidth="2.9"
-        android:strokeLineCap="round"
-        android:pathData="M68.34,28.79 A18.2,18.2 0 0,1 70.87,46.82 M37.13,46.82 A18.2,18.2 0 0,1 39.66,28.79" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M44,50.4 H64 A2,2 0 0,1 64,54.4 H44 A2,2 0 0,1 44,50.4 Z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M45.2,57.2 H62.8 L67.71,73.2 H68.2 A2.4,2.4 0 0,1 68.2,78 H39.8 A2.4,2.4 0 0,1 39.8,73.2 H40.29 Z M51.8,64 A2.2,2.2 0 0,1 56.2,64 V68.4 A2.2,2.2 0 0,1 51.8,68.4 Z" />
+    android:viewportWidth="150"
+    android:viewportHeight="150">
+    <group
+        android:scaleX="0.93"
+        android:scaleY="0.93"
+        android:translateX="29"
+        android:translateY="28.6">
+        <path
+            android:pathData="@string/billbeacon_mark_path"
+            android:strokeWidth="9.65"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="12"
+                    android:endX="0"
+                    android:endY="49"
+                    android:startColor="#FFCA61"
+                    android:endColor="#FFFFFF" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

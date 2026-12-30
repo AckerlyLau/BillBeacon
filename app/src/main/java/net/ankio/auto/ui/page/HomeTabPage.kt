@@ -19,16 +19,15 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -66,7 +65,6 @@ import net.ankio.auto.ui.screen.home.home.cards.recent.RecentBillsCard
 import net.ankio.auto.ui.screen.home.home.cards.recent.recentBills
 import net.ankio.auto.ui.screen.home.home.cards.status.StatusCardContent
 import net.ankio.auto.ui.screen.home.home.cards.status.StatusCardViewModel
-import net.ankio.auto.ui.utils.AppUtils
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.CustomTabsHelper
@@ -160,7 +158,6 @@ class HomeTabPage : ComposePage() {
             val canSync by produceState(false, adapter, tick) {
                 value = withContext(Dispatchers.IO) { adapter.supportSyncAssets() }
             }
-            val icon = remember(tick, adapter.pkg) { AppUtils.get(adapter.pkg)?.icon?.toBitmap()?.asImageBitmap() }
             val actions = remember(tick) { homeActions(PrefManager.featureMultiBook, PrefManager.featureAssetManage, PrefManager.featureTag) }
             HomeSection(
                 stringResource(R.string.home_section_shortcuts),
@@ -209,11 +206,13 @@ class HomeTabPage : ComposePage() {
                 )
             }
             HomeSection(stringResource(R.string.home_section_book_app)) {
-                BookAppCard(
-                    adapter.name, adapter.pkg, icon, canSync,
-                    onAppClick = openApp,
-                    onSync = { if (!syncing) confirmSync = true },
-                )
+                key(tick) {
+                    BookAppCard(
+                        adapter.name, adapter.pkg, iconUrl = adapter.icon, showSync = canSync,
+                        onAppClick = openApp,
+                        onSync = { if (!syncing) confirmSync = true },
+                    )
+                }
             }
         }
     }

@@ -2,36 +2,11 @@
 <!-- Copyright (C) 2026 BillBeacon Contributors
      SPDX-License-Identifier: GPL-3.0-only -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M0,0H108V108H0Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="30"
-                android:startY="10"
-                android:endX="78"
-                android:endY="98">
-                <item android:offset="0" android:color="#777ED0" />
-                <item android:offset="0.46" android:color="#50559E" />
-                <item android:offset="1" android:color="#292D65" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:pathData="M0,0H108V108H0Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="54"
-                android:centerY="39"
-                android:gradientRadius="26">
-                <item android:offset="0" android:color="#45FFCE81" />
-                <item android:offset="0.48" android:color="#12FFCE81" />
-                <item android:offset="1" android:color="#00FFCE81" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <path
+        android:fillColor="#555CDA"
+        android:pathData="M0,0H108V108H0Z" />
 </vector>

@@ -30,10 +30,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.BookAppIcon
 import net.ankio.auto.ui.screen.common.Chevron
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.DesignRow
-import net.ankio.auto.ui.screen.common.IconTile
 import net.ankio.auto.ui.screen.common.QuickGrid
 import net.ankio.auto.ui.screen.common.QuickItem
 import net.ankio.theme.AnkioTheme
@@ -88,6 +88,17 @@ fun BookAppCard(
     showSync: Boolean,
     onAppClick: () -> Unit,
     onSync: () -> Unit,
+) = BookAppCard(appName, packageName, "", showSync, onAppClick, onSync, appIcon)
+
+@Composable
+internal fun BookAppCard(
+    appName: String,
+    packageName: String,
+    iconUrl: String,
+    showSync: Boolean,
+    onAppClick: () -> Unit,
+    onSync: () -> Unit,
+    appIcon: ImageBitmap? = null,
 ) {
     val d = AnkioTheme.design
     DesignCard {
@@ -97,7 +108,7 @@ fun BookAppCard(
             modifier = Modifier.testTag(BookCardTags.APP),
             leading = {
                 if (appIcon != null) Image(appIcon, null, Modifier.size(d.dimens.rowAvatar).clip(RoundedCornerShape(d.dimens.rowAvatarRadius)))
-                else IconTile(R.drawable.home_app_book, d.dimens.rowAvatar, d.dimens.rowAvatarRadius)
+                else BookAppIcon(packageName, iconUrl, d.dimens.rowAvatar)
             },
             trailing = {
                 if (showSync) ThemeIconButton(onClick = onSync, modifier = Modifier.testTag(BookCardTags.SYNC)) {

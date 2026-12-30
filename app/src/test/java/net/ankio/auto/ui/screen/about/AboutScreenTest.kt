@@ -84,6 +84,11 @@ class AboutScreenTest {
         val bitmap = BitmapFactory.decodeResource(app.resources, R.drawable.ic_launcher, options)
         assertEquals(512, bitmap.width)
         assertEquals(512, bitmap.height)
+        val irisBlue = Color.rgb(0x55, 0x5c, 0xda)
+        assertEquals(irisBlue, bitmap.getPixel(0, 0))
+        assertGlow(bitmap.getPixel(243, 99), bitmap.getPixel(373, 220))
+        assertEquals(Color.WHITE, bitmap.getPixel(246, 314))
+        assertEquals(irisBlue, bitmap.getPixel(256, 226))
         for (id in listOf(R.mipmap.ic_launcher, R.mipmap.ic_launcher_round)) {
             val icon = app.getDrawable(id) as AdaptiveIconDrawable
             for (layer in listOf(icon.background, icon.foreground, icon.monochrome)) {
@@ -91,15 +96,19 @@ class AboutScreenTest {
                 assertEquals(108, layer!!.intrinsicWidth)
                 assertEquals(108, layer.intrinsicHeight)
             }
-            // 前景与主题单色层都保留火芯、信号弧和透底的门洞。
-            for (layer in listOf(icon.foreground, icon.monochrome)) {
-                val image = requireNotNull(layer).toBitmap(324, 324)
-                assertEquals(Color.WHITE, image.getPixel(54 * 3, 40 * 3))
-                for (x in listOf(36, 42, 66, 72)) {
-                    assertTrue(Color.alpha(image.getPixel(x * 3, 40 * 3)) > 160)
+            assertEquals(irisBlue, icon.background.toBitmap(108, 108).getPixel(54, 54))
+            val foreground = icon.foreground.toBitmap(324, 324)
+            val monochrome = requireNotNull(icon.monochrome).toBitmap(324, 324)
+            assertGlow(foreground.getPixel(52 * 3, 32 * 3), foreground.getPixel(70 * 3, 49 * 3))
+            assertEquals(Color.WHITE, monochrome.getPixel(52 * 3, 32 * 3))
+            assertEquals(Color.WHITE, monochrome.getPixel(70 * 3, 49 * 3))
+            // 两层共用纯白的下半圈和对勾，火尖下方的开口与中心应透底。
+            for (image in listOf(foreground, monochrome)) {
+                for ((x, y) in listOf(35 to 58, 53 to 75, 73 to 59, 46 to 55, 53 to 62)) {
+                    assertEquals(Color.WHITE, image.getPixel(x * 3, y * 3))
                 }
-                assertEquals(Color.WHITE, image.getPixel(48 * 3, 66 * 3))
-                assertEquals(0, Color.alpha(image.getPixel(54 * 3, 66 * 3)))
+                assertEquals(0, Color.alpha(image.getPixel(65 * 3, 44 * 3)))
+                assertEquals(0, Color.alpha(image.getPixel(54 * 3, 50 * 3)))
             }
         }
         for (id in listOf(R.drawable.icon_auto, R.drawable.setting_icon_auto)) {
@@ -107,8 +116,19 @@ class AboutScreenTest {
             assertEquals(24, icon.intrinsicWidth)
             assertEquals(24, icon.intrinsicHeight)
             val image = icon.toBitmap(72, 72)
-            assertTrue(Color.alpha(image.getPixel(36, 19)) > 200)
-            assertEquals(0, Color.alpha(image.getPixel(36, 50)))
+            assertTrue(Color.alpha(image.getPixel(34, 10)) > 200)
+            assertTrue(Color.alpha(image.getPixel(34, 46)) > 200)
+            assertEquals(0, Color.alpha(image.getPixel(36, 32)))
         }
+    }
+
+    private fun assertGlow(tip: Int, shoulder: Int) {
+        // 位图与矢量图在不同像素中心采样，允许少量渐变插值差异。
+        for (color in listOf(tip, shoulder)) {
+            assertEquals(255, Color.alpha(color))
+            assertEquals(255, Color.red(color))
+        }
+        assertTrue(Color.green(tip) in 206..214 && Color.blue(tip) in 114..124)
+        assertTrue(Color.green(shoulder) in 242..250 && Color.blue(shoulder) in 222..232)
     }
 }

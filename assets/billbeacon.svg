@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 280" width="1240" height="280" role="img" aria-labelledby="title desc">
   <!-- Copyright (C) 2026 BillBeacon Contributors. SPDX-License-Identifier: GPL-3.0-only -->
   <title id="title">烽火识账 · BillBeacon</title>
-  <desc id="desc">烽火台和三路信号，汇成一张咖啡消费账单。</desc>
+  <desc id="desc">火焰与记账勾共用一笔，右侧三路信号汇成一张咖啡消费账单。</desc>
   <defs>
     <linearGradient id="sky" x2="1" y2=".3">
       <stop stop-color="#1b1e48"/><stop offset=".56" stop-color="#353973"/><stop offset="1" stop-color="#4c5196"/>
@@ -9,10 +9,10 @@
     <radialGradient id="light">
       <stop stop-color="#9299fe" stop-opacity=".55"/><stop offset="1" stop-color="#959cff" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="tile" x1=".2" y1="0" x2=".72" y2="1">
-      <stop stop-color="#8087df"/><stop offset=".5" stop-color="#50559e"/><stop offset="1" stop-color="#303470"/>
+    <linearGradient id="flame" gradientUnits="userSpaceOnUse" x1="0" y1="12" x2="0" y2="49">
+      <stop stop-color="#FFCA61"/><stop offset="1" stop-color="#FFFFFF"/>
     </linearGradient>
-    <linearGradient id="flame" x2=".2" y2="1">
+    <linearGradient id="badge" x2=".2" y2="1">
       <stop stop-color="#ffe7a6"/><stop offset=".58" stop-color="#ffcb6b"/><stop offset="1" stop-color="#f1b75a"/>
     </linearGradient>
     <linearGradient id="paper" x2=".9" y2="1">
@@ -27,17 +27,9 @@
       <circle cx="982" cy="150" r="175"/><circle cx="982" cy="150" r="211"/><circle cx="982" cy="150" r="247"/>
     </g>
     <g transform="translate(65 53)">
-      <rect y="8" width="174" height="174" rx="50" fill="#161943" opacity=".44"/>
-      <rect width="174" height="174" rx="50" fill="url(#tile)" stroke="#c8ceff" stroke-opacity=".48" stroke-width="2"/>
-      <g transform="translate(87 87) scale(2.42) translate(-54 -54)" fill="#fff">
-        <path fill="url(#flame)" d="M54 28.8C57.2 33 60.4 36.4 60.4 40.3C60.4 44.1 57.6 46.8 54 46.8C50.4 46.8 47.6 44.1 47.6 40.3C47.6 36.4 50.8 33 54 28.8Z"/>
-        <path d="M54 35.6C55.2 37.6 57 39.4 57 41.5A3 3 0 0 1 51 41.5C51 39.4 52.8 37.6 54 35.6Z"/>
-        <g fill="none" stroke-width="2.9" stroke-linecap="round">
-          <path stroke="#eef0ff" d="M63.95 33.29A12 12 0 0 1 64.79 45.26M43.21 45.26A12 12 0 0 1 44.05 33.29"/>
-          <path stroke="#c1c5ff" d="M68.34 28.79A18.2 18.2 0 0 1 70.87 46.82M37.13 46.82A18.2 18.2 0 0 1 39.66 28.79"/>
-        </g>
-        <path d="M44 50.4H64a2 2 0 0 1 0 4H44a2 2 0 0 1 0 -4Z"/>
-        <path fill-rule="evenodd" d="M45.2 57.2H62.8L67.71 73.2H68.2a2.4 2.4 0 0 1 0 4.8H39.8a2.4 2.4 0 0 1 0 -4.8H40.29ZM51.8 64a2.2 2.2 0 0 1 4.4 0v4.4a2.2 2.2 0 0 1 -4.4 0Z"/>
+      <rect width="174" height="174" rx="50" fill="#555CDA"/>
+      <g transform="scale(1.74) translate(4 3.6) scale(.93)">
+        <path d="M37.66 51.76Q43.38 56.31 47.36 62.13C56.06 49.26 70.41 37.91 74.07 42.42C77.46 46.59 78.41 52.72 77.6 58C75.50 71.71 63.39 80.94 48.67 80.94C32.65 80.94 20.88 70.24 20.88 55.28C20.88 36.63 43.55 34.47 46.70 16.93Q55.35 19.43 60.72 27.46" fill="none" stroke="url(#flame)" stroke-width="9.65" stroke-linecap="round" stroke-linejoin="round"/>
       </g>
     </g>
     <text x="284" y="141" font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-weight="700" font-size="84" letter-spacing="5" fill="#fff">烽火识账</text>
@@ -62,7 +54,7 @@
       <text x="887" y="192" font-family="system-ui,sans-serif" font-size="44" font-weight="700" fill="#262950">−¥18.00</text>
     </g>
     <circle cx="1110" cy="192" r="41" fill="#353975" opacity=".32"/>
-    <circle cx="1110" cy="186" r="39" fill="url(#flame)"/>
+    <circle cx="1110" cy="186" r="39" fill="url(#badge)"/>
     <path d="M1092 187l12 12 25-27" fill="none" stroke="#393058" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

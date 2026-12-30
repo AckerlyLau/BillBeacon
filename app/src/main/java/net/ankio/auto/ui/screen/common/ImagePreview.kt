@@ -33,7 +33,7 @@ const val IMAGE_PREVIEW_TAG = "image_preview"
 @Composable
 fun ImagePreview(src: String?, modifier: Modifier = Modifier) {
     AsyncImage(
-        model = src?.ifBlank { null },
+        model = rememberImageModel(src),
         contentDescription = null,
         contentScale = ContentScale.Fit,
         modifier = modifier.testTag(IMAGE_PREVIEW_TAG).fillMaxWidth()

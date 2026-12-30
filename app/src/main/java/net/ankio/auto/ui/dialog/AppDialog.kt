@@ -16,7 +16,11 @@ package net.ankio.auto.ui.dialog
 
 import android.content.Context
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import net.ankio.auto.BuildConfig
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.apppick.AppClick
@@ -34,8 +38,13 @@ class AppDialog internal constructor(context: Context) : ComposeSheetDialog(cont
 
     @Composable
     override fun Content() {
-        val apps = remember {
-            AppAdapterManager.adapterList().map { AppEntry(it.pkg, it.name, it.desc, it.icon, it.link, ctx.isAppInstalled(it.pkg)) }
+        val apps by produceState<List<AppEntry>>(emptyList()) {
+            value = withContext(Dispatchers.IO) {
+                AppAdapterManager.adapterList().map {
+                    val installed = it.pkg == BuildConfig.APPLICATION_ID || ctx.isAppInstalled(it.pkg)
+                    AppEntry(it.pkg, it.name, it.desc, it.icon, it.link, installed)
+                }
+            }
         }
         AppPicker(apps, PrefManager.bookApp) { click ->
             when (click) {

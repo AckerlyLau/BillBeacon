@@ -15,8 +15,6 @@
 
 package net.ankio.auto.ui.screen.intro.app
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +28,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -42,22 +39,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.SubcomposeAsyncImage
-import net.ankio.auto.ui.screen.common.IconTile
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.adapter.IAppAdapter
 import net.ankio.auto.ui.components.CardGroupSpacer
 import net.ankio.auto.ui.components.ExpandableCard
 import net.ankio.auto.ui.components.cardPosition
+import net.ankio.auto.ui.screen.common.BookAppIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemePrimaryButton
@@ -136,29 +129,7 @@ private fun AppScreenContent(
                     expanded = selectedIndex == i,
                     position = cardPosition(i, apps.size),
                     onClick = { onCardClick(i) },
-                    iconContent = {
-                        if (app.icon.startsWith("http")) {
-                            SubcomposeAsyncImage(
-                                model = app.icon,
-                                contentDescription = null,
-                                loading = { IconTile(Icons.Filled.AccountBalance, size = 48.dp) },
-                                error = { IconTile(Icons.Filled.AccountBalance, size = 48.dp) },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(R.drawable.ic_launcher),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                    }
+                    iconContent = { BookAppIcon(app.pkg, app.icon, 48.dp) },
                 ) {
                     ThemeText(
                         text = app.desc,

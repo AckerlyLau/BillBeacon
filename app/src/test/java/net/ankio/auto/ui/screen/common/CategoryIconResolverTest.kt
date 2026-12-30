@@ -484,7 +484,7 @@ class CategoryIconIntegrationTest : AppServerTestBase() {
         license.enqueue(MockResponse().setHeader("Content-Type", "image/webp").setBody(Buffer().write(webp)))
         license.enqueue(MockResponse().setResponseCode(404))
         license.enqueue(MockResponse().setBody(Buffer().write(ByteArray(2 * 1024 * 1024 + 1))))
-        fun load(path: String) = drive { app.imageLoader.execute(categoryImageRequest(app, license.url(path))) }
+        fun load(path: String) = drive { app.imageLoader.execute(httpImageRequest(app, license.url(path))) }
         assertTrue(load("/valid") is SuccessResult)
         assertTrue(load("/missing") is ErrorResult)
         assertTrue(load("/oversized") is ErrorResult)

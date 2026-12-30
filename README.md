@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.3-50559E?style=flat-square" alt="BillBeacon v1.3.3"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.4-50559E?style=flat-square" alt="BillBeacon v1.3.4"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.3.3**　[让 AI 帮你配分类图标](#ai-匹配分类图标)。从 97 枚内置彩绘图标里挑一个，或一次补齐账本中缺少图标的分类。系统自动识账用识别模型，主动生成报告、选图标用 AI 助手模型。
+**v1.3.4**　启用全新「记一笔」单笔火焰对勾应用图标。修复记账应用选择弹层、引导页与首页图标加载，优先显示本机已安装应用图标，并为全应用补齐 Coil 3 远程图标抓取与磁盘缓存。
 
 ## 核心功能
 
@@ -69,7 +69,7 @@
   <sub>外币账单编辑　·　双栏分类选择　·　97 枚内置彩绘图标</sub>
 </p>
 
-Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。分类编辑、技能库、AI 配置和关于页取自 v1.3.3，冲突对比取自 v1.3.1，通知设置取自 v1.3.0，其余界面取自 v1.2.9。账本、通知、模型档案与对话均为演示数据。点击图片可查看原图。
+Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。首页与关于页已同步 v1.3.4 新版图标，分类编辑、技能库和 AI 配置取自 v1.3.3，冲突对比取自 v1.3.1，通知设置取自 v1.3.0，其余界面取自 v1.2.9。账本、通知、模型档案与对话均为演示数据。点击图片可查看原图。
 
 ## 快速开始
 
@@ -347,11 +347,12 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.3.3**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.2 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.3 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.3.4**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.3 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.4 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **v1.3.3** | 新增 48 枚彩绘图标，共 97 枚。支持 [AI 单选推荐与批量匹配](#ai-匹配分类图标)。财务报告改用 AI 助手模型，配置页可查看两种模型的用途。 |
+| **v1.3.4** | 全新「记一笔」火焰对勾应用图标（桌面、自适应、单色与状态栏统一）。修复首页、选择弹层和引导页记账应用图标为空，补齐 Coil 3 全局 HTTP(S) 图片抓取与缓存，显式声明四个外部记账应用包可见性。 |
+| v1.3.3 | 新增 48 枚彩绘图标，共 97 枚。支持 [AI 单选推荐与批量匹配](#ai-匹配分类图标)。财务报告改用 AI 助手模型，配置页可查看两种模型的用途。 |
 | v1.3.2 | [模型额度与计费](#模型额度与计费)支持四协议用量统计、周期提醒和超额暂停后台 AI。临时限流自动重试，后台异常提醒可直达 AI 配置。 |
 | **v1.3.1** | [冲突复核](#多源自动合并与去重)新增「两笔都不保留」。修复离线忽略后仍待复核、URI 降级记账后同额原单误占回执的问题。 |
 | v1.3.0 | [记账结果通知与实时更新胶囊](#点击记账结果通知)可选择打开当前记账软件、烽火账单页或已提交记录。升级后沿用原有点击行为。 |
@@ -372,7 +373,7 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 <p align="center">
   <a href="assets/backup.png"><img src="assets/backup.png" alt="数据管理页，加密新备份已开启，备份中包含服务凭据已关闭" width="42%"></a>
-  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.3、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
+  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
   <br>
   <sub>本地备份与加密选项　·　版本、源码与上游致谢</sub>
 </p>

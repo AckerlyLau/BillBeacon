@@ -27,6 +27,11 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <queries>
+        <!-- 即使系统限制读取应用列表，也允许查询和启动支持的外部记账软件。 -->
+        <package android:name="com.wangc.bill" />
+        <package android:name="com.mutangtech.qianji" />
+        <package android:name="kylec.me.lightbookkeeping" />
+        <package android:name="com.cxincx.xxjz" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

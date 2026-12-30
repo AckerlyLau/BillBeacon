@@ -18,9 +18,12 @@ package net.ankio.auto
 import org.ezbook.server.ledger.yimu.analysisLedger
 import net.ankio.auto.http.ClientConfig
 import net.ankio.auto.http.ClientLogger
+import net.ankio.auto.http.HttpImageFetcher
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +60,11 @@ lateinit var autoApp: App
 /**
  * 应用程序主类 - 只负责核心初始化
  */
-open class App : Application() {
+open class App : Application(), SingletonImageLoader.Factory {
+
+    override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
+        .components { add(HttpImageFetcher) }
+        .build()
 
     companion object {
         fun pruneBillCache() = CoreRuntime.pruneBillCache(

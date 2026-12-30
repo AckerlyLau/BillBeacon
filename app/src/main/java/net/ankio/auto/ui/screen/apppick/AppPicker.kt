@@ -14,24 +14,30 @@
  */
 package net.ankio.auto.ui.screen.apppick
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.UrlIcon
+import net.ankio.auto.ui.screen.common.BookAppIcon
+import net.ankio.auto.ui.screen.common.StatusTag
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeText
@@ -51,21 +57,31 @@ fun appClick(e: AppEntry): AppClick = if (!e.installed && e.link.isNotEmpty()) A
 
 @Composable
 fun AppPicker(apps: List<AppEntry>, selected: String, onClick: (AppClick) -> Unit) {
-    val c = AnkioTheme.colorScheme
-    val t = AnkioTheme.textStyles
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+    val d = AnkioTheme.design
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(apps, key = { it.pkg }) { a ->
-            Row(Modifier.fillMaxWidth().testTag(AppPickerTags.row(a.pkg)).clickable { onClick(appClick(a)) }
-                .padding(vertical = 10.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                UrlIcon(a.icon.takeIf { it.startsWith("http") }, R.drawable.ic_launcher,
-                    Modifier.size(40.dp).alpha(if (a.installed) 1f else 0.45f))
-                Column(Modifier.weight(1f)) {
-                    ThemeText(a.name, t.body1, c.onSurface)
-                    ThemeText(a.desc, t.footnote1, c.onSurfaceVariant)
-                    ThemeText(a.pkg, t.footnote2, c.onSurfaceVariant)
+            val checked = a.pkg == selected
+            Row(
+                Modifier.fillMaxWidth().testTag(AppPickerTags.row(a.pkg))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (checked) d.colors.accentSoft else Color.Transparent)
+                    .toggleable(checked, role = Role.Checkbox) { onClick(appClick(a)) }.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                BookAppIcon(a.pkg, a.icon, 42.dp, a.installed)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ThemeText(a.name, d.type.rowTitle, d.colors.text, Modifier.weight(1f, fill = false))
+                        if (!a.installed) {
+                            StatusTag(stringResource(R.string.recognition_rules_uninstalled),
+                                d.colors.muted, d.colors.muted.copy(alpha = 0.1f))
+                        }
+                    }
+                    ThemeText(a.desc, d.type.rowSub, d.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    ThemeText(a.pkg, d.type.caption, d.colors.muted)
                 }
-                ThemeCheckbox(checked = a.pkg == selected, onCheckedChange = { onClick(appClick(a)) })
+                ThemeCheckbox(checked = checked, onCheckedChange = null)
             }
         }
     }

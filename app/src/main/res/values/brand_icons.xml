@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <!-- 「记一笔」的火焰和对勾是一条连续路径，启动图标与状态栏图标共用。 -->
+    <string name="billbeacon_mark_path" translatable="false">M37.66 51.76Q43.38 56.31 47.36 62.13C56.06 49.26 70.41 37.91 74.07 42.42C77.46 46.59 78.41 52.72 77.6 58C75.50 71.71 63.39 80.94 48.67 80.94C32.65 80.94 20.88 70.24 20.88 55.28C20.88 36.63 43.55 34.47 46.70 16.93Q55.35 19.43 60.72 27.46</string>
+    <item type="drawable" name="setting_icon_auto">@drawable/icon_auto</item>
+</resources>

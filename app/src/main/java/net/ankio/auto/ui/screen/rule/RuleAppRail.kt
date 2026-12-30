@@ -5,7 +5,6 @@
 
 package net.ankio.auto.ui.screen.rule
 
-import android.content.pm.PackageManager
 import android.provider.Telephony
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -31,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -41,10 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.launcherIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeText
@@ -128,7 +126,7 @@ private fun AppIcon(app: RuleApp, icons: LruCache<String, ImageBitmap>) {
                 val pkg = if (app.pkg == "com.android.phone") {
                     runCatchingExceptCancel { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
                 } else app.pkg
-                pkg?.let { context.packageManager.ruleIcon(it, size) }
+                pkg?.let { context.packageManager.launcherIcon(it, size) }
             }?.also { icons.put(app.pkg, it) }
         }
     }.value else null
@@ -148,11 +146,3 @@ private fun AppIcon(app: RuleApp, icons: LruCache<String, ImageBitmap>) {
         else ThemeText(app.name.take(1).uppercase(), d.type.rowTitle, foreground)
     }
 }
-
-/** 桌面入口可以有自己的图标。无入口或无法加载时继续尝试应用本身的图标。 */
-private suspend fun PackageManager.ruleIcon(pkg: String, size: Int): ImageBitmap? =
-    runCatchingExceptCancel {
-        getLaunchIntentForPackage(pkg)?.component?.let { getActivityIcon(it).toBitmap(size, size).asImageBitmap() }
-    }.getOrNull() ?: runCatchingExceptCancel {
-        getApplicationIcon(pkg).toBitmap(size, size).asImageBitmap()
-    }.getOrNull()
