@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.RowDivider
+import net.ankio.auto.ui.screen.common.SectionLabel
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
@@ -91,7 +92,7 @@ private val AiProtocol.example: String get() = when (this) {
 }
 
 @Composable
-fun AiSettingsForm(vm: AiViewModel) {
+fun AiSettingsForm(vm: AiViewModel, onTestTools: (() -> Unit)? = null) {
     DisposableEffect(vm) { onDispose { vm.cancelRequest() } }
     AiSettingsFormContent(
         name = vm.draft.name,
@@ -109,7 +110,9 @@ fun AiSettingsForm(vm: AiViewModel) {
         onFetchModels = vm::fetchModels,
         onTestTextAi = vm::testTextAi,
         onTestVisionAi = vm::testVisionAi,
+        onTestTools = onTestTools,
         loading = vm.isLoading,
+        testing = vm.testing,
         fetchError = vm.fetchError,
         keyCleared = vm.keyCleared,
         billing = { AiBillingForm(vm.draft.billing, vm::updateBilling) },
@@ -136,11 +139,14 @@ internal fun AiSettingsFormContent(
     loading: Boolean = false,
     fetchError: AiNotice? = null,
     keyCleared: Boolean = false,
+    onTestTools: (() -> Unit)? = null,
+    testing: Boolean = false,
     billing: @Composable () -> Unit = {},
 ) {
     val d = AnkioTheme.design
     val protocol = AiProtocol.from(provider)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (onTestTools != null) SectionLabel(stringResource(R.string.ai_profile_details))
         DesignCard {
             Column(Modifier.padding(horizontal = d.dimens.cardPadding)) {
                 FormRow(stringResource(R.string.ai_profile_name), AiFormTags.NAME) {
@@ -165,8 +171,10 @@ internal fun AiSettingsFormContent(
                     InlineField(token, onTokenChange, stringResource(R.string.ai_profile_key_hint),
                         password = true, label = R.string.ai_token_hint)
                 }
-                if (keyCleared) ThemeText(stringResource(R.string.ai_key_cleared),
-                    d.type.caption, d.colors.muted, Modifier.padding(bottom = 10.dp))
+                if (keyCleared || onTestTools != null) {
+                    ThemeText(stringResource(if (keyCleared) R.string.ai_key_cleared else R.string.agent_key_note),
+                        d.type.caption, d.colors.muted, Modifier.padding(bottom = 10.dp))
+                }
                 RowDivider(0.dp)
                 FormRow(stringResource(R.string.ai_model_hint), AiFormTags.MODEL, longValue = true) {
                     InlineField(model, onModelChange, "model", modifier = Modifier.weight(1f), label = R.string.ai_model_hint)
@@ -188,38 +196,75 @@ internal fun AiSettingsFormContent(
                             Modifier.size(20.dp), tint = d.colors.accent)
                     }
                 }
-                if (loading || fetchError != null) {
+                if (!testing && (loading || fetchError != null)) {
                     ThemeText(fetchError?.text() ?: stringResource(R.string.loading), d.type.caption,
                         if (loading) d.colors.accent else d.colors.danger, Modifier.padding(bottom = 10.dp))
                 }
             }
         }
-        AiTestActions(testResult, loading, onTestTextAi, onTestVisionAi)
+        if (onTestTools == null) {
+            TestButtons(loading, onTestTextAi, onTestVisionAi)
+            TestResult(testResult, testing)
+        } else {
+            DesignCard {
+                Column(Modifier.padding(d.dimens.cardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemeText(stringResource(R.string.ai_profile_tests), d.type.cardTitle, d.colors.text)
+                    ThemeText(stringResource(R.string.ai_probe_draft), d.type.rowSub, d.colors.muted)
+                    TestButtons(loading, onTestTextAi, onTestVisionAi, onTestTools)
+                    TestResult(testResult, testing)
+                }
+            }
+        }
         billing()
     }
 }
 
 @Composable
-internal fun AiTestActions(
-    testResult: AiTestResult?, loading: Boolean, onTestTextAi: () -> Unit, onTestVisionAi: () -> Unit,
+private fun TestButtons(
+    loading: Boolean, onText: () -> Unit, onVision: () -> Unit, onTools: (() -> Unit)? = null,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ThemeSecondaryButton(onClick = onTestTextAi, text = stringResource(R.string.pref_ai_test_text),
-            modifier = Modifier.weight(1f), enabled = !loading)
-        ThemePrimaryButton(onClick = onTestVisionAi, text = stringResource(R.string.pref_ai_test_vision),
-            modifier = Modifier.weight(1f), enabled = !loading)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = maxWidth < 220.dp * LocalDensity.current.fontScale
+        val buttons: @Composable (Modifier) -> Unit = { modifier ->
+            ThemeSecondaryButton(onText, stringResource(R.string.pref_ai_test_text),
+                modifier.testTag(AiFormTags.TEXT), enabled = !loading)
+            val vision = modifier.testTag(AiFormTags.VISION)
+            if (onTools == null) {
+                ThemePrimaryButton(onVision, stringResource(R.string.pref_ai_test_vision), vision, enabled = !loading)
+            } else {
+                ThemeSecondaryButton(onVision, stringResource(R.string.pref_ai_test_vision), vision, enabled = !loading)
+            }
+        }
+        if (stack) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
+        else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons(Modifier.weight(1f)) }
     }
-    if (testResult != null) {
+    if (onTools != null) {
+        ThemeSecondaryButton(onTools, stringResource(R.string.agent_probe),
+            Modifier.fillMaxWidth().testTag(AiFormTags.TOOLS), enabled = !loading)
+    }
+}
+
+@Composable
+private fun TestResult(result: AiTestResult?, testing: Boolean) {
+    if (testing) {
+        val d = AnkioTheme.design
+        ThemeText(stringResource(R.string.loading), d.type.rowSub, d.colors.accent)
+    } else if (result != null) {
         AiResultCard(
             title = stringResource(R.string.ai_test_result),
-            message = when (testResult) {
+            message = when (result) {
                 AiTestResult.NoConfig -> stringResource(R.string.ai_test_no_config)
-                is AiTestResult.Success -> stringResource(R.string.ai_test_success_message) + "\n\n" + testResult.response
-                is AiTestResult.Failed -> testResult.issue.text()
+                is AiTestResult.Success -> stringResource(R.string.ai_test_success_message) + "\n\n" + result.response
+                is AiTestResult.Failed -> result.issue.text()
                 is AiTestResult.VisionUnsupported ->
-                    stringResource(R.string.ai_test_vision_unsupported, testResult.response)
+                    stringResource(R.string.ai_test_vision_unsupported, result.response)
+                is AiTestResult.Tools -> stringResource(if (result.native) R.string.agent_native_ok else R.string.agent_react_ok)
             },
-            success = testResult is AiTestResult.Success,
+            success = when (result) {
+                is AiTestResult.Success -> true
+                is AiTestResult.Tools -> if (result.native) true else null
+                else -> false
+            },
             modifier = Modifier.testTag(AiFormTags.RESULT),
         )
     }
@@ -232,6 +277,9 @@ object AiFormTags {
     const val TOKEN = "ai_form_token"
     const val MODEL = "ai_form_model"
     const val FETCH = "ai_form_fetch"
+    const val TEXT = "ai_form_text"
+    const val VISION = "ai_form_vision"
+    const val TOOLS = "ai_form_tools"
     const val RESULT = "ai_form_result"
 }
 

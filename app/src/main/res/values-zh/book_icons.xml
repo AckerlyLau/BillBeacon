@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_duplicate_name">账本名称已存在，请换个名称</string>
+    <string name="book_icon_album">从相册选图</string>
+    <string name="book_icon_auto">按名称匹配</string>
+    <string name="book_icon_custom">自定义图片</string>
+    <string name="book_icon_automatic">自动匹配 · %1$s</string>
+    <string name="book_icon_search">搜索账本图标</string>
+    <string name="book_icon_empty">没有匹配的图标，试试其他关键词</string>
+    <string name="book_label_daily">日常生活</string>
+    <string name="book_label_food">餐饮吃喝</string>
+    <string name="book_label_shopping">大额购物</string>
+    <string name="book_label_reimburse">报销</string>
+    <string name="book_label_advance">预付垫付</string>
+    <string name="book_label_family">家庭</string>
+    <string name="book_label_couple">情侣恋爱</string>
+    <string name="book_label_baby">宝宝育儿</string>
+    <string name="book_label_pet">宠物</string>
+    <string name="book_label_home">居家租房</string>
+    <string name="book_label_renovation">装修买房</string>
+    <string name="book_label_wedding">婚礼</string>
+    <string name="book_label_car">养车出行</string>
+    <string name="book_label_travel">旅行度假</string>
+    <string name="book_label_work">工作职场</string>
+    <string name="book_label_side_hustle">副业兼职</string>
+    <string name="book_label_business">生意店铺</string>
+    <string name="book_label_study">学习考证</string>
+    <string name="book_label_medical">健康医疗</string>
+    <string name="book_label_fitness">运动健身</string>
+    <string name="book_label_gift">人情礼金</string>
+    <string name="book_label_hobby">兴趣娱乐</string>
+    <string name="book_label_digital">数码装备</string>
+    <string name="book_label_savings">储蓄攒钱</string>
+    <string name="book_label_invest">投资理财</string>
+    <string name="book_label_debt">债务还贷</string>
+    <string name="book_label_shared">公共分摊</string>
+    <string name="book_label_other">其他综合</string>
+</resources>

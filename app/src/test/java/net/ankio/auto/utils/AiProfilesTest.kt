@@ -26,8 +26,13 @@ import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.ai.AiUsageSnapshot
 import org.ezbook.server.ai.TokenUsage
+import org.ezbook.server.ai.tools.AssetIconTool
+import org.ezbook.server.ai.tools.BookIconTool
 import org.ezbook.server.ai.tools.CategoryIconTool
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.AssetsType
+import org.ezbook.server.constant.AssetIconCatalog
+import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.runtime.CoreRuntime
@@ -70,6 +75,27 @@ class AiProfilesTest : AppServerTestBase() {
         val user = messages[1].asJsonObject["content"].asString
         assertTrue("饮料" in user && "茶铺" in user && "支出" in user)
         assertEquals(TokenUsage(1055, 0, 2), AiUsageLedger.snapshot(chat).tokens)
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"[\"food\",\"daily\"]"}}],
+            "usage":{"prompt_tokens":50,"completion_tokens":3}}"""))
+        assertEquals(listOf("food", "daily"), drive { BookIconTool.suggest("吃喝拉撒").map { it.key } })
+        val book = checkNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/chat/v1/chat/completions", book.path)
+        val prompts = JsonParser.parseString(book.body.readUtf8()).asJsonObject["messages"].asJsonArray
+        val choices = prompts[0].asJsonObject["content"].asString
+        BookIconCatalog.entries.forEach { assertTrue("${it.key} | ${it.zhName} |" in choices) }
+        assertEquals("""{"name":"吃喝拉撒"}""", prompts[1].asJsonObject["content"].asString)
+        assertEquals(TokenUsage(1105, 0, 5), AiUsageLedger.snapshot(chat).tokens)
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"[\"credit_card\",\"bank_card\"]"}}],
+            "usage":{"prompt_tokens":36,"completion_tokens":4}}"""))
+        val picks = drive { AssetIconTool.suggest("日常卡 1234567890123456", AssetsType.CREDIT) }
+        assertEquals(listOf("credit_card", "bank_card"), picks.map { it.key })
+        val card = checkNotNull(license.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("/chat/v1/chat/completions", card.path)
+        val input = JsonParser.parseString(card.body.readUtf8()).asJsonObject["messages"].asJsonArray
+        val assetCatalog = input[0].asJsonObject["content"].asString
+        AssetIconCatalog.entries.forEach { assertTrue("${it.key} | ${it.zhName} |" in assetCatalog) }
+        assertEquals("""{"name":"日常卡 ***","type":"信用账户"}""", input[1].asJsonObject["content"].asString)
+        assertEquals(TokenUsage(1141, 0, 9), AiUsageLedger.snapshot(chat).tokens)
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
         assertEquals("ok", drive { AiManager.getInstance().request("分类", "茶铺").getOrThrow() })
         assertEquals("/rec/v1/chat/completions", license.takeRequest(2, TimeUnit.SECONDS)?.path)

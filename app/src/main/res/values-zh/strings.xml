@@ -149,7 +149,6 @@
     <string name="currency_label">货币</string>
     <string name="asset_name_hint">输入资产名称</string>
     <string name="asset_name_empty">资产名称不能为空</string>
-    <string name="asset_icon_empty">请选择资产图标</string>
     <string name="asset_not_found">找不到资产</string>
     <string name="asset_load_failed">加载资产失败</string>
     <string name="save_asset_success">资产保存成功</string>
@@ -336,11 +335,11 @@
     <string name="setting_ai_config">AI 配置</string>
     <string name="setting_ai_config_summary">管理模型档案与账务助手设置</string>
     <string name="ai_config_base">模型档案库</string>
-    <string name="ai_config_shared_note">点选档案切换识别模型。对话、报告与选图标用 AI 助手模型。</string>
+    <string name="ai_config_shared_note">点击档案可编辑或测试，切换模型请用上方下拉框。</string>
     <string name="ai_profile_usage">两种模型如何分工？</string>
     <string name="ai_profile_automatic">系统自动发起\n识别账单文本与截图、自动分类与一木分类复核、映射资产、匹配一木退款。</string>
     <string name="ai_profile_manual">你主动发起，未单独指定时跟随识别模型\n对话与技能、财务报告与深入分析、编写和调整规则、分类迁移清理、单个或批量选图标。</string>
-    <string name="agent_options">AI 账务助手</string>
+    <string name="agent_options">AI 助手对话参数</string>
     <string name="setting_ai_feature_available">启用 AI 功能</string>
     <string name="setting_ai_feature_available_summary">AI 功能总开关，关闭后将禁用识别与分析</string>
     <string name="ai_test_connection">测试连接</string>
@@ -383,7 +382,7 @@
     <string name="setting_duplicated">重复账单提示</string>
     <string name="setting_duplicated_summary">自动合并重复账单时显示提示，可点按撤销合并。</string>
     <string name="income_reimbursement_info">报销 - %s</string>
-    <string name="income_refund_info">退款 - %s</string>
+    <string name="income_refund_info">退款 · %s</string>
     <string name="refund">退款</string>
     <string name="item_wait_sync">待同步</string>
     <string name="item_wait_edit">待编辑</string>
@@ -622,7 +621,6 @@
     <string name="parent_category_label">父分类</string>
     <string name="no_parent_category">无父级（顶级）</string>
     <string name="book_info_label">账本</string>
-    <string name="search_icon_hint">按名称或关键词搜索图标</string>
     <string name="category_icon_search">搜索图标</string>
     <string name="category_icon_suggest">AI 帮我选</string>
     <string name="category_icon_picking">正在匹配图标…</string>
@@ -1477,9 +1475,9 @@
     <string name="agent_compact_threshold">压缩阈值</string>
     <string name="agent_threshold_invalid">请输入 50 至 95 之间的整数。</string>
     <string name="agent_trigger_tokens">预留回复空间后，达到 %1$d tokens 时自动压缩。</string>
-    <string name="agent_temperature">温度（0.0–1.5）</string>
+    <string name="agent_temperature">温度（0–1.5）</string>
     <string name="agent_thinking">深度思考模式</string>
-    <string name="agent_thinking_note">使用所选模型支持的推理选项，可能增加用时与费用。</string>
+    <string name="agent_thinking_note">启用模型推理后，耗时和费用可能增加。</string>
     <string name="agent_mode">工具调用方式</string>
     <string name="agent_auto">自动检测</string>
     <string name="agent_native">优先使用原生工具</string>

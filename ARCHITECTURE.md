@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.3。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.5。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -80,11 +80,11 @@ flowchart TD
 | 识别模型 | `AI_ACTIVE_PROFILE_ID` → `activeAiProfile()` | `bindAi()` 安装档案与密钥提供者。[AiManager.getInstance()](core/src/main/java/org/ezbook/server/ai/AiManager.kt) 用于自动文本与视觉识账、分类和一木复核、资产映射、退款匹配。 |
 | AI 助手模型 | `AI_AGENT_PROFILE_ID` → `effectiveAgentAiProfile()`。空 ID 跟随识别模型。 | [AgentSettings.client()](app/src/main/java/net/ankio/auto/ui/page/settings/AiConfigPage.kt) 读取助手参数和生效档案，由 [AgentProfileResolver.resolve(options, selected)](core/src/main/java/org/ezbook/server/agent/AgentProfileResolver.kt) 组装 `AgentLlmClient`。无档案时保留旧配置解析路径。 |
 
-[App](app/src/main/java/net/ankio/auto/App.kt) 在恢复待处理报告前调用 `PrefManager.bindAi()`，向 `CoreRuntime` 安装两种用途的档案提供者。[AnalysisTaskService](core/src/main/java/org/ezbook/server/analysis/AnalysisTaskService.kt) 创建用户要求的财务报告，[CategoryIconTool](core/src/main/java/org/ezbook/server/ai/tools/CategoryIconTool.kt) 为单个分类推荐图标。两者用 `AiManager.assistant()` 取得生效的助手档案。报告解析失败重试时沿用同一快照。两条路径都计入该档案用量，错误交由报告或编辑页呈现，后台暂停开关与后台错误通知不参与。
+[App](app/src/main/java/net/ankio/auto/App.kt) 在恢复待处理报告前调用 `PrefManager.bindAi()`，向 `CoreRuntime` 安装两种用途的档案提供者。[AnalysisTaskService](core/src/main/java/org/ezbook/server/analysis/AnalysisTaskService.kt) 创建用户要求的财务报告，[CategoryIconTool](core/src/main/java/org/ezbook/server/ai/tools/CategoryIconTool.kt)、[BookIconTool](core/src/main/java/org/ezbook/server/ai/tools/BookIconTool.kt) 与 [AssetIconTool](core/src/main/java/org/ezbook/server/ai/tools/AssetIconTool.kt) 分别为单个分类、账本和资产推荐图标。这些入口通过 `AiManager.assistant()` 取得生效的助手档案。报告解析失败重试时沿用同一快照。这些请求都计入该档案用量，错误交由报告或编辑页呈现，后台暂停开关与后台错误通知不参与。
 
 [AiProfilePicker](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiProfilePicker.kt) 供配置页和聊天页复用。显式选择与识别相同的档案也会固定其 ID。删除或恢复后无效的助手 ID 归为空串。旧的独立助手配置在旧格式迁移分支创建单独档案并绑定。
 
-配置页的文本与视觉测试面向识别模型，上限获取与工具探测面向生效的 AI 助手模型。编辑时四项都改用草稿。[AiViewModel](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 将草稿与已保存值分开。切换协议、地址和恢复备份时的凭据边界见[安全策略](SECURITY.md#凭据与地址变更)。
+配置页顶部的两个选择器负责模型分配。档案卡反映实际用途，点击卡片进入编辑。编辑页用当前草稿测试文本、视觉和工具调用，工具探测结果与生效助手的能力缓存隔离。主页面的对话参数、上下文上限获取和工具探测面向当前 AI 助手模型。[AiViewModel](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 将草稿与已保存值分开。切换协议、地址和恢复备份时的凭据边界见[安全策略](SECURITY.md#凭据与地址变更)。
 
 ## 用量计费与异常提醒
 
@@ -121,11 +121,13 @@ flowchart TD
 
 ## 工具与写入确认
 
-### 分类图标
+### 分类、账本和资产图标
 
 - [CategoryIconCatalog](core/src/main/java/org/ezbook/server/constant/CategoryIconCatalog.kt) 定义 97 个稳定 key、`builtin:cate_icon_<key>` 值和中英文检索词。Android 端按 key 绑定 WebP 和本地化标签。分类编辑页只向助手提供文字目录、分类名、父分类和收支类型。返回的 JSON 数组经精确白名单过滤、去重、保序，最多预览 5 个，保存仍需用户操作。
 - [匹配分类图标](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSkills.kt) 使用 [两个只读工具](core/src/main/java/org/ezbook/server/agent/CategoryIcons.kt)。`list_builtin_icons` 按需查目录，`list_category_icons` 可按账本、方向和缺失状态分页查真实分类。批量修改走 `propose_rule_changes`，每批 1 至 50 个不同的分类 ID，只接受 `UPDATE_CATEGORY_ICON`、`id` 和 `iconKey`。确认与撤销均核对快照，数据库只改对应分类的 `icon` 字段。
 - [分类管理](app/src/main/java/net/ankio/auto/ui/page/CategoryPage.kt) 从当前账本发起匹配。快捷浮层与全屏聊天共用 Activity 的 `ai_tab`，扩大时保留流、提案与勾选。关闭浮层后刷新分类列表。设备进程结束后可回看会话，未确认的提案不会自行执行。
+- 账本和资产沿用同一套交互。编辑页按 [BookIconCatalog](core/src/main/java/org/ezbook/server/constant/BookIconCatalog.kt) 的 28 个 key 或 [AssetIconCatalog](core/src/main/java/org/ezbook/server/constant/AssetIconCatalog.kt) 的 26 个 key 过滤推荐。显式内置图优先，已有自定义图加载失败时按名称匹配。资产还按类型兜底。匹配结果不会自动写入数据库。
+- [账本工具](core/src/main/java/org/ezbook/server/agent/BookIcons.kt)与[资产工具](core/src/main/java/org/ezbook/server/agent/AssetIcons.kt)分别提供 `list_builtin_book_icons` / `list_book_icons` 和 `list_builtin_asset_icons` / `list_asset_icons`。变更类型为 `UPDATE_BOOK_ICON` 和 `UPDATE_ASSET_ICON`。每批只处理同一类目标，每个 ID 一次，确认时原位更新，沿用批次审计与撤销。
 
 ### 账本与规则
 

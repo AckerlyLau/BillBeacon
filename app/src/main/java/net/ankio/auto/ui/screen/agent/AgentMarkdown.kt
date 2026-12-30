@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -43,9 +45,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import java.net.URI
 import net.ankio.auto.R
 import net.ankio.theme.AnkioTheme
+import net.ankio.theme.DesignColors
 import net.ankio.theme.compat.ThemeText
 
 internal sealed interface MarkdownBlock {
@@ -140,7 +144,9 @@ internal fun markdownInline(text: String, accent: Color, codeBackground: Color):
             append(text, start, match.range.first)
             val groups = match.groupValues
             when (match.value.first()) {
-                '`' -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) { append(groups[1]) }
+                '`' -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.92.em, background = codeBackground)) {
+                    append(groups[1])
+                }
                 '~' -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(groups[4]) }
                 '*' -> if (groups[2].isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(groups[2]) }
                     else withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(groups[3]) }
@@ -157,10 +163,13 @@ internal fun markdownInline(text: String, accent: Color, codeBackground: Color):
         append(text, start, text.length)
     }
 
+private val DesignColors.inlineCodeBackground: Color
+    get() = if (card.luminance() < 0.5f) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+
 @Composable
 private fun RichText(value: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val colors = AnkioTheme.design.colors
-    val rich = remember(value, colors) { markdownInline(value, colors.accent, colors.accentSoft) }
+    val rich = remember(value, colors) { markdownInline(value, colors.accent, colors.inlineCodeBackground) }
     ThemeText(rich, style, color, modifier)
 }
 
@@ -241,7 +250,8 @@ private fun MarkdownTable(table: MarkdownBlock.Table, chart: ChartData?) {
     val body = d.type.pageSubtitle.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Normal)
     val header = body.copy(fontWeight = FontWeight.Bold)
     val rows = remember(table, d.colors) {
-        table.rows.map { row -> row.map { markdownInline(it, d.colors.accent, d.colors.accentSoft) } }
+        val background = d.colors.inlineCodeBackground
+        table.rows.map { row -> row.map { markdownInline(it, d.colors.accent, background) } }
     }
     val alignments = remember(rows, table.alignments) {
         table.alignments.mapIndexed { col, alignment ->
@@ -279,32 +289,36 @@ private fun MarkdownTable(table: MarkdownBlock.Table, chart: ChartData?) {
         val paddingPx = with(density) { padding.roundToPx() }
         val padded = widths.map { it + 2 * paddingPx }
         val minimum = padded.sum()
-        val wide = minimum > constraints.maxWidth
+        val viewport = maxWidth
+        val scroll = if (minimum > constraints.maxWidth) rememberScrollState() else null
         Column {
-            if (wide) ThemeText(
+            // 首次测量前 maxValue 为 Int.MAX_VALUE，只有实际可滚动时才提示。
+            if (scroll != null && scroll.maxValue in 1 until Int.MAX_VALUE) ThemeText(
                 stringResource(R.string.agent_table_swipe), d.type.caption.copy(textAlign = TextAlign.End),
                 d.colors.muted, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).testTag("agent:table:hint"),
             )
-            val scroll = if (wide) Modifier.horizontalScroll(rememberScrollState())
-                .width(with(density) { minimum.toDp() }) else Modifier
-            Column(Modifier.fillMaxWidth().testTag("agent:table").then(scroll)) {
-                rows.forEachIndexed { index, row ->
-                    val background = when {
-                        index == 0 -> d.colors.tonal
-                        index == peak -> d.colors.accentSoft
-                        index % 2 == 0 -> d.colors.tonalLow.copy(alpha = .6f)
-                        else -> d.colors.card
-                    }
-                    Row(Modifier.fillMaxWidth().background(background), verticalAlignment = Alignment.CenterVertically) {
-                        row.forEachIndexed { col, text ->
-                            val style = if (index == 0 || index == peak) header else body
-                            val tint = when {
-                                index == 0 -> d.colors.muted
-                                index == peak -> d.colors.accent
-                                else -> d.colors.text
+            val pan = if (scroll == null) Modifier else Modifier.horizontalScroll(scroll)
+            Box(Modifier.fillMaxWidth().testTag("agent:table").then(pan)) {
+                // 横滚容器内按整张表的宽度分配列权重；短表仍铺满卡片。
+                Column(Modifier.widthIn(min = viewport).width(with(density) { minimum.toDp() })) {
+                    rows.forEachIndexed { index, row ->
+                        val background = when {
+                            index == 0 -> d.colors.tonal
+                            index == peak -> d.colors.accentSoft
+                            index % 2 == 0 -> d.colors.tonalLow.copy(alpha = .6f)
+                            else -> d.colors.card
+                        }
+                        Row(Modifier.fillMaxWidth().background(background), verticalAlignment = Alignment.CenterVertically) {
+                            row.forEachIndexed { col, text ->
+                                val style = if (index == 0 || index == peak) header else body
+                                val tint = when {
+                                    index == 0 -> d.colors.muted
+                                    index == peak -> d.colors.accent
+                                    else -> d.colors.text
+                                }
+                                ThemeText(text, style.copy(textAlign = alignments[col]), tint,
+                                    Modifier.weight(padded[col].toFloat()).padding(horizontal = padding, vertical = 6.dp))
                             }
-                            ThemeText(text, style.copy(textAlign = alignments[col]), tint,
-                                Modifier.weight(padded[col].toFloat()).padding(horizontal = padding, vertical = 6.dp))
                         }
                     }
                 }

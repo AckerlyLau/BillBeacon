@@ -160,6 +160,7 @@ class FormImeTest {
     @Test fun assetSearchAndSaveStayAboveIme() {
         val vm = AssetEditViewModel(0, FakeAssetEditRepository(), assetTypes(true))
         compose.setContent { TestTheme { AssetEditScreen(vm, {}) } }
+        compose.field(AssetEditTags.NAME).performTextInput("招商银行")
         val query = compose.field(AssetEditTags.SEARCH)
         showKeyboard(query, AssetEditTags.SAVE)
         query.performTextInput("招商")
@@ -167,6 +168,7 @@ class FormImeTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(AssetEditTags.icon(0)))
         compose.onNodeWithTag(AssetEditTags.icon(0)).assertIsDisplayed().performClick()
         assertEquals("招商银行", vm.name)
+        assertEquals("builtin:asset_icon_bank_card", vm.icon)
     }
 
     @Test fun bookNameAndSubmitRemainReachable() {

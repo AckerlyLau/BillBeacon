@@ -46,7 +46,7 @@ import net.ankio.auto.ui.screen.billeditor.BillEditorState
 import net.ankio.auto.ui.screen.billeditor.canRememberRemote
 import net.ankio.auto.ui.screen.billeditor.rememberBillSettings
 import net.ankio.auto.ui.screen.billeditor.withRecognition
-import net.ankio.auto.ui.screen.common.UrlIcon
+import net.ankio.auto.ui.screen.common.BookUrlIcon
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
@@ -56,6 +56,7 @@ import org.ezbook.server.constant.BillAction
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Currency
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.RemoteBillRef
 import org.ezbook.server.tools.runCatchingExceptCancel
@@ -144,8 +145,11 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val currencyName = runCatching { Currency.valueOf(s.bill.currencyCode()).name(ctx) }.getOrDefault(s.bill.currencyCode())
         val conversion = if (remote == null) BillTool.getConversionText(bill) else null
         BillEditor(s, this, suggestions, currencyName, conversion, sources) {
-            val icon by produceState<String?>(null, s.bill.bookName) { value = runCatching { BookNameAPI.getBook(s.bill.bookName).icon }.getOrNull() }
-            UrlIcon(icon, R.drawable.default_book, Modifier.size(28.dp))
+            val name = s.bill.bookName
+            val book by produceState<BookNameModel?>(null, name) {
+                value = BookNameAPI.getBook(name).takeIf { name.isBlank() || it.name == name }
+            }
+            BookUrlIcon(book?.icon, book?.name ?: name, Modifier.size(28.dp))
         }
     }
 

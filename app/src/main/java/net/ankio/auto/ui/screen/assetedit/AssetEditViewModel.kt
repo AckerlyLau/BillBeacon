@@ -20,18 +20,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
+import net.ankio.auto.http.api.AssetsAPI
+import net.ankio.auto.ui.screen.common.AssetIconResolver
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import org.ezbook.server.ai.tools.AssetIconTool
+import org.ezbook.server.constant.AssetIconCatalog
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.Currency
 import org.ezbook.server.db.model.AssetsModel
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 interface AssetEditRepository {
-    suspend fun icons(): List<AssetsModel>
     suspend fun get(id: Long): AssetsModel?
-    /** 返回保存后的 id，<=0 表示失败 */
     suspend fun save(model: AssetsModel): Long
+    suspend fun suggestIcons(name: String, type: AssetsType): List<AssetIconCatalog.Entry>
+
+    object Default : AssetEditRepository {
+        override suspend fun get(id: Long) = AssetsAPI.getById(id)
+        override suspend fun save(model: AssetsModel) = AssetsAPI.saveChecked(model)
+        override suspend fun suggestIcons(name: String, type: AssetsType) = AssetIconTool.suggest(name, type)
+    }
 }
 
 sealed interface AssetEditEvent {
@@ -43,9 +55,6 @@ sealed interface AssetEditEvent {
 fun assetTypes(debt: Boolean) =
     if (debt) AssetsType.entries.toList() else listOf(AssetsType.NORMAL, AssetsType.CREDIT)
 
-fun filterAssetIcons(icons: List<AssetsModel>, q: String) =
-    if (q.isBlank()) icons else icons.filter { it.name.contains(q.trim(), ignoreCase = true) }
-
 class AssetEditViewModel(
     private val assetId: Long,
     private val repo: AssetEditRepository,
@@ -53,60 +62,125 @@ class AssetEditViewModel(
     private val onEvent: (AssetEditEvent) -> Unit = {},
 ) : ViewModel() {
     val isEditing = assetId > 0
-    private var model = AssetsModel().apply { type = AssetsType.NORMAL; currency = Currency.CNY }
+    private var initial: AssetsModel? = null
+    private var suggestedName: String? = null
+    private var request: Job? = null
 
     var name by mutableStateOf(""); private set
     var type by mutableStateOf(AssetsType.NORMAL); private set
     var currency by mutableStateOf(Currency.CNY); private set
     var query by mutableStateOf(""); private set
-    var icons by mutableStateOf<List<AssetsModel>>(emptyList()); private set
-    var selected by mutableStateOf<AssetsModel?>(null); private set
-    var loaded by mutableStateOf(false); private set
-
-    val visibleIcons get() = filterAssetIcons(icons, query)
+    var icon by mutableStateOf(""); private set
+    var loaded by mutableStateOf(!isEditing); private set
+    var saving by mutableStateOf(false); private set
+    var recommending by mutableStateOf(false); private set
+    var suggestions by mutableStateOf<List<AssetIconResolver.Icon>>(emptyList()); private set
+    var issue by mutableStateOf<AiNotice?>(null); private set
+    val visibleIcons get() = AssetIconResolver.icons.filter { it.matches(query) }
 
     init {
-        viewModelScope.launch {
-            icons = runCatchingExceptCancel { repo.icons() }.getOrDefault(emptyList())
-            if (isEditing) {
-                val r = runCatchingExceptCancel { repo.get(assetId) }
-                val m = r.getOrNull()
-                if (m == null) {
-                    onEvent(AssetEditEvent.Toast(if (r.isFailure) R.string.asset_load_failed else R.string.asset_not_found, true))
-                    onEvent(AssetEditEvent.Close); return@launch
-                }
-                model = m; name = m.name; type = m.type; currency = m.currency
-                selected = icons.find { it.icon == m.icon } ?: AssetsModel().apply { icon = m.icon }
-            } else icons.firstOrNull()?.let(::selectIcon)
+        if (isEditing) viewModelScope.launch {
+            val result = runCatchingExceptCancel { repo.get(assetId) }
+            val model = result.getOrNull()
+            if (model == null) {
+                showError(if (result.isFailure) R.string.asset_load_failed else R.string.asset_not_found)
+                onEvent(AssetEditEvent.Close)
+                return@launch
+            }
+            initial = model
+            name = model.name
+            type = model.type
+            currency = model.currency
+            icon = model.icon
             loaded = true
         }
     }
 
-    fun updateName(v: String) { name = v }
-    fun updateQuery(v: String) { query = v }
-    fun updateType(t: AssetsType) { type = t }
-    fun updateCurrency(c: Currency) { currency = c }
-
-    /** 新建时名称为空或仍是上个图标名，则以图标名为建议 */
-    fun selectIcon(icon: AssetsModel) {
-        if (!isEditing && (name.isBlank() || name == selected?.name)) name = icon.name
-        selected = icon
+    fun updateName(v: String) {
+        if (v == name) return
+        invalidatePicks()
+        suggestedName = null
+        name = v
     }
 
-    private var saving = false
+    fun updateType(t: AssetsType) {
+        if (t == type) return
+        invalidatePicks()
+        type = t
+    }
+
+    fun updateQuery(v: String) { query = v }
+    fun updateCurrency(c: Currency) { currency = c }
+
+    /** 新建时只补全空名或上次自动建议的名字。用户输入优先，自动匹配保存为空串。 */
+    fun selectIcon(choice: AssetIconResolver.Icon?, label: String = "") {
+        if (saving || !loaded) return
+        cancelRequest()
+        issue = null
+        if (!isEditing && choice != null && (name.isBlank() || name == suggestedName)) {
+            name = label
+            suggestedName = label
+        }
+        icon = choice?.value.orEmpty()
+    }
+
+    fun cancelRequest() {
+        request?.cancel()
+        request = null
+        recommending = false
+    }
+
+    private fun invalidatePicks() {
+        cancelRequest()
+        suggestions = emptyList()
+        issue = null
+    }
+
+    fun recommend() {
+        if (!loaded || recommending || saving) return
+        val title = name.trim()
+        if (title.isEmpty()) return showError(R.string.asset_name_empty)
+        invalidatePicks()
+        recommending = true
+        request = viewModelScope.launch {
+            val result = runCatchingExceptCancel { repo.suggestIcons(title, type) }
+            ensureActive()
+            recommending = false
+            result.onFailure { issue = AiNotice.from(it) }.onSuccess { picks ->
+                suggestions = picks.mapNotNull { AssetIconResolver.builtin(it.value) }
+                val first = suggestions.firstOrNull()
+                if (first == null) issue = AiNotice(R.string.category_icon_no_match)
+                else icon = first.value
+            }
+        }
+    }
+
+    private fun showError(message: Int) = onEvent(AssetEditEvent.Toast(message, true))
 
     fun save() {
-        if (saving) return
-        val n = name.trim()
-        if (n.isEmpty()) { onEvent(AssetEditEvent.Toast(R.string.asset_name_empty, true)); return }
-        val icon = selected ?: run { onEvent(AssetEditEvent.Toast(R.string.asset_icon_empty, true)); return }
-        model.apply { this.name = n; this.icon = icon.icon; this.type = this@AssetEditViewModel.type; this.currency = this@AssetEditViewModel.currency }
+        if (!loaded || saving) return
+        val title = name.trim()
+        if (title.isEmpty()) return showError(R.string.asset_name_empty)
+        cancelRequest()
+        val draft = AssetsModel().also {
+            it.id = assetId
+            it.name = title
+            it.icon = icon
+            it.type = type
+            it.currency = currency
+            it.extras = initial?.extras.orEmpty()
+            it.sort = initial?.sort ?: 0
+        }
         saving = true
         viewModelScope.launch {
-            val id = runCatchingExceptCancel { repo.save(model) }.getOrDefault(0L)
-            if (id <= 0) saving = false
-            if (id > 0) { onEvent(AssetEditEvent.Toast(R.string.save_asset_success, false)); onEvent(AssetEditEvent.Close) }
-            else onEvent(AssetEditEvent.Toast(R.string.save_failed, true))
+            val result = runCatchingExceptCancel { repo.save(draft) }
+            if (result.getOrDefault(0L) > 0L) {
+                onEvent(AssetEditEvent.Toast(R.string.save_asset_success, false))
+                onEvent(AssetEditEvent.Close)
+            } else {
+                saving = false
+                showError(if (result.exceptionOrNull() is AssetsAPI.DuplicateName) R.string.asset_duplicate_name else R.string.save_failed)
+            }
         }
     }
 }

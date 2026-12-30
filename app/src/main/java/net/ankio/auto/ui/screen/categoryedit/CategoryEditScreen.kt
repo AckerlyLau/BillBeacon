@@ -15,8 +15,6 @@
 
 package net.ankio.auto.ui.screen.categoryedit
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,33 +26,26 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.CategoryUrlIcon
 import net.ankio.auto.ui.screen.common.CompactActionButton
+import net.ankio.auto.ui.screen.common.IconChoice
 import net.ankio.auto.ui.screen.common.ListPage
+import net.ankio.auto.ui.screen.common.iconSuggestions
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
-import net.ankio.theme.compat.ThemeCircularProgressIndicator
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
@@ -73,7 +64,6 @@ object CategoryEditTags {
 @Composable
 fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
     val colors = AnkioTheme.colorScheme
-    val d = AnkioTheme.design
     val focus = LocalFocusManager.current
     val text = AnkioTheme.textStyles
     ListPage(stringResource(if (vm.isEditing) R.string.edit_category else R.string.add_category), onBack) {
@@ -124,28 +114,8 @@ fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
-                if (vm.recommending) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeCircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        ThemeText(stringResource(R.string.category_icon_picking), d.type.rowSub, d.colors.muted)
-                    }
-                }
-                vm.issue?.let { issue ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ThemeText(issue.text(), d.type.rowSub, d.colors.danger)
-                    }
-                }
-                if (vm.suggestions.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ThemeText(stringResource(R.string.category_icon_picks), d.type.rowTitle, d.colors.accent)
-                            ThemeText(stringResource(R.string.category_icon_preview), d.type.caption, d.colors.muted,
-                                Modifier.weight(1f))
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(vm.suggestions) { i, icon -> IconOption(vm, icon, CategoryEditTags.pick(i)) }
-                        }
-                    }
+                iconSuggestions(vm.recommending, vm.issue, vm.suggestions) { i, icon ->
+                    IconOption(vm, icon, CategoryEditTags.pick(i))
                 }
                 val list = vm.visibleIcons
                 items(list.size) { i -> IconOption(vm, list[i], CategoryEditTags.icon(i)) }
@@ -162,19 +132,8 @@ fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun IconOption(vm: CategoryEditViewModel, icon: CategoryModel, tag: String) {
-    val d = AnkioTheme.design
     val selected = vm.selected?.icon == icon.icon && vm.selected?.name == icon.name
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        Modifier.widthIn(min = 64.dp).clip(shape)
-            .background(if (selected) d.colors.accentSoft else d.colors.card)
-            .then(if (selected) Modifier.border(1.5.dp, d.colors.accent, shape) else Modifier)
-            .testTag(tag).selectable(selected, role = Role.RadioButton) { vm.selectIcon(icon) }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    IconChoice(icon.name.orEmpty(), selected, tag, { vm.selectIcon(icon) }) {
         CategoryUrlIcon(icon.icon, Modifier.size(34.dp), name = icon.name.orEmpty())
-        ThemeText(icon.name.orEmpty(), d.type.caption.copy(textAlign = TextAlign.Center), d.colors.text,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

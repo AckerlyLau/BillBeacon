@@ -66,6 +66,7 @@ class AssetViewModel(
     var type by mutableStateOf<AssetsType?>(null); private set
     var items by mutableStateOf<List<AssetsModel>>(emptyList()); private set
     var loaded by mutableStateOf(false); private set
+    var iconTaskHint by mutableStateOf<Int?>(null); private set
     var pendingDelete by mutableStateOf<AssetsModel?>(null); private set
 
     private val writes = Mutex()
@@ -75,8 +76,19 @@ class AssetViewModel(
         loading?.cancel()
         loading = viewModelScope.launch {
             runCatchingExceptCancel { writes.withLock { repo.list() } }
-                .onSuccess { items = arrangeAssets(it, type) }
-                .onFailure { notify(R.string.update_error) }
+                .onSuccess { all ->
+                    // 批量配图面向所有账户，列表筛选只影响展示。
+                    iconTaskHint = when {
+                        all.isEmpty() -> R.string.asset_ai_icons_empty
+                        all.none { it.icon.isBlank() } -> R.string.asset_ai_icons_complete
+                        else -> null
+                    }
+                    items = arrangeAssets(all, type)
+                }
+                .onFailure {
+                    iconTaskHint = R.string.asset_load_failed
+                    notify(R.string.update_error)
+                }
             loaded = true
         }
     }

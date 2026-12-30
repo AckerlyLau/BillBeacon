@@ -19,6 +19,8 @@ import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import org.ezbook.server.db.model.BookNameModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -32,6 +34,21 @@ class FakeBookRepository(vararg b: BookNameModel, override var defaultBook: Stri
 
 class BookViewModelTest {
     @get:Rule val main = MainDispatcherRule()
+
+    @Test fun onlyMissingIconsNeedMatchingEvenWhenTheNameHasAnAutomaticFallback() {
+        val repo = FakeBookRepository(
+            book(1, "日常").apply { icon = "builtin:book_icon_daily" },
+            book(2, "家庭").apply { icon = "https://example.invalid/custom" },
+        )
+        val vm = BookViewModel(repo)
+        assertFalse(vm.needsIcons)
+        repo.data += book(3, "旅行").apply { icon = "  " }
+        vm.refresh()
+        assertTrue(vm.needsIcons)
+        repo.data.clear()
+        vm.refresh()
+        assertFalse(vm.needsIcons)
+    }
 
     @Test fun defaultFirstThenIdDesc() {
         val vm = BookViewModel(FakeBookRepository(book(1, "a"), book(2, "b"), book(3, "c"), defaultBook = "a"))

@@ -15,24 +15,31 @@
 
 package net.ankio.auto.ui.screen.assetedit
 
+import kotlinx.coroutines.awaitCancellation
 import net.ankio.auto.R
+import net.ankio.auto.http.api.AssetsAPI
+import net.ankio.auto.ui.screen.common.AssetIconResolver
+import org.ezbook.server.constant.AssetIconCatalog
 import net.ankio.auto.testing.MainDispatcherRule
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.Currency
 import org.ezbook.server.db.model.AssetsModel
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-fun aicon(name: String) = AssetsModel().apply { this.name = name; icon = "u/$name" }
-
 class FakeAssetEditRepository(var existing: AssetsModel? = null) : AssetEditRepository {
-    var iconList = listOf(aicon("支付宝"), aicon("微信"), aicon("招商银行"))
     val saved = mutableListOf<AssetsModel>()
     var saveId = 5L
-    override suspend fun icons() = iconList
+    var duplicate = false
+    var suggest: suspend (String, AssetsType) -> List<AssetIconCatalog.Entry> = { _, _ -> emptyList() }
     override suspend fun get(id: Long) = existing
-    override suspend fun save(model: AssetsModel): Long { saved += model; return saveId }
+    override suspend fun save(model: AssetsModel): Long {
+        if (duplicate) throw AssetsAPI.DuplicateName()
+        saved += model
+        return saveId
+    }
+    override suspend fun suggestIcons(name: String, type: AssetsType) = suggest(name, type)
 }
 
 class AssetEditViewModelTest {
@@ -41,41 +48,97 @@ class AssetEditViewModelTest {
     @Test fun typesAndFilter() {
         assertEquals(listOf(AssetsType.NORMAL, AssetsType.CREDIT), assetTypes(false))
         assertEquals(4, assetTypes(true).size)
-        assertEquals(listOf("招商银行"), filterAssetIcons(listOf(aicon("微信"), aicon("招商银行")), "银行").map { it.name })
+        val vm = AssetEditViewModel(0, FakeAssetEditRepository(), assetTypes(false))
+        assertEquals(26, vm.visibleIcons.size)
+        vm.updateQuery(" 银行 ")
+        assertEquals("bank_card", vm.visibleIcons.single().key)
+        vm.updateQuery("PaYRoLl")
+        assertEquals("salary", vm.visibleIcons.single().key)
     }
 
     @Test fun createFlow() {
         val repo = FakeAssetEditRepository()
         val events = mutableListOf<AssetEditEvent>()
         val vm = AssetEditViewModel(0, repo, assetTypes(true), events::add)
-        assertEquals("支付宝", vm.name)
-        vm.selectIcon(repo.iconList[1]); assertEquals("微信", vm.name)
-        vm.updateName("零钱"); vm.selectIcon(repo.iconList[2]); assertEquals("零钱", vm.name)
-        vm.updateType(AssetsType.CREDIT); vm.updateCurrency(Currency.USD)
+        assertEquals("", vm.name)
+        vm.selectIcon(AssetIconResolver.match("微信"), "移动支付")
+        assertEquals("移动支付", vm.name)
+        vm.selectIcon(AssetIconResolver.match("现金"), "现金")
+        assertEquals("现金", vm.name)
+        vm.updateName("零钱")
+        vm.selectIcon(AssetIconResolver.match("银行卡"), "银行卡")
+        assertEquals("零钱", vm.name)
+        vm.updateType(AssetsType.CREDIT)
+        vm.updateCurrency(Currency.USD)
         vm.save()
         vm.save()
         val m = repo.saved.single()
-        assertEquals(listOf("零钱", "u/招商银行"), listOf(m.name, m.icon))
-        assertEquals(AssetsType.CREDIT, m.type); assertEquals(Currency.USD, m.currency)
+        assertEquals(listOf("零钱", "builtin:asset_icon_bank_card"), listOf(m.name, m.icon))
+        assertEquals(AssetsType.CREDIT, m.type)
+        assertEquals(Currency.USD, m.currency)
         assertEquals(listOf(AssetEditEvent.Toast(R.string.save_asset_success, false), AssetEditEvent.Close), events)
     }
 
     @Test fun editAndMissing() {
-        val repo = FakeAssetEditRepository(AssetsModel().apply { id = 2; name = "我的卡"; icon = "u/微信"; type = AssetsType.CREDIT; currency = Currency.HKD })
+        val repo = FakeAssetEditRepository(AssetsModel().apply {
+            id = 2; name = "我的卡"; icon = "content://offline/example"; type = AssetsType.CREDIT
+            currency = Currency.HKD; sort = 15; extras = "memo"
+        })
         val vm = AssetEditViewModel(2, repo, assetTypes(false))
-        vm.selectIcon(repo.iconList[0])
-        assertEquals("我的卡", vm.name); assertEquals(AssetsType.CREDIT, vm.type); assertEquals(Currency.HKD, vm.currency)
+        assertEquals("content://offline/example", vm.icon)
+        vm.selectIcon(AssetIconResolver.match("工资"), "工资卡")
+        assertEquals("我的卡", vm.name)
+        assertEquals(AssetsType.CREDIT, vm.type)
+        assertEquals(Currency.HKD, vm.currency)
+        assertEquals("content://offline/example", repo.existing?.icon)
+        vm.selectIcon(null)
+        vm.save()
+        val item = repo.saved.single()
+        assertEquals(2L, item.id)
+        assertEquals("", item.icon)
+        assertEquals(15, item.sort)
+        assertEquals("memo", item.extras)
         val events = mutableListOf<AssetEditEvent>()
         AssetEditViewModel(9, FakeAssetEditRepository(null), assetTypes(false), events::add)
         assertEquals(listOf(AssetEditEvent.Toast(R.string.asset_not_found, true), AssetEditEvent.Close), events)
     }
 
     @Test fun validation() {
-        val repo = FakeAssetEditRepository().apply { iconList = emptyList(); saveId = 0 }
+        val repo = FakeAssetEditRepository().apply { saveId = 0 }
         val events = mutableListOf<AssetEditEvent>()
         val vm = AssetEditViewModel(0, repo, assetTypes(false), events::add)
-        vm.save(); vm.updateName("x"); vm.save(); vm.selectIcon(aicon("y")); vm.save()
-        assertEquals(listOf(R.string.asset_name_empty, R.string.asset_icon_empty, R.string.save_failed),
+        vm.save()
+        vm.updateName("备用")
+        vm.save()
+        assertEquals("", repo.saved.single().icon)
+        repo.duplicate = true
+        vm.save()
+        assertFalse(vm.saving)
+        assertEquals(listOf(R.string.asset_name_empty, R.string.save_failed, R.string.asset_duplicate_name),
             events.map { (it as AssetEditEvent.Toast).res })
+    }
+
+    @Test fun requestNeedsNamePreservesSelectionOnFailureAndCancelsOnTypeChange() {
+        var cancelled = false
+        val repo = FakeAssetEditRepository()
+        val events = mutableListOf<AssetEditEvent>()
+        val vm = AssetEditViewModel(0, repo, assetTypes(true), events::add)
+        vm.recommend()
+        assertEquals(AssetEditEvent.Toast(R.string.asset_name_empty, true), events.single())
+        vm.updateName("单位")
+        vm.selectIcon(AssetIconResolver.match("银行卡"), "银行卡")
+        vm.recommend()
+        assertEquals(R.string.category_icon_no_match, vm.issue?.message)
+        repo.suggest = { _, _ -> error("offline") }
+        vm.recommend()
+        assertNotNull(vm.issue)
+        assertEquals("builtin:asset_icon_bank_card", vm.icon)
+        repo.suggest = { _, _ -> try { awaitCancellation() } finally { cancelled = true } }
+        vm.recommend()
+        assertTrue(vm.recommending)
+        vm.updateType(AssetsType.BORROWER)
+        assertTrue(cancelled)
+        assertFalse(vm.recommending)
+        assertTrue(repo.saved.isEmpty())
     }
 }

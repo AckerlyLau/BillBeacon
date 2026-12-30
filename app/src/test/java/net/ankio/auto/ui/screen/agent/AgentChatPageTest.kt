@@ -201,7 +201,7 @@ class AgentChatPageTest : AppServerTestBase() {
         open()
         val expected = listOf("write_local_rule", "block_false_capture", "tune_remark_template",
             "consolidate_category_rules", "fix_unmapped_assets", "migrate_cleanup_category", "assign_category_icons",
-            "triage_buffer_pending", "compare_monthly_spending", "reconcile_and_audit")
+            "assign_book_icons", "assign_asset_icons", "triage_buffer_pending", "compare_monthly_spending", "reconcile_and_audit")
         assertEquals(expected, AgentSkill.entries.map { it.id })
         for (group in SkillGroup.entries) {
             compose.onNodeWithText(app.getString(group.title)).assertExists()
@@ -224,15 +224,19 @@ class AgentChatPageTest : AppServerTestBase() {
         click("agent:use:${quick.id}")
         compose.field("agent:input").assertTextContains(quick.prompt(app)).performTextReplacement("编辑技能指令")
         compose.onNodeWithTag("agent:send").assertIsEnabled()
-        val icons = AgentSkill.ASSIGN_CATEGORY_ICONS
-        assertEquals(SkillGroup.MAPPING, icons.group)
-        assertEquals(listOf("list_builtin_icons", "list_category_icons", "propose_rule_changes"), icons.tools)
-        click("agent:all-skills")
-        list.performScrollToNode(hasTestTag("agent:skill:${icons.id}"))
-        click("agent:skill:${icons.id}")
-        click("agent:use:${icons.id}")
-        compose.field("agent:input").assertTextContains(icons.prompt(app)).performTextReplacement("只匹配交通分类")
-        compose.onNodeWithTag("agent:send").assertIsEnabled()
+        fun editIconPrompt(skill: AgentSkill, lookup: String, query: String, instruction: String) {
+            assertEquals(SkillGroup.MAPPING, skill.group)
+            assertEquals(listOf(lookup, query, "propose_rule_changes"), skill.tools)
+            click("agent:all-skills")
+            compose.onNodeWithTag("agent:skill-list").performScrollToNode(hasTestTag("agent:skill:${skill.id}"))
+            click("agent:skill:${skill.id}")
+            click("agent:use:${skill.id}")
+            compose.field("agent:input").assertTextContains(skill.prompt(app)).performTextReplacement(instruction)
+            compose.onNodeWithTag("agent:send").assertIsEnabled()
+        }
+        editIconPrompt(AgentSkill.ASSIGN_CATEGORY_ICONS, "list_builtin_icons", "list_category_icons", "只匹配交通分类")
+        editIconPrompt(AgentSkill.ASSIGN_BOOK_ICONS, "list_builtin_book_icons", "list_book_icons", "只匹配出游账本")
+        editIconPrompt(AgentSkill.ASSIGN_ASSET_ICONS, "list_builtin_asset_icons", "list_asset_icons", "只匹配信用账户")
         assertEquals(0, license.requestCount)
     }
 
@@ -1092,6 +1096,13 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.waitForIdle()
     }
 
+    private fun chooseRecognition(id: String) {
+        click("ai:slot:recognition")
+        tap("ai:choice:$id")
+        waitUntil { !exists("ai:choices") }
+        assertEquals(id, PrefManager.activeAiProfileId)
+    }
+
     private fun chooseSetting(tag: String, option: String) {
         click(PrefsTags.item(tag))
         selectOption(option)
@@ -1143,14 +1154,11 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithText(key, substring = true, useUnmergedTree = true).assertDoesNotExist()
         selectOption("small")
 
-        editSetting("agentTemp", "2.0")
-        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsNotEnabled()
-        assertEquals("0.2", PrefManager.agentTemperature)
-        editSetting("agentTemp", "0.7")
-        click(PrefsTags.item("agentThinking"))
-        chooseSetting("agentMode", app.getString(R.string.agent_native))
+        compose.onNodeWithTag(PrefsTags.item("agentTemp")).assertDoesNotExist()
+        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertDoesNotExist()
+        val originalCache = PrefManager.agentToolsCapabilityCache
         tool("list_catalog")
-        click(PrefsTags.item("agentProbe"))
+        click(AiFormTags.TOOLS)
         waitUntil { compose.onAllNodesWithText(app.getString(R.string.agent_native_ok)).fetchSemanticsNodes().isNotEmpty() }
         val probe = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
         assertEquals("/assistant/v1/chat/completions", probe.path)
@@ -1161,7 +1169,15 @@ class AgentChatPageTest : AppServerTestBase() {
         click("ai_profile_save")
         assertEquals("base-model", PrefManager.apiModel)
         assertEquals("base-test-key", PrefManager.apiKey)
-        click("ai_profile:chat")
+        assertEquals(originalCache, PrefManager.agentToolsCapabilityCache)
+        chooseRecognition("chat")
+        editSetting("agentTemp", "2.0")
+        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsNotEnabled()
+        assertEquals("0.2", PrefManager.agentTemperature)
+        editSetting("agentTemp", "0.7")
+        click(PrefsTags.item("agentThinking"))
+        chooseSetting("agentMode", app.getString(R.string.agent_native))
+        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
         val active = drive { AgentSettings.client().profile }
         assertFalse(active.custom)
         assertEquals(url, active.endpoint)
@@ -1180,7 +1196,8 @@ class AgentChatPageTest : AppServerTestBase() {
         editSetting(AiFormTags.URI, "http://127.0.0.1:1/v1")
         assertTrue(vm.token.isEmpty())
         assertEquals(key, PrefManager.aiProfileKey("chat"))
-        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertDoesNotExist()
+        compose.onNodeWithTag(AiFormTags.TOOLS).assertIsEnabled()
     }
 
     @Test fun changingEndpointDropsLateModelsAndAllowsImmediateRefresh() {
@@ -1230,7 +1247,7 @@ class AgentChatPageTest : AppServerTestBase() {
         click(PrefsTags.item("agentProbe"))
         waitUntil { license.requestCount == 1 }
         compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsNotEnabled()
-        click("ai_profile:base")
+        chooseRecognition("base")
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
         license.enqueue(MockResponse().setResponseCode(400).setBody("tools not supported"))
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
@@ -1261,13 +1278,15 @@ class AgentChatPageTest : AppServerTestBase() {
         fun checkFields(visible: Boolean) {
             assertFalse(exists(PrefsTags.item("agentCustom")))
             for (key in fields) assertEquals(key, visible, exists(key))
+            assertEquals(visible, exists(AiFormTags.TOOLS))
             for (key in listOf("agentTemp", "agentThinking", "agentMode", "agentProbe")) {
-                compose.onNodeWithTag(PrefsTags.item(key)).assertIsEnabled()
+                val node = compose.onNodeWithTag(PrefsTags.item(key))
+                if (visible) node.assertDoesNotExist() else node.assertIsEnabled()
             }
         }
         fun probe(path: String, model: String, key: String) {
             tool("list_catalog")
-            click(PrefsTags.item("agentProbe"))
+            click(if (vm.editing) AiFormTags.TOOLS else PrefsTags.item("agentProbe"))
             val ok = app.getString(R.string.agent_native_ok)
             waitUntil { compose.onAllNodesWithText(ok).fetchSemanticsNodes().isNotEmpty() }
             val request = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS))
@@ -1288,11 +1307,11 @@ class AgentChatPageTest : AppServerTestBase() {
         probe("/draft/v1/chat/completions", "draft-model", "draft-test-key")
         assertEquals("draft-model", vm.model)
         click("ai_profile_cancel")
-        click("ai_profile:chat")
+        chooseRecognition("chat")
         checkFields(false)
         compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
         probe("/v1/chat/completions", "custom-m", independentKey)
-        click("ai_profile:base")
+        chooseRecognition("base")
         checkFields(false)
         assertEquals("saved-model", vm.model)
         assertFalse(PrefManager.featureAiAvailable)
@@ -1322,9 +1341,15 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals("custom-m", PrefManager.aiProfiles.single { it.id == "chat" }.model)
         editSetting(AiFormTags.MODEL, "manual-after-failure")
         license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}}]}"""))
-        click(PrefsTags.item("agentProbe"))
-        // 探测线程先写缓存，等页面显示结果且按钮恢复可用后才能发起下一次探测。
+        val originalCache = PrefManager.agentToolsCapabilityCache
+        click(AiFormTags.TOOLS)
         val success = app.getString(R.string.agent_native_ok)
+        waitUntil { compose.onAllNodesWithText(success).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(originalCache, PrefManager.agentToolsCapabilityCache)
+        click("ai_profile_cancel")
+        compose.onNodeWithText(success).assertDoesNotExist()
+        tool("list_catalog")
+        click(PrefsTags.item("agentProbe"))
         waitUntil { compose.onAllNodesWithText(success).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertIsEnabled()
         assertTrue(PrefManager.agentToolsCapabilityCache.contains("true"))

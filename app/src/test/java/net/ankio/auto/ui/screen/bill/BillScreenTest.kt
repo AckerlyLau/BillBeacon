@@ -21,13 +21,16 @@ import androidx.compose.ui.test.performScrollTo
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.CompletableDeferred
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
@@ -36,7 +39,10 @@ import net.ankio.auto.ui.screen.common.BillRow
 import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.BillRowTags
 import net.ankio.auto.ui.screen.common.ConfirmTags
+import net.ankio.theme.AnkioTheme
+import net.ankio.theme.DesignTokens
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,12 +51,110 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class BillScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    private fun layout(tag: String): TextLayoutResult {
+        val result = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(result)) }
+        return result.single()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun compactRowKeepsCategoryAboveOneLineNoteWithVisibleAccountAndStatus() {
+        val row = bill(7).apply {
+            cateName = "餐饮 - 午餐"
+            remark = "午休时在街角面馆和同事一起吃午餐"
+            shopName = "街角面馆"
+            shopItem = "牛肉面"
+            auto = true
+            state = BillState.Edited
+        }
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
+        lateinit var design: DesignTokens
+        compose.setContent { TestTheme {
+            design = AnkioTheme.design
+            BillRow(row, onClick = {}, onMore = {}, prefs = prefs)
+        } }
+        val tag = BillRowTags.row(row.id)
+        val title = layout("title:$tag")
+        val caption = layout("caption:$tag")
+        val account = layout("account:$tag")
+        assertEquals("餐饮 - 午餐", title.layoutInput.text.text)
+        assertEquals(design.type.rowTitle.fontSize, title.layoutInput.style.fontSize)
+        assertEquals(FontWeight.Bold, title.layoutInput.style.fontWeight)
+        assertEquals(design.colors.text, title.layoutInput.style.color)
+        assertFalse(title.isLineEllipsized(0))
+        assertEquals("${row.remark} · 牛肉面", caption.layoutInput.text.text)
+        assertTrue(caption.isLineEllipsized(0))
+        assertEquals("微信", account.layoutInput.text.text)
+        assertFalse(account.isLineEllipsized(0))
+        for (sub in listOf(caption, account)) {
+            assertEquals(1, sub.lineCount)
+            assertEquals(design.type.rowSub.fontSize, sub.layoutInput.style.fontSize)
+            assertEquals(design.colors.muted, sub.layoutInput.style.color)
+        }
+        fun bounds(key: String) = compose.onNodeWithTag("$key:$tag", true).fetchSemanticsNode().boundsInRoot
+        fun marker(text: String) = compose.onNodeWithContentDescription(text, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val note = bounds("caption")
+        val wallet = bounds("account")
+        assertTrue(bounds("title").bottom <= note.top)
+        assertEquals(note.top, wallet.top, 1f)
+        assertTrue(marker("自动").right < note.left && note.right < wallet.left)
+        val pending = marker("待同步")
+        assertTrue(wallet.right < pending.left && pending.right < bounds("amount").left)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun transferKeepsBothAccountsWhenTheCompactNoteHasToMoveAboveThem() {
+        val row = bill(8, BillType.Transfer).apply {
+            cateName = ""
+            accountNameFrom = "招商储蓄卡"
+            accountNameTo = "信用卡"
+            remark = "提前还款"
+            shopName = "  提前还款 "
+            shopItem = "提前还款"
+            state = BillState.Synced
+        }
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
+        compose.setContent { TestTheme { BillRow(row, onMore = {}, prefs = prefs) } }
+        val tag = BillRowTags.row(row.id)
+        compose.onNodeWithTag("title:$tag", true).assertTextEquals("转账")
+        val note = compose.onNodeWithTag("caption:$tag", true).assertTextEquals("提前还款")
+        val account = layout("account:$tag")
+        assertEquals("招商储蓄卡 → 信用卡", account.layoutInput.text.text)
+        assertFalse(account.isLineEllipsized(0))
+        assertTrue(note.fetchSemanticsNode().boundsInRoot.bottom <=
+            compose.onNodeWithTag("account:$tag", true).fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun shortDetailFitsOnOneLineBelowRefundCategory() {
+        val row = bill(8, BillType.IncomeRefund).apply {
+            cateName = "购物消费"
+            remark = "退货"
+            shopName = "退货"
+            shopItem = ""
+        }
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true)
+        compose.setContent { TestTheme { BillRow(row, prefs = prefs, detailed = true) } }
+        val tag = BillRowTags.row(row.id)
+        compose.onNodeWithTag("title:$tag", true).assertTextEquals("退款 · 购物消费")
+        val note = compose.onNodeWithTag("caption:$tag", true).assertTextEquals("退货").fetchSemanticsNode().boundsInRoot
+        val account = compose.onNodeWithTag("account:$tag", true).assertTextEquals("微信").fetchSemanticsNode().boundsInRoot
+        assertEquals(note.top, account.top, 1f)
+        assertTrue(note.right < account.left)
+    }
 
     @Test @Config(qualifiers = "w320dp-h680dp")
     fun latePendingRowsStayAboveVisibleHistory() {
@@ -83,10 +187,7 @@ class BillScreenTest {
         compose.setContent {
             TestTheme { BillRow(row, onClick = { action = "edit" }, onMore = { action = "more" }, prefs = prefs) }
         }
-        val results = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithTag("amount:${BillRowTags.row(row.id)}", useUnmergedTree = true).assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
-        val text = results.single()
+        val text = layout("amount:${BillRowTags.row(row.id)}")
         assertEquals("-123456789.01 USD", text.layoutInput.text.text)
         assertFalse(text.hasVisualOverflow || text.isLineEllipsized(0))
         compose.onNodeWithTag(BillRowTags.more(row.id)).assertIsDisplayed().performClick()

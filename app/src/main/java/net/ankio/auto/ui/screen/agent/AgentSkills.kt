@@ -9,11 +9,13 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Merge
@@ -75,6 +77,16 @@ enum class AgentSkill(
         "assign_category_icons", SkillGroup.MAPPING, R.string.skill_assign_category_icons,
         R.string.skill_assign_category_icons_note, R.string.skill_assign_category_icons_prompt,
         listOf("list_builtin_icons", "list_category_icons", "propose_rule_changes"), Icons.Outlined.Palette,
+    ),
+    ASSIGN_BOOK_ICONS(
+        "assign_book_icons", SkillGroup.MAPPING, R.string.skill_assign_book_icons,
+        R.string.skill_assign_book_icons_note, R.string.skill_assign_book_icons_prompt,
+        listOf("list_builtin_book_icons", "list_book_icons", "propose_rule_changes"), Icons.AutoMirrored.Outlined.MenuBook,
+    ),
+    ASSIGN_ASSET_ICONS(
+        "assign_asset_icons", SkillGroup.MAPPING, R.string.skill_assign_asset_icons,
+        R.string.skill_assign_asset_icons_note, R.string.skill_assign_asset_icons_prompt,
+        listOf("list_builtin_asset_icons", "list_asset_icons", "propose_rule_changes"), Icons.Outlined.CreditCard,
     ),
     TRIAGE_BUFFER_PENDING(
         "triage_buffer_pending", SkillGroup.LEDGER, R.string.skill_triage, R.string.skill_triage_note,

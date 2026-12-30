@@ -19,33 +19,33 @@
     <string name="agent_group_capture">识别与过滤</string>
     <string name="agent_group_mapping">分类与映射</string>
     <string name="agent_group_ledger">账务与复核</string>
-    <string name="agent_skill_sample">请先用 search_raw_data(id=%1$d) 读取这条报文，作为试跑目标。若是误抓，请改为提议精准的忽略规则（action=ignore），避免入账。</string>
+    <string name="agent_skill_sample">请先用 search_raw_data(id=%1$d) 读取这条记录做试跑。如果抓错了，请建议一条只忽略这类消息的规则（action=ignore），避免误记账。</string>
     <string name="skill_write_rule">编写本地识别规则</string>
     <string name="skill_write_rule_note">从报文提取账单字段，试跑检查误识别。</string>
-    <string name="skill_write_rule_prompt">帮我编写本地识别规则。用 search_raw_data 定位目标报文，用 search_recognition_rules 排查已有规则。目标不明确时先问我。用 propose_rule_changes 提议 CREATE_LOCAL_RULE 或 UPDATE_LOCAL_RULE，只提供结构化正则和字段映射，不写脚本。带上 appDataId 做 QuickJS 试跑，记账时核对金额、商户、账户和时间，指出近期其他样本中可能的误伤，等我确认。</string>
+    <string name="skill_write_rule_prompt">帮我写一条本地识别规则。先用 search_raw_data 找样本，用 search_recognition_rules 检查已有规则。目标不明确时先问我。用 propose_rule_changes 提议 CREATE_LOCAL_RULE 或 UPDATE_LOCAL_RULE，只提供结构化正则和字段映射，不写脚本。带上 appDataId 做 QuickJS 试跑。请用白话告诉我哪些消息会被记账，金额、商户、账户和时间是否正确，还可能误记哪些消息。不要列出工具名、包名或内部编号，等我确认。</string>
     <string name="skill_block">屏蔽误抓短信或通知</string>
     <string name="skill_block_note">比较精准忽略规则和黑名单关键词的影响。</string>
-    <string name="skill_block_prompt">帮我屏蔽误抓的短信或通知。用 search_raw_data 查样本，search_recognition_rules 查规则，get_capture_config 查过滤设置。比较先于云端规则和 AI 生效的精准忽略规则与新增 dataFilterBlacklist 关键词，优先选影响范围小的方案。用 propose_rule_changes 提议 CREATE_LOCAL_RULE（action=ignore，带 appDataId 试跑 QuickJS）或 UPDATE_CAPTURE_CONFIG。核对近期正常账单的误伤风险，等我确认。</string>
+    <string name="skill_block_prompt">帮我屏蔽误抓的短信或通知。用 search_raw_data 查样本、search_recognition_rules 查规则、get_capture_config 查设置。比较先于云端规则和 AI 生效的精准忽略规则与新增 dataFilterBlacklist 关键词，优先选影响范围小的方案。用 propose_rule_changes 提议 CREATE_LOCAL_RULE（action=ignore，带 appDataId 试跑 QuickJS）或 UPDATE_CAPTURE_CONFIG。用应用名称说明会忽略什么、可能漏掉哪些正常账单，不列包名和字段，等我确认。</string>
     <string name="skill_remark">优化备注格式模板</string>
     <string name="skill_remark_note">结合近期账单预览更清晰的备注。</string>
-    <string name="skill_remark_prompt">请用 get_capture_config 读取 noteFormat，结合 search_recent_bills 返回的脱敏样本，用支持的占位符设计简洁的备注模板。给出修改前后示例，再用 propose_rule_changes 提议 UPDATE_CAPTURE_CONFIG，只改 noteFormat，等我确认。</string>
+    <string name="skill_remark_prompt">帮我把账单备注改得更清楚。用 get_capture_config 读取 noteFormat，结合 search_recent_bills 的脱敏样本和支持的占位符设计简短模板。直接对比修改前后的备注，再用 propose_rule_changes 提议 UPDATE_CAPTURE_CONFIG，只改 noteFormat，等我确认。</string>
     <string name="skill_merge">整理合并分类规则</string>
     <string name="skill_merge_note">排查重复、冲突、被遮蔽的规则和失效分类。</string>
     <string name="skill_assets">补全未映射账户</string>
     <string name="skill_assets_note">把账单里的账户别名与现有资产对应起来。</string>
-    <string name="skill_assets_prompt">用 list_catalog 核对资产，用 search_asset_maps（emptyOnly=true）查空白映射，结合 search_recent_bills 检查未匹配账户。说明别名对应的已有账户，不确定的先问我。用 propose_rule_changes 批量提议 UPSERT_ASSET_MAP，等我逐项勾选确认。</string>
+    <string name="skill_assets_prompt">帮我找出还没匹配到账户的别名。用 list_catalog 核对资产，search_asset_maps（emptyOnly=true）查空白映射，再看 search_recent_bills 的近期账单。请用账户名说明对应关系，不确定的先问我。用 propose_rule_changes 批量提议 UPSERT_ASSET_MAP，等我逐项勾选确认。</string>
     <string name="skill_migrate">迁移并清理旧分类</string>
     <string name="skill_migrate_note">核对历史账单，清理仍指向旧分类的规则和映射。</string>
-    <string name="skill_migrate_prompt">请先向我确认账本、新旧分类和时间范围。用 list_catalog 核对目录，用 query_yimu_bills 分页查旧分类账单，再用 search_category_rules 和 search_category_maps 检查引用。用 propose_ledger_writes 提议将确认过的账单改类，不改金额。另用 propose_rule_changes 清理旧规则和映射。分步提案，每步等我确认。</string>
+    <string name="skill_migrate_prompt">帮我整理旧分类。先向我确认账本、新旧分类和时间范围。用 list_catalog 核对目录，query_yimu_bills 分页查旧分类账单，search_category_rules 和 search_category_maps 检查引用。用分类名称说明受影响的账单和规则。用 propose_ledger_writes 提议将确认过的账单改类，不改金额。另用 propose_rule_changes 清理旧规则和映射。分步提案，每步等我确认。</string>
     <string name="skill_triage">巡检缓冲区待办</string>
     <string name="skill_triage_note">汇总待复核、疑似重复和提交失败的原因。</string>
-    <string name="skill_triage_prompt">用 search_buffer_pending 分组汇总待复核、疑似重复、未提交和提交失败的账单。必要时用 search_raw_data 核对关联样本。说明原因与建议，不要重发状态不明的账单。有依据时用 propose_rule_changes 或 propose_ledger_writes 提议支持的修正，等我确认。</string>
+    <string name="skill_triage_prompt">帮我看看缓冲区还有哪些账单需要处理。用 search_buffer_pending 按待复核、疑似重复、未提交和提交失败分组，必要时用 search_raw_data 核对关联样本。用应用名、日期、金额和收支类型说明每笔的情况和下一步。疑似重复时说清建议保留哪笔及原因。不要列工具名、编号、字段或包名，不要重发状态不明的账单。有依据时用 propose_rule_changes 或 propose_ledger_writes 提议修正，等我确认。</string>
     <string name="skill_compare">对比本月与上月支出</string>
     <string name="skill_compare_note">按分类画图对比，找出支出变化最大的项目。</string>
-    <string name="skill_compare_prompt">用 query_yimu_stats 的 compare_periods 对比本月和上月支出，再分别查 category_stats。找出变化最大的分类，用 chart 图表块画双系列柱状图，说明统计范围，标明缓存数据。</string>
+    <string name="skill_compare_prompt">帮我看看本月比上月多花或少花在哪。用 query_yimu_stats 的 compare_periods 对比支出，再分别查 category_stats。先说变化最大的分类和金额，用 chart 图表块画双系列柱状图。说明统计范围，标明缓存数据，日期和金额直接写，不加反引号。</string>
     <string name="skill_audit">对账与异常巡检</string>
     <string name="skill_audit_note">核对异常大额、疑似重复和可能分错类的账单。</string>
-    <string name="skill_audit_prompt">用 reconcile_ledger 巡检本月对账差异，再用 query_yimu_bills 核对异常大额、疑似重复和可能分错类的账单。区分已确认的问题与待核对线索，注明缓存来源。用 propose_rule_changes 或 propose_ledger_writes 提议修正，等我确认。</string>
+    <string name="skill_audit_prompt">帮我核对本月账单。先用 reconcile_ledger 查对账差异，再用 query_yimu_bills 核对异常大额、疑似重复和可能分错类的账单。按日期、金额和收支类型说明情况，区分已确认的问题与待核对线索，注明缓存来源。不要列出内部字段或工具名。用 propose_rule_changes 或 propose_ledger_writes 提议修正，等我确认。</string>
     <string name="skill_ai_write">AI 写规则</string>
     <string name="skill_ignore_badge">忽略规则</string>
     <string name="skill_ai_data">AI 写规则 / 屏蔽</string>
@@ -54,7 +54,7 @@
     <string name="skill_ai_triage">AI 巡检待办</string>
     <string name="skill_ai_filter">AI 屏蔽误抓</string>
     <string name="skill_ai_remark">AI 优化模板</string>
-    <string name="agent_search_raw">正在查询脱敏原始报文…</string>
+    <string name="agent_search_raw">正在查找脱敏后的原始记录…</string>
     <string name="agent_search_recognition">正在查询识别规则…</string>
     <string name="agent_capture_config">正在读取采集设置…</string>
     <string name="agent_search_buffer">正在巡检缓冲区待办…</string>

@@ -210,6 +210,31 @@ class CatalogIntegrityTest : CoreTestBase() {
         assertEquals(0L, AssetsAPI.save(asset, keepOrder = true))
     }
 
+    @Test fun yimuBookIconsFollowRemoteIdThenNameAcrossCatalogRefreshes() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val sync = YiMuCatalogSyncer(YiMuMcpClient(server.config()))
+            sync.sync()
+            val dao = db.bookNameDao()
+            val ids = dao.load().associate { it.remoteId to it.id }
+            val custom = "data:image/png;base64,AA"
+            assertEquals(1, dao.updateIcon(ids.getValue("9"), "builtin:book_icon_travel"))
+            assertEquals(1, dao.updateIcon(ids.getValue("10"), custom))
+            server.respond = { tool, _ ->
+                if (tool != "list_books") null else """
+                    {"books":[{"name":"新名称","id":9,"icon":"https://example.invalid/book"},
+                        {"name":"家庭","id":101},{"name":"副账本","id":102}]}
+                """.trimIndent()
+            }
+            sync.sync()
+            val books = dao.load().associateBy { it.name }
+            assertEquals("builtin:book_icon_travel", books.getValue("新名称").icon)
+            assertEquals(ids.getValue("9"), books.getValue("新名称").id)
+            assertEquals(custom, books.getValue("家庭").icon)
+            assertEquals(ids.getValue("10"), books.getValue("家庭").id)
+            assertEquals("", books.getValue("副账本").icon)
+        }
+    }
+
     @Test fun yimuRefreshKeepsOnlyMatchingLocalIconsAndHonorsExplicitRemoteImages() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             fun catalog(prefix: String, supplied: String = "") {
@@ -259,6 +284,58 @@ class CatalogIntegrityTest : CoreTestBase() {
             val updated = db.categoryDao().all().filter { it.remoteBookId == "9" }
             assertEquals(chosen["olda"], updated.single { it.remoteParentId == "latesta" }.icon)
             assertEquals("https://example.invalid/remote.png", updated.single { it.remoteParentId == "latestb" }.icon)
+        }
+    }
+
+    @Test fun assetSaveRejectsNameCollisionsAcrossTypesAndKeepsTheOriginalId() = runBlocking<Unit> {
+        val cash = AssetsModel().apply { name = "零用钱"; sort = 17; extras = "memo" }
+        cash.id = AssetsAPI.save(cash)
+        val credit = AssetsModel().apply { name = "信用卡"; type = AssetsType.CREDIT }
+        credit.id = AssetsAPI.save(credit)
+        assertTrue(cash.id > 0 && credit.id > 0)
+        assertEquals(0L, AssetsAPI.save(AssetsModel().apply { name = " 信用卡 " }))
+        credit.name = " 零用钱 "
+        assertTrue(runCatching { AssetsAPI.saveChecked(credit) }.exceptionOrNull() is AssetsAPI.DuplicateName)
+        assertEquals("信用卡", AssetsAPI.getById(credit.id)?.name)
+        cash.icon = "builtin:asset_icon_cash"
+        cash.sort = 0
+        assertEquals(cash.id, AssetsAPI.saveChecked(cash))
+        assertEquals(17, AssetsAPI.getById(cash.id)?.sort)
+        assertTrue(AssetsAPI.updateIcon(cash.id, "builtin:asset_icon_wallet"))
+        assertFalse(AssetsAPI.updateIcon(987654L, ""))
+        val saved = AssetsAPI.getByIds(listOf(cash.id, credit.id)).associateBy { it.name }
+        assertEquals(2, saved.size)
+        assertEquals("memo", saved.getValue("零用钱").extras)
+        assertEquals("builtin:asset_icon_wallet", saved.getValue("零用钱").icon)
+        assertEquals(credit.id, saved.getValue("信用卡").id)
+    }
+
+    @Test fun yimuAssetIconsAndIdsSurviveReorderingWhileRemoteMetadataRefreshes() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val sync = YiMuCatalogSyncer(YiMuMcpClient(server.config()))
+            sync.sync()
+            val ids = AssetsAPI.list().associate { it.name to it.id }
+            val custom = "data:image/png;base64,AA"
+            assertTrue(AssetsAPI.updateIcon(ids.getValue("钱包"), "builtin:asset_icon_cash"))
+            assertTrue(AssetsAPI.updateIcon(ids.getValue("信用卡"), custom))
+            assertTrue(AssetsAPI.updateIcon(ids.getValue("报销账户"), "content://offline/example"))
+            server.respond = { tool, _ -> if (tool != "list_accounts") null else """
+                {"accounts":[{"name":"新账户","icon":"https://example.invalid/new"},
+                    {"name":"信用卡","type":"信用卡","credit_limit":4500,"bill_day":12},
+                    {"name":"钱包","icon":"https://example.invalid/wallet"}],
+                 "debt_accounts":[{"type":"报销","name":"报销账户"}]}
+            """.trimIndent() }
+            sync.sync()
+            val rows = AssetsAPI.list().associateBy { it.name }
+            assertEquals(setOf("新账户","钱包","信用卡","报销账户"), rows.keys)
+            for (key in listOf("钱包","信用卡","报销账户")) assertEquals(ids[key], rows.getValue(key).id)
+            assertEquals("builtin:asset_icon_cash", rows.getValue("钱包").icon)
+            assertEquals(2, rows.getValue("钱包").sort)
+            assertEquals(custom, rows.getValue("信用卡").icon)
+            assertTrue("4500" in rows.getValue("信用卡").extras)
+            assertEquals("content://offline/example", rows.getValue("报销账户").icon)
+            assertEquals("https://example.invalid/new", rows.getValue("新账户").icon)
+            assertFalse(rows.getValue("新账户").id in ids.values)
         }
     }
 }

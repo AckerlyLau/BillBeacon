@@ -17,13 +17,16 @@ package net.ankio.auto.ui.screen.assetedit
 
 import android.app.Application
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
-import org.junit.Assert.assertEquals
+import org.ezbook.server.constant.AssetsType
+import org.ezbook.server.constant.AssetIconCatalog
+import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,13 +39,43 @@ class AssetEditScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
 
-    @Test fun searchSelectSave() {
+    @Test @Config(qualifiers = "zh-rCN")
+    fun searchSelectSave() {
         val repo = FakeAssetEditRepository()
         val vm = AssetEditViewModel(0, repo, assetTypes(true))
         compose.setContent { TestTheme { AssetEditScreen(vm, {}) } }
+        compose.field(AssetEditTags.NAME).performTextInput("招商银行")
         compose.field(AssetEditTags.SEARCH).performTextInput("招商")
         compose.onNodeWithTag(AssetEditTags.icon(0)).performClick()
         compose.onNodeWithTag(AssetEditTags.SAVE).performClick()
         assertEquals("招商银行", repo.saved.single().name)
+        assertEquals("builtin:asset_icon_bank_card", repo.saved.single().icon)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h740dp-night")
+    fun rankedSuggestionsCanBeSwitchedResetAndSavedExplicitly() {
+        val repo = FakeAssetEditRepository().apply {
+            suggest = { name, type ->
+                assertEquals("工作报销", name)
+                assertEquals(AssetsType.BORROWER, type)
+                listOf("reimburse", "receivable").map { AssetIconCatalog.byKey(it)!! }
+            }
+        }
+        val vm = AssetEditViewModel(0, repo, assetTypes(true))
+        vm.updateType(AssetsType.BORROWER)
+        compose.setContent { TestTheme { AssetEditScreen(vm, {}) } }
+        compose.field(AssetEditTags.NAME).performTextInput("工作报销")
+        compose.onNodeWithTag(AssetEditTags.SUGGEST).performClick()
+        compose.onNodeWithTag(AssetEditTags.pick(0)).assertIsSelected()
+        assertEquals("builtin:asset_icon_reimburse", vm.icon)
+        compose.onNodeWithTag(AssetEditTags.pick(1)).performClick().assertIsSelected()
+        assertEquals("builtin:asset_icon_receivable", vm.icon)
+        compose.onNodeWithTag(AssetEditTags.AUTO).performClick()
+        assertEquals("", vm.icon)
+        assertTrue(repo.saved.isEmpty())
+        compose.onNodeWithTag(AssetEditTags.pick(1)).performClick()
+        compose.onNodeWithTag(AssetEditTags.SAVE).performClick()
+        assertEquals("builtin:asset_icon_receivable", repo.saved.single().icon)
+        assertEquals("工作报销", repo.saved.single().name)
     }
 }

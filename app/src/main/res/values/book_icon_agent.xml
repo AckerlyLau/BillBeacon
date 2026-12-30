@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="book_ai_icons">AI icons</string>
+    <string name="book_ai_icons_empty">No ledgers need icons.</string>
+    <string name="skill_assign_book_icons">Match ledger icons</string>
+    <string name="skill_assign_book_icons_note">Pick missing ledger icons.</string>
+    <string name="skill_assign_book_icons_prompt">Match icons only for ledgers without one.\nUse list_book_icons to find them and list_builtin_book_icons to choose icons by ledger name. Show me each choice via propose_rule_changes for confirmation.</string>
+    <string name="agent_book_icons">Checking ledger icons…</string>
+    <string name="agent_builtin_book_icons">Finding built-in ledger icons…</string>
+</resources>

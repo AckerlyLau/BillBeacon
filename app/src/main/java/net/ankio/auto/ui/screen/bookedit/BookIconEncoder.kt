@@ -17,10 +17,9 @@ package net.ankio.auto.ui.screen.bookedit
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.Base64
-import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -31,17 +30,26 @@ object BookIconEncoder {
 
     /** 按比例缩放后的尺寸；不放大 */
     fun scaledSize(w: Int, h: Int, maxSize: Int = MAX_SIZE): Pair<Int, Int> {
-        val ratio = (maxSize.toFloat() / w).coerceAtMost(maxSize.toFloat() / h)
-        return if (ratio < 1) (w * ratio).toInt() to (h * ratio).toInt() else w to h
+        require(w > 0 && h > 0 && maxSize > 0)
+        val longest = maxOf(w, h)
+        if (longest <= maxSize) return w to h
+        fun scale(side: Int) = (side.toLong() * maxSize / longest).toInt().coerceAtLeast(1)
+        return scale(w) to scale(h)
     }
 
-    /** 返回 data URI；图片无法解码时返回 null */
+    /** ImageDecoder 在解码阶段应用 EXIF 方向和目标尺寸，避免先分配整张原图。 */
     suspend fun encode(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-        val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
-        val (w, h) = scaledSize(bitmap.width, bitmap.height)
-        val scaled = if (w != bitmap.width) bitmap.scale(w, h) else bitmap
+        encode(ImageDecoder.createSource(context.contentResolver, uri))
+    }
+
+    internal fun encode(source: ImageDecoder.Source): String? {
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val (w, h) = scaledSize(info.size.width, info.size.height)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSize(w, h)
+        }
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
-        "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.DEFAULT)
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)) return null
+        return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 }

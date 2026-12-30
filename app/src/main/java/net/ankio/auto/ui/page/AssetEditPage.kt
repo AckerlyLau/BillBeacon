@@ -19,32 +19,23 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.assetedit.AssetEditEvent
 import net.ankio.auto.ui.screen.assetedit.AssetEditRepository
 import net.ankio.auto.ui.screen.assetedit.AssetEditScreen
 import net.ankio.auto.ui.screen.assetedit.AssetEditViewModel
 import net.ankio.auto.ui.screen.assetedit.assetTypes
-import net.ankio.auto.ui.utils.AssetsUtils
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
-import org.ezbook.server.db.model.AssetsModel
 
 /** 资产编辑 —— nav_graph 宿主 */
 class AssetEditPage : ComposePage() {
     @Composable
     override fun Content() {
         val id = arguments?.getLong("assetId", 0L) ?: 0L
-        val ctx = requireContext().applicationContext
-        val repo = object : AssetEditRepository {
-            override suspend fun icons() = AssetsUtils.list(ctx)
-            override suspend fun get(id: Long) = AssetsAPI.getById(id)
-            override suspend fun save(model: AssetsModel) = AssetsAPI.save(model, keepOrder = true)
-        }
         val vm = viewModel<AssetEditViewModel>(factory = viewModelFactory {
             initializer {
-                AssetEditViewModel(id, repo, assetTypes(PrefManager.featureDebt)) { e ->
+                AssetEditViewModel(id, AssetEditRepository.Default, assetTypes(PrefManager.featureDebt)) { e ->
                     when (e) {
                         is AssetEditEvent.Toast -> if (e.error) ToastUtils.error(getString(e.res)) else ToastUtils.info(getString(e.res))
                         AssetEditEvent.Close -> navigateUp()

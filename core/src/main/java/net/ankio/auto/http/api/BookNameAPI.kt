@@ -50,18 +50,42 @@ object BookNameAPI {
         SettingAPI.set(Setting.HASH_BOOK, md5)
     }
 
-    suspend fun add(book: BookNameModel) = coreCall(Unit) {
-        Db.get().bookNameDao().insertOrReplace(BookNameModel().apply {
-            remoteId = book.remoteId
-            name = book.name
-            icon = book.icon
-        })
-        Unit
+    class DuplicateName : IllegalArgumentException()
+
+    // 账本名是唯一索引。编辑必须原位更新，否则 REPLACE 会删除另一本同名账本。
+    suspend fun add(book: BookNameModel) {
+        val db = Db.get()
+        db.withTransaction {
+            val dao = db.bookNameDao()
+            val title = book.name.trim()
+            require(title.isNotEmpty())
+            if (dao.nameExists(title)) throw DuplicateName()
+            dao.insert(BookNameModel().apply {
+                remoteId = book.remoteId
+                name = title
+                icon = book.icon
+            })
+        }
     }
 
-    suspend fun update(book: BookNameModel) = coreCall(Unit) {
-        Db.get().bookNameDao().insertOrReplace(book)
-        Unit
+    /** 返回修改前的账本名，供宿主同步当前默认账本偏好。 */
+    suspend fun update(book: BookNameModel): String {
+        val db = Db.get()
+        return db.withTransaction {
+            val dao = db.bookNameDao()
+            val current = checkNotNull(dao.getById(book.id))
+            val previous = current.name
+            val title = book.name.trim()
+            require(title.isNotEmpty())
+            if (dao.nameExists(title, current.id)) throw DuplicateName()
+            current.name = title
+            current.icon = book.icon
+            check(dao.update(current) == 1)
+            if (previous != title && SettingUtils.bookName() == previous) {
+                db.settingDao().set(Setting.DEFAULT_BOOK_NAME, title)
+            }
+            previous
+        }
     }
 
     suspend fun delete(bookId: Long) = coreCall(Unit) { Db.get().bookNameDao().delete(bookId) }

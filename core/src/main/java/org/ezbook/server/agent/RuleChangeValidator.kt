@@ -3,6 +3,8 @@ package org.ezbook.server.agent
 import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import org.ezbook.server.constant.AssetIconCatalog
+import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
@@ -19,18 +21,23 @@ class RuleChangeValidator(
     ): RuleChangePlan {
         if (summary.isBlank() || summary.length > 300) invalid("summary")
         if (operations.size !in 1..50) invalid("operations")
-        val icons = operations.count { it.changeType() == ChangeType.UPDATE_CATEGORY_ICON }
-        if (icons != 0 && icons != operations.size || icons == 0 && operations.size > 20) invalid("operations")
+        val types = operations.map { it.changeType() }.toSet()
+        if (types.any { it.isIcon }) {
+            if (types.size != 1) invalid("operations")
+        } else if (operations.size > 20) invalid("operations")
         val scope = RuleScope.forOperations(operations)
         val snapshot = db.withTransaction { scope.state(db) }
         val (rows, catalog) = snapshot
         val changes = validate(rows, catalog, operations.mapIndexed { i, o -> i + 1 to o })
         val result = evaluator.compare(db, snapshot, changes, privacy)
         fun describe(row: RuleRow?, other: RuleRow?) = row?.description(other)?.let { privacy.captureText(it) }
-        return RuleChangePlan(privacy.captureText(summary), changes.mapIndexed { i, change ->
+        val title = if (ChangeType.UPDATE_ASSET_ICON in types) summary.iconDisplayName() else summary
+        return RuleChangePlan(privacy.captureText(title), changes.mapIndexed { i, change ->
             PlannedChange(change.index, change.type,
                 describe(change.before, change.after), describe(change.after, change.before),
-                change.type.isDelete || change.after?.enabled == false, result.impacts[i], change.iconPreview(privacy))
+                change.type.isDelete || change.after?.enabled == false, result.impacts[i],
+                categoryIcon = change.iconPreview(privacy), bookIcon = change.bookIconPreview(privacy),
+                assetIcon = change.assetIconPreview(privacy))
         }, result.corrections, changes)
     }
 
@@ -42,6 +49,13 @@ class RuleChangeValidator(
             approved.associateBy { it.index })
         if (current != approved) invalid("stale")
         return current
+    }
+
+    private fun JsonObject.iconValue(current: String?, lookup: (String) -> String?): String {
+        fields("type", "id", "iconKey")
+        val value = lookup(string("iconKey").orEmpty()) ?: invalid("iconKey")
+        if (value == current?.trim()) invalid("iconKey")
+        return value
     }
 
     private suspend fun validate(
@@ -56,12 +70,22 @@ class RuleChangeValidator(
             fun build(before: RuleRow?, after: RuleRow?) = Mutation(index, type, input.toString(), before, after)
             fun existing() = old ?: invalid("id")
             when (type) {
+                ChangeType.UPDATE_ASSET_ICON -> {
+                    val row = existing()
+                    val asset = requireNotNull(row.assetIcon)
+                    val value = input.iconValue(asset.icon) { AssetIconCatalog.byKey(it)?.value }
+                    build(row, row.copy(assetIcon = asset.copy(icon = value)))
+                }
+                ChangeType.UPDATE_BOOK_ICON -> {
+                    val row = existing()
+                    val book = requireNotNull(row.bookIcon)
+                    val value = input.iconValue(book.icon) { BookIconCatalog.byKey(it)?.value }
+                    build(row, row.copy(bookIcon = book.copy(icon = value)))
+                }
                 ChangeType.UPDATE_CATEGORY_ICON -> {
-                    input.fields("type", "id", "iconKey")
                     val row = existing()
                     val category = requireNotNull(row.categoryIcon)
-                    val value = CategoryIconCatalog.byKey(input.string("iconKey").orEmpty())?.value ?: invalid("iconKey")
-                    if (value == category.icon?.trim()) invalid("iconKey")
+                    val value = input.iconValue(category.icon) { CategoryIconCatalog.byKey(it)?.value }
                     build(row, row.copy(categoryIcon = category.copy(icon = value)))
                 }
                 ChangeType.CREATE_LOCAL_RULE, ChangeType.UPDATE_LOCAL_RULE,

@@ -48,12 +48,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.utils.BillTool
@@ -123,7 +125,7 @@ fun billRowData(
         BillType.ExpendRepayment -> s(R.string.expend_repayment_info)
         BillType.IncomeLending -> s(R.string.income_lending)
         BillType.IncomeRepayment -> s(R.string.income_repayment_info)
-        BillType.Transfer -> s(R.string.float_transfer)
+        BillType.Transfer -> s(R.string.bill_result_transfer)
     }
     val t = BillTool.getType(bill.type)
     val sign = when (t) { BillType.Expend -> "- "; BillType.Income -> "+ "; else -> "" }
@@ -178,6 +180,14 @@ private fun Label(text: String, bg: Color, fg: Color) {
     ThemeText(text, AnkioTheme.design.type.caption, fg,
         Modifier.background(bg, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
 }
+
+/** 自动生成的备注经常已含商户和商品。按原顺序只补未出现的内容。 */
+private fun BillInfoModel.caption(category: String): String = buildList<String> {
+    for (part in listOf(remark, shopName, shopItem)) {
+        val value = part.trim()
+        if (value.isNotEmpty() && value != category && none { it.contains(value) }) add(value)
+    }
+}.joinToString(" · ")
 
 /** 只给图标去色，避免一并弱化详情操作或误伤选中态。 */
 private fun Modifier.monochrome() = drawWithCache {
@@ -238,10 +248,6 @@ private fun BillRowContent(
     val amountColor = if (muted) colors.muted else colors.ledgerAmount(d.colorType, prefs.expenseRed)
     val amountStyle = ds.type.amount.copy(textAlign = TextAlign.End, fontWeight = FontWeight.Bold,
         textDecoration = if (muted) TextDecoration.LineThrough else null)
-    val captions = listOf(bill.remark, bill.shopName, bill.shopItem)
-        .filter { it.isNotBlank() && it != d.category }.distinct()
-    val title = captions.firstOrNull() ?: d.category
-    val accounts = listOfNotNull(d.fromAccount, d.toAccount).filter(String::isNotBlank).joinToString(" → ")
     val more = onMore?.takeIf { prefs.showMore }
     val avatar = 44.dp
     val gap = 10.dp
@@ -253,9 +259,10 @@ private fun BillRowContent(
             .padding(start = if (source == null) 14.dp else 10.dp, end = if (more != null) 4.dp else 14.dp,
                 top = if (detailed) 9.dp else 12.dp, bottom = if (detailed) 9.dp else 12.dp),
     ) {
-        // 长金额先让到独立整行，不能挤没商户或把小数位省略掉。
-        val free = maxWidth - avatar - gap - (if (more != null) 48.dp else 0.dp)
-        val stacked = free < maxOf(amountWidth, if (detail == null) 0.dp else 56.dp) + 76.dp * density.fontScale
+        // 长金额先让到独立整行，不能挤没分类或把小数位省略掉。
+        val free = maxWidth - avatar - gap - 6.dp - (if (more != null) 48.dp else 0.dp)
+        val trailing = maxOf(amountWidth, if (detail == null) 0.dp else 56.dp)
+        val stacked = free < trailing + 76.dp * density.fontScale
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = if (detailed) 44.dp else 49.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -271,31 +278,12 @@ private fun BillRowContent(
                 }
                 Column(Modifier.weight(1f).padding(start = gap, end = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    ThemeText(title, ds.type.rowTitle.copy(fontWeight = FontWeight.SemiBold, lineBreak = LineBreak.Heading),
-                        if (muted) colors.muted else colors.text, maxLines = if (detailed) Int.MAX_VALUE else 1,
+                    ThemeText(d.category, ds.type.rowTitle.copy(fontWeight = FontWeight.Bold, lineBreak = LineBreak.Heading),
+                        if (muted) colors.muted else colors.text, Modifier.testTag("title:$rowTag"),
+                        maxLines = if (detailed) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis)
                     source?.invoke()
-                    val metadata = listOfNotNull(d.category.takeIf { title != it }, accounts.takeIf(String::isNotBlank))
-                    if (metadata.isNotEmpty() || bill.auto || bill.state != BillState.Synced) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically) {
-                            if (bill.auto) ThemeIcon(Icons.Filled.Bolt, null, Modifier.size(13.dp),
-                                tint = if (muted) colors.muted else colors.accent)
-                            metadata.forEachIndexed { index, value ->
-                                if (index > 0) ThemeText("·", ds.type.rowSub, colors.muted)
-                                ThemeText(value, ds.type.rowSub, colors.muted,
-                                    maxLines = if (detailed) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (bill.state != BillState.Synced) {
-                                val edit = bill.state == BillState.Wait2Edit
-                                ThemeIcon(if (edit) R.drawable.icon_edit else R.drawable.ic_no_sync,
-                                    stringResource(if (edit) R.string.item_wait_edit else R.string.item_wait_sync),
-                                    Modifier.size(14.dp), tint = colors.muted)
-                            }
-                        }
-                    }
-                    if (detailed && captions.size > 1) ThemeText(captions.drop(1).joinToString(" · "),
-                        ds.type.rowSub.copy(lineBreak = LineBreak.Heading), colors.muted)
+                    BillMetadata(bill, d, rowTag, detailed, if (stacked) free else free - trailing, measurer)
                 }
                 if (!stacked) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -337,6 +325,56 @@ private fun BillRowContent(
                     info.forEach { Label(it, neutral, colors.muted) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BillMetadata(
+    bill: BillInfoModel,
+    data: BillRowData,
+    rowTag: String,
+    detailed: Boolean,
+    available: Dp,
+    measurer: TextMeasurer,
+) {
+    val ds = AnkioTheme.design
+    val style = ds.type.rowSub
+    val color = ds.colors.muted
+    val lines = if (detailed) Int.MAX_VALUE else 1
+    val caption = bill.caption(data.category)
+    val accounts = listOfNotNull(data.fromAccount, data.toAccount).filter(String::isNotBlank).joinToString(" → ")
+    val pending = bill.state != BillState.Synced
+
+    // 优先为账户和状态留宽。明细仅在备注也能完整放下时同行，普通列表允许略去长备注的末尾。
+    val inlineNote = caption.isNotEmpty() && (accounts.isEmpty() || with(LocalDensity.current) {
+        val markers = (if (bill.auto) 17.dp else 0.dp) + (if (pending) 18.dp else 0.dp)
+        val accountWidth = measurer.measure(accounts, style, softWrap = false).size.width.toDp()
+        val noteWidth = if (detailed) {
+            measurer.measure(caption, style, softWrap = false).size.width.toDp()
+        } else 36.dp * fontScale
+        val separator = 8.dp + measurer.measure("·", style).size.width.toDp()
+        available >= markers + accountWidth + noteWidth + separator
+    })
+    @Composable fun Caption(modifier: Modifier) {
+        ThemeText(caption, style, color, modifier.testTag("caption:$rowTag"),
+            maxLines = lines, overflow = TextOverflow.Ellipsis)
+    }
+    if (!inlineNote && caption.isNotEmpty()) Caption(Modifier)
+    if (!inlineNote && accounts.isEmpty() && !bill.auto && !pending) return
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (bill.auto) ThemeIcon(Icons.Filled.Bolt, stringResource(R.string.auto_record), Modifier.size(13.dp), color)
+        if (inlineNote) Caption(Modifier.weight(1f, fill = false))
+        if (accounts.isNotEmpty()) {
+            if (inlineNote) ThemeText("·", style, color)
+            val account = if (inlineNote) Modifier else Modifier.weight(1f, fill = false)
+            ThemeText(accounts, style, color, account.testTag("account:$rowTag"),
+                maxLines = lines, overflow = TextOverflow.Ellipsis)
+        }
+        if (pending) {
+            val edit = bill.state == BillState.Wait2Edit
+            ThemeIcon(if (edit) R.drawable.icon_edit else R.drawable.ic_no_sync,
+                stringResource(if (edit) R.string.item_wait_edit else R.string.item_wait_sync), Modifier.size(14.dp), color)
         }
     }
 }

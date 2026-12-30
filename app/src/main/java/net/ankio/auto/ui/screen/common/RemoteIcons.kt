@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import net.ankio.auto.R
 import net.ankio.auto.http.HttpImageFetcher
 import net.ankio.auto.http.api.AssetsAPI
 import net.ankio.auto.http.api.BookNameAPI
@@ -42,7 +41,9 @@ import net.ankio.auto.http.api.CategoryAPI
 import net.ankio.auto.utils.BillTool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.model.AssetsModel
 
 /** 查询展示图标不能创建默认账本，也不能在账本查找失败时借用其他账本的同名分类。 */
 internal suspend fun findCategoryIcon(name: String, bookId: String, type: String, bookName: String): String? {
@@ -95,10 +96,20 @@ fun CategoryIconByName(
 
 @Composable
 fun AssetIconByName(name: String, modifier: Modifier = Modifier.size(32.dp)) {
-    val icon by produceState<String?>(null, name) {
-        value = runCatching { AssetsAPI.getByName(name)?.icon }.getOrNull()
+    key(name) {
+        val asset by produceState<AssetsModel?>(null) {
+            if (name.isNotBlank()) value = AssetsAPI.getByName(name)
+        }
+        AssetUrlIcon(asset?.icon, name, asset?.type ?: AssetsType.NORMAL, modifier)
     }
-    UrlIcon(icon, R.drawable.default_asset, modifier)
+}
+
+@Composable
+fun AssetUrlIcon(url: String?, name: String, type: AssetsType, modifier: Modifier = Modifier.size(32.dp)) {
+    val fallback = remember(url, name, type) {
+        AssetIconResolver.builtin(url)?.drawable ?: AssetIconResolver.resolveByName(name, type)
+    }
+    PaintedIcon(url, fallback, modifier)
 }
 
 @Composable
@@ -119,15 +130,15 @@ internal fun httpImageRequest(context: Context, url: HttpUrl): ImageRequest =
     ImageRequest.Builder(context).data(url.toString()).fetcherFactory(HttpImageFetcher).build()
 
 @Composable
-internal fun rememberImageModel(url: String?, category: Boolean = false): Any? {
+internal fun rememberImageModel(url: String?, restrictSources: Boolean = false): Any? {
     val context = LocalContext.current
-    return remember(url, context, category) {
+    return remember(url, context, restrictSources) {
         val value = url?.trim()?.ifEmpty { null } ?: return@remember null
         when {
             value.startsWith("http:", true) || value.startsWith("https:", true) ->
                 value.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
                     ?.let { httpImageRequest(context, it) }
-            !category || value.startsWith("data:image/", true) || value.startsWith("content://") -> value
+            !restrictSources || value.startsWith("data:image/", true) || value.startsWith("content://") -> value
             else -> null
         }
     }
@@ -154,8 +165,21 @@ fun CategoryUrlIcon(
             }
         }
     }
+    PaintedIcon(url, fallback, modifier)
+}
+
+@Composable
+fun BookUrlIcon(url: String?, name: String, modifier: Modifier = Modifier.size(32.dp)) {
+    val fallback = remember(url, name) {
+        BookIconResolver.builtin(url)?.drawable ?: BookIconResolver.resolveByName(name)
+    }
+    PaintedIcon(url, fallback, modifier)
+}
+
+@Composable
+private fun PaintedIcon(url: String?, fallback: Int, modifier: Modifier) {
     val painter = painterResource(fallback)
-    val model = rememberImageModel(url, category = true)
+    val model = rememberImageModel(url, restrictSources = true)
     if (model == null) {
         Image(painter, contentDescription = null, modifier = modifier)
     } else {

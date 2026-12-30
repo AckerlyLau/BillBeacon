@@ -24,13 +24,14 @@ import net.ankio.auto.storage.Logger
 import androidx.compose.ui.graphics.toArgb
 import net.ankio.auto.autoApp
 import net.ankio.theme.currentColorScheme
-import net.ankio.auto.ui.utils.resToColor
+import androidx.core.content.ContextCompat
 import net.ankio.auto.utils.PrefManager
 
 /**
  * WebView 通用初始化与主题色注入，供 Compose 的 ThemedWebView 使用。
  */
 object WebViewSupport {
+    private fun Int.resToColor(): Int = ContextCompat.getColor(autoApp, this)
 
     @SuppressLint("SetJavaScriptEnabled")
     fun setup(webView: WebView, isDark: Boolean, onReady: () -> Unit) = webView.apply {

@@ -4,9 +4,10 @@
   SPDX-License-Identifier: GPL-3.0-only
 -->
 <resources>
+    <string name="ai_profile_assignment">Model assignment</string>
     <string name="ai_profile_new">New model profile</string>
     <string name="ai_profile_edit">Edit model profile</string>
-    <string name="ai_profile_active">Used for recognition</string>
+    <string name="ai_profile_active">Recognition</string>
     <string name="ai_profile_delete">Delete profile</string>
     <string name="ai_profile_delete_message">Delete “%1$s” and its API key? If used for recognition, the first remaining profile will take over. If pinned to the assistant, the assistant will follow the recognition model.</string>
     <string name="ai_profile_name">Name</string>
@@ -19,7 +20,9 @@
     <string name="ai_profile_unassigned">Not selected</string>
     <string name="ai_profile_manage">Manage model profiles</string>
     <string name="ai_profile_empty">Create a profile for recognition and chat. You can choose a separate profile for the assistant at any time.</string>
-    <string name="ai_recognition_test">Recognition model test · %1$s</string>
-    <string name="ai_probe_target">Model limits and tool checks use “%1$s”.</string>
-    <string name="ai_probe_draft">All tests and tool checks use the current draft.</string>
+    <string name="ai_profile_assistant">AI assistant</string>
+    <string name="ai_profile_details">Profile details</string>
+    <string name="ai_profile_tests">Test this profile</string>
+    <string name="ai_probe_target">Current assistant · %1$s</string>
+    <string name="ai_probe_draft">Tests use the values above without saving them or changing model assignments.</string>
 </resources>

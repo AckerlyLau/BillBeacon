@@ -17,10 +17,14 @@ package net.ankio.auto.ui.screen.asset
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import net.ankio.auto.testing.MainDispatcherRule
@@ -39,6 +43,28 @@ class AssetScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
 
+    @Test
+    @Config(qualifiers = "en-rUS-w320dp-h640dp")
+    fun narrowScreenKeepsIconMatchingEditAndReorderSeparate() {
+        val repo = FakeAssetRepository(asset(1, "Daily wallet"), asset(2, "Cash", sort = 1))
+        val vm = AssetViewModel(repo).apply { reload() }
+        val edits = mutableListOf<Long>()
+        var matches = 0
+        compose.setContent {
+            TestTheme {
+                AssetScreen(vm, {}, showCurrency = true, onAiIcons = { matches++ }) { edits += it }
+            }
+        }
+        compose.onNodeWithTag(AssetTags.AI_ICONS).assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag(AssetTags.icon(1), true).assertIsDisplayed()
+        compose.onNodeWithText("Daily wallet", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(AssetTags.row(1)).performTouchInput { click() }
+        compose.onNodeWithTag(AssetTags.down(1)).performTouchInput { click() }
+        assertEquals(1, matches)
+        assertEquals(listOf(1L), edits)
+        assertEquals(listOf(2L, 1L), vm.items.map { it.id })
+    }
+
     @Test fun filterEditMoveDelete() {
         val repo = FakeAssetRepository(asset(1, "a", sort = 0), asset(2, "b", sort = 1), asset(3, "c", AssetsType.CREDIT))
         val vm = AssetViewModel(repo).apply { reload() }
@@ -55,5 +81,20 @@ class AssetScreenTest {
         vm.cancelDelete()
         compose.onNodeWithTag(AssetTags.filter(AssetsType.CREDIT)).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(3L), vm.items.map { it.id })
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h740dp")
+    fun narrowAssetFiltersAndLastDeleteActionAreReachableWithCurrencyEnabled() {
+        val repo = FakeAssetRepository(*Array(12) { i -> asset(i + 1L, "日常账户$i", sort = i) })
+        val vm = AssetViewModel(repo).apply { reload() }
+        var added = false
+        compose.setContent { TestTheme { AssetScreen(vm, {}, showCurrency = true) { added = true } } }
+        compose.onNodeWithTag(AssetTags.filter(AssetsType.CREDITOR)).assertIsDisplayed().performTouchInput { click() }
+        assertEquals(AssetsType.CREDITOR, vm.type)
+        compose.onNodeWithTag(AssetTags.filter(null)).performTouchInput { click() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(11)
+        compose.onNodeWithTag(AssetTags.delete(12)).assertIsDisplayed().performTouchInput { click() }
+        assertEquals(12L, vm.pendingDelete?.id)
+        assertEquals(false, added)
     }
 }

@@ -38,11 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import net.ankio.auto.R
 import net.ankio.auto.ui.screen.asset.arrangeAssets
 import net.ankio.auto.ui.screen.asset.assetTypeName
 import net.ankio.auto.ui.screen.common.EmptyHint
-import net.ankio.auto.ui.screen.common.UrlIcon
+import net.ankio.auto.ui.screen.common.AssetUrlIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
 import net.ankio.theme.compat.ThemeText
@@ -76,7 +75,7 @@ fun AssetSelectorList(state: AssetSelectorState, showCurrency: Boolean, title: S
                 subtitle = stringResource(assetTypeName(a.type)),
                 selected = a.name == current,
                 divider = a != state.assets.last(),
-                leading = { UrlIcon(a.icon, R.drawable.default_asset, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))) },
+                leading = { AssetUrlIcon(a.icon, a.name, a.type, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))) },
                 trailing = if (showCurrency) { { ThemeText(a.currency.name, AnkioTheme.design.type.rowSub, AnkioTheme.design.colors.accent) } } else null,
                 onClick = { onSelect(a) },
             )

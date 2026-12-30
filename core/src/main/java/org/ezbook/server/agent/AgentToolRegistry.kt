@@ -42,6 +42,16 @@ internal val iconToolLabels = mapOf(
     CATEGORY_ICONS to "查询分类及其当前图标",
 )
 
+internal val bookIconToolLabels = mapOf(
+    BUILTIN_BOOK_ICONS to "查询可用的内置账本图标",
+    BOOK_ICONS to "查询账本及其当前图标",
+)
+
+internal val assetIconToolLabels = mapOf(
+    BUILTIN_ASSET_ICONS to "查询可用的内置资产图标",
+    ASSET_ICONS to "查询资产及其当前图标",
+)
+
 class AgentToolRegistry(
     private val db: AppDatabase = Db.get(),
     private val validator: RuleChangeValidator = RuleChangeValidator(db),
@@ -94,8 +104,14 @@ class AgentToolRegistry(
     }
 
     private suspend fun read(name: String, args: JsonObject, privacy: AgentPrivacy): String {
-        if (name == BUILTIN_ICONS) return privacy.builtinIcons(args)
-        if (name == CATEGORY_ICONS) return privacy.categoryIcons(db, args)
+        when (name) {
+            BUILTIN_ICONS -> return privacy.builtinIcons(args, IconTask.CATEGORY)
+            BUILTIN_BOOK_ICONS -> return privacy.builtinIcons(args, IconTask.BOOK)
+            BUILTIN_ASSET_ICONS -> return privacy.builtinIcons(args, IconTask.ASSET)
+            ASSET_ICONS -> return privacy.assetIcons(db, args)
+            BOOK_ICONS -> return privacy.bookIcons(db, args)
+            CATEGORY_ICONS -> return privacy.categoryIcons(db, args)
+        }
         val keyword = args.string("keyword").orEmpty()
         fun match(vararg values: String) = values.any { it.contains(keyword, true) }
         val list: List<Any> = when (name) {

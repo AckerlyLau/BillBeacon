@@ -4,9 +4,10 @@
   SPDX-License-Identifier: GPL-3.0-only
 -->
 <resources>
+    <string name="ai_profile_assignment">模型分配</string>
     <string name="ai_profile_new">新建模型档案</string>
     <string name="ai_profile_edit">编辑模型档案</string>
-    <string name="ai_profile_active">用于识别</string>
+    <string name="ai_profile_active">识别模型</string>
     <string name="ai_profile_delete">删除模型档案</string>
     <string name="ai_profile_delete_message">删除“%1$s”及其密钥？如果它是识别模型，将改用剩余的首个档案。如果 AI 助手单独指定了它，将恢复跟随识别模型。</string>
     <string name="ai_profile_name">档案名称</string>
@@ -19,7 +20,9 @@
     <string name="ai_profile_unassigned">尚未选择</string>
     <string name="ai_profile_manage">管理模型档案</string>
     <string name="ai_profile_empty">新建一个档案即可开始识别和对话。之后也可以给 AI 助手单独指定模型。</string>
-    <string name="ai_recognition_test">识别模型测试 · %1$s</string>
-    <string name="ai_probe_target">获取上限和探测工具能力将使用「%1$s」。</string>
-    <string name="ai_probe_draft">正在编辑档案，所有测试和探测均使用当前草稿。</string>
+    <string name="ai_profile_assistant">AI 助手</string>
+    <string name="ai_profile_details">基本信息</string>
+    <string name="ai_profile_tests">档案能力测试</string>
+    <string name="ai_probe_target">当前助手模型 · %1$s</string>
+    <string name="ai_probe_draft">使用上方填写的配置测试，不会保存草稿或切换模型。</string>
 </resources>

@@ -35,8 +35,31 @@ object AssetsAPI {
 
     suspend fun getByName(name: String): AssetsModel? = coreCall(null) { Db.get().assetsDao().query(name) }
 
+    class DuplicateName : IllegalArgumentException()
+
     suspend fun save(asset: AssetsModel, keepOrder: Boolean = false): Long = coreCall(0L) {
-        Db.get().assetsDao().save(asset, keepOrder)
+        saveChecked(asset, keepOrder)
+    }
+
+    /** 编辑器需要区分重名和保存失败。旧库中已有的同名账户仍允许只调整图标等其他字段。 */
+    suspend fun saveChecked(asset: AssetsModel, keepOrder: Boolean = true): Long {
+        val db = Db.get()
+        return db.withTransaction {
+            val dao = db.assetsDao()
+            val name = asset.name.trim()
+            val current = if (asset.id > 0) dao.getById(asset.id) ?: return@withTransaction 0L else null
+            if (current?.name != name && dao.nameExists(name, asset.id)) throw DuplicateName()
+            asset.name = name
+            dao.save(asset, keepOrder)
+        }
+    }
+
+    suspend fun getByIds(ids: List<Long>): List<AssetsModel> = coreCall(emptyList()) {
+        Db.get().assetsDao().getByIds(ids)
+    }
+
+    suspend fun updateIcon(id: Long, icon: String): Boolean = coreCall(false) {
+        Db.get().assetsDao().updateIcon(id, icon) == 1
     }
 
     suspend fun delete(assetId: Long): Long = coreCall(0L) {

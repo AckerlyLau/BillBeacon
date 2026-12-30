@@ -249,6 +249,10 @@ class BillBufferPageTest : AppServerTestBase() {
         detail("buffer:badge:$key:loser").assertTextEquals(app.getString(R.string.buffer_absorbed))
         detail("buffer:muted:$key:loser").assertExists()
         assertMergedAmounts(key, both = false)
+        detail("title:buffer:$key:winner").assertTextEquals("Other")
+        detail("caption:buffer:$key:winner").assertTextEquals("Morning")
+        detail("title:buffer:$key:loser").assertTextEquals("早餐")
+        detail("caption:buffer:$key:loser").assertTextEquals("Cafe · Breakfast")
         detail("buffer:notice:$key").assertTextContains("Other → Food", substring = true)
         click("buffer:detail:$key:winner")
         node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_ai))
@@ -291,7 +295,9 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(local, drive { BillAPI.get(local.id) })
     }
 
-    @Test fun fallbackSourceAndTagsKeepCurrencyJsonOffTheCardAndOutOfTheDialog() {
+    @Test @Config(qualifiers = "en-rUS-w320dp-h680dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun fallbackSourceAndTagsKeepCurrencyJsonOffTheCardAndOutOfTheDialog() {
         val row = bill(BillState.Synced).copy(currency = CurrencyModel(code = "USD", rate = 7.0).toJson(),
             channel = "Card channel", ruleName = "Matching rule", accountNameFrom = "Wallet",
             tags = "Tag A,Tag B", bookName = "Home", remark = "Before work")
@@ -303,11 +309,14 @@ class BillBufferPageTest : AppServerTestBase() {
         for (label in listOf("Food", "Home", "Tag A", "Tag B", "Card channel", "Matching rule")) {
             compose.onNodeWithText(label).assertExists()
         }
-        // 账户和备注在明细卡中分两行，均应位于当前账单，而非依赖父节点的语义合并。
-        val inBill = hasAnyAncestor(hasTestTag(BillRowTags.row(row.id)))
-        for (value in listOf("Wallet", "Before work")) {
-            compose.onNode(inBill and hasText(value, substring = true), useUnmergedTree = true).assertExists()
-        }
+        // 窄屏上这条完整的商户和商品说明占满一行，账户应另起一行。
+        val rowTag = BillRowTags.row(row.id)
+        val inBill = hasAnyAncestor(hasTestTag(rowTag))
+        val title = detail("title:$rowTag").assert(inBill).assertTextEquals("Food")
+        val caption = detail("caption:$rowTag").assert(inBill).assertTextEquals("Before work · Cafe · Breakfast")
+        val account = detail("account:$rowTag").assert(inBill).assertTextEquals("Wallet")
+        assertTrue(title.getUnclippedBoundsInRoot().bottom <= caption.getUnclippedBoundsInRoot().top)
+        assertTrue(caption.getUnclippedBoundsInRoot().bottom <= account.getUnclippedBoundsInRoot().top)
         detail(BillRowTags.icon(row.id)).assertWidthIsEqualTo(26.dp).assertHeightIsEqualTo(26.dp)
         val amount = "${BillTool.formatAmount(row.money)} USD"
         compose.onNodeWithText("-$amount").assertExists()
@@ -733,6 +742,19 @@ class BillBufferPageTest : AppServerTestBase() {
         val captured = hasAnyAncestor(hasTestTag("buffer:compare:local"))
         compose.onNode(remote and hasText("Other"), true).performScrollTo().assertIsDisplayed()
         compose.onNode(captured and hasText("Food"), true).performScrollTo().assertIsDisplayed()
+        val localTag = BillRowTags.row(local.id)
+        compose.onNode(remote and hasTestTag("title:${BillRowTags.row(remoteId)}"), true).assertTextEquals("Other")
+        compose.onNode(captured and hasTestTag("title:$localTag"), true).assertTextEquals("Food")
+        val lines = mutableListOf<TextLayoutResult>()
+        compose.onNode(captured and hasTestTag("caption:$localTag"), true)
+            .assertTextEquals("Captured morning transaction · Cafe · Breakfast")
+            .performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(lines)) }
+        val caption = lines.single()
+        assertFalse(caption.isLineEllipsized(caption.lineCount - 1))
+        assertEquals(caption.layoutInput.text.length, caption.getLineEnd(caption.lineCount - 1))
+        compose.onNode(captured and hasTestTag("account:$localTag"), true)
+            .assertTextEquals("Long account name").performScrollTo().assertIsDisplayed()
         compose.onNode(captured and hasText("Breakfast tag 10"), true).performScrollTo().assertIsDisplayed()
         for ((choice, effect) in mapOf(
             DuplicateResolution.KEEP_REMOTE to R.string.buffer_effect_keep,

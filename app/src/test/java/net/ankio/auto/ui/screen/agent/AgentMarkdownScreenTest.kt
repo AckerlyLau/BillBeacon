@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.height
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -19,9 +20,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.test.core.app.ApplicationProvider
 import net.ankio.auto.R
 import net.ankio.auto.testing.TestTheme
@@ -85,6 +88,46 @@ class AgentMarkdownScreenTest {
             val bar = compose.onNodeWithTag("agent:chart:bar:$i").getUnclippedBoundsInRoot()
             assertEquals(0.dp, bar.height)
             assertTrue(bar.bottom - plot.top >= 76.dp)
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h800dp-night-mdpi")
+    fun tableHintTracksActualScrollAsTheViewportChanges() {
+        val width = mutableStateOf(360.dp)
+        val table = """
+            | 日期 | 账户 | 类型 | 金额 |
+            | --- | --- | --- | ---: |
+            | 2026-12-01 | 日常银行卡 | 转账 | 1,234.50 |
+        """.trimIndent()
+        compose.setContent {
+            TestTheme { Box(Modifier.width(width.value)) { AgentMarkdownText(table) } }
+        }
+        val hint = compose.onNodeWithTag("agent:table:hint")
+        hint.assertDoesNotExist()
+        compose.runOnIdle { width.value = 160.dp }
+        val block = compose.onNodeWithTag("agent:table")
+        hint.assertIsDisplayed()
+        val range = block.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(range.maxValue() > 0 && range.maxValue() < Int.MAX_VALUE.toFloat())
+        block.performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertTrue(range.value() > 0)
+        compose.onNodeWithText("1,234.50").assertIsDisplayed()
+        compose.runOnIdle { width.value = 360.dp }
+        hint.assertDoesNotExist()
+        block.assertWidthIsEqualTo(360.dp)
+        assertFits("agent:table", "2026-12-01", "日常银行卡", "转账", "1,234.50")
+    }
+
+    @Test fun inlineCodeIsSmallerAndNeutralInBothTextAndTables() {
+        val text = "条件为 `amount`\n\n| 字段 | 值 |\n| --- | --- |\n| `currency` | 元 |"
+        compose.setContent { TestTheme { AgentMarkdownText(text) } }
+        for (line in listOf("条件为 amount", "currency")) {
+            val code = layout(line).layoutInput.text.spanStyles.single { it.item.fontFamily == FontFamily.Monospace }.item
+            assertEquals(0.92.em, code.fontSize)
+            assertTrue(code.background.alpha > 0 && code.background.alpha <= 0.1f)
+            assertEquals(code.background.red, code.background.green, 0f)
+            assertEquals(code.background.red, code.background.blue, 0f)
         }
     }
 

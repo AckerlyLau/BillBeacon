@@ -13,7 +13,10 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.ezbook.server.ai.Turn
+import org.ezbook.server.constant.AssetIconCatalog
+import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsMapModel
 import org.ezbook.server.db.model.BillInfoModel
@@ -191,6 +194,157 @@ class AgentLoopTest : CoreTestBase() {
         assertTrue(db.ruleChangeAuditDao().list().isEmpty())
     }
 
+    @Test fun bookIconToolsFollowTheLatestIntentAndNeverInjectTheCatalog() {
+        val profile = client().profile
+        val task = Turn("user", "帮我给所有账本配上合适的小图标")
+        for (native in listOf(false, true)) {
+            fun request(vararg turns: Turn) = profile.request(turns.toList(), native).toString()
+            val ordinary = request(Turn("user", "本月各账本消费统计"))
+            val category = request(task, Turn("user", "再给家庭账本里的分类配图"))
+            val queries = listOf(request(task), request(task, Turn("user", "改成美食")),
+                request(task, Turn("user", "再换个图标")),
+                request(Turn("user", "Match missing ledger icons")),
+                request(Turn("user", "用 list_book_icons 查找并从 list_builtin_book_icons 匹配")))
+            for (name in listOf(BUILTIN_BOOK_ICONS, BOOK_ICONS, "UPDATE_BOOK_ICON")) {
+                assertFalse(name in ordinary || name in category)
+                assertTrue(queries.all { name in it })
+            }
+            for (name in listOf(BUILTIN_ICONS, CATEGORY_ICONS, "UPDATE_CATEGORY_ICON")) {
+                assertTrue(name in category)
+                assertTrue(queries.none { name in it })
+            }
+            val keywords = requireNotNull(BookIconCatalog.byKey("food")).keywords
+            assertTrue(queries.none { keywords in it })
+        }
+    }
+
+    @Test fun nativeBookIconCallsSendOnlyPublicValuesAndWaitForUserConfirmation() = runBlocking {
+        val book = db.bookNameDao().load().first()
+        val url = "https://icons.example.invalid/household.png"
+        db.bookNameDao().updateIcon(book.id, url)
+        val calls = listOf(call(BUILTIN_BOOK_ICONS), call(BOOK_ICONS, obj("missingOnly" to false).toString(), 1))
+        enqueue(choice(obj("tool_calls" to calls)))
+        val op = obj("type" to "UPDATE_BOOK_ICON", "id" to book.id, "iconKey" to "family")
+        val args = obj("summary" to "换成家庭图标", "operations" to listOf(op))
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, args.toString())))))
+        val events = AgentLoop(client(), registry).run("帮我换掉家庭账本图标").toList()
+        assertEquals(AgentEvent.Finished, events.last())
+        val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
+        assertEquals(BookIconPreview(book.name, "external", "builtin:book_icon_family"),
+            plan.changes.single().bookIcon)
+        assertEquals(listOf(BUILTIN_BOOK_ICONS, BOOK_ICONS, PROPOSE),
+            events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+        val first = next().toString()
+        assertFalse(url in first)
+        assertTrue("UPDATE_BOOK_ICON" in first && "UPDATE_CATEGORY_ICON" !in first)
+        val second = next()
+        assertFalse(url in second.toString())
+        val results = second.getAsJsonArray("messages").map { it.asJsonObject }
+            .filter { it["role"].asString == "tool" }
+            .map { JsonParser.parseString(it["content"].asString).asJsonObject.getAsJsonArray("items") }
+        assertEquals(28, results.first().size())
+        assertTrue("external" in results.last().toString())
+        assertEquals(url, db.bookNameDao().getById(book.id)!!.icon)
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun reactBookSkillRecoversFromWrongKindOfIconProposal() = runBlocking {
+        fun submit(operation: JsonObject) = enqueue(reply(obj("action" to "tool", "name" to PROPOSE,
+            "args" to obj("summary" to "配图", "operations" to listOf(operation))).toString()))
+        val bookId = db.bookNameDao().load().first().id
+        submit(obj("type" to "UPDATE_CATEGORY_ICON", "id" to db.categoryDao().all().first().id, "iconKey" to "coffee"))
+        submit(obj("type" to "UPDATE_BOOK_ICON", "id" to bookId, "iconKey" to "food"))
+        val events = AgentLoop(client("react"), registry).run("用 list_book_icons 给账本配图").toList()
+        assertEquals(ChangeType.UPDATE_BOOK_ICON,
+            events.filterIsInstance<AgentEvent.PlanReady>().single().plan.changes.single().type)
+        assertFalse(next().has("tools"))
+        assertTrue("validation" in next().toString())
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun assetIconsAreOptInAndScopedAcrossFollowUpsAndTopicChanges() {
+        val profile = client().profile
+        val task = Turn("user", "帮我的资产账户补齐图标")
+        val keywords = requireNotNull(AssetIconCatalog.byKey("cash")).keywords
+        for (native in listOf(true, false)) {
+            fun request(vararg turns: Turn) = profile.request(turns.toList(), native).toString()
+            val assets = listOf(request(task), request(task, Turn("user", "再换个图标")),
+                request(Turn("user", "给支付宝配张图")), request(Turn("user", "Match account icons")),
+                request(Turn("user", "用 list_asset_icons 和 list_builtin_asset_icons 为我匹配")))
+            for (payload in assets) {
+                assertTrue(BUILTIN_ASSET_ICONS in payload && ASSET_ICONS in payload && "UPDATE_ASSET_ICON" in payload)
+                assertFalse(BOOK_ICONS in payload || CATEGORY_ICONS in payload || keywords in payload)
+            }
+            val mapping = request(Turn("user", "查一下资产映射"))
+            assertTrue("search_asset_maps" in mapping && "UPSERT_ASSET_MAP" in mapping)
+            val books = request(task, Turn("user", "再给现金账本配图"))
+            val categories = request(task, Turn("user", "接下来替餐饮分类选图标"))
+            assertTrue(BOOK_ICONS in books && CATEGORY_ICONS in categories)
+            for (other in listOf(mapping, books, categories)) {
+                assertFalse(ASSET_ICONS in other || BUILTIN_ASSET_ICONS in other || "UPDATE_ASSET_ICON" in other)
+            }
+        }
+    }
+
+    @Test fun assetToolCallsRedactImagesAndCardNumbersBeforeTheNextModelRequest() = runBlocking {
+        val card = db.assetsDao().load().single().apply {
+            name = "信用卡 6222 0000 1111 2222"
+            type = AssetsType.CREDIT
+            extras = "private-card-extras"
+            icon = "data:image/png;base64,c3ludGhldGlj"
+        }
+        db.assetsDao().update(card)
+        val calls = listOf(call(BUILTIN_ASSET_ICONS), call(ASSET_ICONS, obj("missingOnly" to false).toString(), 1))
+        enqueue(choice(obj("tool_calls" to calls)))
+        val op = obj("type" to "UPDATE_ASSET_ICON", "id" to card.id, "iconKey" to "credit_card")
+        val args = obj("summary" to "更换信用卡图标", "operations" to listOf(op))
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, args.toString())))))
+        val question = "给${card.name}换个图标"
+        val loop = AgentLoop(client(), registry)
+        val events = loop.run(question).toList()
+        assertEquals(AgentEvent.Finished, events.last())
+        val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
+        assertEquals(AssetIconPreview("信用卡 ***", "external", "builtin:asset_icon_credit_card"),
+            plan.changes.single().assetIcon)
+        val first = next()
+        val second = next()
+        enqueue(reply("已切换到账本配图"))
+        val history = listOf(ConversationPair(question, "替换原图 https://icons.example.invalid/card.png"))
+        assertEquals(AgentEvent.Finished, loop.run("接下来给家庭账本配图", history).toList().last())
+        val switched = next().toString()
+        assertTrue(BOOK_ICONS in switched && ASSET_ICONS !in switched)
+        for (payload in listOf(first.toString(), second.toString(), switched)) {
+            assertTrue("信用卡 ***" in payload)
+            assertTrue(listOf("6222", "c3ludGhldGlj", "base64", card.extras, "example.invalid").none { it in payload })
+        }
+        val results = second.getAsJsonArray("messages").map { it.asJsonObject }
+            .filter { it["role"].asString == "tool" }
+            .map { JsonParser.parseString(it["content"].asString).asJsonObject.getAsJsonArray("items") }
+        assertEquals(26, results.first().size())
+        assertEquals("external", results.last().single().asJsonObject["currentIcon"].asString)
+        assertEquals(card.icon, db.assetsDao().getById(card.id)!!.icon)
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
+    @Test fun reactAssetSkillRejectsBookChangesAndCorrectsInvalidImageWithoutRepeatingIt() = runBlocking {
+        fun submit(operation: JsonObject) = enqueue(reply(obj("action" to "tool", "name" to PROPOSE,
+            "args" to obj("summary" to "匹配图标", "operations" to listOf(operation))).toString()))
+        val id = db.assetsDao().load().single().id
+        val url = "https://icons.example.invalid/cash.png"
+        submit(obj("type" to "UPDATE_BOOK_ICON", "id" to db.bookNameDao().load().first().id, "iconKey" to "food"))
+        submit(obj("type" to "UPDATE_ASSET_ICON", "id" to id, "iconKey" to url))
+        submit(obj("type" to "UPDATE_ASSET_ICON", "id" to id, "iconKey" to "cash"))
+        val events = AgentLoop(client("react"), registry).run("用 list_asset_icons 查看未配图的账户").toList()
+        val change = events.filterIsInstance<AgentEvent.PlanReady>().single().plan.changes.single()
+        assertEquals(ChangeType.UPDATE_ASSET_ICON, change.type)
+        assertEquals(AssetIconPreview("现金", "", "builtin:asset_icon_cash"), change.assetIcon)
+        assertFalse(next().has("tools"))
+        assertTrue("validation" in next().toString())
+        val retry = next().toString()
+        assertTrue("iconKey" in retry && "example.invalid" !in retry)
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+    }
+
     @Test fun reasoningAndThinkTagsSplitAcrossChunksDoNotEnterBody() = runBlocking {
         enqueue(choice(obj("reasoning_content" to "思考")), reply("<th"), reply("ink>检查</thi"), reply("nk>正"), reply("文"))
         val events = AgentLoop(client(), registry).run("测试").toList()
@@ -304,6 +458,35 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(7, writes["properties"].asJsonObject["action"].asJsonObject["enum"].asJsonArray.size())
         assertFalse("delete_bill" in tools.getValue(PROPOSE).toString())
         assertTrue("本轮工具返回值" in systemPrompt(true))
+    }
+
+    @Test fun plainLanguageRepliesKeepBufferFieldsInToolsAndBothWireFormats() = runBlocking {
+        val id = db.billInfoDao().insert(BillInfoModel(state = BillState.Wait2Edit, money = 18.0, appDataId = 19))
+        val answer = "有一笔 18 元的支出还没有提交。"
+        for (native in listOf(true, false)) {
+            if (native) {
+                enqueue(choice(obj("tool_calls" to listOf(call(BUFFER_PENDING)))))
+                enqueue(reply(answer))
+            } else {
+                enqueue(reply(obj("action" to "tool", "name" to BUFFER_PENDING, "args" to obj()).toString()))
+                enqueue(reply(obj("action" to "final", "answer" to answer).toString()))
+            }
+            val events = AgentLoop(client(if (native) "native" else "react"), registry).run("还有什么待办？").toList()
+            assertEquals(listOf(BUFFER_PENDING), events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+            assertEquals(answer, events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+            val request = next()
+            val prompt = request["messages"].asJsonArray.first().asJsonObject["content"].asString
+            for (term in listOf("普通记账用户", "包名", "内部编号", "反引号", "未提交", "疑似重复", "支出")) {
+                assertTrue(term, term in prompt)
+            }
+            assertEquals(native, request.has("tools"))
+            if (!native) assertTrue("""{"action":"final","answer":"..."}""" in prompt)
+            val result = next()["messages"].asJsonArray.last().asJsonObject["content"].asString
+            val row = JsonParser.parseString(result.substringAfter("\n")).asJsonObject["items"].asJsonArray.single().asJsonObject
+            assertEquals(id, row["localBillId"].asLong)
+            assertEquals(19, row["appDataId"].asInt)
+            assertEquals("Wait2Edit", row["state"].asString)
+        }
     }
 
     @Test fun rawMessageToRecognitionPreviewUsesTheSameSchemaAndPrivacyInNativeAndReact() = runBlocking<Unit> {

@@ -16,6 +16,7 @@ package net.ankio.auto.ui.screen.billmore
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,6 +33,7 @@ import org.junit.Assert.assertTrue
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.ui.screen.common.BillRowPrefs
 import net.ankio.auto.ui.screen.common.BillRowTags
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -57,11 +59,25 @@ class BillMoreScreenTest {
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp")
     fun clickEditsLongClickUngroups() {
-        val s = BillMoreState { listOf(bill(1), bill(2)) }.also { runBlocking { it.refresh() } }
+        val refund = bill(1).apply {
+            type = BillType.IncomeRefund
+            cateName = "购物消费"
+            remark = "商品退回"
+            shopName = "便利店"
+        }
+        val unknown = bill(2).apply {
+            cateName = ""
+            shopName = "小吃店"
+        }
+        val s = BillMoreState { listOf(refund, unknown) }.also { runBlocking { it.refresh() } }
         val log = mutableListOf<String>()
         compose.setContent { TestTheme { BillMoreList(s, prefs, { log += "e${it.id}" }, { log += "u${it.id}" }) } }
         compose.onNodeWithText("合并明细 (2)").assertExists()
         compose.onNodeWithText("轻点编辑，长按拆分").assertExists()
+        compose.onNodeWithTag("title:${BillRowTags.row(1)}", true).assertTextEquals("退款 · 购物消费")
+        compose.onNodeWithTag("caption:${BillRowTags.row(1)}", true).assertTextEquals("商品退回 · 便利店")
+        compose.onNodeWithTag("title:${BillRowTags.row(2)}", true).assertTextEquals("未分类")
+        compose.onNodeWithTag("caption:${BillRowTags.row(2)}", true).assertTextEquals("小吃店")
         compose.onNodeWithTag(BillRowTags.row(2)).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag(BillRowTags.row(1)).performSemanticsAction(SemanticsActions.OnLongClick)
         assertEquals(listOf("e2", "u1"), log)

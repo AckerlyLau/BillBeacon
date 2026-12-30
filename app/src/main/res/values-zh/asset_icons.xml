@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="asset_duplicate_name">该资产名称已存在，请换个名称</string>
+    <string name="asset_icon_search">搜索资产图标</string>
+    <string name="asset_label_wallet">通用钱包</string>
+    <string name="asset_label_cash">现金</string>
+    <string name="asset_label_bank_card">银行卡</string>
+    <string name="asset_label_credit_card">信用卡</string>
+    <string name="asset_label_mobile_pay">移动支付</string>
+    <string name="asset_label_balance">零钱活期</string>
+    <string name="asset_label_deposit">定期存款</string>
+    <string name="asset_label_salary">工资卡</string>
+    <string name="asset_label_stock">股票证券</string>
+    <string name="asset_label_fund">基金</string>
+    <string name="asset_label_gold">黄金贵金属</string>
+    <string name="asset_label_insurance">保险</string>
+    <string name="asset_label_housing_fund">公积金</string>
+    <string name="asset_label_social_security">社保医保</string>
+    <string name="asset_label_campus_card">校园饭卡</string>
+    <string name="asset_label_transit_card">交通卡</string>
+    <string name="asset_label_gift_card">购物礼品卡</string>
+    <string name="asset_label_prepaid">会员储值</string>
+    <string name="asset_label_foreign_currency">外币账户</string>
+    <string name="asset_label_digital_wallet">数字钱包</string>
+    <string name="asset_label_receivable">借出应收</string>
+    <string name="asset_label_reimburse">报销垫付</string>
+    <string name="asset_label_payable">借入应付</string>
+    <string name="asset_label_loan">贷款分期</string>
+    <string name="asset_label_credit_line">消费信贷</string>
+    <string name="asset_label_other">其他资产</string>
+</resources>

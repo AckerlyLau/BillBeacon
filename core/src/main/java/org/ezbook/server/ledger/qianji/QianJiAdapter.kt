@@ -163,8 +163,6 @@ class QianJiAdapter : ExternalLedger {
             uriBuilder.append("&flag=").append(flags)
         }
 
-        // TODO 使用记账软件自带的记账面板
-
         if (!o.showSuccessPopup) {
             // 13) 统一不弹出成功提示
             uriBuilder.append("&showresult=0")

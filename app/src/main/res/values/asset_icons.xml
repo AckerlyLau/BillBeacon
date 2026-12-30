@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="asset_duplicate_name">An account already has this name. Choose another.</string>
+    <string name="asset_icon_search">Search icons</string>
+    <string name="asset_label_wallet">Wallet</string>
+    <string name="asset_label_cash">Cash</string>
+    <string name="asset_label_bank_card">Bank card</string>
+    <string name="asset_label_credit_card">Credit card</string>
+    <string name="asset_label_mobile_pay">Mobile pay</string>
+    <string name="asset_label_balance">Balance</string>
+    <string name="asset_label_deposit">Deposit</string>
+    <string name="asset_label_salary">Payroll</string>
+    <string name="asset_label_stock">Stocks</string>
+    <string name="asset_label_fund">Fund</string>
+    <string name="asset_label_gold">Gold</string>
+    <string name="asset_label_insurance">Insurance</string>
+    <string name="asset_label_housing_fund">Housing fund</string>
+    <string name="asset_label_social_security">Social security</string>
+    <string name="asset_label_campus_card">Campus card</string>
+    <string name="asset_label_transit_card">Transit card</string>
+    <string name="asset_label_gift_card">Gift card</string>
+    <string name="asset_label_prepaid">Prepaid</string>
+    <string name="asset_label_foreign_currency">FX account</string>
+    <string name="asset_label_digital_wallet">Digital wallet</string>
+    <string name="asset_label_receivable">Receivable</string>
+    <string name="asset_label_reimburse">Expenses</string>
+    <string name="asset_label_payable">Payable</string>
+    <string name="asset_label_loan">Loan</string>
+    <string name="asset_label_credit_line">Credit line</string>
+    <string name="asset_label_other">Other</string>
+</resources>

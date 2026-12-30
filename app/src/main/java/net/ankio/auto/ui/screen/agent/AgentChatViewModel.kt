@@ -81,7 +81,7 @@ internal class ChatTurn(val question: String) {
 internal class AgentChatViewModel : ViewModel() {
     val turns = mutableStateListOf<ChatTurn>()
     val draft = mutableStateOf("")
-    // 分类浮层和它展开的全屏页共用追问草稿，不占用底栏输入框。
+    // 当前图标任务的浮层和全屏页共用追问草稿，不占用底栏输入框。
     val iconDraft = mutableStateOf("")
     var input by draft
     var active by mutableStateOf(SessionInfo())
@@ -275,7 +275,10 @@ internal class AgentChatViewModel : ViewModel() {
         val sameTask = turns.firstOrNull()?.question == LogPrivacy.sessionText(prompt.trim())
         if (sameTask) {
             val pending = turns.any { turn ->
-                turn.applied == null && turn.plan?.changes?.any { it.type == ChangeType.UPDATE_CATEGORY_ICON } == true
+                turn.applied == null && turn.plan?.changes?.any {
+                    it.type == ChangeType.UPDATE_CATEGORY_ICON || it.type == ChangeType.UPDATE_BOOK_ICON ||
+                        it.type == ChangeType.UPDATE_ASSET_ICON
+                } == true
             }
             if (pending || iconDraft.value.isNotBlank()) return true
         } else if (turns.isNotEmpty() || analysis.isNotEmpty() || active.period.isNotEmpty()) {

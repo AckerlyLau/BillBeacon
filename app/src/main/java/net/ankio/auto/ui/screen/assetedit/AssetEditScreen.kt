@@ -15,37 +15,41 @@
 
 package net.ankio.auto.ui.screen.assetedit
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.asset.assetTypeName
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.AssetIconResolver
+import net.ankio.auto.ui.screen.common.AssetUrlIcon
+import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.FilterDropdown
+import net.ankio.auto.ui.screen.common.IconChoice
 import net.ankio.auto.ui.screen.common.ListPage
-import net.ankio.auto.ui.screen.common.UrlIcon
+import net.ankio.auto.ui.screen.common.iconSuggestions
 import net.ankio.theme.AnkioTheme
+import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
@@ -55,54 +59,105 @@ object AssetEditTags {
     const val NAME = "assetEdit:name"
     const val SEARCH = "assetEdit:search"
     const val SAVE = "assetEdit:save"
+    const val PREVIEW = "assetEdit:preview"
+    const val AUTO = "assetEdit:auto"
+    const val SUGGEST = "assetEdit:suggest"
+    const val CANCEL = "assetEdit:cancel"
+    fun pick(i: Int) = "assetEdit:pick:$i"
     fun icon(i: Int) = "assetEdit:icon:$i"
 }
 
 @Composable
 fun AssetEditScreen(vm: AssetEditViewModel, onBack: () -> Unit, showCurrency: Boolean = true) {
-    val c = AnkioTheme.colorScheme
-    val text = AnkioTheme.textStyles
-    val ctx = LocalContext.current
+    val d = AnkioTheme.design
+    val focus = LocalFocusManager.current
     ListPage(stringResource(if (vm.isEditing) R.string.edit_asset else R.string.add_asset), onBack) {
+        if (!vm.loaded) return@ListPage
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        UrlIcon(vm.selected?.icon, R.drawable.default_asset, Modifier.size(48.dp))
-                        FlowRow(
-                            Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterDropdown(stringResource(assetTypeName(vm.type)),
-                                vm.types.map { ctx.getString(assetTypeName(it)) to it }, { _, t -> vm.updateType(t) })
-                            if (showCurrency) FilterDropdown(vm.currency.name(ctx),
-                                Currency.entries.map { it.name(ctx) to it }, { _, v -> vm.updateCurrency(v) })
+            LazyVerticalGrid(
+                GridCells.Adaptive(64.dp), Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) { AssetIconPreview(vm, showCurrency) }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(AssetEditTags.NAME),
+                        label = stringResource(R.string.asset_name_hint), enabled = !vm.saving)
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ThemeTextField(vm.query, vm::updateQuery, Modifier.weight(1f).testTag(AssetEditTags.SEARCH),
+                            placeholder = stringResource(R.string.asset_icon_search))
+                        if (vm.recommending) {
+                            CompactActionButton(R.string.btn_cancel, ActionTone.SECONDARY, AssetEditTags.CANCEL,
+                                onClick = vm::cancelRequest)
+                        } else {
+                            CompactActionButton(R.string.category_icon_suggest, ActionTone.SECONDARY, AssetEditTags.SUGGEST,
+                                enabled = !vm.saving) {
+                                focus.clearFocus()
+                                vm.recommend()
+                            }
                         }
                     }
                 }
-                item {
-                    ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(AssetEditTags.NAME), label = stringResource(R.string.asset_name_hint))
+                iconSuggestions(vm.recommending, vm.issue, vm.suggestions) { i, icon ->
+                    AssetChoice(vm, icon, AssetEditTags.pick(i))
                 }
-                item {
-                    ThemeTextField(vm.query, vm::updateQuery, Modifier.fillMaxWidth().testTag(AssetEditTags.SEARCH), placeholder = stringResource(R.string.search_icon_hint))
+                val icons = vm.visibleIcons
+                if (icons.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    ThemeText(stringResource(R.string.book_icon_empty), d.type.rowSub, d.colors.muted, Modifier.padding(8.dp))
                 }
-                itemsIndexed(vm.visibleIcons) { i, icon ->
-                    val sel = vm.selected?.icon == icon.icon && vm.selected?.name == icon.name
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) c.primaryContainer else c.surfaceContainer)
-                            .testTag(AssetEditTags.icon(i)).clickable { vm.selectIcon(icon) }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        UrlIcon(icon.icon, R.drawable.default_asset, Modifier.size(28.dp))
-                        Spacer(Modifier.width(12.dp))
-                        ThemeText(icon.name, text.body1, if (sel) c.onPrimaryContainer else c.onSurface)
+                items(icons.size, key = { icons[it].key }) { i ->
+                    AssetChoice(vm, icons[i], AssetEditTags.icon(i))
+                }
+            }
+            ThemePrimaryButton(
+                onClick = vm::save,
+                text = stringResource(if (vm.saving) R.string.saving else if (vm.isEditing) R.string.btn_save else R.string.btn_create),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).testTag(AssetEditTags.SAVE), enabled = !vm.saving,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssetIconPreview(vm: AssetEditViewModel, showCurrency: Boolean) {
+    val d = AnkioTheme.design
+    val context = LocalContext.current
+    ThemeCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AssetUrlIcon(vm.icon, vm.name, vm.type, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                    .testTag(AssetEditTags.PREVIEW))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val label = if (vm.icon.isBlank()) {
+                        stringResource(R.string.book_icon_automatic, stringResource(AssetIconResolver.match(vm.name, vm.type).label))
+                    } else stringResource(AssetIconResolver.builtin(vm.icon)?.label ?: R.string.book_icon_custom)
+                    ThemeText(label, d.type.rowTitle, d.colors.text)
+                    if (vm.icon.isNotBlank()) {
+                        CompactActionButton(R.string.book_icon_auto, ActionTone.SECONDARY, AssetEditTags.AUTO,
+                            enabled = !vm.saving) { vm.selectIcon(null) }
                     }
                 }
             }
-            ThemePrimaryButton(onClick = vm::save, text = stringResource(if (vm.isEditing) R.string.btn_save else R.string.btn_create),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).testTag(AssetEditTags.SAVE), enabled = vm.loaded)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterDropdown(stringResource(assetTypeName(vm.type)),
+                    vm.types.map { context.getString(assetTypeName(it)) to it }, { _, t -> vm.updateType(t) })
+                if (showCurrency) FilterDropdown(vm.currency.name(context),
+                    Currency.entries.map { it.name(context) to it }, { _, v -> vm.updateCurrency(v) })
+            }
         }
+    }
+}
+
+@Composable
+private fun AssetChoice(vm: AssetEditViewModel, icon: AssetIconResolver.Icon, tag: String) {
+    val label = stringResource(icon.label)
+    IconChoice(label, vm.icon == icon.value, tag, { vm.selectIcon(icon, label) }) {
+        AssetUrlIcon(icon.value, "", vm.type, Modifier.size(40.dp))
     }
 }

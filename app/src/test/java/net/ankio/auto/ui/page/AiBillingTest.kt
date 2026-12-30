@@ -141,6 +141,10 @@ class AiBillingTest : AppServerTestBase() {
         val vm = AiViewModel()
         var next = 0
         compose.setContent { TestTheme { AiScreen(intro, {}, { next++ }, vm) } }
+        compose.onNodeWithTag(AiFormTags.TEXT).assertExists()
+        compose.onNodeWithTag(AiFormTags.VISION).assertExists()
+        compose.onNodeWithTag(AiFormTags.TOOLS).assertDoesNotExist()
+        compose.onNodeWithTag(PrefsTags.item("agentProbe")).assertDoesNotExist()
         enter(AiFormTags.URI, license.url("/first/v1").toString())
         enter(AiFormTags.MODEL, "initial-model")
         tap("ai_billing")
@@ -225,9 +229,12 @@ class AiBillingTest : AppServerTestBase() {
         ToastUtils.init(app)
         open()
         for ((index, label) in listOf(R.string.pref_ai_test_text, R.string.pref_ai_test_vision).withIndex()) {
+            tap("ai_profile:recognition")
             reply()
             compose.onNodeWithText(app.getString(label)).performScrollTo().performClick()
-            await { AiUsageLedger.snapshot(first).requests == index + 1L }
+            await { compose.onAllNodesWithTag(AiFormTags.RESULT).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(index + 1L, AiUsageLedger.snapshot(first).requests)
+            tap("ai_profile_cancel")
             val text = app.getString(R.string.ai_usage_requests, app.getString(R.string.ai_usage_month), index + 1)
             await { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("ai_usage:recognition").assertTextContains(text)

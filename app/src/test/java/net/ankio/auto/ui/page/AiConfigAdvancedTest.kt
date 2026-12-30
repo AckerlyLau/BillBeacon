@@ -1,6 +1,7 @@
 package net.ankio.auto.ui.page
 
 import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.google.gson.JsonParser
@@ -45,12 +46,37 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             license.url("/independent/v1beta").toString(), "current-model"), "independent-fixture")
     }
 
+    private fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    private fun assertRoles(recognition: String, assistant: String) {
+        for (profile in PrefManager.aiProfiles) {
+            val id = profile.id
+            compose.onNodeWithTag("ai_profile:$id")
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            for ((role, assigned) in listOf("recognition" to recognition, "assistant" to assistant)) {
+                val badge = compose.onNodeWithTag("ai:badge:$role:$id", useUnmergedTree = true)
+                if (id == assigned) badge.assertExists() else badge.assertDoesNotExist()
+            }
+        }
+        assertEquals(recognition, PrefManager.activeAiProfileId)
+        assertEquals(assistant, PrefManager.effectiveAgentAiProfile()?.first?.id)
+    }
+
+    private fun assertDraftOnly() {
+        for (name in listOf("agentTemp", "agentThinking", "agentMode", "agentAdvanced", "agentFetchLimits",
+            "agentProbe", "agentResult")) row(name).assertDoesNotExist()
+        compose.onNodeWithTag("ai:probe-target").assertDoesNotExist()
+        for (tag in listOf(AiFormTags.TEXT, AiFormTags.VISION, AiFormTags.TOOLS)) {
+            compose.onNodeWithTag(tag).assertIsEnabled()
+        }
+    }
+
     private fun row(name: String) = compose.onNodeWithTag(PrefsTags.item(name))
     private fun click(name: String) = row(name).performScrollTo().performClick()
-    private fun edit(tag: String, value: String) {
-        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
-            .performScrollTo().performTextReplacement(value)
-    }
+    private fun field(tag: String) = compose.onNode(
+        hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true,
+    )
+    private fun edit(tag: String, value: String) = field(tag).performScrollTo().performTextReplacement(value)
 
     private fun open() {
         val page = AiConfigPage()
@@ -88,13 +114,13 @@ class AiConfigAdvancedTest : AppServerTestBase() {
     }
 
     @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
-    @Test fun profileCardsHaveOneSelectionAndEditsAndDeletionRequireConfirmation() {
+    @Test fun profileCardsEditWithoutSwitchingAndDeletionRequiresConfirmation() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }
-        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
         row("agentCustom").assertDoesNotExist()
-        compose.onNodeWithTag("ai_profile:base").assertIsSelected()
+        assertRoles("base", "base")
         tap("ai_profile_new")
+        assertDraftOnly()
         tap(AiFormTags.PROVIDER)
         for (protocol in listOf("OpenAI Responses", "Google Gemini", "Anthropic Claude")) {
             compose.onNodeWithText(protocol).assertExists()
@@ -111,9 +137,17 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         val third = PrefManager.aiProfiles.single { it.name == "Third" }
         assertEquals(AiProtocol.OPENAI_RESPONSES, third.protocol)
         assertEquals("base", PrefManager.activeAiProfileId)
+        assertRoles("base", "base")
         tap("ai_profile:" + third.id)
-        compose.onNodeWithTag("ai_profile:base").assertIsNotSelected()
-        compose.onNodeWithTag("ai_profile:" + third.id).assertIsSelected()
+        assertDraftOnly()
+        field(AiFormTags.MODEL).assertTextContains("model-three")
+        assertEquals("base", PrefManager.activeAiProfileId)
+        assertEquals("base-fixture", PrefManager.apiKey)
+        tap("ai_profile_cancel")
+        tap("ai:slot:recognition")
+        compose.onNodeWithTag("ai:choice:base").assertIsSelected()
+        compose.onNodeWithTag("ai:choice:" + third.id).performScrollTo().performClick()
+        assertRoles(third.id, third.id)
         assertEquals("private-fixture-three", PrefManager.apiKey)
         assertEquals(AiProtocol.OPENAI_RESPONSES, drive { AgentSettings.client().profile.protocol })
         tap("ai_profile_edit:" + third.id)
@@ -134,16 +168,48 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         tap("ai_profile_delete:" + third.id)
         compose.onNodeWithTag(ConfirmTags.OK).performClick()
         compose.onNodeWithTag("ai_profile:" + third.id).assertDoesNotExist()
-        compose.onNodeWithTag("ai_profile:base").assertIsSelected()
+        assertRoles("base", "base")
         assertEquals("base-fixture", PrefManager.apiKey)
         assertTrue(PrefManager.aiProfileKey(third.id).isEmpty())
         assertEquals(0, license.requestCount)
     }
 
+    @Test fun deletingPinnedAssistantRestoresFollowingAndFirstSaveAssignsRecognition() {
+        PrefManager.selectAgentAiProfile("second")
+        val page = AiConfigPage()
+        compose.setContent { page.Render(null) }
+        tap("ai_profile_delete:second")
+        compose.onNodeWithTag(ConfirmTags.OK).performClick()
+        assertRoles("base", "base")
+        assertEquals("", PrefManager.agentAiProfileId)
+        tap("ai_profile_delete:base")
+        compose.onNodeWithTag(ConfirmTags.OK).performClick()
+        row("agentProbe").assertIsNotEnabled()
+        assertTrue(PrefManager.aiProfiles.isEmpty())
+        tap("ai_profile_new")
+        tap(AiFormTags.TOOLS)
+        compose.onNodeWithText(app.getString(R.string.ai_test_no_config)).assertExists()
+        edit(AiFormTags.URI, license.url("/first/v1").toString())
+        edit(AiFormTags.MODEL, "first-model")
+        compose.onNodeWithTag(AiFormTags.RESULT).assertDoesNotExist()
+        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
+        tap(AiFormTags.TOOLS)
+        waitFor { compose.onAllNodesWithText(app.getString(R.string.agent_react_ok)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("/first/v1/chat/completions", request().path)
+        assertTrue(PrefManager.aiProfiles.isEmpty())
+        assertEquals("", PrefManager.activeAiProfileId)
+        tap("ai_profile_save")
+        compose.waitForIdle()
+        val first = PrefManager.aiProfiles.single()
+        assertEquals("first-model", first.name)
+        assertRoles(first.id, first.id)
+        assertEquals("", PrefManager.agentAiProfileId)
+        assertEquals(1, license.requestCount)
+    }
+
     @Test fun changedServerDropsInheritedKeyBeforeModelListTextVisionAndSave() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }
-        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
         MockWebServer().use { other ->
             other.start()
             tap("ai_profile_edit:base")
@@ -159,7 +225,10 @@ class AiConfigAdvancedTest : AppServerTestBase() {
                 val success = app.getString(R.string.ai_test_success_message) + "\n\n" + reply
                 waitFor { compose.onAllNodesWithText(success).fetchSemanticsNodes().isNotEmpty() }
             }
-            repeat(3) {
+            other.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
+            tap(AiFormTags.TOOLS)
+            waitFor { compose.onAllNodesWithText(app.getString(R.string.agent_react_ok)).fetchSemanticsNodes().isNotEmpty() }
+            repeat(4) {
                 val request = requireNotNull(other.takeRequest(2, TimeUnit.SECONDS))
                 assertNull(request.getHeader("Authorization"))
                 assertFalse("base-fixture" in request.body.readUtf8())
@@ -176,7 +245,6 @@ class AiConfigAdvancedTest : AppServerTestBase() {
     @Test fun changedProtocolNeedsItsOwnKeyAndCancellingKeepsTheSavedOne() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }
-        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
         tap("ai_profile_edit:base")
         tap(AiFormTags.PROVIDER)
         compose.onNodeWithText("Anthropic Claude").performClick()
@@ -206,6 +274,12 @@ class AiConfigAdvancedTest : AppServerTestBase() {
     }
 
     private fun assertRecognitionRequests() {
+        for (tag in listOf(AiFormTags.TEXT, AiFormTags.VISION, AiFormTags.TOOLS, AiFormTags.RESULT)) {
+            compose.onNodeWithTag(tag).assertDoesNotExist()
+        }
+        PrefManager.featureAiAvailable = false
+        tap("ai_profile:base")
+        assertDraftOnly()
         for ((button, reply) in listOf(R.string.pref_ai_test_text to "hello", R.string.pref_ai_test_vision to "red")) {
             license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"$reply"}}]}"""))
             compose.onNodeWithText(app.getString(button)).performScrollTo().performClick()
@@ -221,6 +295,9 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             assertEquals(button == R.string.pref_ai_test_vision, "data:image/png;base64," in body)
             assertFalse("fixture" in body)
         }
+        assertFalse(PrefManager.featureAiAvailable)
+        tap("ai_profile_save")
+        compose.waitForIdle()
         assertTrue(PrefManager.featureAiAvailable)
     }
 
@@ -281,17 +358,22 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         compose.onNodeWithTag("ai:follow").assertIsSelected().assertTextContains("Base")
         compose.onNodeWithTag("ai:choice:base").performClick()
         agent.assertTextContains("Base")
+        assertRoles("base", "base")
         recognition.performClick()
         compose.onNodeWithTag("ai:follow").assertDoesNotExist()
         compose.onNodeWithTag("ai:choice:second").performClick()
         recognition.assertTextContains("Secondary")
         agent.assertTextContains("Base")
-        compose.onNodeWithTag("ai_profile:base").assertContentDescriptionContains(app.getString(R.string.agent_custom))
+        assertRoles("second", "base")
+        compose.onNodeWithTag("ai_profile:base").assertTextContains(app.getString(R.string.ai_profile_assistant))
+        compose.onNodeWithTag("ai_profile:second").assertTextContains(app.getString(R.string.ai_profile_active))
         assertEquals("base", PrefManager.agentAiProfileId)
         assertEquals("second", PrefManager.activeAiProfileId)
         agent.performClick()
         compose.onNodeWithTag("ai:follow").assertTextContains("Secondary").performClick()
         assertEquals("", PrefManager.agentAiProfileId)
+        assertRoles("second", "second")
+        compose.onNodeWithTag("ai:probe-target").assertTextContains("Secondary", substring = true)
         assertEquals("second", PrefManager.effectiveAgentAiProfile()?.first?.id)
         assertEquals(0, license.requestCount)
     }
@@ -325,21 +407,16 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertEquals("base-model", PrefManager.apiModel)
     }
 
-    @Test fun sharedDraftFetchAndProbeUseTheSameUnsavedModelAndAllowManualOverride() {
-        PrefManager.selectAgentAiProfile("second")
+    @Test fun assistantMetadataFallsBackToListAndProbeHonorsManualOverride() {
         open()
-        compose.onNodeWithTag("ai_profile_edit:base").performScrollTo().performClick()
-        edit(AiFormTags.URI, license.url("/draft/v1").toString())
-        edit(AiFormTags.TOKEN, "draft-fixture")
-        edit(AiFormTags.MODEL, "draft-model")
         license.enqueue(MockResponse().setResponseCode(404))
-        license.enqueue(MockResponse().setBody("""{"data":[{"id":"draft-model","context_length":32000,"max_output_tokens":12000}]}"""))
+        license.enqueue(MockResponse().setBody("""{"data":[{"id":"base-model","context_length":32000,"max_output_tokens":12000}]}"""))
         fetch(app.getString(R.string.agent_limits_api, 32000))
-        for (path in listOf("/draft/v1/models/draft-model", "/draft/v1/models")) {
+        for (path in listOf("/base/v1/models/base-model", "/base/v1/models")) {
             val req = request()
             assertEquals("GET", req.method)
             assertEquals(path, req.path)
-            assertTrue(req.getHeader("Authorization") == "Bearer draft-fixture")
+            assertEquals("Bearer base-fixture", req.getHeader("Authorization"))
             assertNull(req.getHeader("x-goog-api-key"))
         }
         assertEquals(32000, PrefManager.agentContextLength)
@@ -350,14 +427,97 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         click("agentProbe")
         waitFor { ShadowToast.getTextOfLatestToast() == app.getString(R.string.agent_react_ok) }
         val probe = request()
-        assertEquals("/draft/v1/chat/completions", probe.path)
+        assertEquals("/base/v1/chat/completions", probe.path)
         val payload = JsonParser.parseString(probe.body.readUtf8()).asJsonObject
-        assertEquals("draft-model", payload["model"].asString)
+        assertEquals("base-model", payload["model"].asString)
         assertEquals(1000, payload["max_tokens"].asInt)
+        assertTrue(PrefManager.agentToolsCapabilityCache.contains("false"))
+    }
+
+    @Config(qualifiers = "en-rUS-w320dp-h640dp-night")
+    @Test fun allChecksUseOneUnsavedDraftWithoutPublishingItsSettingsOrResults() {
+        PrefManager.selectAgentAiProfile("second")
+        val before = PrefManager.aiProfiles
+        val cache = PrefManager.agentToolsCapabilityCache
+        open()
+        tap("ai_profile:base")
+        assertDraftOnly()
+        edit(AiFormTags.URI, license.url("/draft/v1").toString())
+        edit(AiFormTags.TOKEN, "draft-fixture")
+        edit(AiFormTags.MODEL, "draft-model")
+        for ((tag, message) in listOf(AiFormTags.TEXT to "hello", AiFormTags.VISION to "red",
+            AiFormTags.TOOLS to app.getString(R.string.agent_native_ok))) {
+            val response = if (tag == AiFormTags.TOOLS) {
+                """{"tool_calls":[{"id":"t","function":{"name":"list_catalog","arguments":"{}"}}]}"""
+            } else """{"content":"$message"}"""
+            license.enqueue(MockResponse().setBody("""{"choices":[{"message":$response}]}"""))
+            tap(tag)
+            waitFor { compose.onAllNodesWithText(message, substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithTag(AiFormTags.RESULT).assertCountEquals(1)
+            compose.onNodeWithTag(AiFormTags.RESULT).performScrollTo().assertIsDisplayed()
+            val req = request()
+            assertEquals("/draft/v1/chat/completions", req.path)
+            assertEquals("Bearer draft-fixture", req.getHeader("Authorization"))
+            assertNull(req.getHeader("x-goog-api-key"))
+            val body = req.body.readUtf8()
+            val json = JsonParser.parseString(body).asJsonObject
+            assertEquals("draft-model", json["model"].asString)
+            assertEquals(tag == AiFormTags.TOOLS, json.has("tools"))
+            assertEquals(tag == AiFormTags.VISION, "data:image/png;base64," in body)
+            assertFalse("fixture" in body)
+        }
+        assertEquals(cache, PrefManager.agentToolsCapabilityCache)
+        assertEquals(128000, PrefManager.agentContextLength)
+        assertEquals(8192, PrefManager.agentMaxOutputTokens)
+        assertEquals(before, PrefManager.aiProfiles)
         assertEquals("base-model", PrefManager.apiModel)
         assertEquals(license.url("/base/v1").toString(), PrefManager.apiUri)
-        assertTrue(PrefManager.apiKey == "base-fixture")
-        assertTrue(PrefManager.aiProfileKey("second") == "independent-fixture")
+        assertEquals("base-fixture", PrefManager.apiKey)
+        assertEquals("independent-fixture", PrefManager.aiProfileKey("second"))
+        tap("ai_profile_cancel")
+        assertRoles("base", "second")
+        row("agentResult").assertExists()
+        compose.onNodeWithText(app.getString(R.string.agent_probe_note)).assertExists()
+        compose.onNodeWithTag(AiFormTags.RESULT).assertDoesNotExist()
+        tap("ai_profile_edit:second")
+        compose.onNodeWithTag(AiFormTags.RESULT).assertDoesNotExist()
+        assertEquals(3, license.requestCount)
+    }
+
+    @Test fun cancelledDraftProbeCannotReplaceResultsInTheNextEditor() {
+        val release = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        license.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/base/v1/chat/completions") {
+                    release.await(10, TimeUnit.SECONDS)
+                    returned.countDown()
+                    return MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}""")
+                }
+                return MockResponse().setResponseCode(401)
+            }
+        }
+        open()
+        try {
+            tap("ai_profile:base")
+            tap(AiFormTags.TOOLS)
+            waitFor { license.requestCount == 1 }
+            compose.onNodeWithTag(AiFormTags.TEXT).assertIsNotEnabled()
+            compose.onNodeWithTag("ai_profile_save").assertIsNotEnabled()
+            tap("ai_profile_cancel")
+            tap("ai_profile:second")
+            compose.onNodeWithTag(AiFormTags.RESULT).assertDoesNotExist()
+            tap(AiFormTags.TOOLS)
+            waitFor { compose.onAllNodesWithText("HTTP 401", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            release.countDown()
+        }
+        waitFor { returned.count == 0L }
+        compose.onNodeWithText("HTTP 401 · " + app.getString(R.string.ai_failure_auth)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.agent_react_ok)).assertDoesNotExist()
+        assertEquals(2, license.requestCount)
+        assertEquals("base", PrefManager.activeAiProfileId)
+        assertEquals("", PrefManager.agentAiProfileId)
     }
 
     @Test fun activeIndependentModelWinsEvenWhenSharedMetadataIsDelayed() {
@@ -378,7 +538,8 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             click("agentFetchLimits")
             waitFor { license.requestCount == 1 }
             row("agentFetchLimits").assertIsNotEnabled()
-            compose.onNodeWithTag("ai_profile:second").performScrollTo().performClick()
+            tap("ai:slot:recognition")
+            compose.onNodeWithTag("ai:choice:second").performClick()
             fetch(app.getString(R.string.agent_limits_api, 64000))
         } finally {
             release.countDown()
@@ -412,6 +573,9 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertEquals(0, PrefManager.agentMaxOutputTokens)
         compose.onNodeWithTag("ai_profile_edit:base").performScrollTo().performClick()
         edit(AiFormTags.MODEL, "gpt-4o")
+        row("agentFetchLimits").assertDoesNotExist()
+        tap("ai_profile_save")
+        click("agentAdvanced")
         fetch(app.getString(R.string.agent_limits_spec, 128000))
         assertEquals(128000, PrefManager.agentContextLength)
         assertEquals(0, PrefManager.agentMaxOutputTokens)

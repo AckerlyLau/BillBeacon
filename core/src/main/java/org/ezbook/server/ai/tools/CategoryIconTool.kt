@@ -15,7 +15,6 @@ import org.ezbook.server.constant.CategoryIconCatalog
 
 /** 单个分类的候选。只发送名称、父分类、收支类型和文字目录，不调用聊天工具或修改数据库。 */
 object CategoryIconTool {
-    private val strictJson = GsonBuilder().setStrictness(Strictness.STRICT).create()
     private val instructions by lazy {
         val choices = CategoryIconCatalog.entries.joinToString("\n") { "${it.key} | ${it.zhName} | ${it.keywords}" }
         """
@@ -36,15 +35,20 @@ object CategoryIconTool {
         return parse(AiManager.assistant().request(instructions, category.toString()).getOrThrow())
     }
 
-    internal fun parse(text: String): List<CategoryIconCatalog.Entry> {
-        val values = try {
-            strictJson.fromJson(text, JsonArray::class.java) ?: return emptyList()
-        } catch (_: JsonParseException) {
-            return emptyList()
-        }
-        return values.asSequence()
-            .filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-            .mapNotNull { CategoryIconCatalog.byKey(it.asString) }
-            .distinct().take(5).toList()
+    internal fun parse(text: String) = parseIconKeys(text, CategoryIconCatalog::byKey)
+}
+
+private val strictJson = GsonBuilder().setStrictness(Strictness.STRICT).create()
+
+/** 图标候选只接受严格的 JSON 数组与各自白名单中的原始 key。 */
+internal fun <T : Any> parseIconKeys(text: String, byKey: (String) -> T?): List<T> {
+    val values = try {
+        strictJson.fromJson(text, JsonArray::class.java) ?: return emptyList()
+    } catch (_: JsonParseException) {
+        return emptyList()
     }
+    return values.asSequence()
+        .filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        .mapNotNull { byKey(it.asString) }
+        .distinct().take(5).toList()
 }

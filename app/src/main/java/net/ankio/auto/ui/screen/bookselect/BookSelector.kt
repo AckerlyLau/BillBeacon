@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.book.sortBooks
 import net.ankio.auto.ui.screen.common.EmptyHint
-import net.ankio.auto.ui.screen.common.UrlIcon
+import net.ankio.auto.ui.screen.common.BookUrlIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
 import net.ankio.theme.compat.ThemeSecondaryButton
@@ -81,7 +81,7 @@ fun BookSelectorList(state: BookSelectorState, showType: Boolean, title: String?
                 b.name, Modifier.testTag(BookSelectorTags.row(b.id)),
                 divider = b != state.books.last(),
                 selected = b.name == current,
-                leading = { UrlIcon(b.icon, R.drawable.default_book, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))) },
+                leading = { BookUrlIcon(b.icon, b.name, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))) },
                 trailing = if (showType) { {
                     ThemeSecondaryButton(onClick = { onSelect(b, BillType.Income) }, text = stringResource(R.string.float_income),
                         modifier = Modifier.testTag(BookSelectorTags.income(b.id)))

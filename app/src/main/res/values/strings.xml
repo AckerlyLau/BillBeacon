@@ -150,7 +150,6 @@
     <string name="currency_label">Currency</string>
     <string name="asset_name_hint">Enter asset name</string>
     <string name="asset_name_empty">Asset name cannot be empty</string>
-    <string name="asset_icon_empty">Please select an asset icon</string>
     <string name="asset_not_found">Asset not found</string>
     <string name="asset_load_failed">Failed to load asset</string>
     <string name="save_asset_success">Asset saved successfully</string>
@@ -353,11 +352,11 @@
     <string name="setting_ai_config">AI Configuration</string>
     <string name="setting_ai_config_summary">Manage model profiles and assistant settings</string>
     <string name="ai_config_base">Model profiles</string>
-    <string name="ai_config_shared_note">Tap a profile to switch the recognition model. Chat, reports and icon suggestions use the AI assistant model.</string>
+    <string name="ai_config_shared_note">Tap a profile to edit or test it. Use the selectors above to switch models.</string>
     <string name="ai_profile_usage">Which model handles each task?</string>
     <string name="ai_profile_automatic">Automatic tasks\nReads text and screenshots, assigns categories, reviews YiMu categories, maps accounts and matches YiMu refunds.</string>
     <string name="ai_profile_manual">Tasks you start. Follows the recognition model unless you choose another profile.\nHandles chat, skills, reports, in-depth analysis, rule changes, category cleanup and individual or bulk icon suggestions.</string>
-    <string name="agent_options">AI ledger assistant</string>
+    <string name="agent_options">AI assistant chat settings</string>
     <string name="setting_ai_feature_available">Enable AI Features</string>
     <string name="setting_ai_feature_available_summary">Master switch for AI recognition and analysis</string>
     <string name="ai_test_connection">Test Connection</string>
@@ -401,7 +400,7 @@
     <string name="setting_duplicated">Duplicate bill alerts</string>
     <string name="setting_duplicated_summary">Show an option to undo the merge when duplicate bills are combined.</string>
     <string name="income_reimbursement_info">Reimbursement - %s</string>
-    <string name="income_refund_info">Refund - %s</string>
+    <string name="income_refund_info">Refund · %s</string>
     <string name="refund">Refund</string>
     <string name="item_wait_sync">Pending sync</string>
     <string name="item_wait_edit">Pending edit</string>
@@ -693,7 +692,6 @@
     <string name="parent_category_label">Parent Category</string>
     <string name="no_parent_category">No Parent (Top Level)</string>
     <string name="book_info_label">Book</string>
-    <string name="search_icon_hint">Search icons by name or keyword</string>
     <string name="category_icon_search">Search icons</string>
     <string name="category_icon_suggest">Ask AI</string>
     <string name="category_icon_picking">Matching icons…</string>
@@ -1504,7 +1502,7 @@
     <string name="agent_max_output">Max output</string>
     <string name="agent_output_note">Both limits use tokens. Leave output blank or enter 0 to use the model default.</string>
     <string name="agent_output_invalid">Leave blank or enter a non-negative integer below the context length.</string>
-    <string name="agent_compact_threshold">Auto-compact</string>
+    <string name="agent_compact_threshold">Compact at</string>
     <string name="agent_threshold_invalid">Enter a whole number between 50 and 95.</string>
     <string name="agent_trigger_tokens">After reserving space for the reply, auto-compaction starts at %1$d tokens.</string>
     <string name="agent_temperature">Temperature (0.0–1.5)</string>

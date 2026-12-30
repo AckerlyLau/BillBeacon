@@ -16,13 +16,16 @@
 package net.ankio.auto.ui.screen.bookedit
 
 import android.app.Application
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import kotlinx.coroutines.awaitCancellation
 import net.ankio.auto.testing.MainDispatcherRule
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
+import org.ezbook.server.constant.BookIconCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +38,43 @@ import org.robolectric.annotation.Config
 class BookEditScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-night")
+    fun chooseAmongRankedPicksOrGridAndSaveOnlyOnConfirmation() {
+        val repo = FakeBookEditRepository().apply {
+            suggest = { listOf("advance", "reimburse").map { BookIconCatalog.byKey(it)!! } }
+        }
+        val vm = BookEditViewModel(null, repo)
+        compose.setContent { TestTheme { BookEditScreen(vm, {}) { vm.updateIcon("data:image/png;base64,AA") } } }
+        compose.field(BookEditTags.NAME).performTextInput("预付报销")
+        compose.onNodeWithTag(BookEditTags.SUGGEST).performClick()
+        compose.onNodeWithTag(BookEditTags.pick(0)).assertIsSelected()
+        compose.onNodeWithTag(BookEditTags.pick(1)).performClick().assertIsSelected()
+        assertEquals("builtin:book_icon_reimburse", vm.icon)
+        compose.onNodeWithTag(BookEditTags.ALBUM).performClick()
+        assertEquals("data:image/png;base64,AA", vm.icon)
+        compose.onNodeWithTag(BookEditTags.AUTO).performClick()
+        assertEquals("", vm.icon)
+        compose.field(BookEditTags.SEARCH).performTextInput("旅行")
+        compose.onNodeWithTag(BookEditTags.icon("travel")).performClick().assertIsSelected()
+        assertEquals(0, repo.added.size)
+        compose.onNodeWithTag(BookEditTags.SAVE).performClick()
+        assertEquals("builtin:book_icon_travel", repo.added.single().icon)
+        assertEquals("预付报销", repo.added.single().name)
+    }
+
+    @Test fun cancelLeavesTheExistingPreviewIntact() {
+        val repo = FakeBookEditRepository().apply { suggest = { awaitCancellation() } }
+        val vm = BookEditViewModel(null, repo)
+        vm.updateName("家庭")
+        vm.updateIcon("builtin:book_icon_home")
+        compose.setContent { TestTheme { BookEditScreen(vm, {}) {} } }
+        compose.onNodeWithTag(BookEditTags.SUGGEST).performClick()
+        compose.onNodeWithTag(BookEditTags.CANCEL).performClick()
+        assertEquals(false, vm.recommending)
+        assertEquals("builtin:book_icon_home", vm.icon)
+        assertEquals(0, repo.added.size)
+    }
 
     @Test fun pickIconAndSave() {
         val repo = FakeBookEditRepository()

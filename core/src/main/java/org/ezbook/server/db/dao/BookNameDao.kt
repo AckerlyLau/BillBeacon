@@ -31,6 +31,18 @@ interface BookNameDao {
     @Query("SELECT * FROM BookNameModel ORDER BY id DESC")
     suspend fun load(): List<BookNameModel>
 
+    @Query("SELECT * FROM BookNameModel WHERE id = :id")
+    suspend fun getById(id: Long): BookNameModel?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM BookNameModel WHERE name = :name AND id != :exceptId)")
+    suspend fun nameExists(name: String, exceptId: Long = 0): Boolean
+
+    @Query("UPDATE BookNameModel SET icon = :icon WHERE id = :id")
+    suspend fun updateIcon(id: Long, icon: String): Int
+
+    @Insert
+    suspend fun insert(book: BookNameModel)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrReplace(book: BookNameModel): Long
 

@@ -30,7 +30,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-//TODO 适配页面
 class YiYuAdapter : ExternalLedger {
     override val capabilities = LedgerCapabilities(supportsUriFallback = true)
 

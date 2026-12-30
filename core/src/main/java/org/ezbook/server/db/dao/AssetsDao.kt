@@ -72,6 +72,15 @@ interface AssetsDao {
     @Query("SELECT * FROM AssetsModel WHERE id = :id limit 1")
     suspend fun getById(id: Long): AssetsModel?
 
+    @Query("SELECT * FROM AssetsModel WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<AssetsModel>
+
+    @Query("UPDATE AssetsModel SET icon = :icon WHERE id = :id")
+    suspend fun updateIcon(id: Long, icon: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM AssetsModel WHERE TRIM(name) = :name AND id != :id)")
+    suspend fun nameExists(name: String, id: Long): Boolean
+
     /**
      * 保存或更新资产（如果ID>0则更新，否则插入）
      * @param assets 资产模型

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="book_ai_icons">AI 配图标</string>
+    <string name="book_ai_icons_empty">没有待配图标的账本。</string>
+    <string name="skill_assign_book_icons">匹配账本图标</string>
+    <string name="skill_assign_book_icons_note">为还没选图标的账本配图。</string>
+    <string name="skill_assign_book_icons_prompt">请只为未设置图标的账本配图。\n用 list_book_icons 查找账本，按名称从 list_builtin_book_icons 各选一枚图标，用 propose_rule_changes 交我逐项确认。</string>
+    <string name="agent_book_icons">正在查询账本图标…</string>
+    <string name="agent_builtin_book_icons">正在查找内置账本图标…</string>
+</resources>

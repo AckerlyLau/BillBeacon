@@ -19,33 +19,33 @@
     <string name="agent_group_capture">Recognition and filters</string>
     <string name="agent_group_mapping">Categories and mappings</string>
     <string name="agent_group_ledger">Bills and reviews</string>
-    <string name="agent_skill_sample">Start with search_raw_data(id=%1$d) and use this record as the target sample. If it was captured by mistake, propose a precise ignore rule instead of recording a bill.</string>
+    <string name="agent_skill_sample">Start with search_raw_data(id=%1$d) and use this record as the test case. If it was captured by mistake, suggest a targeted ignore rule (action=ignore) to avoid recording a bill.</string>
     <string name="skill_write_rule">Write a local rule</string>
     <string name="skill_write_rule_note">Extract bill fields from a sample and check for false matches.</string>
-    <string name="skill_write_rule_prompt">Help me write a local recognition rule. Use search_raw_data to find the target sample and search_recognition_rules to check for existing rules. Ask me if the target is unclear. Use propose_rule_changes to suggest CREATE_LOCAL_RULE or UPDATE_LOCAL_RULE with a structured regex and field mappings, without JavaScript. Include appDataId for the QuickJS preview. Check the amount, merchant, accounts and time for bills, and flag possible false matches on other recent samples. Wait for my confirmation.</string>
+    <string name="skill_write_rule_prompt">Help me write a local recognition rule. Find the sample with search_raw_data and check existing rules with search_recognition_rules. Ask if the target is unclear. Use propose_rule_changes for CREATE_LOCAL_RULE or UPDATE_LOCAL_RULE with a structured regex and field mappings, without JavaScript. Include appDataId for the QuickJS preview. Explain in plain language what will be recorded. Check amounts, merchants, accounts and times and flag possible false matches. Leave out tool names, package names and internal IDs. Wait for confirmation.</string>
     <string name="skill_block">Block unwanted captures</string>
     <string name="skill_block_note">Choose between a targeted ignore rule and a keyword filter.</string>
-    <string name="skill_block_prompt">Help me stop capturing unwanted texts or notifications. Check samples with search_raw_data, existing rules with search_recognition_rules and filters with get_capture_config. Compare a local ignore rule that runs before cloud rules and AI with adding a keyword to dataFilterBlacklist. Prefer the narrower option. Use propose_rule_changes for CREATE_LOCAL_RULE (action=ignore, with appDataId for QuickJS) or UPDATE_CAPTURE_CONFIG. Check recent samples for legitimate bills at risk and wait for confirmation.</string>
+    <string name="skill_block_prompt">Help me stop capturing unwanted texts or notifications. Check samples with search_raw_data, existing rules with search_recognition_rules and filters with get_capture_config. Compare a local ignore rule that runs before cloud rules and AI with adding a keyword to dataFilterBlacklist. Prefer the narrower option. Use propose_rule_changes for CREATE_LOCAL_RULE (action=ignore, with appDataId for QuickJS) or UPDATE_CAPTURE_CONFIG. Use familiar app names to explain what gets ignored and which legitimate bills might be missed. Leave out package names and internal fields. Wait for confirmation.</string>
     <string name="skill_remark">Improve the remark template</string>
     <string name="skill_remark_note">Preview a clearer format using recent bills.</string>
-    <string name="skill_remark_prompt">Read noteFormat with get_capture_config and check masked samples with search_recent_bills. Suggest a concise remark template using supported placeholders. Show before and after examples, then use propose_rule_changes to propose UPDATE_CAPTURE_CONFIG for noteFormat only. Wait for confirmation.</string>
+    <string name="skill_remark_prompt">Help me make bill remarks clearer. Read noteFormat with get_capture_config and check masked samples with search_recent_bills. Suggest a short template using supported placeholders. Show the old and new remarks side by side, then use propose_rule_changes to propose UPDATE_CAPTURE_CONFIG for noteFormat only. Wait for confirmation.</string>
     <string name="skill_merge">Consolidate category rules</string>
     <string name="skill_merge_note">Find duplicates, conflicts, shadowed rules and missing categories.</string>
     <string name="skill_assets">Map missing accounts</string>
     <string name="skill_assets_note">Match unassigned account names to accounts in your catalog.</string>
-    <string name="skill_assets_prompt">Check available accounts with list_catalog. Use search_asset_maps with emptyOnly=true and compare against search_recent_bills. Explain which aliases match existing accounts and ask about ambiguous ones. Use propose_rule_changes to prepare UPSERT_ASSET_MAP changes for review. Wait for my selection and confirmation.</string>
+    <string name="skill_assets_prompt">Help me find unassigned account aliases. Check accounts with list_catalog, look up search_asset_maps with emptyOnly=true and compare against search_recent_bills. Explain each match using account names and ask about ambiguous ones. Use propose_rule_changes to prepare UPSERT_ASSET_MAP changes. Wait for my selection and confirmation.</string>
     <string name="skill_migrate">Migrate an old category</string>
     <string name="skill_migrate_note">Review old bills and update rules that still use the category.</string>
-    <string name="skill_migrate_prompt">Ask which book, source and destination categories and date range to use. Check list_catalog, page through query_yimu_bills and inspect search_category_rules and search_category_maps. Use propose_ledger_writes to suggest recategorizing identified bills without changing amounts. In a separate step use propose_rule_changes to clean up old rules and mappings. Wait for confirmation at each step.</string>
+    <string name="skill_migrate_prompt">Help me clean up an old category. Ask which book, old and new categories and date range to use. Check list_catalog, page through query_yimu_bills and inspect search_category_rules and search_category_maps. Use category names to explain which bills and rules are affected. Use propose_ledger_writes to suggest recategorizing confirmed bills without changing amounts. Separately use propose_rule_changes to clean up rules and mappings. Wait for confirmation at each step.</string>
     <string name="skill_triage">Review the bill queue</string>
     <string name="skill_triage_note">Explain pending reviews, possible duplicates and failed submissions.</string>
-    <string name="skill_triage_prompt">Use search_buffer_pending to group pending reviews, possible duplicates, unsubmitted bills and errors. Check related samples with search_raw_data if needed. Explain safe next steps without resubmitting uncertain bills. Suggest supported fixes with propose_rule_changes or propose_ledger_writes only when justified, and wait for confirmation.</string>
+    <string name="skill_triage_prompt">Help me check the bill queue. Use search_buffer_pending to group pending reviews, possible duplicates, unsubmitted bills and errors. Check related samples with search_raw_data if needed. Use app names, dates, amounts and transaction types to explain each issue and the next step. For duplicates, explain which bill to keep and why. Leave out tool names, IDs, field names and package names. Do not resubmit bills with uncertain status. Suggest supported fixes with propose_rule_changes or propose_ledger_writes only when justified and wait for confirmation.</string>
     <string name="skill_compare">Compare monthly spending</string>
     <string name="skill_compare_note">Chart spending by category and explain the biggest changes.</string>
-    <string name="skill_compare_prompt">Compare spending this month and last month using query_yimu_stats with compare_periods and category_stats for each month. Show the main changes by category in a two-series bar chart using a chart block. Explain any limits in coverage and mark cached figures.</string>
+    <string name="skill_compare_prompt">Show where spending rose or fell this month compared with last month. Use query_yimu_stats with compare_periods and category_stats for each month. Start with the biggest changes and amounts, then show a two-series bar chart using a chart block. Explain coverage and mark cached figures. Write dates and amounts without backticks.</string>
     <string name="skill_audit">Reconcile and audit bills</string>
     <string name="skill_audit_note">Check unusual amounts, duplicates and likely misclassifications.</string>
-    <string name="skill_audit_prompt">Run reconcile_ledger for this month. Check unusually large amounts, potential duplicates and classification issues with query_yimu_bills. Distinguish confirmed findings from items that need review. Label cached results. Suggest corrections with propose_rule_changes or propose_ledger_writes and wait for approval.</string>
+    <string name="skill_audit_prompt">Help me reconcile bills for this month. Use reconcile_ledger, then check unusually large amounts, potential duplicates and classification issues with query_yimu_bills. Use dates, amounts and transaction types to explain what is confirmed and what needs review. Label cached results. Leave out internal fields and tool names. Suggest corrections with propose_rule_changes or propose_ledger_writes and wait for approval.</string>
     <string name="skill_ai_write">Write with AI</string>
     <string name="skill_ignore_badge">Ignore rule</string>
     <string name="skill_ai_data">Write or block with AI</string>
@@ -54,7 +54,7 @@
     <string name="skill_ai_triage">AI review</string>
     <string name="skill_ai_filter">AI filters</string>
     <string name="skill_ai_remark">AI template</string>
-    <string name="agent_search_raw">Checking masked source samples…</string>
+    <string name="agent_search_raw">Finding masked source records…</string>
     <string name="agent_search_recognition">Checking recognition rules…</string>
     <string name="agent_capture_config">Reading capture settings…</string>
     <string name="agent_search_buffer">Checking pending bills…</string>

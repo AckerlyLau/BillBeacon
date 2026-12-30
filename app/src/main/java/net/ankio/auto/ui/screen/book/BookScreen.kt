@@ -20,12 +20,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -37,13 +36,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.ActionRow
 import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.BookUrlIcon
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.ConfirmSheet
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.ListPage
-import net.ankio.auto.ui.screen.common.UrlIcon
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemeFloatingActionButton
@@ -53,17 +51,31 @@ import org.ezbook.server.db.model.BookNameModel
 
 object BookTags {
     const val ADD = "book_add"
+    const val AI_ICONS = "book_ai_icons"
+    fun icon(id: Long) = "book_icon_$id"
     fun edit(id: Long) = "book_edit_$id"
     fun setDefault(id: Long) = "book_default_$id"
     fun delete(id: Long) = "book_delete_$id"
 }
 
 @Composable
-fun BookScreen(viewModel: BookViewModel, onBack: () -> Unit, onEdit: (BookNameModel?) -> Unit) {
+fun BookScreen(
+    viewModel: BookViewModel,
+    onBack: () -> Unit,
+    onEdit: (BookNameModel?) -> Unit,
+    onAiIcons: (() -> Unit)? = null,
+) {
     val colors = AnkioTheme.colorScheme
-    val text = AnkioTheme.textStyles
+    val d = AnkioTheme.design
     Box(Modifier.fillMaxSize()) {
-        ListPage(stringResource(R.string.title_books), onBack) {
+        ListPage(stringResource(R.string.title_books), onBack, actions = {
+            if (onAiIcons != null) {
+                Box(Modifier.padding(end = 12.dp)) {
+                    CompactActionButton(R.string.book_ai_icons, ActionTone.SECONDARY, BookTags.AI_ICONS,
+                        enabled = viewModel.loaded, onClick = onAiIcons)
+                }
+            }
+        }) {
             if (viewModel.loaded && viewModel.books.isEmpty()) EmptyHint()
             else LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -71,24 +83,37 @@ fun BookScreen(viewModel: BookViewModel, onBack: () -> Unit, onEdit: (BookNameMo
             ) {
                 items(viewModel.books, key = { it.id }) { book ->
                     ThemeCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                UrlIcon(book.icon, R.drawable.default_book, Modifier.size(48.dp))
-                                Spacer(Modifier.width(12.dp))
-                                ThemeText(book.name, text.title3, colors.onSurface)
-                            }
-                            Spacer(Modifier.size(12.dp))
-                            ActionRow {
-                                CompactActionButton(R.string.edit, ActionTone.SECONDARY, BookTags.edit(book.id)) {
-                                    onEdit(book)
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BookUrlIcon(book.icon, book.name, Modifier.size(54.dp).testTag(BookTags.icon(book.id)))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val isDefault = book.name == viewModel.defaultBook
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ThemeText(book.name, d.type.cardTitle, d.colors.text, Modifier.weight(1f, fill = false))
+                                    if (isDefault) ThemeText(stringResource(R.string.setting_default_book),
+                                        d.type.caption, d.colors.accent)
                                 }
-                                if (book.name != viewModel.defaultBook) {
-                                    CompactActionButton(R.string.set_default_book, ActionTone.PRIMARY, BookTags.setDefault(book.id)) {
-                                        viewModel.setDefault(book)
+                                // 操作从左向右排列，右侧为悬浮新增按钮留出空间。
+                                FlowRow(
+                                    Modifier.padding(end = 52.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    CompactActionButton(R.string.edit, ActionTone.SECONDARY, BookTags.edit(book.id)) {
+                                        onEdit(book)
                                     }
-                                }
-                                CompactActionButton(R.string.delete, ActionTone.DANGER, BookTags.delete(book.id)) {
-                                    viewModel.requestDelete(book)
+                                    if (!isDefault) {
+                                        CompactActionButton(R.string.set_default_book, ActionTone.PRIMARY, BookTags.setDefault(book.id)) {
+                                            viewModel.setDefault(book)
+                                        }
+                                    }
+                                    CompactActionButton(R.string.delete, ActionTone.DANGER, BookTags.delete(book.id)) {
+                                        viewModel.requestDelete(book)
+                                    }
                                 }
                             }
                         }

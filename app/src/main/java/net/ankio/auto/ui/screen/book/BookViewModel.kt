@@ -56,6 +56,8 @@ class BookViewModel(
 
     var books by mutableStateOf<List<BookNameModel>>(emptyList())
         private set
+    // 按名称自动显示的图标并未写入账本，仍可交给助手匹配。
+    val needsIcons get() = books.any { it.name.isNotBlank() && it.icon.isBlank() }
     var defaultBook by mutableStateOf(repo.defaultBook)
         private set
     var loaded by mutableStateOf(false)

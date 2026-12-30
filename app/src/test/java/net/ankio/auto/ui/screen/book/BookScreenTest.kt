@@ -16,6 +16,7 @@
 package net.ankio.auto.ui.screen.book
 
 import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -35,10 +36,15 @@ class BookScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
 
+    @Config(qualifiers = "en-rUS-w320dp-h640dp")
     @Test fun defaultBookHidesSetDefaultAndAddOpensEditor() {
         var edited: Any? = "none"
+        var iconRequests = 0
         val vm = BookViewModel(FakeBookRepository(book(1, "a"), book(2, "b"), defaultBook = "a"))
-        compose.setContent { TestTheme { BookScreen(vm, {}, { edited = it }) } }
+        compose.setContent { TestTheme { BookScreen(vm, {}, { edited = it }, { iconRequests++ }) } }
+        compose.onNodeWithTag(BookTags.AI_ICONS).assertIsDisplayed().performClick()
+        assertEquals(1, iconRequests)
+        assertEquals("none", edited)
         compose.onNodeWithTag(BookTags.setDefault(1)).assertDoesNotExist()
         compose.onNodeWithTag(BookTags.setDefault(2)).assertExists()
         compose.onNodeWithTag(BookTags.edit(2)).performClick()

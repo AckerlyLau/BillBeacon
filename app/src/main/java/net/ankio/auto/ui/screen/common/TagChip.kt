@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
@@ -43,6 +44,7 @@ fun TagChip(
     onClick: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     closeModifier: Modifier = Modifier,
+    horizontalPadding: Dp = 12.dp,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val d = AnkioTheme.design
@@ -52,7 +54,7 @@ fun TagChip(
             .clip(shape)
             .background(if (selected) d.colors.accentSoft else d.colors.tonalLow)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = horizontalPadding, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {

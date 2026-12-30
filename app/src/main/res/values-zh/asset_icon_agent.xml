@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="asset_ai_icons">AI 配图标</string>
+    <string name="asset_ai_icons_empty">请先添加资产账户。</string>
+    <string name="asset_ai_icons_complete">所有账户都已设置图标。</string>
+    <string name="skill_assign_asset_icons">匹配资产图标</string>
+    <string name="skill_assign_asset_icons_note">按名称和类型补齐图标。</string>
+    <string name="skill_assign_asset_icons_prompt">请只为未设置图标的资产账户配图。\n用 list_asset_icons 查找所有类型的未配图账户，按名称和类型从 list_builtin_asset_icons 选图，用 propose_rule_changes 交我逐项确认，每批最多 50 项。</string>
+    <string name="agent_asset_icons">正在查询账户图标…</string>
+    <string name="agent_builtin_asset_icons">正在查找内置资产图标…</string>
+</resources>

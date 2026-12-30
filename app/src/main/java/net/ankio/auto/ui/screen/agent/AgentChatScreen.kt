@@ -58,10 +58,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,9 +81,9 @@ import net.ankio.auto.ui.screen.common.DesignTags
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
+import net.ankio.theme.compat.ThemeCircularProgressIndicator
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
-import net.ankio.theme.compat.ThemeLinearProgressIndicator
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
@@ -145,6 +147,7 @@ internal fun AgentConversation(
     editor: MutableState<String>,
     drawerOpen: Boolean = false,
     openSkills: (() -> Unit)? = null,
+    quickSkill: AgentSkill? = null,
     header: @Composable (compact: () -> Unit) -> Unit,
 ) {
     val d = AnkioTheme.design
@@ -159,11 +162,21 @@ internal fun AgentConversation(
     var enteringPeriod by remember(vm.active.id) { mutableStateOf(vm.analysis.isNotEmpty()) }
     LaunchedEffect(vm.active.id, last, last?.text, last?.plan, last?.writePlan, vm.compactedCount) {
         when {
-            enteringPeriod -> scroll.scrollToItem(if (vm.compactedCount > 0) 1 else 0)
-            last != null -> scroll.scrollToItem(if (manualTurn == last.id) 0 else lastIndex)
+            enteringPeriod && !vm.running -> scroll.scrollToItem(if (vm.compactedCount > 0) 1 else 0)
+            last != null && manualTurn == last.id -> scroll.scrollToItem(0)
+            // 流式长答跟随末尾的状态行，生成确认卡时仍从卡片起始处开始阅读。
+            last != null && vm.running && last.plan == null && last.writePlan == null -> scroll.scrollToItem(lastIndex + 1)
+            last != null -> scroll.scrollToItem(lastIndex)
         }
         enteringPeriod = false
         manualTurn = null
+    }
+    if (vm.compacting || vm.saving) {
+        // 保存和手动压缩不会新增一轮问答。
+        LaunchedEffect(Unit) {
+            val welcome = if (last == null && openSkills != null) 1 else 0
+            scroll.scrollToItem(lastIndex + 1 + welcome)
+        }
     }
     Column(Modifier.fillMaxSize().background(color.bg).imePadding()
         .semantics { if (drawerOpen) hideFromAccessibility() }) {
@@ -172,7 +185,7 @@ internal fun AgentConversation(
             vm.compactNow()
         }
         if (vm.loadingSession) {
-            ThemeLinearProgressIndicator(Modifier.fillMaxWidth())
+            AgentProgress(R.string.loading, Modifier.padding(horizontal = d.dimens.pageMargin))
             return@Column
         }
         if (vm.sessionError) ThemeText(stringResource(R.string.agent_session_error), text.footnote1,
@@ -212,7 +225,11 @@ internal fun AgentConversation(
             }
             items(vm.turns, key = { it.id }) { turn ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ThemeText(turn.question, d.type.body, color.text, Modifier.align(Alignment.End)
+                    // 快捷窗口只收起原封不动的技能模板；用户的编辑和后续追问始终展示全文。
+                    val question = if (quickSkill != null && turn.question == stringResource(quickSkill.promptTemplate)) {
+                        stringResource(quickSkill.summary)
+                    } else turn.question
+                    ThemeText(question, d.type.body, color.text, Modifier.align(Alignment.End)
                         .padding(start = 24.dp).background(color.accentSoft, bubble)
                         .padding(horizontal = 15.dp, vertical = 11.dp))
                     if (turn.thinking.isNotBlank()) {
@@ -230,30 +247,55 @@ internal fun AgentConversation(
                     if (turn.writePlan != null) WritePlanCard(vm, turn)
                 }
             }
-        }
-        if (vm.running || vm.saving) {
-            val progress = if (vm.compacting) R.string.agent_compacting else when (last?.tool) {
-                "list_catalog" -> R.string.agent_catalog
-                "list_builtin_icons" -> R.string.agent_builtin_icons
-                "list_category_icons" -> R.string.agent_category_icons
-                "search_category_rules" -> R.string.agent_rules
-                "search_asset_maps", "search_category_maps" -> R.string.agent_maps
-                "search_recent_bills" -> R.string.agent_samples
-                "search_raw_data" -> R.string.agent_search_raw
-                "search_recognition_rules" -> R.string.agent_search_recognition
-                "get_capture_config" -> R.string.agent_capture_config
-                "search_buffer_pending" -> R.string.agent_search_buffer
-                "query_yimu_stats" -> R.string.agent_stats
-                "query_yimu_bills" -> R.string.agent_bills
-                "reconcile_ledger" -> R.string.agent_reconcile
-                "propose_rule_changes" -> R.string.agent_dry_run
-                "propose_ledger_writes" -> R.string.agent_write_preview
-                else -> R.string.loading
+            if (vm.running || vm.saving) item(key = "progress") {
+                val message = when {
+                    vm.compacting -> R.string.agent_compacting
+                    vm.saving -> R.string.agent_progress_saving
+                    else -> replyStage(last)
+                }
+                AgentProgress(message)
             }
-            ThemeText(stringResource(progress), text.footnote1, color.accent, Modifier.padding(horizontal = 16.dp))
-            ThemeLinearProgressIndicator(Modifier.fillMaxWidth())
         }
         Composer(vm, editor, ready)
+    }
+}
+
+private fun replyStage(turn: ChatTurn?): Int = when (turn?.tool) {
+    "list_catalog" -> R.string.agent_catalog
+    "list_builtin_icons" -> R.string.agent_builtin_icons
+    "list_category_icons" -> R.string.agent_category_icons
+    "list_builtin_book_icons" -> R.string.agent_builtin_book_icons
+    "list_book_icons" -> R.string.agent_book_icons
+    "list_builtin_asset_icons" -> R.string.agent_builtin_asset_icons
+    "list_asset_icons" -> R.string.agent_asset_icons
+    "search_category_rules" -> R.string.agent_rules
+    "search_asset_maps", "search_category_maps" -> R.string.agent_maps
+    "search_recent_bills" -> R.string.agent_samples
+    "search_raw_data" -> R.string.agent_search_raw
+    "search_recognition_rules" -> R.string.agent_search_recognition
+    "get_capture_config" -> R.string.agent_capture_config
+    "search_buffer_pending" -> R.string.agent_search_buffer
+    "query_yimu_stats" -> R.string.agent_stats
+    "query_yimu_bills" -> R.string.agent_bills
+    "reconcile_ledger" -> R.string.agent_reconcile
+    "propose_rule_changes" -> R.string.agent_dry_run
+    "propose_ledger_writes" -> R.string.agent_write_preview
+    else -> if (turn?.text.isNullOrEmpty()) R.string.agent_progress_thinking else R.string.agent_progress_replying
+}
+
+@Composable
+private fun AgentProgress(message: Int, modifier: Modifier = Modifier) {
+    val d = AnkioTheme.design
+    Row(
+        modifier.testTag("agent:progress").semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ThemeCircularProgressIndicator(
+            Modifier.size(16.dp).testTag("agent:progress:spinner"),
+            color = d.colors.accent, strokeWidth = 2.dp,
+        )
+        ThemeText(stringResource(message), d.type.pageSubtitle, d.colors.muted)
     }
 }
 
@@ -534,7 +576,8 @@ internal fun ChangeRow(change: PlannedChange, chosen: Boolean, enabled: Boolean,
         ChangeType.DELETE_LOCAL_RULE -> R.string.agent_local_delete
         ChangeType.TOGGLE_RECOGNITION_RULE -> R.string.agent_recognition_toggle
         ChangeType.UPDATE_CAPTURE_CONFIG -> R.string.agent_config_update
-        ChangeType.UPDATE_CATEGORY_ICON -> return CategoryIconChange(change, chosen, enabled, select)
+        ChangeType.UPDATE_CATEGORY_ICON, ChangeType.UPDATE_BOOK_ICON, ChangeType.UPDATE_ASSET_ICON ->
+            return IconChange(change, chosen, enabled, select)
     }
     Column(Modifier.fillMaxWidth().testTag("agent:change:${change.id}")
         .background(colors.tonalLow, RoundedCornerShape(14.dp)).padding(10.dp),
@@ -609,6 +652,7 @@ private fun History(vm: AgentChatViewModel) {
     var confirm by remember { mutableStateOf<Long?>(null) }
     Column(Modifier.fillMaxSize().background(colors.bg)) {
         BackTopBar(stringResource(R.string.agent_history), vm::closeHistory)
+        if (vm.saving) AgentProgress(R.string.loading, Modifier.padding(horizontal = 16.dp))
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (rows.isEmpty()) item { ThemeText(stringResource(R.string.agent_no_history), text.body1, colors.muted) }
             items(rows, key = { it.id }) { row ->

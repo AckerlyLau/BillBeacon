@@ -47,6 +47,25 @@ class AssetViewModelTest {
         assertTrue(canMove(arrangeAssets(all, null), 0, 1))
     }
 
+    @Test fun missingIconCheckIncludesHiddenTypesAndDistinguishesAnEmptyCatalog() {
+        val regular = asset(1, "储蓄账户").apply { icon = "builtin:asset_icon_bank_card" }
+        val credit = asset(2, "信用账户", AssetsType.CREDIT).apply { icon = "  " }
+        val repo = FakeAssetRepository(regular, credit)
+        val vm = AssetViewModel(repo)
+        vm.filter(AssetsType.NORMAL)
+        assertEquals(listOf(regular), vm.items)
+        assertEquals(null, vm.iconTaskHint)
+
+        credit.icon = "https://example.invalid/icon"
+        vm.filter(AssetsType.CREDITOR)
+        assertTrue(vm.items.isEmpty())
+        assertEquals(R.string.asset_ai_icons_complete, vm.iconTaskHint)
+        repo.data.clear()
+        vm.reload()
+        assertEquals(R.string.asset_ai_icons_empty, vm.iconTaskHint)
+        assertEquals(AssetsType.CREDITOR, vm.type)
+    }
+
     @Test fun moveRewritesSortOfSameType() {
         val repo = FakeAssetRepository(asset(1, "a", sort = 0), asset(2, "b", sort = 1), asset(3, "c", AssetsType.CREDIT))
         val vm = AssetViewModel(repo).apply { reload() }

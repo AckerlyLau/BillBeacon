@@ -21,6 +21,27 @@ class BookAndTagTest : CoreTestBase() {
         assertEquals("默认账本", BookNameAPI.list().single().name)
     }
 
+    @Test fun createAndRenameNeverReplaceAnExistingBookOrReviveADeletedOne() = runBlocking<Unit> {
+        fun draft(title: String) = BookNameModel().apply { name = title; remoteId = title; icon = "image-$title" }
+        BookNameAPI.add(draft("家庭"))
+        BookNameAPI.add(draft("旅行"))
+        val first = BookNameAPI.getBook("家庭")
+        val second = BookNameAPI.getBook("旅行")
+        SettingAPI.set(Setting.DEFAULT_BOOK_NAME, "旅行")
+        assertTrue(runCatching { BookNameAPI.add(draft(" 家庭 ")) }.exceptionOrNull() is BookNameAPI.DuplicateName)
+        second.name = "家庭"
+        assertTrue(runCatching { BookNameAPI.update(second) }.exceptionOrNull() is BookNameAPI.DuplicateName)
+        assertEquals("image-家庭", db.bookNameDao().getById(first.id)?.icon)
+        assertEquals("旅行", BookNameAPI.getDefaultBook().name)
+        second.name = "出行"
+        BookNameAPI.update(second)
+        assertEquals(second.id, BookNameAPI.getDefaultBook().id)
+        assertEquals("出行", SettingAPI.get(Setting.DEFAULT_BOOK_NAME, ""))
+        BookNameAPI.delete(second.id)
+        assertTrue(runCatching { BookNameAPI.update(second) }.isFailure)
+        assertEquals(first.id, BookNameAPI.list().single().id)
+    }
+
     @Test fun replaceAllAndStoreHash() = runBlocking<Unit> {
         fun book(n: String) = BookNameModel().apply { name = n; remoteId = n.lowercase() }
         BookNameAPI.put(arrayListOf(book("A"), book("B")), "abc")

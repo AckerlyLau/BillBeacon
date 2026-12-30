@@ -5,68 +5,42 @@
 package net.ankio.auto.ui.screen.agent
 
 import android.os.Bundle
-import android.os.Looper
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.lifecycle.ViewModelProvider
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.rememberNavController
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import net.ankio.auto.R
-import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
-import net.ankio.auto.ui.api.LocalAppNavigator
-import net.ankio.auto.ui.nav.ComposeNavigator
 import net.ankio.auto.ui.page.CategoryPage
 import net.ankio.auto.ui.screen.category.CategoryTags
 import net.ankio.auto.ui.screen.category.CategoryViewModel
 import net.ankio.auto.ui.screen.common.BackTopBarTags
-import net.ankio.auto.ui.screen.home.HomeScreen
-import net.ankio.auto.ui.screen.home.HomeTabs
-import net.ankio.auto.ui.utils.ToastUtils
-import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
 import org.ezbook.server.agent.CategoryIconPreview
 import org.ezbook.server.agent.ChangeImpact
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.PlannedChange
-import org.ezbook.server.ai.AiModelProfile
-import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
 import org.junit.Assert.*
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
-class CategoryIconAssistantTest : AppServerTestBase() {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+class CategoryIconAssistantTest : IconAssistantTestBase() {
     private val book = BookNameModel().apply { name = "日常账本"; remoteId = "daily" }
-    private lateinit var nav: NavHostController
-    private val navigator = ComposeNavigator { nav }
-    private val chat get() = ViewModelProvider(compose.activity)["ai_tab", AgentChatViewModel::class.java]
 
-    @Before fun configure() {
-        ToastUtils.init(app)
-        PrefManager.helpDocumentationOpened = true
-        PrefManager.saveAiProfile(AiModelProfile("demo", "Demo", AiProtocol.OPENAI_CHAT,
-            license.url("/v1").toString(), "demo-model"), "")
+    @Before fun addBook() {
         drive { db.bookNameDao().insertOrReplace(book) }
     }
 
@@ -84,51 +58,14 @@ class CategoryIconAssistantTest : AppServerTestBase() {
         })
     }
 
-    private fun await(test: () -> Boolean) = compose.waitUntil(8000) {
-        shadowOf(Looper.getMainLooper()).idle()
-        test()
-    }
-
-    private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
-    private fun tap(tag: String) {
-        await { exists(tag) }
-        compose.onNodeWithTag(tag).performClick()
-    }
-
-    private fun open(tabDraft: String = ""): CategoryViewModel {
-        compose.setContent {
-            TestTheme {
-                nav = rememberNavController()
-                CompositionLocalProvider(LocalAppNavigator provides navigator) { HomeScreen(nav) }
-            }
-        }
-        if (tabDraft.isNotEmpty()) {
-            compose.onNode(hasText(app.getString(HomeTabs.AI.titleResId)) and hasAnyAncestor(hasTestTag("home:tabs")))
-                .performClick()
-            await { exists("agent:input") }
-            compose.field("agent:input").performTextInput(tabDraft)
-        }
-        compose.runOnIdle {
-            navigator.navigate(R.id.categoryPage, Bundle().apply {
-                putString(CategoryPage.ARG_BOOK_MODEL, Gson().toJson(book))
-            })
-        }
-        await { exists(CategoryTags.AI_ICONS) }
-        return compose.runOnIdle { ViewModelProvider(requireNotNull(nav.currentBackStackEntry))[CategoryViewModel::class.java] }
-    }
-
-    private fun tool(name: String, args: String) {
-        val call = """{"id":"t","type":"function","function":{"name":"$name","arguments":${Gson().toJson(args)}}}"""
-        license.enqueue(MockResponse().setBody("""{"choices":[{"message":{"tool_calls":[$call]}}]}"""))
-    }
+    private fun open(tabDraft: String = "") = openPage(
+        R.id.categoryPage, CategoryTags.AI_ICONS, CategoryViewModel::class.java, tabDraft,
+        Bundle().apply { putString(CategoryPage.ARG_BOOK_MODEL, Gson().toJson(book)) },
+    )
 
     private fun propose(vararg choices: Pair<Long, String>) {
         val items = choices.joinToString { (id, key) -> """{"type":"UPDATE_CATEGORY_ICON","id":$id,"iconKey":"$key"}""" }
         tool("propose_rule_changes", """{"summary":"补全分类图标","operations":[$items]}""")
-    }
-
-    private fun awaitPlan() = await {
-        compose.onAllNodes(hasTestTag("agent:apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
     }
 
     @Test

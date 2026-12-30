@@ -15,8 +15,11 @@
 
 package net.ankio.auto.ui.screen.bookedit
 
+import kotlinx.coroutines.CompletableDeferred
 import net.ankio.auto.R
+import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.testing.MainDispatcherRule
+import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.db.model.BookNameModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -26,9 +29,16 @@ import org.junit.Test
 class FakeBookEditRepository : BookEditRepository {
     val added = mutableListOf<BookNameModel>()
     val updated = mutableListOf<BookNameModel>()
+    var suggest: suspend (String) -> List<BookIconCatalog.Entry> = { emptyList() }
     var fail = false
+    var duplicate = false
+    override suspend fun suggestIcons(name: String) = suggest(name)
     override suspend fun add(book: BookNameModel) { if (fail) error("x"); added += book }
-    override suspend fun update(book: BookNameModel) { if (fail) error("x"); updated += book }
+    override suspend fun update(book: BookNameModel) {
+        if (duplicate) throw BookNameAPI.DuplicateName()
+        if (fail) error("x")
+        updated += book
+    }
 }
 
 class BookEditViewModelTest {
@@ -40,6 +50,45 @@ class BookEditViewModelTest {
         assertNull(validateBookName("日常"))
         assertEquals(512 to 256, BookIconEncoder.scaledSize(1024, 512))
         assertEquals(100 to 50, BookIconEncoder.scaledSize(100, 50))
+    }
+
+    @Test fun cancellationAndManualChangesPreventLateRecommendationsFromOverwritingThePreview() {
+        val repo = FakeBookEditRepository()
+        val vm = BookEditViewModel(null, repo)
+        vm.recommend()
+        assertEquals(R.string.book_name_required, vm.nameError)
+        vm.updateName("差旅")
+        val answer = CompletableDeferred<List<BookIconCatalog.Entry>>()
+        repo.suggest = { answer.await() }
+        vm.recommend()
+        assertEquals(true, vm.recommending)
+        vm.updateIcon("builtin:book_icon_travel")
+        answer.complete(listOf(BookIconCatalog.byKey("work")!!))
+        assertEquals(false, vm.recommending)
+        assertEquals("builtin:book_icon_travel", vm.icon)
+        assertEquals(emptyList<Any>(), vm.suggestions)
+        repo.suggest = { emptyList() }
+        vm.recommend()
+        assertEquals(R.string.category_icon_no_match, vm.issue?.message)
+        vm.updateName("购物")
+        assertNull(vm.issue)
+        assertEquals(0, repo.added.size)
+    }
+
+    @Test fun duplicateShowsFieldErrorWithoutMutatingOriginalBook() {
+        val repo = FakeBookEditRepository().apply { duplicate = true }
+        val original = BookNameModel().apply { id = 1; name = "日常"; remoteId = "remote" }
+        val vm = BookEditViewModel(original, repo)
+        vm.updateName("旅行")
+        vm.save()
+        assertEquals(R.string.book_duplicate_name, vm.nameError)
+        assertEquals("日常", original.name)
+        repo.duplicate = false
+        vm.updateName("周末游")
+        assertNull(vm.nameError)
+        vm.save()
+        assertEquals(original.id, repo.updated.single().id)
+        assertEquals(original.remoteId, repo.updated.single().remoteId)
     }
 
     @Test fun createRequiresName() {

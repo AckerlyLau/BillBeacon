@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="asset_ai_icons">AI icons</string>
+    <string name="asset_ai_icons_empty">Add an account first.</string>
+    <string name="asset_ai_icons_complete">All accounts already have icons.</string>
+    <string name="skill_assign_asset_icons">Match asset icons</string>
+    <string name="skill_assign_asset_icons_note">Pick missing account icons by name and type.</string>
+    <string name="skill_assign_asset_icons_prompt">Match icons only for accounts without one.\nUse list_asset_icons across all account types. Choose icons from list_builtin_asset_icons by account name and type. Use propose_rule_changes to show up to 50 matches at a time for my confirmation.</string>
+    <string name="agent_asset_icons">Checking account icons…</string>
+    <string name="agent_builtin_asset_icons">Finding built-in asset icons…</string>
+</resources>

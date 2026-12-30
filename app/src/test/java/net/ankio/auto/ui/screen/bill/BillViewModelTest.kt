@@ -110,9 +110,10 @@ class BillViewModelTest {
         assertEquals("餐饮", e.category); assertEquals("餐饮", e.categoryIconName)
         assertEquals("- ", e.sign); assertNull(e.toAccount); assertEquals("微信", e.fromAccount)
         val t = billRowData(bill(2, BillType.Transfer).apply { bookName = "默认账本"; flag = BillInfoModel.FLAG_NOT_COUNT }, prefs, "默认账本", "", str)
-        assertEquals("${R.string.float_transfer}:", t.category)
+        assertEquals("${R.string.bill_result_transfer}:", t.category)
         assertEquals("银行卡", t.toAccount); assertEquals("", t.sign); assertNull(t.book); assertTrue(t.flagNotCount)
         val r = billRowData(bill(3, BillType.IncomeRefund), prefs.copy(assetManage = false), "x", "", str)
+        assertEquals("${R.string.income_refund_info}:餐饮", r.category)
         assertEquals("+ ", r.sign); assertNull(r.fromAccount); assertEquals("餐饮", r.categoryIconName)
     }
 

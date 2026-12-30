@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_duplicate_name">This book name is already in use. Choose another.</string>
+    <string name="book_icon_album">Choose photo</string>
+    <string name="book_icon_auto">Match by name</string>
+    <string name="book_icon_custom">Custom image</string>
+    <string name="book_icon_automatic">Automatic · %1$s</string>
+    <string name="book_icon_search">Search icons</string>
+    <string name="book_icon_empty">No icons found. Try another keyword.</string>
+    <string name="book_label_daily">Daily</string>
+    <string name="book_label_food">Food</string>
+    <string name="book_label_shopping">Shopping</string>
+    <string name="book_label_reimburse">Expenses</string>
+    <string name="book_label_advance">Advances</string>
+    <string name="book_label_family">Family</string>
+    <string name="book_label_couple">Couple</string>
+    <string name="book_label_baby">Baby</string>
+    <string name="book_label_pet">Pets</string>
+    <string name="book_label_home">Housing</string>
+    <string name="book_label_renovation">Renovation</string>
+    <string name="book_label_wedding">Wedding</string>
+    <string name="book_label_car">Transport</string>
+    <string name="book_label_travel">Travel</string>
+    <string name="book_label_work">Work</string>
+    <string name="book_label_side_hustle">Side jobs</string>
+    <string name="book_label_business">Business</string>
+    <string name="book_label_study">Study</string>
+    <string name="book_label_medical">Health</string>
+    <string name="book_label_fitness">Fitness</string>
+    <string name="book_label_gift">Gifts</string>
+    <string name="book_label_hobby">Hobbies</string>
+    <string name="book_label_digital">Tech</string>
+    <string name="book_label_savings">Savings</string>
+    <string name="book_label_invest">Investing</string>
+    <string name="book_label_debt">Debt</string>
+    <string name="book_label_shared">Shared</string>
+    <string name="book_label_other">Other</string>
+</resources>

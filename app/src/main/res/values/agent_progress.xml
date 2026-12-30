@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="agent_progress_thinking">Thinking…</string>
+    <string name="agent_progress_replying">Replying…</string>
+    <string name="agent_progress_saving">Saving changes…</string>
+</resources>

@@ -63,6 +63,8 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
         return db.withTransaction {
             val current = db.settingDao().query(Setting.DEFAULT_BOOK_NAME)?.value
             val default = source.firstOrNull { it.name == current } ?: source.firstOrNull { it.isDefault } ?: source.first()
+            preserveBookIcons(db.bookNameDao().load(), books)
+            preserveAssetIcons(db.assetsDao().load(), accounts)
             preserveIcons(db.categoryDao().all(), categories)
             db.bookNameDao().put(books.toTypedArray())
             db.settingDao().set(Setting.DEFAULT_BOOK_NAME, default.name)
@@ -75,6 +77,31 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
         }.also {
             ServerLog.i("YiMu syncCatalog books=${it.books} categories=${it.categories} accounts=${it.accounts} " +
                 "tags=${it.tags} ms=${(System.nanoTime() - started) / 1_000_000}")
+        }
+    }
+
+    /** 优先按远端身份匹配；仅有名称或编号变化时再按名称补齐。保留本地 id 以便撤销图标变更。 */
+    private fun preserveBookIcons(previous: List<BookNameModel>, incoming: List<BookNameModel>) {
+        val byId = previous.filter { it.remoteId.isNotBlank() }.associateBy { it.remoteId }
+        val byName = previous.associateBy { it.name }
+        val matched = incoming.mapNotNull { byId[it.remoteId]?.id }.toSet()
+        for (book in incoming) {
+            val old = byId[book.remoteId] ?: byName[book.name]?.takeUnless { it.id in matched } ?: continue
+            book.id = old.id
+            if (old.icon.isNotBlank() && (book.icon.isBlank() || old.icon.startsWith("builtin:") ||
+                    old.icon.startsWith("data:image/") || old.icon.startsWith("content://"))) {
+                book.icon = old.icon
+            }
+        }
+    }
+
+    /** 一木按名称标识账户。保留本地身份与显式选图，其余属性仍采用一木的最新值。 */
+    private fun preserveAssetIcons(previous: List<AssetsModel>, incoming: List<AssetsModel>) {
+        val byName = previous.associateBy { it.name }
+        for (account in incoming) {
+            val old = byName[account.name] ?: continue
+            account.id = old.id
+            if (old.icon.isNotBlank()) account.icon = old.icon
         }
     }
 

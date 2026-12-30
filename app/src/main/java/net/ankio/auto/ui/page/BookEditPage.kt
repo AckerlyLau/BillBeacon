@@ -25,6 +25,7 @@ import com.google.gson.Gson
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
+import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.bookedit.BookEditRepository
 import net.ankio.auto.ui.screen.bookedit.BookEditScreen
@@ -40,7 +41,7 @@ class BookEditPage : ComposePage() {
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@registerForActivityResult
         viewLifecycleOwner.lifecycleScope.launch {
-            val data = runCatching { BookIconEncoder.encode(requireContext(), uri) }
+            val data = runCatchingExceptCancel { BookIconEncoder.encode(requireContext(), uri) }
                 .onFailure { Logger.e("Failed to process selected image", it) }
             when {
                 data.isFailure -> ToastUtils.error(getString(R.string.image_process_failed))
@@ -61,6 +62,7 @@ class BookEditPage : ComposePage() {
             }
         }).also { vm = it }
         BookEditScreen(viewModel, onBack = ::navigateUp, onPickIcon = {
+            viewModel.cancelRequest()
             runCatching { picker.launch("image/*") }.onFailure {
                 Logger.e("Failed to open image picker", it)
                 ToastUtils.error(getString(R.string.icon_select_failed))

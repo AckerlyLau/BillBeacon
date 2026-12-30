@@ -152,7 +152,7 @@ class AgentLoop(
             val historyCalls = mutableListOf<ToolRequest>()
             for (request in requests) {
                 if (++used > maxSteps) throw AiFailure("limit")
-                val label = toolLabels[request.name] ?: iconToolLabels[request.name]
+                val label = toolLabels[request.name] ?: context.icons?.labels?.get(request.name)
                 // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
                 val call = request.copy(id = privacy.redact(request.id), name = if (label == null) "unknown" else request.name,
                     args = "{}", signature = request.signature?.let(privacy::redact))
@@ -169,7 +169,10 @@ class AgentLoop(
                     results.add("""{"error":"invalid_arguments"}""")
                     continue
                 }
-                historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
+                // 配图提案成功即停止；校验失败时不把模型误填的图片或账户原文再送回上下文。
+                if (context.icons != IconTask.ASSET || request.name != PROPOSE) {
+                    historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
+                }
                 val result = tools.call(request.name, args, adapter, profile.key)
                 if (result.writePlan != null) {
                     emit(AgentEvent.WritePlanReady(result.writePlan))
@@ -177,6 +180,10 @@ class AgentLoop(
                     return@flow
                 }
                 if (result.plan != null) {
+                    if (result.plan.changes.any { it.type.isIcon && it.type != context.icons?.change }) {
+                        results.add("""{"error":"validation","field":"type","retry":true}""")
+                        continue
+                    }
                     emit(AgentEvent.PlanReady(result.plan))
                     emit(AgentEvent.Finished)
                     return@flow

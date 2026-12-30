@@ -23,6 +23,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,6 +45,7 @@ import org.ezbook.server.log.redactSensitiveFields
 sealed class AiTestResult {
     object NoConfig : AiTestResult()
     data class Success(val response: String) : AiTestResult()
+    data class Tools(val native: Boolean) : AiTestResult()
     data class Failed(val issue: AiNotice) : AiTestResult()
     /** 已连通，但回复未描述测试图片：模型不支持视觉 */
     data class VisionUnsupported(val response: String) : AiTestResult()
@@ -75,8 +78,11 @@ class AiViewModel : ViewModel() {
         private set
     var testResult by mutableStateOf<AiTestResult?>(null)
         private set
-    var isLoading by mutableStateOf(false)
-        private set
+    private enum class Request { Models, Test }
+    private var pending by mutableStateOf<Request?>(null)
+    val isLoading get() = pending != null
+    internal val testing get() = pending == Request.Test
+    private var connectionTested = false
     internal var usage by mutableStateOf<Map<AiModelProfile, AiUsageSnapshot>>(emptyMap())
         private set
     private var requestJob: Job? = null
@@ -127,9 +133,8 @@ class AiViewModel : ViewModel() {
             fetchError = AiNotice(R.string.ai_profile_invalid)
             return false
         }
-        val tested = testResult is AiTestResult.Success || testResult is AiTestResult.VisionUnsupported
         PrefManager.saveAiProfile(profile, token)
-        if (tested && PrefManager.activeAiProfileId == profile.id) PrefManager.featureAiAvailable = true
+        if (connectionTested && PrefManager.activeAiProfileId == profile.id) PrefManager.featureAiAvailable = true
         cancelEdit()
         return true
     }
@@ -157,12 +162,12 @@ class AiViewModel : ViewModel() {
 
     internal fun cancelRequest() {
         requestJob?.cancel()
-        isLoading = false
+        pending = null
     }
 
-    private fun request(onFailure: (Exception) -> Unit, block: suspend () -> Unit) {
+    private fun request(kind: Request, onFailure: (Exception) -> Unit, block: suspend () -> Unit) {
         if (isLoading) return
-        isLoading = true
+        pending = kind
         requestJob = viewModelScope.launch {
             try {
                 block()
@@ -171,13 +176,14 @@ class AiViewModel : ViewModel() {
             } catch (error: Exception) {
                 if (isActive) onFailure(error)
             } finally {
-                if (isActive) isLoading = false
+                if (isActive) pending = null
             }
         }
     }
 
     private fun change(value: AiSavedConfig, clearModels: Boolean = true) {
         cancelRequest()
+        connectionTested = false
         testResult = null
         fetchError = null
         if (clearModels) models = emptyList()
@@ -229,7 +235,7 @@ class AiViewModel : ViewModel() {
             fetchError = AiNotice(R.string.ai_endpoint_required)
             return
         }
-        request(onFailure = { fetchError = AiNotice.from(it) }) {
+        request(Request.Models, onFailure = { fetchError = AiNotice.from(it) }) {
             models = withContext(Dispatchers.Default) {
                 AiAPI.getModels(config.provider, config.apiKey, config.apiUri)
                     .filter { it.isNotBlank() && config.redact(it) == it }.distinct()
@@ -256,15 +262,13 @@ class AiViewModel : ViewModel() {
         )
     }
 
+    internal fun testTools(probe: suspend (AiSavedConfig) -> Boolean) {
+        test { AiTestResult.Tools(probe(it)) }
+    }
+
     private fun performTest(userPrompt: String, image: String?, validate: ((String) -> Boolean)? = null) {
-        val config = draft
-        if (!config.valid) {
-            testResult = AiTestResult.NoConfig
-            return
-        }
-        request(onFailure = { testResult = AiTestResult.Failed(AiNotice.from(it)) }) {
-            fetchError = null
-            testResult = null
+        test { config ->
+            connectionTested = false
             val result = AiAPI.request(
                 systemPrompt = "You are a helpful assistant. Please respond briefly.",
                 userPrompt = userPrompt,
@@ -275,12 +279,31 @@ class AiViewModel : ViewModel() {
                 image = image,
                 profile = config.savedProfile(),
             )
-            refreshUsage()
             val response = config.redact(result.getOrThrow())
             val short = response.take(100) + if (response.length > 100) "..." else ""
-            testResult = if (validate != null && !validate(response)) AiTestResult.VisionUnsupported(short)
+            if (validate != null && !validate(response)) AiTestResult.VisionUnsupported(short)
             else AiTestResult.Success(short)
-            if (!editing && config == current()) PrefManager.featureAiAvailable = true
+        }
+    }
+
+    /** 三项能力测试共用一份快照与可取消请求，改动连接字段或离开表单即失效。 */
+    private fun test(run: suspend (AiSavedConfig) -> AiTestResult) {
+        val config = draft
+        if (!config.valid) {
+            testResult = AiTestResult.NoConfig
+            return
+        }
+        request(Request.Test, onFailure = { testResult = AiTestResult.Failed(AiNotice.from(it)) }) {
+            fetchError = null
+            testResult = null
+            val result = run(config)
+            currentCoroutineContext().ensureActive()
+            testResult = result
+            if (result is AiTestResult.Success || result is AiTestResult.VisionUnsupported) {
+                connectionTested = true
+                if (!editing && config == current()) PrefManager.featureAiAvailable = true
+            }
+            refreshUsage()
         }
     }
 
