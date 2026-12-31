@@ -23,6 +23,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.http.api.CategoryAPI
+import net.ankio.auto.autoApp
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.categoryedit.CategoryEditArgs
 import net.ankio.auto.ui.screen.categoryedit.CategoryEditEvent
@@ -69,17 +71,15 @@ class CategoryEditPage : ComposePage() {
             parentId = b?.getString("parentId", "-1") ?: "-1",
             parentName = b?.getString("parentCategoryName", "") ?: "",
         )
-        val ctx = requireContext()
         val vm = viewModel<CategoryEditViewModel>(factory = viewModelFactory {
-            initializer {
-                CategoryEditViewModel(args, LocalCategoryEditRepository(ctx)) { e ->
-                    when (e) {
-                        is CategoryEditEvent.Toast -> if (e.error) ToastUtils.error(getString(e.res)) else ToastUtils.info(getString(e.res))
-                        CategoryEditEvent.Close -> navigateUp()
-                    }
-                }
-            }
+            initializer { CategoryEditViewModel(args, LocalCategoryEditRepository(autoApp)) }
         })
+        PageEventEffect(vm, vm.events) { event ->
+            when (event) {
+                is CategoryEditEvent.Toast -> if (event.error) ToastUtils.error(event.res) else ToastUtils.info(event.res)
+                CategoryEditEvent.Close -> navigateUp()
+            }
+        }
         CategoryEditScreen(vm, onBack = ::navigateUp)
     }
 }

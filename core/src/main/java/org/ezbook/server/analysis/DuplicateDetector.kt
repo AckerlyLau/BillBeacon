@@ -41,6 +41,9 @@ data class DedupCandidate(
     val remark: String = "",
     val cateName: String = "",
     val tags: List<String> = emptyList(),
+    // 只有本地外币快照持有第二对金额和币种。不能把换算后的金额再标成原币。
+    val originalAmount: Double? = null,
+    val originalCurrencyCode: String = "",
 )
 
 fun BillInfoModel.toDedupCandidate(baseCurrency: String): DedupCandidate? {
@@ -51,20 +54,25 @@ fun BillInfoModel.toDedupCandidate(baseCurrency: String): DedupCandidate? {
         BillType.ExpendRepayment -> "repayment"
         else -> return null
     }
+    val projected = baseAmountOrNull(baseCurrency) ?: return null
+    val foreign = currency.takeIf { it.isNotBlank() }?.let { currencyCode().trim().uppercase() }
+        ?.takeUnless { it.equals(baseCurrency, true) }
     return DedupCandidate(
-        direction, baseAmountOrNull(baseCurrency) ?: return null, time,
-        currencyCode = if (currency.isBlank()) "" else currencyCode().trim(),
+        direction, projected, time,
+        currencyCode = baseCurrency.trim().uppercase(),
+        originalAmount = foreign?.let { money }, originalCurrencyCode = foreign.orEmpty(),
         bookName = bookName, accountFrom = accountNameFrom, accountTo = accountNameTo,
         rawAccountFrom = rawAccountNameFrom, rawAccountTo = rawAccountNameTo,
         shopName = shopName, shopItem = shopItem, remark = remark, cateName = cateName, tags = getTagList(),
     )
 }
 
-fun ExternalBillModel.toDedupCandidate(): DedupCandidate? {
+fun ExternalBillModel.toDedupCandidate(baseCurrency: String = DefaultData.SETTING_BASE_CURRENCY): DedupCandidate? {
     val direction = type.trim().lowercase()
     if (direction !in listOf("expense", "income", "transfer", "repayment") || !money.isFinite()) return null
     return DedupCandidate(
-        direction, money, time, currencyCode = currency.trim(), bookName = bookName, accountFrom = account, accountTo = toAccount,
+        direction, money, time, currencyCode = currency.trim().ifBlank { baseCurrency }.uppercase(),
+        bookName = bookName, accountFrom = account, accountTo = toAccount,
         remark = remark, cateName = listOf(category, subCategory).filter { it.isNotBlank() }.joinToString(" - "),
         tags = runCatching { JsonParser.parseString(tagsJson).asJsonArray.map { it.asString } }.getOrDefault(emptyList()),
     )
@@ -83,9 +91,16 @@ object DuplicateDetector {
 
     internal fun sameAmountAndCurrency(a: DedupCandidate, b: DedupCandidate): Boolean {
         if (!a.baseAmount.isFinite() || !b.baseAmount.isFinite()) return false
-        if ((a.baseAmount.toBigDecimal() - b.baseAmount.toBigDecimal()).abs() > tolerance) return false
-        return a.currencyCode.isBlank() || b.currencyCode.isBlank() ||
-            a.currencyCode.trim().equals(b.currencyCode.trim(), ignoreCase = true)
+        fun near(left: Double, right: Double) = left.isFinite() && right.isFinite() &&
+            (left.toBigDecimal() - right.toBigDecimal()).abs() <= tolerance
+        val left = a.originalAmount
+        val right = b.originalAmount
+        if (left != null && right != null) return a.originalCurrencyCode.equals(b.originalCurrencyCode, true) && near(left, right)
+        if (left != null && a.originalCurrencyCode.equals(b.currencyCode, true)) return near(left, b.baseAmount)
+        if (right != null && b.originalCurrencyCode.equals(a.currencyCode, true)) return near(a.baseAmount, right)
+        // 异币等值的旧快照可能只是默认汇率 1，不能仅凭同额认领。
+        return a.currencyCode.equals(b.currencyCode, true) && left != a.baseAmount && right != b.baseAmount &&
+            near(a.baseAmount, b.baseAmount)
     }
 
     /** 转账识别可配对方向相反的入账和出账，仍需核对同一笔金额、账本和同侧账户。 */
@@ -174,6 +189,7 @@ object DuplicateDetector {
         val b = bill2.toDedupCandidate(baseCurrency) ?: return false
         if (!isPotentialDuplicate(a, b, windowMillis)) return false
 
+        if (bill1.generateByAi() && bill2.generateByAi()) return false
         val sameChannel = sharesSource(bill1, bill2)
         if (bill1.type == BillType.Transfer &&
             (bill1.channel.isBlank() || bill2.channel.isBlank() || sameChannel)) return false
@@ -181,7 +197,7 @@ object DuplicateDetector {
             // 短信/通知时间常仅精确到分钟，同渠道仍需商户信号。
             return !sameChannel || hasMerchant(bill1) && hasMerchant(bill2) && sameMerchant(bill1, bill2)
         }
-        return !sameChannel && !(bill1.generateByAi() && bill2.generateByAi())
+        return !sameChannel
     }
 
     /**
@@ -202,9 +218,10 @@ object DuplicateDetector {
 
     private fun hasMerchant(b: BillInfoModel) = b.shopName.isNotBlank() || b.shopItem.isNotBlank()
 
-    // 短信规则可能省略渠道名。同一短信来源不因缺少该字段而变成跨渠道。
+    // 规则可能省略渠道名。有明确的相同应用时，双方均缺省也属于同一来源。
     internal fun sharesSource(a: BillInfoModel, b: BillInfoModel) =
-        sharesChannel(a.channel, b.channel) || (a.app == "com.android.phone" && b.app == a.app)
+        sharesChannel(a.channel, b.channel) || (a.app.isNotBlank() && a.app == b.app &&
+            (a.app == "com.android.phone" || a.channel.isBlank() && b.channel.isBlank()))
 
     /**
      * 渠道是否相同：父账单合并后渠道会拼接为「A B」，需按空白拆分逐个比较，

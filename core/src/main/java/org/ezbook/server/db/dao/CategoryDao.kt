@@ -62,16 +62,21 @@ interface CategoryDao {
     // 一木与本地已关联的同一笔以远端分类为准，保留本地商户、商品帮助匹配。
     @Query("""
         WITH linked AS (
-            SELECT a.localBillId, a.remoteBillId FROM mcp_write_audit a WHERE $ACTIVE_LINK
+            SELECT a.id, a.localBillId, a.remoteBillId FROM mcp_write_audit a
+            WHERE :includeYiMu AND $ACTIVE_LINK AND (:endpointChangedAt=0 OR a.createdAt>:endpointChangedAt)
+        ), latest AS (
+            SELECT remoteBillId, MAX(id) AS auditId FROM linked GROUP BY remoteBillId
         )
         SELECT e.time, e.money, e.bookName AS book,
                CASE WHEN e.subCategory='' THEN e.category ELSE e.category || ' - ' || e.subCategory END AS category,
                COALESCE(b.shopName,'') AS merchant, COALESCE(b.shopItem,'') AS item,
                e.remark, e.location, COALESCE(NULLIF(b.channel,''),'MCP') AS channel
-        FROM external_bill e LEFT JOIN linked l ON l.remoteBillId=e.remoteId
+        FROM external_bill e LEFT JOIN latest t ON t.remoteBillId=e.remoteId
+        LEFT JOIN linked l ON l.id=t.auditId
         LEFT JOIN BillInfoModel b ON b.id=l.localBillId
-        WHERE e.source='yimu_mcp' AND e.type=:direction AND e.time<=:before
-          AND e.remoteId!=:remoteId AND (l.localBillId IS NULL OR l.localBillId!=:localId)
+        WHERE :includeYiMu AND e.source='yimu_mcp' AND (:endpointChangedAt=0 OR e.syncedAt>:endpointChangedAt)
+          AND e.type=:direction AND e.time<=:before
+          AND e.remoteId!=:remoteId AND NOT EXISTS (SELECT 1 FROM linked WHERE remoteBillId=e.remoteId AND localBillId=:localId)
           AND e.reviewState NOT IN ('duplicate_suspected','pending')
         UNION ALL
         SELECT time, money, bookName, cateName, shopName, shopItem, remark, '', COALESCE(NULLIF(channel,''),app)
@@ -79,16 +84,20 @@ interface CategoryDao {
         WHERE groupId=-1 AND state IN ('Edited','Synced') AND time<=:before AND id!=:localId
           AND type LIKE :billType || '%'
           AND id NOT IN (SELECT l.localBillId FROM linked l JOIN external_bill e
-                         ON e.remoteId=l.remoteBillId AND e.source='yimu_mcp')
+                         ON e.remoteId=l.remoteBillId AND e.source='yimu_mcp'
+                         WHERE :endpointChangedAt=0 OR e.syncedAt>:endpointChangedAt)
     """)
-    suspend fun samples(direction: String, billType: String, before: Long, remoteId: String, localId: Long): List<CategorySample>
+    suspend fun samples(
+        direction: String, billType: String, before: Long, remoteId: String, localId: Long,
+        includeYiMu: Boolean, endpointChangedAt: Long,
+    ): List<CategorySample>
 
 
     //根据条件查询
-    @Query("SELECT * FROM CategoryModel WHERE remoteBookId=:book AND type = :type AND remoteParentId=:parent ORDER BY id ")
+    @Query("SELECT * FROM CategoryModel WHERE remoteBookId=:book AND type = :type AND remoteParentId=:parent ORDER BY sort ASC, id ASC")
     suspend fun load(book: String, type: String, parent: String): List<CategoryModel>
 
-    @Query("SELECT * FROM CategoryModel WHERE remoteBookId=:book AND type = :type ORDER BY id")
+    @Query("SELECT * FROM CategoryModel WHERE remoteBookId=:book AND type = :type ORDER BY sort ASC, id ASC")
     suspend fun loadByBookAndType(book: String, type: String): List<CategoryModel>
 
     @Query("SELECT * FROM CategoryModel WHERE name =:name AND (:book IS NULL OR  remoteBookId = :book) AND (:type IS NULL OR  type = :type) ORDER BY id DESC LIMIT 1")
@@ -104,7 +113,29 @@ interface CategoryDao {
     suspend fun update(category: CategoryModel): Int
 
     @Query("DELETE FROM CategoryModel WHERE id = :id")
-    suspend fun delete(id: Long): Int
+    suspend fun deleteRow(id: Long): Int
+
+    @Query("DELETE FROM CategoryModel WHERE remoteBookId=:book AND type=:type AND remoteParentId=:parent")
+    suspend fun deleteChildren(book: String, type: String, parent: String)
+
+    @Transaction
+    suspend fun delete(id: Long): Int {
+        val row = getById(id) ?: return 0
+        if (row.remoteId.isNotBlank() && row.remoteId != "-1") {
+            deleteChildren(row.remoteBookId, row.type.name, row.remoteId)
+        }
+        return deleteRow(id)
+    }
+
+    @Query("DELETE FROM CategoryModel WHERE remoteBookId=:book")
+    suspend fun clearBook(book: String)
+
+    @Transaction
+    suspend fun replaceBook(remoteBookId: String, data: List<CategoryModel>) {
+        require(data.all { it.remoteBookId == remoteBookId })
+        clearBook(remoteBookId)
+        data.forEach { insert(it) }
+    }
 
     @Query("DELETE FROM CategoryModel")
     suspend fun clear()

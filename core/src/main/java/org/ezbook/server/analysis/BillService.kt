@@ -218,10 +218,6 @@ class BillService(
             ServerLog.d("Parsed bill: type=${billInfo.type}")
             billInfo.appDataId = appDataModel?.id ?: 0L
             billInfo.syncError = ""
-            if (appDataModel != null) {
-                appDataModel.version = SettingUtils.ruleVersion()
-                db.dataDao().update(appDataModel)
-            }
             // 保存映射前的原始账户名，供编辑器"记住资产映射"使用
             billInfo.rawAccountNameFrom = billInfo.accountNameFrom
             billInfo.rawAccountNameTo = billInfo.accountNameTo
@@ -256,16 +252,12 @@ class BillService(
                 // 自动提交仍在队列时允许迟到的渠道补齐商户和重新命中规则，保留人工确认值。
                 if (needsRecategorize(finalBill, billInfo)) {
                     if (!BillMerger.isUserLocked(finalBill)) {
-                        if (billInfo.shopName.isNotBlank() && billInfo.remark.isNotBlank()) finalBill.remark = billInfo.remark
-                        categorize(finalBill, dataType)
+                        val explicitRemark = categorize(finalBill, dataType)
+                        if (!explicitRemark) finalBill.remark = BillManager.getRemark(finalBill, context)
                     }
                     // 分类规则需要看到实际命中的来源规则名，展示名最后再设。
                     finalBill.ruleName = formatParentBillRuleName()
                 }
-                if (finalBill.remark.isEmpty()) {
-                    finalBill.remark = BillManager.getRemark(finalBill, context)
-                }
-
 
                 // 保存最终账单（包含分类、备注等完整信息，保存前统一金额 2 位小数）
                 finalBill.money = finalBill.money.roundAmount()
@@ -302,7 +294,7 @@ class BillService(
             appDataModel?.let {
                 it.match = true
                 it.rule = billInfo.ruleName
-                it.version = ""
+                it.version = if (ruleMatchResult.billInfo != null) SettingUtils.ruleVersion() else ""
                 db.dataDao().update(it)
             }
             // 10) 返回
@@ -529,11 +521,12 @@ class BillService(
         return win to categoryJson
     }
 
-    private suspend fun categorize(bill: BillInfoModel, dataType: DataType) {
+    /** 返回分类规则是否明确提供了备注，合并时据此决定是否重新套用备注模板。 */
+    private suspend fun categorize(bill: BillInfoModel, dataType: DataType): Boolean {
         if (bill.type == BillType.Transfer) {
             bill.cateName = ""
             bill.bookName = resolveBookByNameOrDefault(bill.bookName).name
-            return
+            return false
         }
         val engine = CategoryEngine.load(this)
         val choice = engine.classify(bill, dataType)
@@ -544,6 +537,7 @@ class BillService(
         if (choice.remark.isNotBlank()) bill.remark = choice.remark
         if (choice.tags.isNotEmpty()) bill.setTagList((bill.getTagList() + choice.tags).distinct())
         bill.recordDecision(choice.trace.copy(result = bill.cateName))
+        return choice.remark.isNotBlank()
     }
 
     /**

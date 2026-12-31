@@ -17,4 +17,6 @@
     <string name="review_fee">Fee</string>
     <string name="review_correct_category">Edit category</string>
     <string name="review_direction">Choose a category for the original transaction type.</string>
+    <string name="refund_available_balance">Refundable %1$s %2$s</string>
+    <string name="refund_same_currency">No eligible expense. Both bills must use the base currency (%1$s) and the remaining balance must cover the refund.</string>
 </resources>

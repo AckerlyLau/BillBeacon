@@ -1,5 +1,6 @@
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.db.model.RefundMatchModel
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
@@ -116,6 +117,35 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertEquals(foreign, offline.rows.single { it.currency == "USD" })
         assertEquals(link, offline.remoteLinks[foreign.id])
         assertEquals(mapOf("income" to 30.0, "expense" to 12.5), reader.monthlyStats(2024, 2))
+    }
+
+    @Test fun newerCompleteMonthReplacesOverviewAndWritesInvalidateTheResult() = scenario { reader ->
+        assertEquals(15.0, reader.monthlyStatsOrNull(2024, 2)?.get("expense"))
+        nextToolResponse = args("bills" to listOf(remote("new", 27.5).apply { addProperty("is_excluded", false) })).toString()
+        assertTrue(reader.feb().fromRemote)
+        redirect = true
+        assertEquals(27.5, reader.monthlyStatsOrNull(2024, 2)?.get("expense"))
+        redirect = false
+        YiMuMcpClient(config()).addBill(BillInput("expense", 10.0, time, "出行"))
+        assertEquals("add_bill", calls.last().first)
+        redirect = true
+        assertNull(reader.monthlyStatsOrNull(2024, 2))
+    }
+
+    @Test fun offlineProjectionUsesLinkedMerchantAndSkipsRefundedAndZeroRows() = runBlocking<Unit> {
+        link(BillAPI.put(local))
+        val dao = db.externalBillDao()
+        dao.insert(remote("one").bill())
+        dao.insert(remote("zero").bill().copy(money = 0.0))
+        dao.insert(remote("refunded").bill())
+        db.refundMatchDao().insert(RefundMatchModel(targetRemoteId = "refunded", strategy = ADJUST_ORIGIN,
+            status = "applied", matchType = "partial", refundAmount = 11.5))
+        val cached = db.remoteRows(time, time).single()
+        assertEquals("one", cached.row.remoteId)
+        assertEquals("shop", cached.context?.shopName)
+        assertTrue(cached.matches(BillQuery(keyword = "item")))
+        assertEquals("repayment", local.copy(type = BillType.ExpendRepayment).localRow().type)
+        assertEquals("薪资-兼职", local.copy(cateName = "薪资-兼职").localRow().category)
     }
 
     @Test fun readerFollowsSparseRemoteOmissionsAndExplicitClears() = scenario { reader ->

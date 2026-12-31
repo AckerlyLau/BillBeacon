@@ -43,12 +43,11 @@ internal class YiMuFusionPolicy(
     private val preferredBook = row.bookName.explicitBook().ifBlank { books.firstOrNull().orEmpty() }
 
     fun isCandidate(baseCurrency: String, window: Long): Boolean {
-        val remote = row.toDedupCandidate() ?: return false
+        val remote = row.toDedupCandidate(baseCurrency) ?: return false
         for ((index, bill) in sources.withIndex()) {
             if (bill.type == BillType.IncomeRefund) return false
             val local = bill.toDedupCandidate(baseCurrency) ?: return false
             if (!local.direction.sameYiMuDirection(remote.direction)) return false
-            if (!remote.currencyCode.ifBlank { baseCurrency }.equals(local.currencyCode.ifBlank { baseCurrency }, true)) return false
             if (index == 0) {
                 if (!local.inPaymentWindow(remote, DuplicateDetector.matchWindow(window, bill))) return false
             } else if (!DuplicateDetector.sameAmountAndCurrency(remote, local)) return false
@@ -137,7 +136,8 @@ internal class YiMuFusionPolicy(
             else -> local.categoryPair()
         }
         if (level == YiMuMergeLevel.OFF) {
-            if (!local.cateName.isFallbackCategory() && local.categoryPair() != original) return null
+            val own = if (row.type == "income") local.cateName to "" else local.categoryPair()
+            if (!local.cateName.isFallbackCategory() && own != original) return null
             val localCategory = suggestion.trace?.localCategory.orEmpty()
             if (localCategory.isNotEmpty() && localCategory != row.path()) return null
             return original.takeIf { it == proposed }

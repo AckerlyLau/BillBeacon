@@ -14,7 +14,7 @@ import org.ezbook.server.ledger.yimu.args
 import org.ezbook.server.ledger.yimu.minute
 import org.ezbook.server.ledger.yimu.sameVersion
 import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.tools.removeMarkdown
+import org.ezbook.server.tools.extractJsonObject
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class RefundMatchTool(private val request: suspend (String, String) -> String = { prompt, user ->
@@ -25,12 +25,12 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
         private val sensitive = Regex("""(?i)Bearer\s+\S+|(?:token|api[_-]?key)\s*[:=]\s*\S+|(?:\d[ -]?){12,}|\(#[^)]*\)""")
 
         fun parse(text: String): RefundJudgment = runCatching {
-            val value = text.removeMarkdown()
-            val json = JsonParser.parseString(value.substring(value.indexOf('{'), value.lastIndexOf('}') + 1)).asJsonObject
+            val json = JsonParser.parseString(extractJsonObject(text) ?: return RefundJudgment()).asJsonObject
             val number = json["candidateIndex"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
             val index = number?.asString?.toIntOrNull()
             val confidence = json["confidence"].asJsonPrimitive.also { require(it.isNumber) }.asDouble
-            RefundJudgment(index, json["matchType"].asString, confidence, json["reason"]?.asString.orEmpty().take(180))
+            val reason = json["reason"]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().take(180)
+            RefundJudgment(index, json["matchType"].asString, confidence, reason)
         }.getOrDefault(RefundJudgment())
 
         internal fun redact(text: String, secrets: List<String>): String =
@@ -52,28 +52,29 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
     }
 
     suspend fun match(bill: BillInfoModel, candidates: List<ExternalBillModel>, config: YiMuMcpConfig): RefundMatchDecision {
-        val current = candidates.filter { it.belongsToEndpoint(config.endpointChangedAt) }
+        val base = SettingUtils.baseCurrency()
+        val current = candidates.filter { it.belongsToEndpoint(config.endpointChangedAt) && it.eligible(bill, base) }
         val ai = runCatchingExceptCancel {
             if (current.isEmpty() || !config.refundAiEnabled || !SettingUtils.featureAiAvailable()) return@runCatchingExceptCancel RefundJudgment()
             val secrets = current.map { it.remoteId } + listOf(config.token, SettingUtils.apiKey(""))
             val answer = parse(request(PROMPT, payload(bill, current, secrets)))
             answer.copy(reason = redact(answer.reason, secrets))
         }.getOrDefault(RefundJudgment())
-        val decision = RefundMatchGuard.decide(bill, current, ai)
+        val decision = RefundMatchGuard.decide(bill, current, ai, base)
+        val target = decision.matchedCandidate ?: return decision
         val db = Db.get()
         return db.withTransaction {
             // AI 返回时原单可能已更新。只有采纳并保存建议才关联到退款单。
             check(!YiMuSyncBatch.detached(bill.id))
-            val target = decision.matchedCandidate
-            if (target != null && db.externalBillDao().find("yimu_mcp", target.remoteId)?.let {
+            if (db.externalBillDao().find("yimu_mcp", target.remoteId)?.let {
                     it.belongsToEndpoint(config.endpointChangedAt) && it.sameVersion(target)
                 } != true) {
                 error("原单已变化，请重新选择")
             }
-            val proof = selectionProof(target?.selectionFingerprint().orEmpty())
+            val proof = selectionProof(target.selectionFingerprint())
             val now = System.currentTimeMillis()
             val id = db.refundMatchDao().insert(RefundMatchModel(
-                targetRemoteId = target?.remoteId.orEmpty(), matchType = decision.matchType,
+                targetRemoteId = target.remoteId, matchType = decision.matchType,
                 confidence = decision.confidence, reason = proof + decision.reason,
                 strategy = RefundExecutor.strategy(config), status = "suggested", refundAmount = bill.money,
                 createdAt = now, updatedAt = now,

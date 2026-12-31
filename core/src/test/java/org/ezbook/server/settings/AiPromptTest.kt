@@ -45,10 +45,10 @@ class AiPromptTest : CoreTestBase() {
 
     @Test fun samplesUseRealInputSectionsAndOnlySyntheticData() {
         val bill = PromptExamples.userInput(AiPrompt.BILL)
-        assertTrue(listOf("Received At:", "Data Type: NOTICE", "Raw Data:", "Category Data:", "晴川咖啡").all { it in bill })
+        assertTrue(listOf("Received At:", "Data Type: NOTICE", "Raw Data:", "晴川咖啡").all { it in bill })
         val image = PromptExamples.userInput(AiPrompt.BILL, withImage = true)
         assertTrue("Data Type: OCR" in image && "OCR 辅助文本" in image)
-        assertEquals(bill.substringAfter("Category Data:"), image.substringAfter("Category Data:"))
+        assertTrue(listOf(bill, image, AiPrompt.BILL.defaultText).none { "Category Data" in it })
         val asset = PromptExamples.userInput(AiPrompt.ASSET)
         assertTrue(listOf("asset1", "asset2", "Assets Data:", "示例储蓄").all { it in asset })
         val category = PromptExamples.userInput(AiPrompt.CATEGORY)

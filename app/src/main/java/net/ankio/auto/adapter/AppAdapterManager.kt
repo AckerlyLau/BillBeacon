@@ -135,9 +135,6 @@ object AppAdapterManager {
     suspend fun resolveDuplicate(
         id: Long, choice: DuplicateResolution, editedBill: BillInfoModel? = null, snapshot: DuplicateSnapshot? = null,
     ): LedgerSyncResult {
-        if (choice == DuplicateResolution.KEEP_REMOTE && editedBill == null && snapshot != null) {
-            return ignoreDuplicate(id, snapshot)
-        }
         if (!adapter().capabilities.isBidirectionalMcp) {
             return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
         }

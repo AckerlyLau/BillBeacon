@@ -204,6 +204,7 @@ object Db {
             try {
                 val connection = staging.openHelper.writableDatabase
                 if (resetIdentity) connection.execSQL("DROP TABLE IF EXISTS room_master_table")
+                else checkpoint(connection)
             } finally {
                 staging.close()
             }
@@ -212,12 +213,29 @@ object Db {
         openStagedCopy(resetIdentity = false)
     }
 
+    private fun checkpoint(connection: SupportSQLiteDatabase) {
+        connection.query("PRAGMA wal_checkpoint(TRUNCATE)").use { result ->
+            check(result.moveToFirst() && result.getInt(0) == 0) { "Database checkpoint busy" }
+        }
+    }
+
+    private fun clearSidecars(database: File) {
+        for (suffix in listOf("-wal", "-shm", "-journal")) {
+            val file = File(database.path + suffix)
+            if (file.exists() && !file.delete()) throw IOException("Cannot remove database $suffix")
+        }
+    }
+
     private fun replace(context: Context, current: File, stage: File, installPreferences: () -> Unit) {
         val backup = context.getDatabasePath(ROLLBACK_NAME)
-        db.close() // 最后一个连接关闭时 SQLite 合并 WAL。
+        // 仍有读者使 WAL 无法回写时停止替换，保留现库和日志完整可用。
+        if (current.exists()) checkpoint(db.openHelper.writableDatabase)
+        db.close()
         var moved = false
         var installed = false
         try {
+            clearSidecars(current)
+            clearSidecars(stage)
             if (current.exists()) {
                 check(current.renameTo(backup)) { "Cannot preserve current database" }
                 moved = true
@@ -235,7 +253,10 @@ object Db {
                 throw error
             }
         } catch (error: Throwable) {
-            if (installed) context.deleteDatabase(DATABASE_NAME)
+            if (installed) {
+                context.deleteDatabase(DATABASE_NAME)
+                clearSidecars(current)
+            }
             if (moved) check(backup.renameTo(current)) { "Cannot restore original database" }
             init(context)
             throw error

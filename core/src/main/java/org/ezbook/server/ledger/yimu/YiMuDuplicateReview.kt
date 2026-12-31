@@ -46,16 +46,15 @@ internal fun DedupCandidate.inPaymentWindow(other: DedupCandidate, span: Long) =
         DuplicateDetector.sameAmountAndCurrency(this, other)
 
 // 一木省略本位币，空币种不能拿去匹配同额的外币交易。
-private fun DedupCandidate.matchesYiMu(other: DedupCandidate, span: Long, base: String) =
-    direction.sameYiMuDirection(other.direction) && currencyCode.ifBlank { base }.equals(other.currencyCode.ifBlank { base }, true) &&
-        inPaymentWindow(other, span)
+private fun DedupCandidate.matchesYiMu(other: DedupCandidate, span: Long) =
+    direction.sameYiMuDirection(other.direction) && inPaymentWindow(other, span)
 
 // 保留单可能只剩远端关联而没有镜像，删掉另一笔之前仍须确认它匹配展示的本地单。
 internal suspend fun ExternalBillModel.matchesLinkedBill(local: BillInfoModel): Boolean {
     val base = SettingUtils.baseCurrency()
     val expected = local.toDedupCandidate(base) ?: return false
     val span = DuplicateDetector.matchWindow(duplicateWindow(), local)
-    return toDedupCandidate()?.matchesYiMu(expected, span, base) == true
+    return toDedupCandidate(base)?.matchesYiMu(expected, span) == true
 }
 
 // 延长的短信时间窗用于跨渠道互补。远端已有同渠道来源时，沿用本地的同笔交易判断，
@@ -68,9 +67,9 @@ private fun List<BillContext>.acceptsSource(bill: BillInfoModel, base: String, s
 internal suspend fun findDuplicateLocal(
     remote: ExternalBillModel, linked: Set<Long> = emptySet(), endpointChangedAt: Long = 0L,
 ): BillInfoModel? {
-    val candidate = remote.toDedupCandidate() ?: return null
-    val span = duplicateWindow()
     val base = SettingUtils.baseCurrency()
+    val candidate = remote.toDedupCandidate(base) ?: return null
+    val span = duplicateWindow()
     val search = maxOf(span, DuplicateDetector.SMS_WINDOW)
     val db = Db.get()
     val sources = if (linked.isEmpty()) emptyList() else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId), endpointChangedAt)
@@ -82,12 +81,13 @@ internal suspend fun findDuplicateLocal(
         }
     }
     val bills = db.billInfoDao().getBillsByTimeRange(remote.time - search, remote.time + search)
+    val ignored = remote.reviewData()["ignoredLocalBillId"]?.takeUnless { it.isJsonNull }?.asLong
     var conflict: BillInfoModel? = null
     for (bill in bills.sortedBy { abs(it.time - remote.time) }) {
-        if (bill.id in linked || (bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank())) continue
+        if (bill.id == ignored || bill.id in linked || (bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank())) continue
         val local = bill.toDedupCandidate(base) ?: continue
         val limit = DuplicateDetector.matchWindow(span, bill)
-        if (!candidate.matchesYiMu(local, limit, base) || !sources.acceptsSource(bill, base, limit)) continue
+        if (!candidate.matchesYiMu(local, limit) || !sources.acceptsSource(bill, base, limit)) continue
         if (endpointChangedAt > 0 && db.mcpWriteAuditDao().activeForBill(bill.id).let { links ->
                 links.isNotEmpty() && links.none { it.createdAt > endpointChangedAt }
             }) continue
@@ -131,12 +131,12 @@ internal suspend fun checkBeforeInsert(
         val old = dao.find(item.source, item.remoteId)?.takeIf { it.belongsToEndpoint(config.endpointChangedAt) }
         val row = item.mergeRemote(old, started, config.endpointChangedAt)
         if (row == null) {
-            val raw = item.toDedupCandidate() ?: continue
-            if (raw.matchesYiMu(local, span, base)) changedBill()
+            val raw = item.toDedupCandidate(base) ?: continue
+            if (raw.matchesYiMu(local, span)) changedBill()
             continue
         }
-        val remote = row.toDedupCandidate() ?: continue
-        if (!remote.matchesYiMu(local, span, base)) continue
+        val remote = row.toDedupCandidate(base) ?: continue
+        if (!remote.matchesYiMu(local, span)) continue
         if (!db.mcpWriteAuditDao().contexts(listOf(row.remoteId), config.endpointChangedAt).acceptsSource(source ?: bill, base, span)) continue
         if (DuplicateDetector.samePayment(remote, local)) {
             matched = row
@@ -160,8 +160,9 @@ internal suspend fun checkBeforeInsert(
 internal suspend fun saveDuplicate(
     remote: ExternalBillModel, bill: BillInfoModel, origin: String, trace: CategoryTrace? = null,
 ): ExternalBillModel {
-    val local = requireNotNull(bill.toDedupCandidate(SettingUtils.baseCurrency()))
-    val recommended = DuplicateDetector.recommendSide(requireNotNull(remote.toDedupCandidate()), local)
+    val base = SettingUtils.baseCurrency()
+    val local = requireNotNull(bill.toDedupCandidate(base))
+    val recommended = DuplicateDetector.recommendSide(requireNotNull(remote.toDedupCandidate(base)), local)
     val patch = args(
         "localBillId" to bill.id, "origin" to origin, "recommended" to recommended,
         "originalLocal" to bill.localSnapshot(),
@@ -198,6 +199,7 @@ internal suspend fun saveReview(
     row: ExternalBillModel, state: String, patch: JsonObject, decision: CategoryTrace? = null,
 ): ExternalBillModel {
     val sourceId = reviewSource(row, state)
+    if (state == "pending") patch.add("baseline", row.reviewBaseline())
     patch.addProperty("appDataId", sourceId)
     if (state == "duplicate_suspected") {
         // 人工更新原单和更新标签可能分两次成功，后续重试也必须能解释被覆盖前的原单。

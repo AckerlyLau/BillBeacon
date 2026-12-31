@@ -57,7 +57,7 @@ class BillCacheCleanerTest : CoreTestBase() {
         links.insert(McpWriteAuditModel(localBillId = detached, remoteBillId = "removed", action = "delete_bill"))
         for (days in listOf(30, 7)) {
             assertEquals(0, BillCacheCleaner.pruneIfNeeded(true, days, now).synced)
-            assertTrue(BillAPI.bufferBills(cutoff(days)).isEmpty())
+            assertTrue(BillAPI.bufferBills(cutoff(days)).getOrThrow().isEmpty())
             for (id in listOf(local, parent, child, detached)) assertNotNull(BillAPI.get(id))
         }
         confirm(parent)
@@ -231,7 +231,7 @@ class BillCacheCleanerTest : CoreTestBase() {
             db.billInfoDao().update(BillAPI.get(id)!!.copy(appDataId = sourceId))
             referenced += sourceId
         }
-        for (state in listOf("pending", "duplicate_suspected")) {
+        for (state in listOf("pending", "duplicate_suspected", "reviewed")) {
             val sourceId = source()
             db.externalBillDao().insert(ExternalBillModel(
                 source = "yimu_mcp", remoteId = state, reviewState = state,

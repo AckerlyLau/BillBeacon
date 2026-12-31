@@ -68,18 +68,17 @@ internal class ConversationContext(
     private val profile = client.profile
     private val instructions = profile.extraInstructions.takeIf { it.isNotBlank() }?.let(privacy::conversation).orEmpty()
     // 先处理已结束的配图问答，切换到其它任务或压缩历史也不会重新带出卡号、图片地址。
-    private var pairs = history.map {
-        val prompt = privacy.conversation(it.question)
-        val answer = privacy.conversation(it.answer)
-        if (requestedIcons(sequenceOf(prompt)) == IconTask.ASSET) {
+    private var pairs = history.mapIndexed { index, pair ->
+        val prompt = privacy.conversation(pair.question)
+        val answer = privacy.conversation(pair.answer)
+        if (requestedIcons(sequenceOf(prompt, history.getOrNull(index - 1)?.question).filterNotNull()) == IconTask.ASSET) {
             ConversationPair(prompt.iconDisplayName(), answer.iconDisplayName())
         } else ConversationPair(prompt, answer)
     }
     private var memory = safeSummary(summary)
     private val current = question?.let(privacy::conversation)
     // 同一轮的工具声明与执行范围一致，不让后续工具返回的名称或文本改变配图目标。
-    val icons = requestedIcons(sequenceOf(current).filterNotNull() +
-        pairs.asReversed().asSequence().map { it.question } + memory)
+    val icons = current?.let { requestedIcons(sequenceOf(it, pairs.lastOrNull()?.question).filterNotNull()) }
     val steps = mutableListOf<Turn>()
 
     private fun promptText(text: String) = if (icons == IconTask.ASSET) text.iconDisplayName() else text
@@ -108,11 +107,19 @@ internal class ConversationContext(
         return profile.request(turns, native, instructions = instructions, icons = icons)
     }
 
-    fun foldTools() {
-        // 保留每个调用及对应响应的位置、调用 ID 和 Gemini 签名，最新一整步（含并行调用）不变。
-        for (i in 0 until steps.lastIndex) {
+    fun foldTools(emergency: Boolean = false) {
+        // 保留调用 ID 和签名。优先压缩旧结果；上游拒收且无旧结果可压时才折叠最新步。
+        var reduced = false
+        for (i in steps.indices) {
+            if (i == steps.lastIndex && (!emergency || reduced)) break
             val step = steps[i]
-            steps[i] = step.copy(results = step.results.map { """{"compacted":true,"hint":"较早结果已折叠"}""" })
+            val stub = """{"compacted":true}"""
+            steps[i] = step.copy(results = step.results.map { result ->
+                if (result.length <= stub.length) result else {
+                    reduced = true
+                    stub
+                }
+            })
         }
     }
 

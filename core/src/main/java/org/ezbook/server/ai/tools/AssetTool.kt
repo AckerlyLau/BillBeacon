@@ -15,17 +15,23 @@
 
 package org.ezbook.server.ai.tools
 
-import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.JsonObject
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.constant.AssetsType
 import org.ezbook.server.db.Db
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.tools.removeMarkdown
+import org.ezbook.server.db.model.AssetsModel
+import org.ezbook.server.tools.extractJsonObject
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class AssetTool {
+    companion object {
+        internal fun usableNames(assets: List<AssetsModel>) = assets.asSequence()
+            .filter { it.type != AssetsType.BORROWER && it.type != AssetsType.CREDITOR }
+            .map { it.name.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
 
     /**
      * 执行资产映射
@@ -44,24 +50,13 @@ class AssetTool {
         // 记录输入参数，便于问题复现与排查
         ServerLog.d("资产匹配请求: type=$billType")
         val assets = Db.get().assetsDao().load()
-        val assetsNames = assets
-            .filter { it.type != AssetsType.BORROWER && it.type != AssetsType.CREDITOR }
-            .map { it.name.trim() }
-            .distinct()                         // 去重且保持原顺序
-            .joinToString(",")
-        // 记录候选资产规模，避免日志过长不打印全部列表
-        ServerLog.d("资产候选统计：total=${assets.size}, usable=${assetsNames.split(',').size}")
-        // 组装上下文信息，帮助 AI 区分同名资产
-        val user = PromptInputs.asset(app, billType, asset1, asset2, assetsNames)
-
-        // 调用 AI 进行资产名匹配
-        ServerLog.d("调用AI进行资产匹配...")
-
-
-        // 解析 AI 响应为 JSON，如失败则记录错误并返回空
+        val names = usableNames(assets)
+        if (names.isEmpty()) return null
+        ServerLog.d("资产候选统计：total=${assets.size}, usable=${names.size}")
+        val user = PromptInputs.asset(app, billType, asset1, asset2, names.joinToString(","))
         return runCatchingExceptCancel {
-            val resp = AiManager.getInstance().request(prompt, user).getOrThrow().removeMarkdown()
-            Gson().fromJson(resp, JsonObject::class.java)
+            val response = AiManager.getInstance().request(prompt, user).getOrThrow()
+            extractJsonObject(response)?.let { JsonParser.parseString(it).asJsonObject }
         }
             .onFailure { ServerLog.e("AI资产匹配解析失败") }
             .getOrNull()

@@ -333,7 +333,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             checkManual(pair(client, pending, foreign, "aggressive"), foreign)
             val converted = foreign.copy(currency = """{"code":"USD","baseCurrency":"CNY","rate":7}""")
             bills.update(converted)
-            checkManual(pair(client, pending.copy(currency = "USD"), converted, "aggressive"), converted)
+            checkManual(pair(client, pending.copy(currency = "USD", money = converted.money * 7), converted, "aggressive"), converted)
             bills.update(source)
             linkBill(source.id, "other", "link")
             checkManual(pair(client, pending, source, "aggressive"), source)

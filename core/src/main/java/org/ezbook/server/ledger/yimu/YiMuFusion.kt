@@ -76,6 +76,7 @@ internal suspend fun reconcilePair(
             return FusionResult(remote)
         }
         val review = db.withTransaction {
+            YiMuEndpoint.checkCurrent(endpointChangedAt)
             if (bills.queryId(local.id) != local) changedBill()
             // update_bill 已经成功而标签失败时，以获确认的镜像为准。
             val latest = dao.find(remote.source, remote.remoteId)
@@ -92,7 +93,7 @@ internal suspend fun reconcilePair(
                     updated.copy(id = dao.upsert(updated))
                 }
                 // 已挂靠的来源后来缺少汇率或方向变化时，不为推荐算法虚构本币金额。
-                local.toDedupCandidate(base) == null || row.toDedupCandidate() == null ->
+                local.toDedupCandidate(base) == null || row.toDedupCandidate(base) == null ->
                     saveReview(row, "duplicate_suspected", args("localBillId" to local.id, "origin" to origin))
                 else -> saveDuplicate(row, local, origin, trace)
             }
@@ -119,7 +120,8 @@ internal suspend fun reconcilePair(
         else -> FusionPlan()
     }
 
-    // 规则和 AI 分析期间允许编辑、退款，发包前复核归属和完整来源。
+    // 规则和 AI 分析期间允许编辑、退款或切换账本。仅挂靠来源时也要复核端点。
+    YiMuEndpoint.checkCurrent(endpointChangedAt)
     if (bills.queryId(local.id) != local || dao.find(remote.source, remote.remoteId) != expected ||
         sourcesFor(remote.remoteId, local, endpointChangedAt) != sources) changedBill()
     val trace = plan.classification.trace
@@ -143,13 +145,14 @@ internal suspend fun reconcilePair(
     }
     val result = withContext(NonCancellable) {
         db.withTransaction {
+            YiMuEndpoint.checkCurrent(endpointChangedAt, written)
             if (bills.queryId(local.id) != local) changedBill()
             val latest = dao.find(remote.source, remote.remoteId)
             if (!written && expected != latest) changedBill()
             val row = if (written) requireNotNull(latest) else remote
             val saved = row.recordFusion(remote, local, plan.classification)
             val id = dao.upsert(saved)
-            linkBill(local.id, remote.remoteId, "link")
+            linkBill(local.id, remote.remoteId, "link", endpointChangedAt)
             bills.updateStatus(local.id, BillState.Synced)
             YiMuSyncBatch.mirrorChanged(remote.remoteId)
             saved.copy(id = id)

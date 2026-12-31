@@ -23,6 +23,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.ezbook.server.tools.runCatchingExceptCancel
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.R
 import net.ankio.auto.http.api.TagAPI
 import org.ezbook.server.db.model.TagModel
@@ -73,8 +74,9 @@ fun groupSuggestions(existing: List<String>, input: String): List<String> {
 class TagEditViewModel(
     private val tagId: Long,
     private val repo: TagEditRepository = TagEditRepository.Default,
-    private val onEvent: (TagEditEvent) -> Unit = {},
+    onEvent: ((TagEditEvent) -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents(onEvent)
     val isEditing = tagId > 0
     private var model = TagModel()
     private var checkJob: Job? = null
@@ -93,7 +95,7 @@ class TagEditViewModel(
         viewModelScope.launch {
             if (isEditing) {
                 val m = runCatchingExceptCancel { repo.get(tagId) }.getOrNull()
-                if (m == null) { onEvent(TagEditEvent.LoadFailed); return@launch }
+                if (m == null) { events.send(TagEditEvent.LoadFailed); return@launch }
                 model = m; name = m.name; group = m.group; loaded = true
             }
             existingGroups = runCatchingExceptCancel { repo.groups() }.getOrDefault(emptyList())
@@ -121,7 +123,7 @@ class TagEditViewModel(
         viewModelScope.launch {
             val err = runCatchingExceptCancel { repo.save(model) }.getOrElse { it.message ?: "" }
             if (err != null) saving = false
-            if (err == null) onEvent(TagEditEvent.Saved(!isEditing)) else onEvent(TagEditEvent.Error(err))
+            if (err == null) events.send(TagEditEvent.Saved(!isEditing)) else events.send(TagEditEvent.Error(err))
         }
     }
 }

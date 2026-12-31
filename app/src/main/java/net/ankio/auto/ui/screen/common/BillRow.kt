@@ -80,6 +80,7 @@ data class BillRowPrefs(
     val showMore: Boolean = PrefManager.autoGroup,
     val multiCurrency: Boolean = PrefManager.featureMultiCurrency,
     val expenseRed: Boolean = PrefManager.isExpenseRed,
+    val defaultBook: String = PrefManager.defaultBook,
 )
 
 /** 账单行的纯展示数据，替代 BillItemAdapter.onBindViewHolder 中的分支 */
@@ -239,7 +240,7 @@ private fun BillRowContent(
     val d = billRowData(
         bill,
         if (detailed) prefs.copy(assetManage = true) else prefs,
-        if (detailed) "" else stringResource(R.string.setting_default_book),
+        if (detailed) "" else prefs.defaultBook,
         DateUtils.stampToDate(bill.time, if (detailed) "yyyy-MM-dd HH:mm:ss" else "HH:mm"),
     ) { id, args -> ctx.getString(id, *args) }
     val gestures = if (onClick == null) Modifier else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)

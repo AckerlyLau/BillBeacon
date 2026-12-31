@@ -19,7 +19,6 @@ import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.*
 
 import org.ezbook.server.constant.BillType
-import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.log.ServerLog
@@ -72,14 +71,8 @@ object TransferRecognizer {
         ServerLog.d("转账识别：查询 id=${billInfoModel.id}, 类型=${billInfoModel.type}, 时间窗口=${timeThresholdSeconds}秒")
 
         val dao = Db.get().billInfoDao()
-        val candidates = when (billInfoModel.type) {
-            BillType.Transfer -> dao.queryNoType(billInfoModel.money, startTime, endTime)
-            else -> {
-                val opposite = if (billInfoModel.type == BillType.Income) BillType.Expend else BillType.Income
-                dao.query(billInfoModel.money, startTime, endTime, opposite) +
-                    dao.query(billInfoModel.money, startTime, endTime, BillType.Transfer)
-            }
-        }
+        // 原币金额可以不同，只在时间窗口内取候选，交给同一套双币种比较。
+        val candidates = dao.getBillsByTimeRange(startTime, endTime)
         val base = SettingUtils.baseCurrency()
         val dedupWindow = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
         return candidates.find { it.id != billInfoModel.id && canPair(billInfoModel, it, base, dedupWindow) }
@@ -88,17 +81,19 @@ object TransferRecognizer {
     private fun canPair(
         current: BillInfoModel, candidate: BillInfoModel, base: String, dedupWindow: Long,
     ): Boolean {
-        if (candidate.state != BillState.Wait2Edit ||
+        if (BillMerger.isUserLocked(candidate) || BillMerger.isUserLocked(current) ||
             current.channel.isBlank() || candidate.channel.isBlank() ||
             DuplicateDetector.sharesChannel(current.channel, candidate.channel)) return false
-
-        if (current.type == BillType.Transfer && candidate.type == BillType.Transfer) {
-            return DuplicateDetector.isDuplicate(current, candidate, base, dedupWindow)
-        }
 
         // 收入原始账户在 from，转账中对应的是 to。只比较相同方向，不能把付款卡与收款卡互比。
         val left = current.copy().also(::normalizeAccountPosition)
         val right = candidate.copy().also(::normalizeAccountPosition)
+        val from = left.accountNameFrom.ifBlank { right.accountNameFrom }.trim()
+        val to = left.accountNameTo.ifBlank { right.accountNameTo }.trim()
+        if (from.isNotEmpty() && from == to) return false
+        if (current.type == BillType.Transfer && candidate.type == BillType.Transfer) {
+            return DuplicateDetector.isDuplicate(current, candidate, base, dedupWindow)
+        }
         val first = left.toDedupCandidate(base) ?: return false
         val second = right.toDedupCandidate(base) ?: return false
         if (!DuplicateDetector.samePayment(first, second)) return false

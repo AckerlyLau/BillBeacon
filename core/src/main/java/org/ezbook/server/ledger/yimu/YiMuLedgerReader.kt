@@ -55,17 +55,25 @@ class YiMuLedgerReader private constructor(
 
     // 仅在内存保留确认过的总额。来源键不保存令牌和地址，地址切回时由变更时间隔离。
     private data class Key(val source: Any, val period: YearMonth, val base: String)
-    private data class Report(val totals: Map<String, Double>, val started: Long, val overview: Boolean)
+    private data class Report(val totals: Map<String, Double>, val started: Long)
 
     internal companion object {
         private val reports = linkedMapOf<Key, Report>()
 
-        @Synchronized fun resetReports() = reports.clear()
+        // 请求次序与失效边界使用同一序列，避免写入前发出的慢请求重新填回过期月报。
+        private var sequence = 0L
+        private var invalidatedAt = 0L
+
+        @Synchronized private fun beginReport() = ++sequence
+
+        @Synchronized fun resetReports() {
+            invalidatedAt = ++sequence
+            reports.clear()
+        }
 
         @Synchronized private fun remember(key: Key, report: Report) {
             val old = reports[key]
-            if (old != null && (old.overview && !report.overview ||
-                    old.overview == report.overview && old.started > report.started)) return
+            if (report.started < invalidatedAt || old != null && old.started > report.started) return
             reports.remove(key)
             reports[key] = report
             if (reports.size > 24) reports.remove(reports.keys.first())
@@ -105,6 +113,7 @@ class YiMuLedgerReader private constructor(
         runCatchingExceptCancel {
             YiMuSyncBatch.run {
                 val started = System.currentTimeMillis()
+                val reportStart = beginReport()
                 val window = if (recent) YiMuMcpClient.BillWindow(connection().queryBills(query).bills, false)
                     else connection().queryWindow(query)
                 val incoming = window.bills
@@ -114,13 +123,15 @@ class YiMuLedgerReader private constructor(
                 if (period != null && window.complete) {
                     val base = SettingUtils.baseCurrency()
                     val totals = CacheTotals(display.map { CachedBill(it, null) }, base).monthly()
-                    remember(Key(source, period, base), Report(totals, started, overview = false))
+                    remember(Key(source, period, base), Report(totals, reportStart))
                 }
-                project(display, keyword, recent, degraded = false)
+                val contexts = Db.get().remoteContexts(display, endpointChangedAt)
+                project(display.map { CachedBill(it, contexts[it.remoteId]) }, keyword, recent, degraded = false)
             }
         }.getOrElse {
             warn("list", it)
-            project(Db.get().remoteRows(from, until, endpointChangedAt).map { it.row }, keyword, recent, degraded = true)
+            val cached = Db.get().remoteRows(from, until, endpointChangedAt)
+            project(cached, keyword, recent, degraded = true)
         }
     }
 
@@ -151,16 +162,10 @@ class YiMuLedgerReader private constructor(
         }
     }
 
-    private suspend fun project(
-        rows: List<ExternalBillModel>, keyword: String, recent: Boolean, degraded: Boolean,
-    ): LedgerBillView {
+    private fun project(rows: List<CachedBill>, keyword: String, recent: Boolean, degraded: Boolean): LedgerBillView {
         val links = mutableMapOf<Long, RemoteBillRef>()
-        val visible = rows.sortedByDescending { it.time }.let { if (recent) it.take(5) else it }
-        val contexts = visible.map { it.remoteId }.chunked(400)
-            .flatMap { Db.get().mcpWriteAuditDao().contexts(it, endpointChangedAt) }.distinctBy { it.remoteBillId }
-            .associate { it.remoteBillId to it.local }
-        val bills = visible.mapNotNull { row ->
-            val local = contexts[row.remoteId]
+        val visible = rows.sortedByDescending { it.row.time }.let { if (recent) it.take(5) else it }
+        val bills = visible.mapNotNull { (row, local) ->
             val tags = row.tags()
             val display = row.toDisplayBill(local, tags)
             if (!display.matches(keyword, row.location)) return@mapNotNull null
@@ -190,14 +195,14 @@ class YiMuLedgerReader private constructor(
         if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month)
         val period = YearMonth.of(year, month)
         val key = Key(source, period, base ?: SettingUtils.baseCurrency())
-        val started = System.currentTimeMillis()
+        val started = beginReport()
         runCatchingExceptCancel {
             val summary = connection().getPeriodOverview(Period(period.atDay(1), period.atEndOfMonth()))
             if (!summary.hasIncome || !summary.hasExpense || !summary.income.isFinite() || !summary.expense.isFinite()) {
                 invalidResponse()
             }
             mapOf("income" to summary.income, "expense" to summary.expense).also {
-                remember(key, Report(it, started, overview = true))
+                remember(key, Report(it, started))
             }
         }.getOrElse {
             warn("overview", it)

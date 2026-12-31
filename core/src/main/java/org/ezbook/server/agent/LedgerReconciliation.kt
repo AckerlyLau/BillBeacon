@@ -1,45 +1,58 @@
 package org.ezbook.server.agent
 
-import org.ezbook.server.ledger.yimu.belongsToEndpoint
-import org.ezbook.server.ledger.yimu.YiMuMcpConfig
-import org.ezbook.server.ledger.yimu.localRow
-import org.ezbook.server.db.model.baseAmountOrNull
-import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.ledger.yimu.links
-import org.ezbook.server.ledger.yimu.path
 import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.ezbook.server.analysis.resolveBookName
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.dao.LedgerLink
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.ledger.mcp.invalidResponse
+import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.ledger.yimu.links
+import org.ezbook.server.ledger.yimu.localRow
 import org.ezbook.server.ledger.yimu.minute
+import org.ezbook.server.ledger.yimu.originRefunds
+import org.ezbook.server.ledger.yimu.path
+import org.ezbook.server.ledger.yimu.remoteContexts
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.roundAmount
 
 private data class Snapshot(
     val local: List<BillInfoModel>,
     val links: Set<LedgerLink>,
     val contexts: Map<String, BillInfoModel>,
     val reviews: Map<String, ExternalBillModel>,
+    val adjusted: Map<String, Double>,
+    val fullyRefunded: Set<String>,
 )
+
+internal suspend fun AppDatabase.defaultLedgerBook(): String {
+    val books = bookNameDao().load().mapTo(linkedSetOf()) { it.name }
+    return resolveBookName(DefaultData.DEFAULT_BOOK_NAME, books, SettingUtils.bookName())
+}
 
 private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBillModel>?, endpointChangedAt: Long): Snapshot =
     withTransaction {
         val book = window.period.book
+        val defaultBook = if (book == null) null else defaultLedgerBook()
         val local = billInfoDao().getBillsByTimeRange(window.start, window.end)
-            .filter { book == null || it.bookName == book }
+            .filter { book == null || it.bookName == book ||
+                book == defaultBook && it.bookName == DefaultData.DEFAULT_BOOK_NAME }
         val links = links(local, online.orEmpty(), endpointChangedAt)
         // 查询期间若发生过改写或删除，本轮便不能断言远端缺单。
         if (online != null && (online.any { YiMuSyncBatch.stale(it.remoteId) } ||
                 local.any { YiMuSyncBatch.detached(it.id) } || links.any { YiMuSyncBatch.stale(it.remoteBillId) })
         ) invalidResponse()
         val ids = online.orEmpty().map { it.remoteId }.chunked(400)
-        val contexts = ids.flatMap { mcpWriteAuditDao().contexts(it, endpointChangedAt) }
-            .distinctBy { it.remoteBillId }.associate { it.remoteBillId to it.local }
+        val contexts = remoteContexts(online.orEmpty(), endpointChangedAt)
         val mirrors = if (online == null) externalBillDao().range(window.start, window.end)
             .filter { it.source == YIMU && (book == null || it.bookName == book) }
         else ids.flatMap { externalBillDao().findRemote(it) }
@@ -47,7 +60,10 @@ private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBi
             it.belongsToEndpoint(endpointChangedAt) && (it.reviewState == "pending" || it.reviewState == "duplicate_suspected")
         }
             .associateBy { it.remoteId }
-        Snapshot(local, links, contexts, reviews)
+        val refunds = if (online == null) emptyMap() else originRefunds(endpointChangedAt)
+        Snapshot(local, links, contexts, reviews,
+            refunds.mapValues { (_, items) -> items.sumOf { it.refundAmount } },
+            refunds.filterValues { items -> items.any { it.matchType == "full" } }.keys)
     }
 
 private fun ExternalBillModel.uncategorized() =
@@ -116,17 +132,21 @@ internal suspend fun AppDatabase.reconcile(
         val missing = snapshot.local.filter { bill ->
             val targets = byLocal[bill.id].orEmpty()
             bill.state == BillState.Synced && targets.isNotEmpty() &&
-                targets.none { it.remoteBillId in remote }
+                targets.none { it.remoteBillId in remote || it.remoteBillId in snapshot.fullyRefunded }
         }
         report("missingInYiMu", missing) { it.localExample() }
         val drifted = online.mapNotNull { row ->
             val local = snapshot.contexts[row.remoteId] ?: return@mapNotNull null
-            val amount = local.baseAmountOrNull(base)
-            if (amount != null && amount != row.money || local.localRow().path() != row.path()) local to row else null
+            // 策略 A 在一木冲减原消费，本地仍为毛额；策略 B 单列退款收入，不参与冲减。
+            val amount = local.baseAmountOrNull(base)?.let {
+                (it - (snapshot.adjusted[row.remoteId] ?: 0.0)).roundAmount()
+            }
+            if (amount != null && amount != row.money || local.localRow().path() != row.path())
+                Triple(local, row, amount) else null
         }
-        report("drifted", drifted) { (local, row) ->
+        report("drifted", drifted) { (local, row, amount) ->
             row.example(local).apply {
-                local.baseAmountOrNull(base)?.let { addProperty("localAmount", it) }
+                amount?.let { addProperty("localAmount", it) }
                 addProperty("localCategory", local.cateName)
             }
         }

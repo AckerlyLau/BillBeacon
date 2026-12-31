@@ -44,6 +44,20 @@ class AiUsageLedgerTest : CoreTestBase() {
         assertEquals(AiUsageSnapshot(4, TokenUsage(250_000, 1_500_075, 50_010), 1.25), store.snapshot(profile))
     }
 
+    @Test fun raisingTheLimitRearmsOnlyThresholdsAboveCurrentSpending() {
+        val store = AiUsageStore()
+        val notices = listOf("budget_warning", "budget_limit")
+        assertEquals(notices, store.record(profile, TokenUsage(10_000_000)))
+        val raised = profile.copy(budget = monthly.copy(limitAmount = 2.0))
+        assertFalse(store.backgroundPaused(raised))
+        assertEquals(listOf("budget_warning"), store.record(raised, TokenUsage(6_000_000)))
+        assertTrue(store.record(raised, unit).isEmpty())
+        assertEquals(listOf("budget_limit"), store.record(raised, TokenUsage(3_000_000)))
+        assertTrue(store.backgroundPaused(raised))
+        val slightlyHigher = raised.copy(budget = monthly.copy(limitAmount = 2.1))
+        assertEquals(listOf("budget_limit"), store.record(slightlyHigher, unit))
+    }
+
     @Test fun exactLimitAndNoticeFlagsSurviveReloadAndCallbackFailure() {
         val notices = mutableListOf<Pair<String, String>>()
         CoreRuntime.setAiNoticeHandler { id, code ->

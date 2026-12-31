@@ -24,7 +24,7 @@
     <string name="buffer_effect_delete_linked">将删除一木原单和本地识别记录。若另有关联的一木账单，也会一并删除。</string>
     <string name="buffer_effect_update">用识别结果更新一木原单</string>
     <string name="buffer_effect_linked">保留识别账单，可能删除一木重复单</string>
-    <string name="buffer_effect_keep">保留一木原单，不新增账单</string>
+    <string name="buffer_effect_keep">联网核对一木原单后，将本地记录标为已同步。</string>
     <string name="buffer_effect_correct">把修改写回一木原单</string>
     <string name="buffer_effect_both">保留一木原单，再提交一笔</string>
     <string name="buffer_effect_existing">保留两笔已提交的账单</string>
@@ -36,7 +36,7 @@
     <string name="buffer_ignore_reviews">忽略建议</string>
     <string name="buffer_discard_mixed">删除并忽略</string>
     <string name="buffer_delete_count">永久删除 %1$d 笔本地待提交账单。</string>
-    <string name="buffer_ignore_count">忽略 %1$d 条建议，保留原单。</string>
+    <string name="buffer_ignore_count">仅忽略 %1$d 条提示，不关联或提交本地记录。</string>
     <string name="buffer_empty_reviews">暂无待复核</string>
     <string name="buffer_empty_records">暂无记录</string>
     <string name="bill_transfer_from">转出</string>
@@ -44,4 +44,6 @@
     <string name="bill_swap_accounts">互换转出和转入账户</string>
     <string name="bill_merged_title">合并明细 (%1$d)</string>
     <string name="bill_merged_actions">轻点编辑，长按拆分</string>
+    <string name="buffer_load_failed">账单读取失败，请重试。</string>
+    <string name="buffer_effect_check_remote">联网核对一木原单后，结束本次复核。</string>
 </resources>

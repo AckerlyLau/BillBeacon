@@ -8,12 +8,16 @@ import android.app.AlarmManager
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.BillState
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.MockWebServer
 import org.ezbook.server.db.model.BillInfoModel
 import org.junit.Assert.assertEquals
@@ -95,6 +99,58 @@ class BillExportTest : AppServerTestBase() {
             assertEquals("Bearer synthetic", second.getHeader("Authorization"))
             assertEquals(first.getHeader("Idempotency-Key"), second.getHeader("Idempotency-Key"))
         }
+    }
+
+    private fun prepareTwoBills() {
+        enable(license.url("/ingest").toString(), "synthetic")
+        val time = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        drive { repeat(2) { db.billInfoDao().insert(BillInfoModel(time = time + it, money = 13.0)) } }
+    }
+
+    @Test fun changingDestinationTokenOrSwitchStopsAtTheFirstReceipt() {
+        prepareTwoBills()
+        val changes = listOf<Pair<String, () -> Unit>>(
+            "disabled" to { PrefManager.billExportEnabled = false },
+            "rebind_required" to { PrefManager.billExportUrl = license.url("/new").toString() },
+            "destination_changed" to { enable(license.url("/new").toString(), "synthetic") },
+            "destination_changed" to { PrefManager.billExportToken = "replacement" },
+        )
+        for ((index, change) in changes.withIndex()) {
+            enable(license.url("/ingest").toString(), "synthetic")
+            license.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    change.second()
+                    return MockResponse()
+                }
+            }
+            val failure = drive { BillExporter.exportDay(day) }.exceptionOrNull() as BillExportFailure
+            assertEquals(change.first, failure.kind)
+            assertEquals(1, failure.posted)
+            assertEquals(index + 1, license.requestCount)
+        }
+    }
+
+    @Test fun cancelledExportDoesNotSendTheNextBill() {
+        prepareTwoBills()
+        val release = java.util.concurrent.CountDownLatch(1)
+        license.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                release.await(4, TimeUnit.SECONDS)
+                return MockResponse()
+            }
+        }
+        runBlocking {
+            val export = async(Dispatchers.IO) { BillExporter.exportDay(day) }
+            try {
+                requireNotNull(license.takeRequest(4, TimeUnit.SECONDS))
+                export.cancel()
+            } finally {
+                release.countDown()
+            }
+            export.join()
+            assertTrue(export.isCancelled)
+        }
+        assertEquals(1, license.requestCount)
     }
 
     @Test fun crossOriginRedirectDoesNotForwardCredentialsOrBill() {

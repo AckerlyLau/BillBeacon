@@ -22,7 +22,6 @@ import org.ezbook.server.tools.extractJsonObject
 import org.ezbook.server.tools.roundAmount
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.ai.AiFailure
-import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
@@ -45,16 +44,7 @@ class BillTool {
         referenceTime: Long = System.currentTimeMillis()
     ): Result<BillInfoModel?> {
         val prompt = SettingUtils.aiBillRecognitionPrompt()
-        val categories = Db.get().categoryDao().all()
-        val expendCategoryNames = categories
-            .filter { it.type.name.startsWith(BillType.Expend.name) }
-            .joinToString(",") { it.name.toString() }
-        val incomeCategoryNames = categories
-            .filter { it.type.name.startsWith(BillType.Income.name) }
-            .joinToString(",") { it.name.toString() }
-        val user = PromptInputs.bill(
-            app, dataType, referenceTime, data, image.isNotBlank(), expendCategoryNames, incomeCategoryNames,
-        )
+        val user = PromptInputs.bill(app, dataType, referenceTime, data, image.isNotBlank())
 
         val result = runCatchingExceptCancel {
             val raw = AiManager.getInstance().request(prompt, user, image = image).getOrThrow()

@@ -60,6 +60,9 @@ object RuleManageAPI {
         )
     }
 
+    suspend fun disableExact(app: String, name: String, type: String = ""): Boolean =
+        app.isNotBlank() && name.isNotBlank() && Db.get().ruleDao().disableExact(app, name, type) == 1
+
     suspend fun system(name: String): RuleModel? = coreCall(null) { Db.get().ruleDao().loadSystemRule(name) }
 
     /** 文件读取和解析由宿主完成。这里只提交完整的一批，任何失败均回滚。 */

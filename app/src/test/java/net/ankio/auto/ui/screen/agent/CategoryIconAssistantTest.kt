@@ -131,6 +131,27 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         compose.field("agent:input").assertTextContains("底栏未发送的草稿")
     }
 
+    @Test fun reopeningAnAppliedTaskWithMissingIconsStartsANewChat() {
+        val first = category("咖啡")
+        val second = category("午餐")
+        open()
+        propose(first to "coffee")
+        tap(CategoryTags.AI_ICONS)
+        awaitPlan()
+        val previous = chat.active
+        compose.onNodeWithTag("agent:apply").performScrollTo().performClick()
+        await { exists("agent:undo") && chat.canManageSessions }
+        tap("agent:icons:close")
+        propose(second to "meal")
+        tap(CategoryTags.AI_ICONS)
+        awaitPlan()
+        assertNotEquals(previous.id, chat.active.id)
+        assertEquals(1, chat.turns.size)
+        assertEquals(1, drive { AgentSessions.access { read(previous).messages.size } })
+        assertEquals(2, license.requestCount)
+        compose.onNodeWithTag("agent:select:1").assertTextContains("午餐")
+    }
+
     @Test fun childCanBeAppliedAndFollowedUpInSheetThenRefreshesWithoutCollapsing() {
         val root = category("餐饮", "builtin:cate_icon_dining")
         val child = category("午餐", "  ", parent = "餐饮")
@@ -170,6 +191,9 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
 
     @Test fun closingDuringStreamingLeavesTheRequestRunningUntilStoppedInTheTab() {
         val turn = startStreaming("底栏草稿")
+        val hint = app.getString(R.string.category_ai_icons_book, book.name)
+        compose.onNodeWithText(hint + "\n" + app.getString(R.string.skill_assign_category_icons_note)).assertExists()
+        compose.onNodeWithText("list_category_icons", substring = true).assertDoesNotExist()
         tap("agent:icons:close")
         tap(BackTopBarTags.BACK)
         await { exists("agent:stop") && exists("home:tabs") }

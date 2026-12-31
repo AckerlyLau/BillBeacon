@@ -39,6 +39,29 @@ class AssetsTransferSummaryTest : CoreTestBase() {
         BillInfoModel(type = type, accountNameFrom = from, accountNameTo = to).also { AssetsMap().setAssetsMap(it, useAi = false) }
     }
 
+    @Test fun cardMatchUsesTheFinalDigitsOfBothNames() {
+        val assets = listOf("储蓄卡(6222)", "工资卡 6222 **** 9412").map { AssetsModel().apply { name = it } }
+        val mapper = AssetsMap()
+        assertEquals(assets.last().name, mapper.findByCardNumber(assets, "6222****9412"))
+        assertEquals(assets.last().name, mapper.findByCardNumber(assets, "622200009412"))
+        assertNull(mapper.findByCardNumber(assets, "6222****9876"))
+    }
+
+    @Test fun transferUsesTheSavedExchangeRateButRejectsASelfTransferAndManualEdits() = runBlocking {
+        set(Setting.AUTO_TRANSFER_RECOGNITION, "true")
+        set(Setting.AUTO_TRANSFER_TIME_THRESHOLD, "120")
+        val out = BillInfoModel(type = BillType.Expend, money = 10.0, time = 100_000,
+            currency = org.ezbook.server.db.model.CurrencyModel("USD", "CNY", 7.2).toJson(),
+            channel = "银行", accountNameFrom = "卡甲", state = BillState.Edited, auto = true)
+        out.id = db.billInfoDao().insert(out)
+        val income = BillInfoModel(type = BillType.Income, money = 72.0, time = 120_000,
+            channel = "钱包", accountNameFrom = "卡乙", auto = true)
+        assertNull(TransferRecognizer.recognize(income.copy(accountNameFrom = "卡甲")))
+        assertEquals(out.id, TransferRecognizer.recognize(income)?.id)
+        db.billInfoDao().update(out.copy(auto = false))
+        assertNull(TransferRecognizer.recognize(income))
+    }
+
     @Test fun mappingOrder() {
         assertEquals("微信零钱", map("微信零钱").accountNameFrom)              // 资产直接命中
         assertEquals("微信零钱", map("零钱").accountNameFrom)                  // 自定义映射

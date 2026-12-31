@@ -106,6 +106,7 @@ fun HomePage(
             onConfirm = { vm.confirm() }, onDismiss = vm::dismiss,
             confirmText = stringResource(R.string.canary_warning_confirm),
             cancelText = stringResource(R.string.canary_warning_enable_debug),
+            onSecondaryClick = vm::enableDebug,
         )
         HomeNotice.HelpDoc -> ConfirmSheet(
             stringResource(R.string.help_doc_reminder_title), stringResource(R.string.help_doc_reminder_message),

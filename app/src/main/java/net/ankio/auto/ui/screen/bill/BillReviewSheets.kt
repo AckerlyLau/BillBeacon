@@ -144,7 +144,8 @@ fun CompareSheet(
     val (submit, effect) = when (choice) {
         DuplicateResolution.KEEP_REMOTE -> if (edited) {
             R.string.buffer_decide_apply to R.string.buffer_effect_correct
-        } else R.string.buffer_decide_keep to R.string.buffer_effect_keep
+        } else R.string.buffer_decide_keep to
+            if (local == null) R.string.buffer_effect_check_remote else R.string.buffer_effect_keep
         DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> R.string.buffer_decide_update to
             if (local?.state == BillState.Synced) R.string.buffer_effect_linked else R.string.buffer_effect_update
         DuplicateResolution.KEEP_BOTH -> R.string.buffer_decide_both to when {

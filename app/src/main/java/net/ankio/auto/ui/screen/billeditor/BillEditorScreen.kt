@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +87,11 @@ import net.ankio.theme.compat.rememberBoundTextFieldState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.yimu.RemoteBillRef
+import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.refund.RefundEligibility
 import org.ezbook.server.refund.RefundTier
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 object BillEditorTags {
     const val BOOK = "be:book"; const val MAIN_TYPES = "be:mainTypes"; const val AMOUNT = "be:amount"; const val FEE = "be:fee"
@@ -486,7 +491,7 @@ private fun RefundLink(s: BillEditorState, host: BillEditorHost) {
     val t = AnkioTheme.textStyles
     val decision = s.refund
     val id = s.bill.extendData
-    val target = decision?.candidates?.find { it.remoteId == id }
+    val target = s.manualOrigin ?: decision?.candidates?.find { it.remoteId == id }
     val matched = decision?.matchedCandidate
     val recommended = !s.chosenByUser && matched != null && decision.tier != RefundTier.LOW &&
         (matched.remoteId == id || id.isBlank() && decision.tier == RefundTier.MEDIUM)
@@ -499,13 +504,27 @@ private fun RefundLink(s: BillEditorState, host: BillEditorHost) {
                 else -> R.string.yimu_possible
             }
             ThemeText(stringResource(label), t.body1, c.primary, Modifier.clickable { host.pickBills() })
+            val base = PrefManager.baseCurrency
+            val selected = target ?: matched?.takeIf { recommended }
+            val cached = produceState<ExternalBillModel?>(null, id, selected) {
+                value = if (id.isNotBlank() && selected == null) runCatchingExceptCancel {
+                    YiMuMcpAPI.refundOrigin(id, PrefManager.yimuEndpointChangedAt)
+                }.getOrNull() else null
+            }
+            val row = selected ?: cached.value?.takeIf { it.remoteId == id }
             val manual = s.manualExpense?.takeIf { it.remoteId == id }
-            if (manual != null) {
-                ThemeText(listOf(DateUtils.stampToDate(manual.time), "¥${manual.money}", manual.category, manual.remark)
-                    .filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
-            } else (target ?: matched?.takeIf { recommended })?.let { row ->
-                ThemeText(listOf(DateUtils.stampToDate(row.time), "¥${row.money}", row.category, row.remark)
-                    .filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
+            if (row != null) {
+                val code = RefundEligibility.currency(row, base)
+                ThemeText(listOf(DateUtils.stampToDate(row.time), "$code ${BillTool.formatAmount(row.money)}",
+                    row.category, row.remark).filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
+                val allowed = RefundEligibility.acceptsCurrency(s.bill, row, base)
+                ThemeText(if (allowed) stringResource(R.string.refund_available_balance, code,
+                    BillTool.formatAmount(RefundEligibility.remaining(row))) else stringResource(R.string.refund_same_currency, base),
+                    t.footnote1, if (allowed) c.primary else AnkioTheme.design.colors.danger,
+                    Modifier.testTag("refund:balance"))
+            } else if (manual != null) {
+                ThemeText(listOf(DateUtils.stampToDate(manual.time), "$base ${BillTool.formatAmount(manual.money)}",
+                    manual.category, manual.remark).filter(String::isNotBlank).joinToString(" · "), t.body2, c.onSurface)
             }
             if (recommended) ThemeText(decision.reason, t.footnote1, c.onSurfaceVariant)
         }

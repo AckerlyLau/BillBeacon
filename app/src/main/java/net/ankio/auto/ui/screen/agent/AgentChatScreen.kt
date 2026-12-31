@@ -225,10 +225,15 @@ internal fun AgentConversation(
             }
             items(vm.turns, key = { it.id }) { turn ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // 快捷窗口只收起原封不动的技能模板；用户的编辑和后续追问始终展示全文。
-                    val question = if (quickSkill != null && turn.question == stringResource(quickSkill.promptTemplate)) {
-                        stringResource(quickSkill.summary)
-                    } else turn.question
+                    // 分类页在模板前附带账本限制。展示时保留这一行，收起原样的工具指令。
+                    val categoryPrompt = stringResource(R.string.skill_assign_category_icons_prompt)
+                    val question = when {
+                        turn.question.endsWith("\n$categoryPrompt") ->
+                            turn.question.removeSuffix(categoryPrompt) + stringResource(R.string.skill_assign_category_icons_note)
+                        quickSkill != null && turn.question == stringResource(quickSkill.promptTemplate) ->
+                            stringResource(quickSkill.summary)
+                        else -> turn.question
+                    }
                     ThemeText(question, d.type.body, color.text, Modifier.align(Alignment.End)
                         .padding(start = 24.dp).background(color.accentSoft, bubble)
                         .padding(horizontal = 15.dp, vertical = 11.dp))

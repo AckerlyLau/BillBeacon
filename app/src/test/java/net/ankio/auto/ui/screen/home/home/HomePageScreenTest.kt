@@ -98,6 +98,15 @@ class HomePageScreenTest {
         }
     }
 
+    @Test fun canaryDebugNeedsAnExplicitButtonClick() {
+        val env = FakeHomeEnv(appVersion = "Canary")
+        val vm = HomeViewModel(env)
+        compose.setContent { TestTheme { HomePage(vm, {}, {}, {}) {} } }
+        assertFalse(env.debugMode)
+        compose.onNodeWithTag(ConfirmTags.CANCEL).performClick()
+        assertTrue(env.debugMode)
+    }
+
     @Test fun menuActionsAndHelpDoc() {
         val env = FakeHomeEnv(helpDocumentationOpened = false)
         val vm = HomeViewModel(env).apply { onResume() }

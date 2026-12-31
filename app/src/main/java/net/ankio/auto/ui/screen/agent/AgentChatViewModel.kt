@@ -130,7 +130,7 @@ internal class AgentChatViewModel : ViewModel() {
     private val sessionIdle get() = !saving && !loadingSession && pendingSaves == 0
     val canManageSessions get() = !running && sessionIdle
     // 保留清空时取消正在进行的手动压缩；正常回答和写入期间不可清空。
-    val canClear get() = (!running || compacting) && sessionIdle
+    val canClear get() = (!running || compacting) && sessionIdle && !receiptPending
     var sessionError by mutableStateOf(false)
         private set
     var running by mutableStateOf(false)
@@ -174,6 +174,9 @@ internal class AgentChatViewModel : ViewModel() {
     private var extraInstructions = ""
     private var initialized = false
     private var handoff: Job? = null
+    private var savingJob: Job? = null
+    private var receiptPending by mutableStateOf(false)
+    private var refreshAfterGeneration = false
 
     suspend fun refresh(initial: String) {
         if (!initialized) {
@@ -195,6 +198,10 @@ internal class AgentChatViewModel : ViewModel() {
 
     private suspend fun refreshModel() {
         val client = AgentSettings.client()
+        if (running) {
+            refreshAfterGeneration = true
+            return
+        }
         val profile = client.profile
         val protocol = profile.protocol.takeIf { profile.model.isNotBlank() }
         if (profileId == profile.profileId && endpoint == profile.endpoint && custom == profile.custom &&
@@ -211,7 +218,7 @@ internal class AgentChatViewModel : ViewModel() {
         usageMeasured = false
         usedTokens = 0
         estimateJob?.cancel()
-        if (model.isBlank() || endpoint.isBlank() || running) return
+        if (model.isBlank() || endpoint.isBlank()) return
         val history = remainingHistory()
         val summary = conversationSummary
         val period = analysis
@@ -235,6 +242,9 @@ internal class AgentChatViewModel : ViewModel() {
     private suspend fun sessionAction(block: suspend () -> Unit) {
         sessionTasks++
         try {
+            // 分析入口也可能在一批账单尚未写完时到达。锁定会话切换，等待最后一笔回执。
+            savingJob?.join()
+            if (receiptPending) saveReceipt(active)
             block()
             sessionError = false
         } catch (e: CancellationException) {
@@ -277,24 +287,40 @@ internal class AgentChatViewModel : ViewModel() {
         contextManager = AgentContextManager()
     }
 
-    private fun persist(selectionOnly: Boolean = false): Job {
+    private fun queueSave(selectionOnly: Boolean = false) {
+        val source = active
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { persist(source, selectionOnly) }
+    }
+
+    private suspend fun persist(source: SessionInfo, selectionOnly: Boolean = false): Boolean {
+        if (active.id != source.id) return false
         val messages = turns.map { it.snapshot() }
-        val snapshot = ChatSession(active, emptyList(),
-            conversationSummary, compactedCount, analysis, usedTokens)
-        return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            // 页面退出时也完成已排队的原子替换，后续读取排在写入之后。
-            // 勾选已在内存生效，紧接着重开快捷助手可以直接复用。后续磁盘读取仍排在本次写入之后。
-            if (!selectionOnly) pendingSaves++
-            withContext(NonCancellable) {
-                sessionError = try {
-                    AgentSessions.access { save(snapshot.copy(messages = messages.map { it() })) }
-                    false
-                } catch (_: Exception) {
-                    true
-                } finally {
-                    if (!selectionOnly) pendingSaves--
+        val snapshot = ChatSession(source, emptyList(), conversationSummary, compactedCount, analysis, usedTokens)
+        // 勾选已在内存生效；串行存储保证紧接着的读取排在原子替换之后。
+        if (!selectionOnly) pendingSaves++
+        return withContext(NonCancellable) {
+            try {
+                AgentSessions.access { save(snapshot.copy(messages = messages.map { it() })) }
+                if (active.id == source.id) {
+                    sessionError = false
+                    receiptPending = false
                 }
+                true
+            } catch (_: Exception) {
+                if (active.id == source.id) sessionError = true
+                false
+            } finally {
+                if (!selectionOnly) pendingSaves--
             }
+        }
+    }
+
+    private class ReceiptNotSaved : Exception()
+
+    private suspend fun saveReceipt(source: SessionInfo) {
+        if (!persist(source)) {
+            receiptPending = true
+            throw ReceiptNotSaved()
         }
     }
 
@@ -319,7 +345,9 @@ internal class AgentChatViewModel : ViewModel() {
                 } == true
             }
             if (pending || iconDraft.value.isNotBlank()) return true
-        } else if (turns.isNotEmpty() || analysis.isNotEmpty() || active.period.isNotEmpty()) {
+        }
+        if (receiptPending && !persist(active)) return false
+        if (turns.isNotEmpty() || analysis.isNotEmpty() || active.period.isNotEmpty()) {
             // send 将新会话连同首个问题一次持久化，无需先发布空会话。
             display(ChatSession(), emptyList(), keepDraft = true)
         }
@@ -374,7 +402,7 @@ internal class AgentChatViewModel : ViewModel() {
         stop()
         editor.value = ""
         display(ChatSession(SessionInfo(id = active.id)), emptyList())
-        persist()
+        queueSave()
     }
 
     fun send(editor: MutableState<String> = draft) {
@@ -383,7 +411,7 @@ internal class AgentChatViewModel : ViewModel() {
         editor.value = ""
         if (active.title.isBlank()) active = active.copy(title = safeTitle(turn.question))
         turns += turn
-        persist()
+        queueSave()
         generate(turn)
     }
 
@@ -396,6 +424,7 @@ internal class AgentChatViewModel : ViewModel() {
 
     private fun generate(turn: ChatTurn?) {
         estimateJob?.cancel()
+        val source = active
         val history = remainingHistory()
         compactError = null
         compacting = turn == null
@@ -420,7 +449,7 @@ internal class AgentChatViewModel : ViewModel() {
                             compactedCount += event.compactedTurns
                             usedTokens = event.estimatedTokens
                             usageMeasured = false
-                            persist().join()
+                            persist(source)
                         }
                         is AgentEvent.PreviewDelta -> if (turn != null) {
                             turn.tool = ""
@@ -455,10 +484,14 @@ internal class AgentChatViewModel : ViewModel() {
                             turn.plan = event.plan
                             turn.selected = event.plan.changes.map { it.id }.toSet()
                         }
-                        is AgentEvent.Failed -> fail(turn, event.safeMessage)
+                        is AgentEvent.Failed -> {
+                            fail(turn, event.safeMessage)
+                            // 并行提案可能已有一张有效卡，纠错请求失败不能让它在重开后消失。
+                            if (turn?.plan != null || turn?.writePlan != null) persist(source)
+                        }
                         AgentEvent.Finished -> if (turn != null) {
                             turn.finish()
-                            persist().join()
+                            persist(source)
                         }
                     }
                 }
@@ -472,6 +505,10 @@ internal class AgentChatViewModel : ViewModel() {
                 generation = null
                 compacting = false
                 running = false
+                if (refreshAfterGeneration) {
+                    refreshAfterGeneration = false
+                    viewModelScope.launch { refreshModel() }
+                }
             }
         }
         generation?.start()
@@ -483,41 +520,50 @@ internal class AgentChatViewModel : ViewModel() {
         if (turn == null) compactError = error else turn.error = error
     }
 
-    private fun transaction(block: suspend () -> Unit) {
-        if (loadingSession || saving || running) return
+    private fun transaction(block: suspend (SessionInfo) -> Unit) {
+        if (!ready) return
+        val source = active
         saving = true
-        viewModelScope.launch {
-            try { block() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { ToastUtils.warn(R.string.agent_conflict) }
-            finally { saving = false }
+        savingJob = viewModelScope.launch {
+            try {
+                if (receiptPending) saveReceipt(source)
+                block(source)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: ReceiptNotSaved) {
+                ToastUtils.warn(R.string.agent_receipt_save_failed)
+            } catch (_: Exception) {
+                ToastUtils.warn(R.string.agent_conflict)
+            } finally {
+                saving = false
+            }
         }
     }
 
     fun selectRule(turn: ChatTurn, id: Int, on: Boolean) {
         if (!ready || turn !in turns || turn.applied != null || turn.expired) return
         turn.selected = if (on) turn.selected + id else turn.selected - id
-        persist(selectionOnly = true)
+        queueSave(selectionOnly = true)
     }
 
     fun selectWrites(turn: ChatTurn, ids: Set<Int>) {
         if (!ready || turn !in turns) return
         turn.writeSelected = ids
-        persist(selectionOnly = true)
+        queueSave(selectionOnly = true)
     }
 
     fun executeWrites(turn: ChatTurn) {
         val plan = turn.writePlan ?: return
         val selected = turn.writeSelected
         if (turn !in turns || selected.isEmpty()) return
-        transaction {
+        transaction { source ->
             withContext(Dispatchers.IO) {
                 writer.execute(plan, selected) { id, status ->
                     withContext(NonCancellable + Dispatchers.Main.immediate) {
                         turn.writeStates = turn.writeStates + (id to status)
                         if (!status.retryable) turn.writeSelected = turn.writeSelected - id
                         // 每项完成就先落盘，即使后续项失败或退出页面也保留本笔回执。
-                        persist().join()
+                        saveReceipt(source)
                     }
                 }
             }
@@ -527,10 +573,10 @@ internal class AgentChatViewModel : ViewModel() {
     fun undoWrite(turn: ChatTurn, id: Int) {
         val plan = turn.writePlan ?: return
         if (turn !in turns || turn.writeStates[id]?.canUndo != true) return
-        transaction {
+        transaction { source ->
             val status = withContext(Dispatchers.IO) { writer.undo(plan, id) }
             turn.writeStates = turn.writeStates + (id to status)
-            persist().join()
+            saveReceipt(source)
         }
     }
 
@@ -538,17 +584,17 @@ internal class AgentChatViewModel : ViewModel() {
         val plan = turn.plan ?: return
         if (turn !in turns || turn.expired || turn.applied != null || turn.selected.isEmpty()) return
         val chosen = turn.selected
-        transaction {
+        transaction { source ->
             turn.applied = withContext(Dispatchers.IO) { executor.apply(plan, chosen) }
-            persist().join()
+            saveReceipt(source)
         }
     }
 
-    fun rollback(id: Long) = transaction {
+    fun rollback(id: Long) = transaction { source ->
         executor.rollback(id)
         turns.filter { it.applied?.auditId == id }.forEach { it.undone = true }
         audits = audits?.map { if (it.id == id) it.copy(undone = true) else it }
-        persist().join()
+        saveReceipt(source)
     }
 
     fun history(more: Boolean = false) = transaction {

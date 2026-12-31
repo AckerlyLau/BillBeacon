@@ -24,6 +24,14 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 class SimilarBillMatcherTest : CoreTestBase() {
+    @org.junit.Before fun enableCurrentMirror() {
+        org.ezbook.server.analysis.SimilarBillMatcher.historyEndpoint = { 0L }
+    }
+
+    @org.junit.After fun detachMirror() {
+        org.ezbook.server.analysis.SimilarBillMatcher.historyEndpoint = { null }
+    }
+
     private val noon = LocalDateTime.of(2026, 5, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     private val day = 86_400_000L
 
@@ -56,10 +64,29 @@ class SimilarBillMatcherTest : CoreTestBase() {
         db.externalBillDao().insert(remote)
         db.externalBillDao().insert(remote.copy(remoteId = "now"))
         db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = linked, remoteBillId = "R", action = "link"))
-        val rows = db.categoryDao().samples("expense", "Expend", noon, "now", current)
+        val rows = db.categoryDao().samples("expense", "Expend", noon, "now", current, true, 0L)
         assertEquals(2, rows.size)
         assertEquals(setOf("历史午餐", "餐饮 - 午餐"), rows.map { it.category }.toSet())
         assertEquals("示例餐厅", rows.single { it.location == "示例街" }.merchant)
+    }
+
+    @Test fun samplesRespectTheActiveEndpointAndCollapseAllLinksToOneRemote() = runBlocking {
+        val remote = ExternalBillModel(source = "yimu_mcp", remoteId = "live", type = "expense",
+            money = 26.0, category = "早餐", remark = "当前镜像", syncedAt = 21)
+        db.externalBillDao().insert(remote)
+        db.externalBillDao().insert(remote.copy(remoteId = "old", remark = "旧镜像", syncedAt = 20))
+        val ids = listOf("第一来源", "第二来源").map { name ->
+            val id = db.billInfoDao().insert(BillInfoModel(type = BillType.Expend, money = 26.0, time = noon,
+                state = BillState.Synced, shopName = name))
+            db.mcpWriteAuditDao().insert(McpWriteAuditModel(localBillId = id, remoteBillId = "live",
+                action = "link", createdAt = 21))
+            id
+        }
+        suspend fun rows(enabled: Boolean, localId: Long = 0) =
+            db.categoryDao().samples("expense", "Expend", noon, "", localId, enabled, 20)
+        assertEquals("第二来源", rows(true).single().merchant)
+        assertTrue(rows(true, ids.first()).isEmpty())
+        assertEquals(setOf("第一来源", "第二来源"), rows(false).map { it.merchant }.toSet())
     }
 
     @Test fun actualPromptIncludesSanitizedHistoryAboveCurrentOrderAndOriginalEvenIfExplicit() = runBlocking<Unit> {

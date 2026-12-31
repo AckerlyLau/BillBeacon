@@ -297,4 +297,23 @@ class YiMuAutoMergeTest : CoreTestBase() {
         assertEquals(2, mirrors.pending().size)
         assertTrue(links.list().isEmpty())
     }
+
+    @Test fun originalOrConvertedAmountMatchesOnlyWhenPairedWithItsCurrency() = scenario {
+        val snapshot = """{"code":"USD","baseCurrency":"CNY","rate":7.2}"""
+        for ((index, payment) in listOf(10.0 to "USD", 72.0 to "CNY", 72.0 to "").withIndex()) {
+            val bill = save(local.copy(money = 10.0, currency = snapshot, time = at + index * 86400000L))
+            val match = remote.copy(remoteId = "real$index", money = payment.first, currency = payment.second,
+                category = local.cateName, time = bill.time)
+            respond = { method, _ -> if (method == "query_bills") match.queryResponse() else null }
+            assertTrue(submit(bill).success)
+            assertLinked(bill, match.remoteId)
+            val stored = mirrors.find(match.source, match.remoteId)!!
+            assertEquals(match.currency, stored.currency)
+            assertEquals(match.money, stored.money, 0.0)
+            val again = bill.copy(state = BillState.Synced, remark = "更新备注")
+            assertTrue(submit(again).success)
+            assertFalse(last("update_bill").has("amount"))
+        }
+        assertTrue(calls.none { it.first == "add_bill" })
+    }
 }

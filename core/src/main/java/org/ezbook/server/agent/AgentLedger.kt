@@ -3,6 +3,7 @@ package org.ezbook.server.agent
 import com.google.gson.JsonObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpException
@@ -39,8 +40,11 @@ internal class LedgerReads(
                 bills(window, query)
             }
             RECONCILE -> {
-                val window = args.reconciliationWindow(today)
+                val requested = args.reconciliationWindow(today)
                 if (config == null) return unavailable(RECONCILE)
+                val window = if (requested.period.book == DefaultData.DEFAULT_BOOK_NAME)
+                    requested.copy(period = requested.period.copy(book = db.defaultLedgerBook()))
+                else requested
                 online { client ->
                     YiMuSyncBatch.run {
                         val rows = client.queryAllBills(window.query(), requireComplete = true).checked(window.period.book)

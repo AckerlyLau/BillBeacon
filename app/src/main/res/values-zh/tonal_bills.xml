@@ -9,4 +9,7 @@
     <string name="tonal_bill_ai">AI 建议</string>
     <string name="tonal_bill_match">金额一致，交易时间相差 %1$d 秒</string>
     <string name="tonal_bill_time_gap">交易时间相差 %1$d 秒</string>
+    <string name="bill_window_changed">账单已变化，请前往缓冲区核对</string>
+    <string name="bill_window_unavailable">浮窗未能显示，请前往缓冲区处理账单</string>
+    <string name="export_settings_changed">导出设置已变化，本次导出已停止</string>
 </resources>

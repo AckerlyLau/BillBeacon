@@ -89,7 +89,7 @@ class YiMuReviewPipeline(
         if (!remote.belongsToEndpoint(endpointChangedAt)) return null
         val db = Db.get()
         val dao = db.externalBillDao()
-        val row = reviewGate.withLock {
+        val (row, before) = reviewGate.withLock {
             if (YiMuSyncBatch.stale(remote.remoteId)) return null
             val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             val merged = remote.mergeRemote(old, queryStarted, endpointChangedAt) ?: return null
@@ -116,16 +116,23 @@ class YiMuReviewPipeline(
                 dao.upsert(merged)
                 return null
             }
-            merged.copy(origin = "external_auto")
+            merged.copy(origin = "external_auto") to old
         }
 
         // 单独分类可能需要 AI。释放查重互斥，完成后再核对分析期间新来的本地来源。
         val suggestion = analyze?.invoke(row) ?: reviewRules(row)
         return reviewGate.withLock {
+            if (endpointChangedAt < YiMuEndpoint.lastChange()) return null
             if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().wasAdded(row.remoteId, endpointChangedAt)) return null
             val latest = dao.find(row.source, row.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
-            if (latest != null && (latest.origin != "history" || latest.reviewState != "none" ||
-                    latest.refundedAmount != row.refundedAmount)) return null
+            // AI 等待期间可能有账单页回读、编辑或删除。比较整份业务内容，不能仅比较退款额。
+            if (latest == null && before != null) return null
+            if (latest != null) {
+                if (!latest.unreviewedHistory()) return null
+                val unchanged = latest.copy(syncedAt = 0) == before?.copy(syncedAt = 0)
+                val sameRemote = latest.copy(id = row.id, origin = row.origin, syncedAt = row.syncedAt) == row
+                if (!unchanged && !sameRemote) return null
+            }
             val duplicate = findDuplicateLocal(row, endpointChangedAt = endpointChangedAt)
             if (duplicate != null) return reconcilePair(client, row, duplicate, "sentinel", mergeLevel, allowWrite, analyze, mode).row
             val patch = suggestion.changes(row)
@@ -157,31 +164,58 @@ class YiMuReviewPipeline(
 
     private suspend fun applySuggestion(externalBillId: Long, categoryOverride: String?) {
         val dao = Db.get().externalBillDao()
-        var row = requireNotNull(dao.byId(externalBillId))
-        if (!row.belongsToEndpoint(endpointChangedAt)) changedBill()
-        require(row.reviewState == "pending" && row.origin == "external_auto" && row.source == "yimu_mcp")
-        val data = row.reviewData()
+        val shown = requireNotNull(dao.byId(externalBillId))
+        if (!shown.belongsToEndpoint(endpointChangedAt)) changedBill()
+        require(shown.reviewState == "pending" && shown.origin == "external_auto" && shown.source == "yimu_mcp")
+        YiMuEndpoint.checkCurrent(endpointChangedAt)
+        val live = client.reviewTarget(shown.remoteId)
+        YiMuEndpoint.checkCurrent(endpointChangedAt)
+        var row = live.mergeRemote(shown, endpointChangedAt = endpointChangedAt) ?: changedBill()
+        if (row === shown || dao.byId(shown.id) != shown) changedBill()
+
+        val data = shown.reviewData()
         val metadata = data.evidence()
-        // 只允许补丁字段构成写操作。溯源与双单快照既不触发空更新，也不发给一木。
+        val baseline = data.getAsJsonObject("baseline") ?: shown.reviewBaseline()
+        val latest = row.reviewBaseline()
         val changes = args("type" to data["type"], "category" to data["category"],
             "sub_category" to data["sub_category"], "book" to data["book"], "account" to data["account"])
-        val tags = data["tags"]?.asJsonArray?.map { it.asString }.orEmpty()
+        val tags = data["tags"]?.asJsonArray?.map { it.asString }.orEmpty().cleanTags() - row.tagNames().toSet()
+        val categoryKeys = listOf("type", "category", "sub_category")
+        val income = (changes["type"] ?: baseline["type"]).asString == "income"
         if (categoryOverride != null) {
-            val parent = categoryOverride.substringBefore(" - ").trim()
-            val child = categoryOverride.substringAfter(" - ", "").trim()
+            val parent = if (income) categoryOverride.trim() else categoryOverride.substringBefore(" - ").trim()
+            val child = if (income) "" else categoryOverride.substringAfter(" - ", "").trim()
             require(parent.isNotBlank())
-            val proposed = (changes["category"]?.asString ?: row.category) to
-                (changes["sub_category"]?.asString ?: row.subCategory)
-            if ((parent to child) != proposed) {
-                val prior = row.reviewTrace() ?: CategoryTrace(originalCategory = row.path())
+            if (parent != (changes["category"] ?: baseline["category"]).asString ||
+                child != (changes["sub_category"] ?: baseline["sub_category"]).asString) {
+                val prior = shown.reviewTrace() ?: CategoryTrace(originalCategory = shown.path())
                 val actual = listOf(parent, child).filter(String::isNotBlank).joinToString(" - ")
                 metadata.add("categoryTrace", McpJsonRpc.gson.toJsonTree(prior.copy(method = "manual", result = actual)))
             }
-            changes.remove("category")
-            changes.remove("sub_category")
-            if (parent != row.category || changes.has("type")) changes.addProperty("category", parent)
-            if (child != row.subCategory) changes.addProperty("sub_category", child)
+            changes.addProperty("category", parent)
+            changes.addProperty("sub_category", child)
         }
+
+        // 方向和父子分类是同一项选择。只比较要写的字段，保留一木最新备注、账户和已有标签。
+        var conflict = false
+        for (keys in listOf(categoryKeys, listOf("book"), listOf("account"))) {
+            if (keys.none(changes::has)) continue
+            if (keys.any { latest[it] != baseline[it] && latest[it] != (changes[it] ?: baseline[it]) }) conflict = true
+        }
+        if (conflict || row.refundedAmount != shown.refundedAmount) {
+            // 刷新待确认的原单与基线，不让这次点击授权覆盖手改结果。
+            if (changes.has("sub_category") && !changes.has("category")) changes.add("category", baseline["category"])
+            changes.entrySet().forEach { (key, value) -> metadata.add(key, value) }
+            if (tags.isNotEmpty()) metadata.add("tags", McpJsonRpc.gson.toJsonTree(tags))
+            metadata.add("baseline", latest)
+            dao.update(row.withReviewData(metadata, "pending"))
+            YiMuSyncBatch.mirrorChanged(row.remoteId)
+            throw McpException(McpException.Kind.TOOL, "一木账单已手动修改，已刷新原单，请重新核对")
+        }
+        for (key in changes.keySet().toList()) {
+            if (changes[key] == latest[key] && !(key == "category" && changes.has("type"))) changes.remove(key)
+        }
+        if (income) changes.remove("sub_category")
         if (changes.size() == 0 && tags.isEmpty()) {
             dao.update(row.withReviewData(metadata, "applied"))
             YiMuSyncBatch.mirrorChanged(row.remoteId)
@@ -193,20 +227,21 @@ class YiMuReviewPipeline(
                 book = field("book"), account = field("account"))
             val after = row.copy(
                 type = patch.type ?: row.type, category = patch.category ?: row.category,
-                subCategory = patch.subCategory ?: row.subCategory, bookName = patch.book ?: row.bookName,
+                subCategory = if (income && patch.category != null) "" else patch.subCategory ?: row.subCategory,
+                bookName = patch.book ?: row.bookName,
                 account = patch.account ?: row.account,
             ).withFingerprint().withReviewData(
                 if (tags.isEmpty()) metadata else metadata.deepCopy().apply { add("tags", data["tags"]) },
                 if (tags.isEmpty()) "applied" else "pending",
             )
-            client.updateBill(row.remoteId, patch, 0, after)
+            client.reviewWrite(row.remoteId) { client.updateBill(row.remoteId, patch, 0, after) }
             row = after
         }
         if (tags.isNotEmpty()) {
             val after = row.copy(tagsJson = McpJsonRpc.gson.toJson((row.tagNames() + tags).distinct()))
                 .withFingerprint().withReviewData(metadata, "applied")
             try {
-                client.setBillTags(listOf(row.remoteId), tags, emptyList(), true, 0, after)
+                client.reviewWrite(row.remoteId) { client.setBillTags(listOf(row.remoteId), tags, emptyList(), true, 0, after) }
             } catch (e: McpException) {
                 if (changes.size() == 0) throw e
                 val completed = if (changes.has("category") || changes.has("sub_category")) "分类已更新" else "账单已更新"

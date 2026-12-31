@@ -17,4 +17,6 @@
     <string name="review_fee">手续费</string>
     <string name="review_correct_category">修改分类</string>
     <string name="review_direction">请选择与原账单收支类型一致的分类。</string>
+    <string name="refund_available_balance">可退 %1$s %2$s</string>
+    <string name="refund_same_currency">没有可关联的原单。退款和原消费须同为本位币 %1$s，且可退余额充足。</string>
 </resources>

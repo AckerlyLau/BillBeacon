@@ -23,7 +23,6 @@ import org.ezbook.server.constant.DataType
 internal object PromptInputs {
     fun bill(
         app: String, dataType: DataType, referenceTime: Long, data: String, hasImage: Boolean,
-        expendCategoryNames: String, incomeCategoryNames: String,
     ): String {
         val rawDataBlock = if (hasImage) {
             if (data.isNotBlank()) "OCR 辅助文本：\n  ```\n  $data\n  ```"
@@ -39,15 +38,6 @@ Input:
   - Received At: ${formatReferenceTime(referenceTime)} (the raw data was received at this local time; if the raw text omits the year or date, use this year/date)
 - Raw Data:
 $rawDataBlock
-- Category Data:
-  - Expend:
-    ```
-    $expendCategoryNames
-    ```
-  - Income:
-    ```
-    $incomeCategoryNames
-    ```
         """.trimIndent()
     }
 

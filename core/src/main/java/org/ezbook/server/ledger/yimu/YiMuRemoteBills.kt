@@ -21,7 +21,6 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.BillExportSignal
-import org.ezbook.server.tools.projectAmount
 
 /** 用户作出选择时看到的两侧内容。传入独立副本，避免草稿编辑改变授权对象。 */
 class DuplicateSnapshot(remote: ExternalBillModel, local: BillInfoModel?, linkedRemoteIds: Collection<String> = emptyList()) {
@@ -63,12 +62,12 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
         failed("一木账单操作失败，请刷新后重试")
     }
 
-    private fun BillInfoModel.editInput(): BillInput {
+    private fun BillInfoModel.editInput(): BillInput = with(standaloneRefund(config)) {
         if (type != BillType.Income && type != BillType.Expend) {
             throw McpException(McpException.Kind.TOOL, "转账或还款不支持原位修改，请在一木中处理")
         }
         require(money > 0 && money.isFinite())
-        return asInput()
+        asInput()
     }
 
     suspend fun update(
@@ -157,15 +156,30 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
             targets.forEach { checkRefund(it) }
         }
         val client = YiMuConnection.client(config)
+        // 先核对整组的实时退款，再开始第一笔不可逆删除。
+        val missing = mutableSetOf<String>()
+        for (id in targets) {
+            val current = client.reviewTargetOrNull(id)
+            if (current == null) {
+                missing += id
+            } else if (current.refundedAmount > 0) {
+                throw McpException(McpException.Kind.TOOL, "账单已关联退款，无法全部删除，请在一木中核对")
+            }
+        }
         for (id in targets) {
             // 首笔确认后原复核行已经消失，后续只能依赖尚未删除的关联与原本地快照。
             val first = id == row.remoteId
-            val checked = client.forSync {
+            suspend fun ready(): Boolean {
                 checkCurrent(checkReview = first)
                 if (first) targets.forEach { checkRefund(it) } else checkRefund(id)
-                true
+                return true
             }
-            deleteConfirmed(checked, id)
+            if (id in missing) {
+                db.withTransaction {
+                    ready()
+                    removeRemote(id, endpoint)
+                }
+            } else deleteConfirmed(client.forSync(::ready), id)
             remainingLinks.remove(id)
         }
         withContext(NonCancellable) {
@@ -217,7 +231,7 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
 
     /** 确认前只有精确在线查询能证明原单仍在。发生变化时更新待复核内容，保留原处理入口。 */
     private suspend fun verified(client: YiMuMcpClient, row: ExternalBillModel): ExternalBillModel {
-        val live = client.readOne(row.remoteId)
+        val live = client.reviewTarget(row.remoteId)
         val latest = live.mergeRemote(row, endpointChangedAt = config.endpointChangedAt) ?: changedBill()
         // 未完成的退款会让普通刷新保留旧镜像，不能据此确认可操作。
         if (latest === row) changedBill()
@@ -229,6 +243,23 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
         }
         if (mirrors.byId(row.id)?.sameReview(row) != true) changedBill()
         return latest
+    }
+
+    suspend fun ignore(id: Long, snapshot: DuplicateSnapshot, options: LedgerSyncOptions) = attempt {
+        db.withTransaction {
+            YiMuEndpoint.checkCurrent(config.endpointChangedAt)
+            val row = mirrors.byId(id) ?: changedBill()
+            val localId = row.duplicateLocalId()
+            if (options.isCurrent?.invoke() == false || !row.belongsToEndpoint(config.endpointChangedAt) ||
+                row.source != "yimu_mcp" || row.reviewState != "duplicate_suspected" ||
+                !row.sameDecision(snapshot.remote) || localId?.let { db.billInfoDao().queryId(it) } != snapshot.local
+            ) changedBill()
+            val data = row.reviewData().evidence()
+            data.addProperty("ignoredLocalBillId", localId)
+            mirrors.update(row.withReviewData(data, "ignored"))
+            YiMuSyncBatch.mirrorChanged(row.remoteId)
+            success(row.remoteId)
+        }
     }
 
     suspend fun resolve(
@@ -247,8 +278,7 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
                 !row.sameDecision(shown) || local != snapshot.local)) changedBill()
         val correction = if (resolution == DuplicateResolution.KEEP_REMOTE)
             shown.correction(editedBill, options.featureAssetManage) else null
-        val keepUnchanged = resolution == DuplicateResolution.KEEP_REMOTE && correction == null
-        if (!keepUnchanged && !row.sameReview(shown)) changedBill()
+        if (!row.sameReview(shown)) changedBill()
         val remote = row.remoteId
         val commit = local != null && local.state != BillState.Synced
         // 先修复待提交父单，再创建编辑副本。写回的汇率属于本次版本，不能误判为并发修改。
@@ -265,16 +295,17 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
             target: ExternalBillModel, input: BillInput? = target.correction(editedBill, options.featureAssetManage),
         ) {
             if (input == null) return
-            YiMuConnection.client(config).forSync(::current).updateLinkedBill(target.remoteId, 0, input, options.featureAssetManage, target)
+            val checked = YiMuConnection.client(config).forSync(::current)
+            checked.reviewWrite(target.remoteId) {
+                checked.updateLinkedBill(target.remoteId, 0, input, options.featureAssetManage, target)
+            }
         }
         val result = when (resolution) {
             DuplicateResolution.DISCARD_BOTH -> return@attempt discardBoth(row, local, options, snapshot)
             DuplicateResolution.KEEP_REMOTE -> {
-                if (correction != null) {
-                    val confirmed = verified(YiMuConnection.client(config), row)
-                    if (!current()) changedBill()
-                    correct(confirmed, correction)
-                }
+                val confirmed = verified(YiMuConnection.client(config), row)
+                if (!current()) changedBill()
+                correct(confirmed, correction)
                 success(remote)
             }
             DuplicateResolution.KEEP_BOTH -> {
@@ -334,11 +365,12 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
                     }
                     return@attempt success(existing)
                 }
-                val amount = projectAmount(selected.money, selected.currency, SettingUtils.baseCurrency())
-                    ?: return@attempt failed(CurrencyService.MISSING_RATE)
-                val input = selected.editInput()
-                val desired = input.copy(amount = amount, tags = (row.tagNames() + input.tags).distinct())
-                client.updateLinkedBill(remote, local.id, desired, options.featureAssetManage, row)
+                val confirmed = verified(client, row)
+                val input = selected.editInput().forTarget(selected, confirmed, SettingUtils.baseCurrency())
+                val desired = input.copy(tags = (confirmed.tagNames() + input.tags).distinct())
+                client.reviewWrite(remote) {
+                    client.updateLinkedBill(remote, local.id, desired, options.featureAssetManage, confirmed)
+                }
                 success(remote)
             }
         }

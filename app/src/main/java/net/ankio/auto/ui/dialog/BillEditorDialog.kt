@@ -211,10 +211,16 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
             .setPositiveButton(R.string.sure_msg) { _, _ ->
                 launch {
                     runCatching {
-                        val rule = RuleManageAPI.list("", "", "", 1, 1, BillEditorLogic.ruleSearchKey(bill.ruleName)).firstOrNull()
-                        if (rule == null) { ToastUtils.error(R.string.rule_not_found); return@launch }
-                        rule.enabled = false
-                        check(RuleManageAPI.put(rule) > 0)
+                        val type = when (bill.ruleName.substringBefore('·', "")) {
+                            "通知" -> "NOTICE"
+                            "数据" -> "DATA"
+                            "OCR" -> "OCR"
+                            else -> ""
+                        }
+                        if (!RuleManageAPI.disableExact(bill.app, BillEditorLogic.ruleSearchKey(bill.ruleName), type)) {
+                            ToastUtils.error(R.string.rule_not_found)
+                            return@launch
+                        }
                         ToastUtils.info(R.string.rule_disabled_successfully)
                         state?.ruleDisabled = true
                     }.onFailure { ToastUtils.error(R.string.rule_disable_failed) }
@@ -300,6 +306,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         val context = snapshot.withRecognition(originalBill, parents)
         val offerMemory = canRememberRemote(snapshot, parents)
         val category = editor.rememberCategory
+        val createRule = editor.shouldRememberCategory()
         val rememberTime = editor.rememberTime
         val asset = editor.rememberAsset
         val assetEnabled = editor.features.assetManage && PrefManager.featureAssetManage
@@ -314,7 +321,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
                 when {
                     result.getOrNull()?.success == true -> {
                         ToastUtils.info(R.string.yimu_edit_saved)
-                        if (offerMemory) rememberSettings(context, category, asset, category, rememberTime)
+                        if (offerMemory) rememberSettings(context, category, asset, createRule, rememberTime)
                     }
                     result.getOrNull()?.remoteMissing == true ||
                         (failure as? McpException)?.toolFailure == McpException.ToolFailure.NOT_FOUND ->

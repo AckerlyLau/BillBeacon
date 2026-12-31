@@ -118,6 +118,17 @@ class ToastUtilsTest {
         assertTrue(overlays().isEmpty())
     }
 
+    @Test fun sameFrameOverlayReplacementLeavesNoOrphanWindow() {
+        ShadowSettings.setCanDrawOverlays(true)
+        PrefManager.toastStyle = "overlay"
+        ToastUtils.info("first")
+        ToastUtils.success("second")
+        main.idleFor(Duration.ofMillis(50))
+        assertEquals(1, overlays().size)
+        main.idleFor(Duration.ofSeconds(3))
+        assertTrue(overlays().isEmpty())
+    }
+
     @Test fun overlayWithoutPermissionFallsBackToNativeToastWithoutOpeningSettings() {
         ShadowSettings.setCanDrawOverlays(false)
         PrefManager.toastStyle = "overlay"

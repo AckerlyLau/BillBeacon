@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
@@ -83,7 +84,11 @@ class CoreServiceRefreshTest : AppServerTestBase() {
     @Implements(value = OcrTools::class, isInAndroidSdk = false)
     class Capture {
         var allowed = true
+        var shots = 0
+        var duringCapture: (() -> Unit)? = null
         @Implementation fun takeScreenshot(outFile: File, continuation: Continuation<Boolean>): Any {
+            shots++
+            duringCapture?.invoke()
             if (!allowed) return false
             val image = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
             return outFile.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -149,10 +154,125 @@ class CoreServiceRefreshTest : AppServerTestBase() {
 
     @Implements(value = JsAPI::class, isInAndroidSdk = false)
     class AiLimit {
+        var requests = 0
         @Implementation fun analysis(
             type: DataType, data: String, appPackage: String, fromAppData: Boolean, manual: Boolean,
             continuation: Continuation<ResultModel<BillResultModel>>,
-        ): Any = ResultModel<BillResultModel>(404, "AI HTTP 429 触发限流或配额不足")
+        ): Any {
+            requests++
+            return ResultModel<BillResultModel>(404, "AI HTTP 429 触发限流或配额不足")
+        }
+    }
+
+    @Test fun activeRootWinsOverStaleEventsAndLauncherClearsTheCache() {
+        val access = Robolectric.buildService(SelectToSpeakService::class.java).create()
+        val service = access.get()
+        try {
+            ReflectionHelpers.setStaticField(SelectToSpeakService::class.java, "instance", service)
+            fun state(pkg: String) {
+                service.onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                    packageName = pkg; className = "Before"
+                })
+            }
+            state("test.local.before")
+            shadowOf(service).setRootInActiveWindow(AccessibilityNodeInfo().apply { packageName = "test.local.now" })
+            assertEquals("test.local.now", drive { service.getTopPackage() })
+            assertNull(SelectToSpeakService.topActivity)
+            shadowOf(service).setRootInActiveWindow(AccessibilityNodeInfo().apply { packageName = "com.android.systemui" })
+            assertNull(drive { service.getTopPackage() })
+            assertNull(SelectToSpeakService.topPackage)
+            state("test.local.now")
+            state("com.miui.home")
+            assertNull(SelectToSpeakService.topPackage)
+            assertNull(SelectToSpeakService.topActivity)
+        } finally {
+            access.destroy()
+        }
+    }
+
+    @Test @Config(shadows = [Capture::class, NoNativeOcr::class, Sensors::class, AiLimit::class])
+    fun automaticOcrDropsExpiredOrChangedWindowsBeforeRecognition() {
+        val pkg = "test.local.pay"
+        val another = "test.local.bank"
+        PrefManager.apply {
+            aiBillRecognition = true
+            aiVisionRecognition = true
+            featureAiAvailable = true
+            ocrAccessibilityAutoTrigger = true
+            ocrAccessibilityKeepAlive = true
+            appWhiteList = mutableListOf(pkg, another)
+            dataFilter = "支付成功"
+            dataFilterBlacklist = ""
+        }
+        PageSignatureManager.add(PageSignature(pkg, "PayPage"))
+        val core = Robolectric.buildService(CoreService::class.java).create()
+        val access = Robolectric.buildService(SelectToSpeakService::class.java).create()
+        try {
+            val service = access.get()
+            ReflectionHelpers.setStaticField(SelectToSpeakService::class.java, "instance", service)
+            Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                "${app.packageName}/${SelectToSpeakService::class.java.name}")
+            val ocr = getField<List<Any>>(core.get(), "services").filterIsInstance<OcrService>().single()
+            val capture = Shadow.extract<Capture>(OcrTools)
+            val engine = Shadow.extract<AiLimit>(JsAPI)
+            val loop = shadowOf(Looper.getMainLooper())
+            fun page(source: String = pkg, id: Int = 7, body: String = "支付成功 18") {
+                val window = AccessibilityWindowInfo()
+                shadowOf(window).setId(id)
+                val node = AccessibilityNodeInfo().apply { text = body; packageName = source }
+                shadowOf(node).setAccessibilityWindowInfo(window)
+                shadowOf(service).setRootInActiveWindow(node)
+            }
+            fun reserve(): Intent {
+                page()
+                for (type in listOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+                    service.onAccessibilityEvent(AccessibilityEvent(type).apply { packageName = pkg; className = "PayPage" })
+                }
+                loop.idleFor(550, TimeUnit.MILLISECONDS)
+                return requireNotNull(shadowOf(app).nextStartedService)
+            }
+            fun process(intent: Intent) {
+                core.get().onStartCommand(intent, 0, 1)
+                loop.idle()
+                drive {
+                    kotlinx.coroutines.withTimeout(4000) {
+                        while (getField<Boolean>(ocr, "ocrDoing")) kotlinx.coroutines.delay(10)
+                    }
+                }
+            }
+            val stale = reserve()
+            loop.idleFor(6, TimeUnit.SECONDS)
+            process(stale)
+            val switched = reserve()
+            page(source = another)
+            process(switched)
+            val popup = reserve()
+            page(id = 8)
+            process(popup)
+            assertEquals(0, capture.shots)
+            capture.duringCapture = { page(body = "其他页面") }
+            process(reserve())
+            assertEquals(1, capture.shots)
+            assertEquals(0, engine.requests)
+            assertTrue(drive { db.dataDao().load(1, 0, "", null, null, null) }.isEmpty())
+            // 正常预约仍走原有视觉流程，失败也释放票据，允许再次识别。
+            capture.duringCapture = null
+            process(reserve())
+            assertEquals(2, capture.shots)
+            assertEquals(1, engine.requests)
+        } finally {
+            core.destroy()
+            access.destroy()
+        }
+    }
+
+    @Test fun successBannerUsesBillCurrencyOrConfiguredBase() {
+        PrefManager.baseCurrency = "EUR"
+        val bill = org.ezbook.server.db.model.BillInfoModel(money = 12.5)
+        for ((currency, code) in listOf("" to "EUR", "USD" to "USD", """{"code":"JPY","rate":0.05}""" to "JPY")) {
+            val actual = OcrService.successAmount(bill.copy(currency = currency))
+            assertEquals(net.ankio.auto.utils.BillTool.currencySymbol(code) + String.format("%.2f", bill.money), actual)
+        }
     }
 
     @Test @Config(shadows = [Capture::class, NoNativeOcr::class, Sensors::class, AiLimit::class])

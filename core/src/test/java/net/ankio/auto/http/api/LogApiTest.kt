@@ -1,5 +1,7 @@
 package net.ankio.auto.http.api
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.log.BaseLogger
@@ -17,6 +19,18 @@ class LogApiTest : CoreTestBase() {
         LogAPI.add(LogLevel.INFO, "Test", "LogApiTest", "current")
         LogAPI.flush()
         assertEquals(listOf("current"), LogAPI.list(appFilter = "Test").map { it.message })
+    }
+
+    @Test fun clearSerializesWithThePendingFlushAndKeepsOnlyNewMessages() = runBlocking<Unit> {
+        LogAPI.resetForTest()
+        LogAPI.add(LogLevel.INFO, "Test", "LogApiTest", "before clear")
+        coroutineScope {
+            launch { LogAPI.flush() }
+            launch { LogAPI.clear() }
+        }
+        LogAPI.add(LogLevel.INFO, "Test", "LogApiTest", "after clear")
+        LogAPI.flush()
+        assertEquals(listOf("after clear"), LogAPI.list(appFilter = "Test").map { it.message })
     }
 
     @Test fun debugModeIsAnImmediateFlagAndOnlyCheckedOncePerCall() {

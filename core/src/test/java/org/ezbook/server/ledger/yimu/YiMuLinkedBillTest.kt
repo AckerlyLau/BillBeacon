@@ -171,7 +171,7 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertFalse(sync(edited, config().copy(enabled = false)).success)
         assertFalse(sync(edited, config().copy(silentWrite = false)).success)
         assertFalse(sync(edited.copy(type = BillType.Transfer)).success)
-        assertFalse(sync(edited.copy(type = BillType.IncomeRefund)).success)
+        assertFalse(sync(edited.copy(type = BillType.IncomeRefund, extendData = "original")).success)
         redirect = true
         assertFalse(sync(edited).success)
         assertEquals(5, calls.size)
@@ -469,5 +469,15 @@ class YiMuLinkedBillTest : CoreTestBase() {
         assertTrue(row.writeLogId.isEmpty() && row.beforeJson.isEmpty() && row.afterJson.isEmpty() && row.summary.isEmpty())
         assertEquals(bill.id, row.localBillId)
         assertEquals("R1", row.remoteBillId)
+    }
+
+    @Test fun unlinkedRefundResyncUpdatesTheExistingIncomeInsteadOfAddingAgain() = scenario {
+        val refund = bill.copy(type = BillType.IncomeRefund)
+        assertTrue(sync(refund).success)
+        assertTrue(sync(refund.copy(remark = "新备注")).success)
+        assertEquals(listOf("add_bill", "update_bill"), calls.map { it.first })
+        assertEquals("income", mirror()!!.type)
+        assertEquals("退款 新备注", last("update_bill").str("remark"))
+        assertEquals("R1", receipt()!!.remoteBillId)
     }
 }

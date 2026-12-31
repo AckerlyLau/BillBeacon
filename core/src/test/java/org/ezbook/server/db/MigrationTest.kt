@@ -54,6 +54,21 @@ class MigrationTest {
 
     @After fun close() { if (Db.isAvailable()) Db.get().close() }
 
+    @Test fun replacingWalDatabasePreservesTheCurrentDataOnRollbackAndUsesTheImportedSnapshotOnSuccess() = runBlocking {
+        Db.init(app)
+        val snapshot = File(app.cacheDir, "prior.db")
+        val key = "testSnapshot"
+        Db.get().settingDao().set(key, "before")
+        Db.export(app, snapshot)
+        Db.get().openHelper.setWriteAheadLoggingEnabled(true)
+        Db.get().settingDao().set(key, "latest")
+        val error = runCatching { Db.import(app, snapshot) { error("preference install failed") } }.exceptionOrNull()
+        assertEquals("preference install failed", error?.message)
+        assertEquals("latest", Db.get().settingDao().query(key)?.value)
+        Db.import(app, snapshot)
+        assertEquals("before", Db.get().settingDao().query(key)?.value)
+    }
+
     @Test fun migratesActual21WithoutChangingOldTables() = migrateTo26(21)
     @Test fun migratesActual22WithoutChangingOldTables() = migrateTo26(22)
     @Test fun migratesActual23WithoutChangingOldTables() = migrateTo26(23)

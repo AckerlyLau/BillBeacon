@@ -224,7 +224,7 @@ class BillEditorScreenTest {
             }
             compose.runOnIdle { state.chooseRefund(id, original) }
             unlink.assertExists()
-            compose.onNodeWithText("¥23.75 · 餐饮 · $description", substring = true).assertExists()
+            compose.onNodeWithText("CNY 23.75 · 餐饮 · $description", substring = true).assertExists()
         }
         select("first", "早餐")
         compose.runOnIdle { state.reload(incoming) }
@@ -281,7 +281,7 @@ class BillEditorScreenTest {
         assertEquals(false, state.beginMatch())
         assertEquals("manual", state.bill.extendData)
         compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
-        compose.onNodeWithText("¥88.5 · 食品 · 原消费摘要", substring = true).assertExists()
+        compose.onNodeWithText("CNY 88.50 · 食品 · 原消费摘要", substring = true).assertExists()
         compose.runOnIdle {
             state.onAmount("9")
             assertEquals(false, state.beginMatch())

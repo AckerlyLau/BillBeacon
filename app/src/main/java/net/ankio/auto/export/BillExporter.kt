@@ -3,6 +3,8 @@ package net.ankio.auto.export
 import android.content.Context
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BillAPI
@@ -33,6 +35,7 @@ class BillExportFailure(
     fun description(context: Context): String {
         if (kind.startsWith("nas_http_")) return "HTTP ${kind.removePrefix("nas_http_")}"
         return context.getString(when (kind) {
+            "destination_changed", "disabled" -> R.string.export_settings_changed
             "invalid_endpoint" -> R.string.backup_invalid_url
             "rebind_required" -> R.string.export_rebind_required
             "token_missing" -> R.string.backup_export_token_missing
@@ -73,15 +76,18 @@ object BillExporter {
         .build()
     private val states = listOf(BillState.Synced, BillState.Edited, BillState.Wait2Edit)
 
+    private fun destination() = synchronized(PrefManager) {
+        check(PrefManager.billExportEnabled) { "disabled" }
+        check(!PrefManager.requiresRebind(Setting.BILL_EXPORT_TOKEN)) { "rebind_required" }
+        PrefManager.billExportUrl.trim() to PrefManager.billExportToken.trim()
+    }
+
     suspend fun exportDay(day: LocalDate): Result<BillExportResult> = withContext(Dispatchers.IO) {
         val counts = linkedMapOf<String, Int>()
         var posted = 0
         runCatchingExceptCancel {
-            val (endpoint, token) = synchronized(PrefManager) {
-                check(PrefManager.billExportEnabled) { "disabled" }
-                check(!PrefManager.requiresRebind(Setting.BILL_EXPORT_TOKEN)) { "rebind_required" }
-                PrefManager.billExportUrl.trim() to PrefManager.billExportToken.trim()
-            }
+            val target = destination()
+            val (endpoint, token) = target
             val url = checkNotNull(configuredHttpUrl(endpoint)) { "invalid_endpoint" }
             check(token.isNotEmpty()) { "token_missing" }
 
@@ -93,6 +99,8 @@ object BillExporter {
             val bills = BillAPI.exportDaySnapshot(start, end).getOrElse { error("database_error") }
             states.forEach { state -> counts[state.name] = bills.count { it.state == state } }
             for (bill in bills) {
+                currentCoroutineContext().ensureActive()
+                check(destination() == target) { "destination_changed" }
                 val json = payload(bill)
                 val request = Request.Builder()
                     .url(url)
@@ -131,7 +139,7 @@ object BillExporter {
     }
 
     private fun shortError(error: Throwable): String = when {
-        error.message in setOf("disabled", "invalid_endpoint", "token_missing", "rebind_required", "database_error") -> error.message!!
+        error.message in setOf("disabled", "destination_changed", "invalid_endpoint", "token_missing", "rebind_required", "database_error") -> error.message!!
         error.message?.matches(Regex("nas_http_[0-9]{3}")) == true -> error.message!!
         error is android.database.sqlite.SQLiteException -> "database_error"
         error is javax.net.ssl.SSLException -> "tls_error"

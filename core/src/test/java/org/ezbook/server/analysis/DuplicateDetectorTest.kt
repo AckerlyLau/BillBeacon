@@ -30,7 +30,7 @@ class DuplicateDetectorTest {
 
     @Test
     fun sameTime_differentChannel_isDuplicate_sameChannelNeedsSignals() {
-        val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "AI 生成")
+        val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "消费通知")
         assertTrue(DuplicateDetector.isDuplicate(a, a.copy(channel = "招行")))
         assertFalse(DuplicateDetector.isDuplicate(a, a.copy()))
         assertTrue(DuplicateDetector.isDuplicate(a.copy(shopName = "星巴克"), a.copy(shopName = "星巴克")))
@@ -41,6 +41,7 @@ class DuplicateDetectorTest {
         val a = BillInfoModel(time = 1000, channel = "微信", ruleName = "AI 生成")
         val b = BillInfoModel(time = 2000, channel = "招行", ruleName = "AI 生成")
         assertFalse(DuplicateDetector.isDuplicate(a, b))
+        assertFalse(DuplicateDetector.isDuplicate(a, b.copy(time = a.time)))
     }
 
     @Test
@@ -139,13 +140,19 @@ class DuplicateDetectorTest {
             type = "expense", money = 72.0, time = 123, account = "卡(1234)",
             category = "餐饮", subCategory = "午餐", tagsJson = """["红","蓝"]""",
         ).toDedupCandidate()!!
-        assertEquals("", external.currencyCode)
+        assertEquals("CNY", external.currencyCode)
+        assertEquals("CNY", local.currencyCode)
+        assertEquals("USD", local.originalCurrencyCode)
+        assertEquals(10.0, local.originalAmount!!, 0.0)
         assertEquals("餐饮 - 午餐", external.cateName)
         assertEquals(local.tags, external.tags)
         assertTrue(DuplicateDetector.isPotentialDuplicate(local, external, 0))
         val otherCurrency = ExternalBillModel(type = "expense", money = 72.0, time = 123, currency = "EUR")
         assertFalse(DuplicateDetector.isPotentialDuplicate(local, otherCurrency.toDedupCandidate()!!, 0))
-        assertTrue(DuplicateDetector.isPotentialDuplicate(local, otherCurrency.copy(currency = "USD").toDedupCandidate()!!, 0))
+        assertFalse(DuplicateDetector.isPotentialDuplicate(local, otherCurrency.copy(currency = "USD").toDedupCandidate()!!, 0))
+        val usd = otherCurrency.copy(currency = "USD", money = 10.0).toDedupCandidate()!!
+        assertTrue(DuplicateDetector.isPotentialDuplicate(usd, local, 0))
+        assertFalse(DuplicateDetector.isPotentialDuplicate(local, usd.copy(currencyCode = "CNY"), 0))
         assertNull(ExternalBillModel(type = "unknown", money = 72.0).toDedupCandidate())
         assertNull(ExternalBillModel(type = "expense", money = Double.NaN).toDedupCandidate())
     }
@@ -204,5 +211,14 @@ class DuplicateDetectorTest {
         assertEquals("remote", DuplicateDetector.recommendSide(complete, bare))
         assertEquals("remote", DuplicateDetector.recommendSide(bare, bare))
         assertEquals("local", DuplicateDetector.recommendSide(bare.copy(accountFrom = "现金"), bare.copy(shopName = "车站")))
+    }
+
+    @Test fun blankChannelsAreSameSourceOnlyForKnownIdenticalApps() {
+        val first = BillInfoModel(time = 1000, app = "example.pay", money = 8.0)
+        val next = first.copy(time = 1400)
+        assertFalse(DuplicateDetector.isDuplicate(first, next))
+        assertFalse(DuplicateDetector.isDuplicate(first, first.copy()))
+        assertTrue(DuplicateDetector.isDuplicate(first, next.copy(app = "example.bank")))
+        assertTrue(DuplicateDetector.isDuplicate(first.copy(app = ""), next.copy(app = "")))
     }
 }

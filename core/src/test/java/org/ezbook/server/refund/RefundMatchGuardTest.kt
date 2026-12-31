@@ -39,4 +39,11 @@ class RefundMatchGuardTest {
         }
         assertFalse(RefundDetector.isRefundSignal(refund.copy(type = BillType.Income, remark = "转入")))
     }
+
+    @Test fun nullReasonAndSurroundingTextKeepTheSelectedIndex() {
+        val result = RefundMatchTool.parse("""<think>{"skip":true}</think>结果 {"candidateIndex":1,"matchType":"full","confidence":0.9,"reason":null} 附注 {}""")
+        assertEquals("", result.reason)
+        assertEquals(row, RefundMatchGuard.decide(refund, listOf(row), result).matchedCandidate)
+        for (code in listOf("USD", "未知", "XXX")) assertNull(decide(item = row.copy(currency = code)).matchedCandidate)
+    }
 }

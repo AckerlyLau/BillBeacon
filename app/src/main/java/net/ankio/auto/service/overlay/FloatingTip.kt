@@ -60,6 +60,7 @@ class FloatingTip(
         data object Click : Event
         data object LongClick : Event
         data object Timeout : Event
+        data object Failed : Event
     }
 
     /** 浮窗是否正在显示 */
@@ -73,7 +74,6 @@ class FloatingTip(
      */
     fun updateContent(bill: BillInfoModel) {
         val s = state ?: return
-        if (!isVisible()) return
         Logger.d("更新浮动提示内容: ${bill.id}")
         s.model = modelOf(bill, s.position)
     }
@@ -148,7 +148,7 @@ class FloatingTip(
                 if (view.isAttachedToWindow && runCatching { windowManager.updateViewLayout(view, params) }.isSuccess) {
                     return true
                 }
-                finish(Event.Timeout)
+                finish(Event.Failed)
                 return false
             }
             view.post {
@@ -168,7 +168,6 @@ class FloatingTip(
                     duration = 300
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { a ->
-                        if (!view.isAttachedToWindow) return@addUpdateListener
                         val v = (a.animatedValue as Float).toInt()
                         if (isXAxis) params.x = v else params.y = v
                         updatePosition()
@@ -176,15 +175,14 @@ class FloatingTip(
                     start()
                 }
 
+                if (host !== created) return@post
                 view.visibility = View.VISIBLE
                 countDownTimer?.start()
                 Logger.d("提示窗口显示成功")
             }
         } catch (e: Exception) {
-            Logger.e("添加提示窗口失败", e)
-            dismiss()
-            // 失败时视为超时路径：直接回调上层使用其既有策略
-            onEvent(Event.Timeout)
+            Logger.w("添加提示窗口失败: ${e.javaClass.simpleName}")
+            finish(Event.Failed)
         }
     }
 
@@ -192,6 +190,8 @@ class FloatingTip(
      * 关闭浮窗
      */
     fun dismiss() {
+        countDownTimer?.cancel()
+        countDownTimer = null
         currentAnimator?.cancel()
         currentAnimator = null
         val created = host ?: return
@@ -206,9 +206,5 @@ class FloatingTip(
     /**
      * 销毁资源：取消计时器和动画，并移除视图
      */
-    fun destroy() {
-        countDownTimer?.cancel()
-        countDownTimer = null
-        dismiss()
-    }
+    fun destroy() = dismiss()
 }

@@ -10,15 +10,11 @@ import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.localDate
 import org.ezbook.server.ledger.yimu.mergeRemote
+import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
-
-internal fun ExternalBillModel.eligible(bill: BillInfoModel) =
-    type == "expense" && remoteId.isNotBlank() && !isExcluded && time in 1..bill.time &&
-        bill.money.isFinite() && bill.money > 0 && money.isFinite() && refundedAmount >= 0 &&
-        money - refundedAmount + 0.005 >= bill.money
 
 class RefundCandidateFinder(
     private val client: YiMuMcpClient? = null,
@@ -27,6 +23,7 @@ class RefundCandidateFinder(
     suspend fun find(bill: BillInfoModel, manual: Boolean = false) = YiMuSyncBatch.run { findCandidates(bill, manual) }
 
     private suspend fun findCandidates(bill: BillInfoModel, manual: Boolean): List<ExternalBillModel> {
+        val base = SettingUtils.baseCurrency()
         val dao = Db.get().externalBillDao()
         val keywords = listOf(bill.shopName, bill.shopItem, bill.remark)
             .flatMap { it.split(Regex("退款|退货|原路退回|[\\s，,：:]+")) }.filter { it.length >= 2 }
@@ -60,7 +57,7 @@ class RefundCandidateFinder(
                     if (row.remoteId !in knownIds) return@mapNotNull row
                     val previous = mirrors[row.remoteId]?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
                     if (YiMuSyncBatch.stale(row.remoteId)) previous else row.mergeRemote(previous, queryStarted, endpointChangedAt)
-                }.filter { it.eligible(bill) }
+                }.filter { it.eligible(bill, base) }
                     .sortedWith(compareByDescending<ExternalBillModel> { score(it, bill, keywords) }.thenByDescending { it.time })
                 val selected = if (manual) ranked else ranked.take(12)
                 // history 仅提供编辑期间的原单快照，不抢占下次增量复核。

@@ -21,6 +21,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.gson.Gson
 import net.ankio.auto.http.api.CategoryRuleAPI
+import net.ankio.auto.autoApp
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BookSelectorDialog
@@ -37,15 +39,19 @@ class CategoryRuleEditPage : ComposePage() {
 
     @Composable
     override fun Content() {
+        val raw = arguments?.getString("data")
         val vm = viewModel<CategoryRuleEditViewModel>(factory = viewModelFactory {
             initializer {
-                val model = arguments?.getString("data")?.takeIf { it.isNotEmpty() }
+                val model = raw?.takeIf { it.isNotEmpty() }
                     ?.let { runCatching { Gson().fromJson(it, CategoryRuleModel::class.java) }.getOrNull() }
                 CategoryRuleEditViewModel(model, { check(CategoryRuleAPI.put(it, keepOrder = true) > 0) },
-                    { res, args -> if (args.isEmpty()) getString(res) else getString(res, *args.toTypedArray()) },
-                    { ToastUtils.info(it) }, { post { navigateUp() } })
+                    { res, args -> if (args.isEmpty()) autoApp.getString(res) else autoApp.getString(res, *args.toTypedArray()) })
             }
         })
+        PageEventEffect(vm, vm.events) { message ->
+            ToastUtils.info(message.res)
+            if (message.saved) navigateUp()
+        }
         CategoryRuleEditScreen(vm, onBack = ::navigateUp,
             onPickBook = {
                 BaseSheetDialog.create<BookSelectorDialog>(requireContext()).setShowSelect(false)

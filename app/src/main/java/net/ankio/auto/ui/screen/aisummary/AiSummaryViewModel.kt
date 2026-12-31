@@ -18,13 +18,16 @@ package net.ankio.auto.ui.screen.aisummary
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AnalysisTaskAPI
 import net.ankio.auto.ui.screen.common.PagedList
+import org.ezbook.server.constant.AnalysisTaskStatus
 import org.ezbook.server.db.model.AnalysisTaskModel
 
 interface AnalysisTaskRepository {
@@ -62,10 +65,15 @@ class AiSummaryViewModel(
     init {
         list.reload()
         if (autoRefreshMs > 0) viewModelScope.launch {
-            var tick = 0
-            while (true) {
-                delay(autoRefreshMs)
-                if (shouldAutoRefresh(++tick)) list.reload()
+            snapshotFlow {
+                list.items.any { it.status == AnalysisTaskStatus.PENDING || it.status == AnalysisTaskStatus.PROCESSING }
+            }.collectLatest { active ->
+                if (!active) return@collectLatest
+                var tick = 0
+                while (true) {
+                    delay(autoRefreshMs)
+                    if (shouldAutoRefresh(++tick) && !list.loading) list.reload()
+                }
             }
         }
     }

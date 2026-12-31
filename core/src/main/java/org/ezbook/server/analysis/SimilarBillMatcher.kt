@@ -20,6 +20,9 @@ import kotlin.math.abs
 
 /** 跨支付通道共享的商户词干。只剥离首尾噪声，保留 7-11、12306 等名称中的数字。 */
 object SimilarBillMatcher {
+    /** 当前可用的一木镜像起点。关闭双向记账时没有可用镜像。 */
+    @Volatile var historyEndpoint: () -> Long? = { null }
+
     private const val CHANNEL = "支付宝|微信支付|微信|财付通|云闪付|美团支付|京东支付|快捷支付|快捷|扫码付款|免密支付|商户消费|消费|银行卡"
     private val noise = Regex("""^(?:$CHANNEL)[\s\p{P}\p{S}]*|[\s\p{P}\p{S}]*(?:$CHANNEL)$""")
     private val punctuation = Regex("""[\s\p{P}\p{S}]+""")
@@ -100,8 +103,10 @@ internal suspend fun classifyWithHistory(
     val current = CategorySample(bill.time, bill.money, bill.bookName, originalCategory, bill.shopName,
         bill.shopItem, bill.remark, original?.location.orEmpty(),
         bill.channel.ifBlank { if (original != null) "MCP" else bill.app })
+    val endpoint = SimilarBillMatcher.historyEndpoint()
     val rows = if (categories.isEmpty()) emptyList() else Db.get().categoryDao().samples(
         if (direction == BillType.Income) "income" else "expense", direction.name, bill.time, remoteId, localId,
+        includeYiMu = endpoint != null, endpointChangedAt = endpoint ?: 0L,
     )
     val similar = SimilarBillMatcher.top(current, rows, extra, ::safe)
     val model = safe(SettingUtils.apiModel("").ifBlank { SettingUtils.apiProvider() })

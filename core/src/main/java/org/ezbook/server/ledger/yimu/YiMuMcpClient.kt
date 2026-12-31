@@ -2,6 +2,8 @@ package org.ezbook.server.ledger.yimu
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerCapabilities
@@ -51,6 +53,24 @@ class YiMuMcpClient private constructor(
         return page.bills.singleOrNull()?.takeIf {
             !page.truncated && it.remoteId == id && it.type.isNotBlank() && it.time > 0
         } ?: conflict()
+    }
+
+    /** 复核只认精确 ID 的空页或明确缺单回执。网络失败、错号和不完整结果原样上抛。 */
+    internal suspend fun reviewTargetOrNull(id: String): ExternalBillModel? = try {
+        readOneOrNull(id)
+    } catch (e: McpException) {
+        if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
+        null
+    }
+
+    internal suspend fun reviewTarget(id: String): ExternalBillModel {
+        reviewTargetOrNull(id)?.let { return it }
+        withContext(NonCancellable) {
+            YiMuEndpoint.checkCurrent(endpointChangedAt)
+            removeRemote(id, endpointChangedAt)
+        }
+        val missing = McpException.ToolFailure.NOT_FOUND
+        throw McpException(McpException.Kind.TOOL, missing.message, toolFailure = missing)
     }
 
     internal suspend fun originalForUpdate(id: String): ExternalBillModel {
@@ -143,10 +163,10 @@ class YiMuMcpClient private constructor(
     }
 
     internal suspend fun correctCategory(row: org.ezbook.server.db.model.ExternalBillModel, path: String) {
-        val category = path.substringBefore(" - ")
-        val sub = path.substringAfter(" - ", "")
+        val category = if (row.type == "income") path else path.substringBefore(" - ")
+        val sub = if (row.type == "income") null else path.substringAfter(" - ", "")
         updateBill(row.remoteId, BillPatch(category = category, subCategory = sub), 0,
-            row.copy(category = category, subCategory = sub).withFingerprint())
+            row.copy(category = category, subCategory = sub.orEmpty()).withFingerprint())
     }
 
     suspend fun probeCapabilities(persist: Boolean = true): LedgerCapabilities {
@@ -476,6 +496,20 @@ private class ResultPagination(private val exact: Boolean = false) {
 
 
 /** 与退款选择凭据一致。备注、账户、分类及标签等以写前重读值为准。 */
-internal fun ExternalBillModel.sameVersion(other: ExternalBillModel): Boolean =
+internal fun ExternalBillModel.sameVersion(other: ExternalBillModel, base: String = ""): Boolean =
     remoteId == other.remoteId && type == other.type && time == other.time &&
-        money == other.money && refundedAmount == other.refundedAmount
+        money == other.money && refundedAmount == other.refundedAmount &&
+        currency.trim().ifBlank { base }.equals(other.currency.trim().ifBlank { base }, true)
+
+/** 只接受指向目标账单的明确缺单回执，查询失败或权限错误不会清理镜像。 */
+internal suspend fun YiMuMcpClient.reviewWrite(remoteId: String, write: suspend () -> Unit) {
+    try {
+        write()
+    } catch (e: McpException) {
+        if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) withContext(NonCancellable) {
+            YiMuEndpoint.checkCurrent(endpointChangedAt)
+            removeRemote(remoteId, endpointChangedAt)
+        }
+        throw e
+    }
+}

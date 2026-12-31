@@ -33,6 +33,16 @@ class LocalRuleCompilerTest : org.ezbook.server.testing.CoreTestBase() {
         assertEquals("a'\"\\O'Neil", result["shopItem"].asString)
     }
 
+    @Test fun negativeExpenseKeepsItsSignedFeeAndIdentifiesTheSource() = runBlocking {
+        val spec = LocalRuleSpec(name = "扣款", app = "example.demo", regex = """扣款 ([-\d.]+) 费用 ([-\d.]+)""",
+            money = "$1", fee = "$2")
+        val code = LocalRuleCompiler.compile(spec, "r") + "\nJSON.stringify(r.get(data))"
+        val result = JsonParser.parseString(JsExecutor().use { it.evaluateIsolated(code, "扣款 -8.50 费用 -0.50") }).asJsonObject
+        assertEquals(8.5, result["money"].asDouble, 0.0)
+        assertEquals(-0.5, result["fee"].asDouble, 0.0)
+        assertEquals("example.demo:NOTICE", result["channel"].asString)
+    }
+
     @Test fun malformedOrUnconditionalRulesAreRejected() {
         for (pattern in listOf("", "(", ".*", "(a+)+")) {
             assertTrue(runCatching { LocalRuleCompiler.compile(LocalRuleSpec(action = "ignore", regex = pattern), "r") }.isFailure)

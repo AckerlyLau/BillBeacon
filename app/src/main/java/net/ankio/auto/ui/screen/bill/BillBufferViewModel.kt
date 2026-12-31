@@ -132,6 +132,17 @@ sealed class BufferEntry(
     }
     val actionable get() = filter != BufferFilter.COMMITTED
 
+    // onResume 会重建投影，只有底层数据发生变化才需要用户重新确认。
+    internal fun matches(current: BufferEntry?): Boolean {
+        if (current == null || key != current.key || status != current.status) return false
+        return when (this) {
+            is Local -> current is Local && bill == current.bill
+            is CategoryReview -> current is CategoryReview && external == current.external
+            is DuplicateReview -> current is DuplicateReview && external == current.external &&
+                local == current.local && linkedTargets == current.linkedTargets
+        }
+    }
+
     class Local(val bill: BillInfoModel) : BufferEntry("local:${bill.id}", bill, bill.appDataId, when (bill.state) {
         BillState.Synced -> BufferStatus.COMMITTED
         BillState.Wait2Edit -> BufferStatus.UNCOMMITTED
@@ -154,26 +165,28 @@ sealed class BufferEntry(
         val external: ExternalBillModel, val local: BillInfoModel?, val recommendedSide: String, sourceId: Long,
         val categoryTrace: CategoryTrace? = null, linkedRemoteIds: List<String> = emptyList(),
     ) : BufferEntry("review:${external.id}", external.toDisplayBill(), sourceId, BufferStatus.DUPLICATE) {
+        internal val linkedTargets = linkedRemoteIds.toSet()
         val snapshot = DuplicateSnapshot(external, local, linkedRemoteIds)
         val recommendation get() = if (local != null && recommendedSide == "local")
             DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL else DuplicateResolution.KEEP_REMOTE
     }
 }
 
-internal suspend fun loadBuffer(since: Long): List<BufferEntry> {
-    val locals = BillAPI.bufferBills(since).associateBy { it.id }
+internal suspend fun loadBuffer(
+    since: Long, endpoint: Long = PrefManager.yimuEndpointChangedAt,
+): List<BufferEntry> {
+    val locals = BillAPI.bufferBills(since).getOrThrow().associateBy { it.id }
     val folded = mutableSetOf<Long>()
     val entries = mutableListOf<BufferEntry>()
-    val endpoint = PrefManager.yimuEndpointChangedAt
     val reviews = YiMuMcpAPI.bufferReviews(since, endpoint)
     val links = YiMuMcpAPI.duplicateLinks(reviews, endpoint)
     for (row in reviews) {
         val patch = row.reviewPatch() ?: ReviewPatch()
         if (row.reviewState == "duplicate_suspected") {
             val id = patch.localBillId
-            val local = locals[id] ?: if (id > 0) BillAPI.get(id) else null
+            val local = locals[id] ?: if (id > 0) BillAPI.bufferSource(id) else null
             if (local != null) folded += id
-            val remoteInfo = row.toDedupCandidate()
+            val remoteInfo = row.toDedupCandidate(PrefManager.baseCurrency)
             val localInfo = local?.toDedupCandidate(PrefManager.baseCurrency)
             val side = when {
                 local == null -> "remote"
@@ -199,6 +212,7 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     var busy by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     private var loading: Job? = null
+    private var loadedEndpoint: Long? = null
     // 自动合并会处理整个待复核队列，仅在能看到该队列的筛选下开放。
     val duplicateCount get() = when (filter) {
         BufferFilter.ALL, BufferFilter.PENDING_REVIEW -> entries.count { it is BufferEntry.DuplicateReview }
@@ -217,16 +231,28 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     private suspend fun refresh() {
         days = PrefManager.localBillCacheDays
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
-        val result = runCatchingExceptCancel { withContext(Dispatchers.IO) { loadBuffer(cutoff) } }
+        val endpoint = PrefManager.yimuEndpointChangedAt
+        if (loadedEndpoint != endpoint) clearSnapshot()
+        val result = runCatchingExceptCancel { withContext(Dispatchers.IO) { loadBuffer(cutoff, endpoint) } }
         currentCoroutineContext().ensureActive()
+        if (endpoint != PrefManager.yimuEndpointChangedAt) {
+            clearSnapshot()
+            failed = true
+            return
+        }
         failed = result.isFailure
-        entries = result.getOrDefault(emptyList())
+        entries = result.getOrElse { return }
+        loadedEndpoint = endpoint
         selected = selected.intersect(selectable.map { it.key }.toSet())
         // 完整查询包含跨保留期的全部待复核项。折叠的本地草稿仍要按真实同步队列核对。
-        if (result.isSuccess) {
-            if (entries.none { it.filter == BufferFilter.PENDING_REVIEW }) BillNotification.cancelReview(autoApp)
-            BillNotification.cancelPendingSyncIfEmpty(autoApp)
-        }
+        if (entries.none { it.filter == BufferFilter.PENDING_REVIEW }) BillNotification.cancelReview(autoApp)
+        BillNotification.cancelPendingSyncIfEmpty(autoApp)
+    }
+
+    private fun clearSnapshot() {
+        entries = emptyList()
+        selected = emptySet()
+        loadedEndpoint = null
     }
 
     fun setRetention(value: Int) {
@@ -287,9 +313,9 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         edits: ReviewEdits? = null,
     ) {
         if (busy) return
-        val current = entries.toHashSet()
-        val targets = rows.filter { it.actionable && it in current }.distinctBy { it.key }
-        if (rows.any { it.actionable && it !in current }) {
+        val current = entries.associateBy { it.key }
+        val targets = rows.filter { it.actionable }.distinctBy { it.key }
+        if (loadedEndpoint != PrefManager.yimuEndpointChangedAt || targets.any { !it.matches(current[it.key]) }) {
             ToastUtils.warn(R.string.sync_changed)
             reload()
             return

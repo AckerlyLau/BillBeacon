@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.R
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BookNameModel
@@ -48,8 +49,9 @@ data class CategoryEditTarget(val categoryId: Long, val parentId: String, val pa
 class CategoryViewModel(
     initialBook: BookNameModel,
     private val repo: CategoryRepository,
-    private val notify: (CategoryMessage) -> Unit = {},
+    notify: ((CategoryMessage) -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents(notify)
     var book by mutableStateOf(initialBook); private set
     var type by mutableStateOf(BillType.Expend); private set
     var parents by mutableStateOf<List<CategoryModel>>(emptyList()); private set
@@ -129,8 +131,8 @@ class CategoryViewModel(
         viewModelScope.launch {
             val id = runCatchingExceptCancel { repo.delete(c.id) }.getOrDefault(0L)
             deleting = false
-            if (id > 0) { notify(CategoryMessage.Info(R.string.delete_category_success)); refresh() }
-            else notify(CategoryMessage.Error(R.string.delete_failed))
+            if (id > 0) { events.send(CategoryMessage.Info(R.string.delete_category_success)); refresh() }
+            else events.send(CategoryMessage.Error(R.string.delete_failed))
         }
     }
 
@@ -139,10 +141,13 @@ class CategoryViewModel(
     fun restoreDefaults() {
         confirmRestore = false
         viewModelScope.launch {
-            repo.restoreDefaults(book)
-            notify(CategoryMessage.Info(R.string.restore_default_categories_success))
-            children = emptyMap()
-            refresh()
+            val target = book
+            runCatchingExceptCancel { repo.restoreDefaults(target) }
+                .onSuccess {
+                    events.send(CategoryMessage.Info(R.string.restore_default_categories_success))
+                    if (target.remoteId == book.remoteId) reset()
+                }
+                .onFailure { events.send(CategoryMessage.Error(R.string.save_failed)) }
         }
     }
 }

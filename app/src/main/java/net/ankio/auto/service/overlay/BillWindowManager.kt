@@ -73,8 +73,17 @@ class BillWindowManager(
     private var processing = false
     private var destroyed = false
 
-    /** 当前正在处理的账单，null表示没有账单在处理 */
-    private var currentBill: BillInfoModel? = null
+    /** 展示时从 Room 取出的父子单，不与弹窗的可编辑副本共享。 */
+    private data class Snapshot(val parent: BillInfoModel, val children: List<BillInfoModel>)
+    private var displayed: Snapshot? = null
+
+    private suspend fun snapshot(id: Long): Snapshot? {
+        val parent = BillAPI.get(id) ?: return null
+        if (parent.groupId != -1L || parent.state != BillState.Wait2Edit) return null
+        val children = BillAPI.getBillByGroup(id)
+        if (children.any { it.state == BillState.Synced }) return null
+        return Snapshot(parent, children.sortedBy { it.id })
+    }
 
     /** 当前显示的账单编辑对话框，确保同时只有一个对话框 */
     private var currentDialog: BillEditorDialog? = null
@@ -143,7 +152,7 @@ class BillWindowManager(
             }
         }
         floatingTip.destroy()
-        currentBill = null
+        displayed = null
         currentDialog?.dismissImmediately()
         currentDialog = null
     }
@@ -162,12 +171,23 @@ class BillWindowManager(
      * @param parentBill 父账单信息，用于重复账单的情况
      */
     private fun updateCurrentBill(parentBill: BillInfoModel) {
-        if (currentBill != null && currentBill?.id == parentBill.id) {
-            currentBill = parentBill
-            currentDialog?.setBillInfo(parentBill)
-            if (floatingTip.isVisible()) floatingTip.updateContent(parentBill)
-        } else if (waiting.containsKey(parentBill.id)) {
-            parentBills[parentBill.id] = parentBill
+        val id = parentBill.id
+        if (id in waiting) {
+            parentBills[id] = parentBill
+            return
+        }
+        // 删除确认一旦打开就固定原快照，迟到的合并不能授权多删一笔。
+        if (displayed?.parent?.id != id || deleteDialog != null) return
+        launch {
+            val updated = snapshot(id)
+            if (destroyed || displayed?.parent?.id != id || deleteDialog != null) return@launch
+            if (updated == null) {
+                closeChangedBill()
+            } else {
+                displayed = updated
+                currentDialog?.setBillInfo(updated.parent.copy())
+                floatingTip.updateContent(updated.parent)
+            }
         }
     }
 
@@ -177,7 +197,7 @@ class BillWindowManager(
 
     private fun processNextBill() {
         if (destroyed) return
-        currentBill = null
+        displayed = null
         currentDialog = null
         deleteDialog = null
         processing = waiting.isNotEmpty()
@@ -186,22 +206,24 @@ class BillWindowManager(
             while (!destroyed && waiting.isNotEmpty()) {
                 val id = waiting.keys.first()
                 try {
-                    val state = BillAPI.get(id)?.state
+                    val current = snapshot(id)
                     if (destroyed) return@launch
                     val queued = waiting.remove(id) ?: continue
-                    val bill = parentBills.remove(id) ?: queued
-                    if (state != BillState.Wait2Edit) continue
+                    val request = parentBills.remove(id) ?: queued
+                    if (current == null) continue
+                    val bill = current.parent
                     hashTable.put(id.toString())
-                    if (bill.auto) {
+                    if (request.auto && bill.auto) {
                         val progress = if (PrefManager.keepAliveOverlay) {
                             SaveProgressView().also { it.show(host, SaveProgressView.DEFAULT_TIMEOUT_MS) }
                         } else null
-                        BillTool.saveAutomatically(bill) {
+                        // 自动提交沿用队列移交时的最新合并字段，不经过编辑浮窗。
+                        BillTool.saveAutomatically(request) {
                             progress?.destroy()
                             processNextBill()
                         }
                     } else {
-                        processBill(bill)
+                        processBill(current)
                     }
                     return@launch
                 } catch (e: CancellationException) {
@@ -216,62 +238,48 @@ class BillWindowManager(
         }
     }
 
-    /**
-     * 处理单个账单
-     *
-     * 根据配置决定显示方式：
-     * 1. 超时时间为0 -> 直接编辑
-     * 2. 关闭自动提示 -> 直接编辑
-     * 3. 自动账单 -> 直接编辑
-     * 4. 其他情况 -> 显示浮动提示
-     *
-     * @param bill 要处理的账单
-     */
-    private fun processBill(bill: BillInfoModel) {
-        currentBill = bill
+    private fun processBill(current: Snapshot) {
+        displayed = current
         if (PrefManager.floatTimeoutOff == 0) {
             handleBillAction(Setting.FLOAT_TIMEOUT_ACTION)
-        } else {
-            showFloatingTip()
+            return
+        }
+        floatingTip.show(current.parent) { event ->
+            val action = when (event) {
+                FloatingTip.Event.Click -> Setting.FLOAT_CLICK
+                FloatingTip.Event.LongClick -> Setting.FLOAT_LONG_CLICK
+                FloatingTip.Event.Timeout -> Setting.FLOAT_TIMEOUT_ACTION
+                FloatingTip.Event.Failed -> {
+                    ToastUtils.warn(R.string.bill_window_unavailable)
+                    processNextBill()
+                    return@show
+                }
+            }
+            val shown = displayed ?: return@show
+            launch {
+                val actual = snapshot(shown.parent.id)
+                if (destroyed || displayed?.parent?.id != shown.parent.id) return@launch
+                if (actual != shown || displayed != shown) {
+                    closeChangedBill()
+                    return@launch
+                }
+                handleBillAction(action)
+            }
         }
     }
 
-    // ============ 浮动窗口UI管理 ============
-
-    // 浮动视图由 FloatingTip 负责，无需在此管理视图与移除
-
-    /**
-     * 显示浮动提示窗口
-     *
-     * 功能：
-     * 1. 显示账单金额和类型颜色
-     * 2. 显示倒计时
-     * 3. 处理用户交互（点击、长按）
-     * 4. 超时后自动进入编辑模式
-     *
-     * @param bill 要显示的账单信息
-     */
-    private fun showFloatingTip() {
-        val bill = currentBill
-        if (bill == null) {
-            Logger.w("showFloatingTip: currentBill is null")
-            processNextBill()
-            return
-        }
-        floatingTip.show(bill) { event ->
-            when (event) {
-                is FloatingTip.Event.Click -> handleBillAction(Setting.FLOAT_CLICK)
-                is FloatingTip.Event.LongClick -> handleBillAction(Setting.FLOAT_LONG_CLICK)
-                is FloatingTip.Event.Timeout -> handleBillAction(Setting.FLOAT_TIMEOUT_ACTION)
-            }
-        }
+    private fun closeChangedBill() {
+        floatingTip.dismiss()
+        currentDialog?.dismissImmediately()
+        deleteDialog?.dismissImmediately()
+        ToastUtils.warn(R.string.bill_window_changed)
+        processNextBill()
     }
 
     /**
      * 处理账单操作
      *
      * @param configKey 配置键
-     * @param bill 账单信息
      */
     private fun handleBillAction(configKey: String) {
 
@@ -290,13 +298,14 @@ class BillWindowManager(
 
         when (action) {
             FloatEvent.AUTO_ACCOUNT -> {
-                val bill = currentBill ?: return processNextBill()
+                val bill = displayed?.parent?.copy() ?: return processNextBill()
+                displayed = null
                 if (configKey == Setting.FLOAT_TIMEOUT_ACTION) {
                     BillTool.saveAutomatically(bill) { processNextBill() }
                 } else BillTool.saveBill(bill) { processNextBill() }
             }
-            FloatEvent.POP_EDIT_WINDOW -> currentBill?.let { showEditDialog() }
-            FloatEvent.NO_ACCOUNT -> currentBill?.let { deleteBill() }
+            FloatEvent.POP_EDIT_WINDOW -> showEditDialog()
+            FloatEvent.NO_ACCOUNT -> deleteBill()
         }
     }
 
@@ -306,12 +315,7 @@ class BillWindowManager(
     private fun showEditDialog() {
         currentDialog?.dismiss()
 
-        val bill = currentBill
-        if (bill == null) {
-            Logger.w("showEditDialog: currentBill is null")
-            processNextBill()
-            return
-        }
+        val bill = displayed?.parent?.copy() ?: return processNextBill()
 
         showOrContinue {
             val dialog = BaseSheetDialog.create<BillEditorDialog>(host.hostContext)
@@ -337,18 +341,17 @@ class BillWindowManager(
     }
 
     private fun deleteBill() {
-        val billId = currentBill?.id ?: 0
-        if (billId == 0L) {
-            Logger.w("deleteBill: currentBill is null")
-            processNextBill()
-            return
+        val shown = displayed ?: return processNextBill()
+        fun remove() {
+            if (displayed !== shown) return
+            displayed = null
+            launch {
+                val removed = BillAPI.removeIfCurrent(shown.parent, shown.children)
+                if (destroyed) return@launch
+                if (removed) processNextBill() else closeChangedBill()
+            }
         }
-
-        if (!PrefManager.confirmDeleteBill) {
-            launch { if (!BillAPI.removeConfirmed(billId)) ToastUtils.error(R.string.yimu_delete_failed) }
-            processNextBill()
-            return
-        }
+        if (!PrefManager.confirmDeleteBill) return remove()
 
         showOrContinue {
             val dialog = BaseSheetDialog.create<BottomSheetDialogBuilder>(host.hostContext)
@@ -356,10 +359,7 @@ class BillWindowManager(
             dialog.setTitleInt(R.string.delete_title)
             dialog.setMessage(R.string.delete_bill_message)
                 .setPositiveButton(R.string.sure_msg) { _, _ ->
-                    if (!destroyed && deleteDialog === dialog) {
-                        launch { if (!BillAPI.removeConfirmed(billId)) ToastUtils.error(R.string.yimu_delete_failed) }
-                        processNextBill()
-                    }
+                    if (!destroyed && deleteDialog === dialog) remove()
                 }
                 .setNegativeButton(R.string.cancel_msg) { _, _ ->
                     if (deleteDialog === dialog) processNextBill()
@@ -367,6 +367,4 @@ class BillWindowManager(
             dialog
         }
     }
-
-
 }

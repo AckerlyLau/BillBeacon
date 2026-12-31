@@ -152,12 +152,25 @@ class LedgerReadsTest : CoreTestBase() {
         assertFalse("omit-me" in item.toString())
     }
 
+    @Test fun writeLogLooksAheadAndContinuesFromTheFirstUnsentEntry() = runBlocking {
+        mcp.respond = { _, p ->
+            val rows = (1..4).take(p["limit"].asInt).map { obj("id" to "L$it", "summary" to "记录$it") }
+            obj("logs" to rows).toString()
+        }
+        val first = stats("write_log", "limit" to 2)
+        assertEquals(listOf("L1", "L2"), first.rows().map { it.string("id") })
+        assertEquals(2, first["nextOffset"].asInt)
+        val second = stats("write_log", "limit" to 2, "offset" to first["nextOffset"].asInt)
+        assertEquals(listOf("L3", "L4"), second.rows().map { it.string("id") })
+        assertFalse(second.has("nextOffset"))
+    }
+
     @Test fun writeLogOnlyReturnsRedactedDescriptionsAndUsableReferences() = runBlocking<Unit> {
         mcp.nextToolResponse = """{"logs":[{"write_log_id":73,"action":"add_bill","time":$start,"undone":true,
             "summary":"Bearer ${FakeYiMuMcpServer.SECRET}","before":{"opaque":"omit-me"}},
             {"id":"L2","tool_name":"update_bill","summary":"测试摘要","after":{"opaque":"omit-me"}}]}"""
         val log = stats("write_log", "limit" to 2)
-        assertEquals(obj("limit" to 2), mcp.last("list_write_log"))
+        assertEquals(obj("limit" to 3), mcp.last("list_write_log"))
         assertEquals(listOf("73", "L2"), log.rows().map { it.string("id") })
         assertEquals("add_bill", log.rows().first().string("action"))
         assertEquals(true, log.rows().first().flag("undone"))

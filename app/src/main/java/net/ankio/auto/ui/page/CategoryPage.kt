@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.http.api.CategoryAPI
 import net.ankio.auto.http.api.selectorRows
+import net.ankio.auto.autoApp
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BookSelectorDialog
@@ -49,7 +51,6 @@ import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
-import org.ezbook.server.tools.MD5HashTable
 
 /** 分类管理 —— nav_graph 宿主；参数 [ARG_BOOK_MODEL] 为账本 JSON */
 class CategoryPage : ComposePage() {
@@ -72,7 +73,8 @@ class CategoryPage : ComposePage() {
 
         override suspend fun restoreDefaults(book: BookNameModel) {
             val defaults: List<CategoryModel> = CategoryUtils().setDefaultCategory(book)
-            CategoryAPI.put(defaults, MD5HashTable.md5(Gson().toJson(defaults)))
+            check(defaults.isNotEmpty()) // 资源解析失败时不可把账本清空
+            CategoryAPI.replaceBook(book.remoteId, defaults)
         }
     }
 
@@ -88,15 +90,14 @@ class CategoryPage : ComposePage() {
             return
         }
         val viewModel = viewModel<CategoryViewModel>(factory = viewModelFactory {
-            initializer {
-                CategoryViewModel(book, Repo) { m ->
-                    when (m) {
-                        is CategoryMessage.Info -> ToastUtils.info(getString(m.res))
-                        is CategoryMessage.Error -> ToastUtils.error(getString(m.res))
-                    }
-                }
-            }
+            initializer { CategoryViewModel(book, Repo) }
         }).also { if (vm == null) { vm = it; it.refresh() } }
+        PageEventEffect(viewModel, viewModel.events) { message ->
+            when (message) {
+                is CategoryMessage.Info -> ToastUtils.info(message.res)
+                is CategoryMessage.Error -> ToastUtils.error(message.res)
+            }
+        }
         val chat = viewModel<AgentChatViewModel>(viewModelStoreOwner = requireActivity(), key = "ai_tab")
         val scope = rememberCoroutineScope()
         var checking by remember { mutableStateOf(false) }
@@ -132,8 +133,8 @@ class CategoryPage : ComposePage() {
                                 ToastUtils.info(R.string.category_ai_icons_empty)
                                 return@launch
                             }
-                            val prompt = getString(R.string.category_ai_icons_book, current.name) + "\n" +
-                                AgentSkill.ASSIGN_CATEGORY_ICONS.prompt(requireContext())
+                            val prompt = autoApp.getString(R.string.category_ai_icons_book, current.name) + "\n" +
+                                AgentSkill.ASSIGN_CATEGORY_ICONS.prompt(autoApp)
                             showIcons = chat.startIconTask(prompt)
                             if (!showIcons) ToastUtils.info(
                                 if (chat.sessionError) R.string.agent_session_error else R.string.category_ai_icons_busy

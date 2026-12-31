@@ -20,6 +20,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.tagedit.TagEditEvent
 import net.ankio.auto.ui.screen.tagedit.TagEditRepository
@@ -33,19 +34,18 @@ class TagEditPage : ComposePage() {
     override fun Content() {
         val tagId = arguments?.getLong("tagId", 0) ?: 0
         val vm = viewModel<TagEditViewModel>(factory = viewModelFactory {
-            initializer {
-                TagEditViewModel(tagId, TagEditRepository.Default) { e ->
-                    when (e) {
-                        is TagEditEvent.Saved -> {
-                            ToastUtils.info(if (e.created) R.string.tag_created_successfully else R.string.tag_updated_successfully)
-                            navigateUp()
-                        }
-                        is TagEditEvent.Error -> ToastUtils.error(e.text)
-                        TagEditEvent.LoadFailed -> { ToastUtils.error(R.string.load_tag_failed); navigateUp() }
-                    }
-                }
-            }
+            initializer { TagEditViewModel(tagId, TagEditRepository.Default) }
         })
+        PageEventEffect(vm, vm.events) { event ->
+            when (event) {
+                is TagEditEvent.Saved -> {
+                    ToastUtils.info(if (event.created) R.string.tag_created_successfully else R.string.tag_updated_successfully)
+                    navigateUp()
+                }
+                is TagEditEvent.Error -> ToastUtils.error(event.text)
+                TagEditEvent.LoadFailed -> { ToastUtils.error(R.string.load_tag_failed); navigateUp() }
+            }
+        }
         TagEditScreen(vm, onBack = ::navigateUp)
     }
 }

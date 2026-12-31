@@ -235,7 +235,7 @@ class CatalogIntegrityTest : CoreTestBase() {
         }
     }
 
-    @Test fun yimuRefreshKeepsOnlyMatchingLocalIconsAndHonorsExplicitRemoteImages() = runBlocking<Unit> {
+    @Test fun yimuRefreshKeepsMatchingPersonalIconsEvenWhenTheServerAddsAnImage() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             fun catalog(prefix: String, supplied: String = "") {
                 server.respond = { tool, _ ->
@@ -283,7 +283,9 @@ class CatalogIntegrityTest : CoreTestBase() {
             syncer.sync()
             val updated = db.categoryDao().all().filter { it.remoteBookId == "9" }
             assertEquals(chosen["olda"], updated.single { it.remoteParentId == "latesta" }.icon)
-            assertEquals("https://example.invalid/remote.png", updated.single { it.remoteParentId == "latestb" }.icon)
+            assertEquals(chosen["oldb"], updated.single { it.remoteParentId == "latestb" }.icon)
+            val sibling = db.categoryDao().all().single { it.remoteBookId == "10" && it.remoteParentId == "latestb" }
+            assertEquals("https://example.invalid/remote.png", sibling.icon)
         }
     }
 

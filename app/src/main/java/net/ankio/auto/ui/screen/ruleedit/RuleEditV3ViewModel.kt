@@ -25,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.launch
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.R
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.rule.LocalRuleCompiler
@@ -46,8 +47,9 @@ sealed interface RuleEditEvent {
 class RuleEditV3ViewModel(
     val rule: RuleModel,
     private val repo: RuleEditRepository,
-    private val onEvent: (RuleEditEvent) -> Unit,
+    onEvent: ((RuleEditEvent) -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents(onEvent)
     /** 进行中操作的提示（字符串资源），null 表示空闲 */
     var busy by mutableStateOf<Int?>(null); private set
     var runJs: ((String) -> Unit)? = null; private set
@@ -64,9 +66,9 @@ class RuleEditV3ViewModel(
     }
 
     private fun form(raw: String?): JsonObject? {
-        if (raw == null || raw == "null") { onEvent(RuleEditEvent.Toast(R.string.error_text)); return null }
+        if (raw == null || raw == "null") { events.send(RuleEditEvent.Toast(R.string.error_text)); return null }
         val fields = RuleJsBuilder.parseForm(raw)
-            ?: run { onEvent(RuleEditEvent.Toast(R.string.rule_parse_form_failed)); return null }
+            ?: run { events.send(RuleEditEvent.Toast(R.string.rule_parse_form_failed)); return null }
         // 保留规则的行为，旧表单或正则助手返回的字段不能改变忽略/记账语义。
         fields.addProperty("action", if (ignore) "ignore" else "record")
         return fields
@@ -77,7 +79,7 @@ class RuleEditV3ViewModel(
     fun save(raw: String?) {
         if (saving) return
         val f = form(raw) ?: return
-        val js = runCatching { RuleJsBuilder.ruleJs(f) }.getOrElse { onEvent(RuleEditEvent.Toast(R.string.rule_save_failed)); return }
+        val js = runCatching { RuleJsBuilder.ruleJs(f) }.getOrElse { events.send(RuleEditEvent.Toast(R.string.rule_save_failed)); return }
         rule.systemRuleName = f.get("systemRuleName").asString
         rule.struct = Gson().toJson(f)
         rule.name = f.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: rule.name
@@ -86,10 +88,10 @@ class RuleEditV3ViewModel(
         saving = true
         viewModelScope.launch {
             runCatchingExceptCancel { repo.save(rule) }
-                .onSuccess { onEvent(RuleEditEvent.Toast(R.string.js_saved, error = false)); onEvent(RuleEditEvent.Saved) }
+                .onSuccess { events.send(RuleEditEvent.Toast(R.string.js_saved, error = false)); events.send(RuleEditEvent.Saved) }
                 .onFailure {
                     saving = false
-                    onEvent(RuleEditEvent.Toast(if (rule.id > 0) R.string.rule_update_not_saved else R.string.rule_save_failed))
+                    events.send(RuleEditEvent.Toast(if (rule.id > 0) R.string.rule_update_not_saved else R.string.rule_save_failed))
                 }
         }
     }
@@ -98,12 +100,12 @@ class RuleEditV3ViewModel(
         val f = form(raw) ?: return
         val exec = runCatching {
             RuleJsBuilder.executableJs(f.get("systemRuleName").asString, f.get("testData").asString, RuleJsBuilder.ruleJs(f))
-        }.getOrElse { onEvent(RuleEditEvent.Toast(R.string.rule_test_failed)); return }
+        }.getOrElse { events.send(RuleEditEvent.Toast(R.string.rule_test_failed)); return }
         busy = R.string.js_executing
         viewModelScope.launch {
             runCatchingExceptCancel { repo.run(exec) }
-                .onSuccess { if (it.isNotBlank()) onEvent(RuleEditEvent.Result(RuleJsBuilder.pretty(it))) else onEvent(RuleEditEvent.Toast(R.string.no_rule_hint)) }
-                .onFailure { onEvent(RuleEditEvent.Toast(R.string.rule_test_failed)) }
+                .onSuccess { if (it.isNotBlank()) events.send(RuleEditEvent.Result(RuleJsBuilder.pretty(it))) else events.send(RuleEditEvent.Toast(R.string.no_rule_hint)) }
+                .onFailure { events.send(RuleEditEvent.Toast(R.string.rule_test_failed)) }
             busy = null
         }
     }
@@ -111,7 +113,7 @@ class RuleEditV3ViewModel(
     fun ai(raw: String?) {
         val f = form(raw) ?: return
         val testData = f.get("testData")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
-            ?: run { onEvent(RuleEditEvent.Toast(R.string.rule_test_data_required)); return }
+            ?: run { events.send(RuleEditEvent.Toast(R.string.rule_test_data_required)); return }
         val regex = f.get("regex")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
         busy = R.string.rule_ai_generating
         viewModelScope.launch {
@@ -122,13 +124,13 @@ class RuleEditV3ViewModel(
                 ?: r?.get("error")?.takeIf { it.isJsonPrimitive }?.asString
                     ?.let { LogPrivacy.clean(it).take(120) }
             when {
-                !reason.isNullOrBlank() -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed_with_reason, reason))
-                r == null || r.has("error") -> onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))
+                !reason.isNullOrBlank() -> events.send(RuleEditEvent.Toast(R.string.rule_ai_generate_failed_with_reason, reason))
+                r == null || r.has("error") -> events.send(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))
                 else -> {
                     r.addProperty("testData", testData)
                     r.addProperty("action", if (ignore) "ignore" else "record")
                     runJs?.invoke("webviewCallback.setData($r)")
-                    onEvent(RuleEditEvent.Toast(R.string.rule_ai_generate_success, error = false))
+                    events.send(RuleEditEvent.Toast(R.string.rule_ai_generate_success, error = false))
                 }
             }
         }

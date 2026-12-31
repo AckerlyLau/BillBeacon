@@ -156,7 +156,7 @@ object StatisticsService {
                         "count" to it.count
                     )
                 },
-                "topByFrequency" to topMerchants.sortedByDescending { it.count }.map {
+                "topByFrequency" to current.frequentShops().map {
                     mapOf(
                         "merchant" to it.shopName,
                         "amount" to it.amount,
@@ -196,8 +196,12 @@ object StatisticsService {
      * 计算同比变化百分比文本
      */
     private fun formatChange(current: Double, last: Double): String {
-        if (last == 0.0) return if (current > 0) "+100%" else "0%"
-        val change = ((current - last) / last * 100)
+        if (last == 0.0) return when {
+            current > 0 -> "+100%"
+            current < 0 -> "-100%"
+            else -> "0%"
+        }
+        val change = (current - last) / kotlin.math.abs(last) * 100
         return String.format(Locale.US, "%+.1f%%", change)
     }
 
@@ -485,7 +489,7 @@ object StatisticsService {
 
         when {
             savingsRate > 30 -> tags.add(mapOf("text" to "储蓄达人", "class" to "tag-success"))
-            savingsRate < 10 -> tags.add(mapOf("text" to "月光族", "class" to "tag-danger"))
+            totalIncome > 0 && savingsRate < 10 -> tags.add(mapOf("text" to "月光族", "class" to "tag-danger"))
         }
 
         when {

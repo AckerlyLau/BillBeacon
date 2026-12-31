@@ -92,6 +92,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertTrue(fake.calls.isEmpty())
             assertEquals("reviewed", pipe.process(remote.copy(remoteId = "wrong", type = "income"))?.reviewState)
             assertEquals(row.id, YiMuMcpAPI.pendingReviews().single().id)
+            fake.refundOrigin = row
             fake.nextToolResponse = """{"success":false,"message":"拒绝修改"}"""
             val choice = org.ezbook.server.ledger.DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
             assertFalse(YiMuMcpAPI.resolveDuplicate(fake.config(), row.id, choice).success)
@@ -131,7 +132,9 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertTrue(source > 0L)
             val trace = patch.remove("categoryTrace").asJsonObject
             assertEquals("交通", trace.str("result"))
+            assertEquals(remote.reviewBaseline(), patch.remove("baseline"))
             assertEquals("""{"category":"交通","tags":["新"]}""", patch.toString())
+            fake.refundOrigin = remote
             YiMuMcpAPI.applyReview(fake.config(), row.id)
             assertEquals(setOf("category", "id"), fake.last("update_bill").keySet())
             assertEquals("""["新"]""", fake.last("set_bill_tags")["add"].toString())
@@ -166,12 +169,14 @@ class YiMuReviewPipelineTest : CoreTestBase() {
                     ReviewSuggestion(tags = listOf("新"), fromRule = true, confidence = if (it.remoteId == "low") 0.8 else 1.0)
                 }
                 assertEquals("pending", auto.process(remote.copy(remoteId = "low"))?.reviewState)
+                fake.refundOrigin = remote.copy(remoteId = "high")
                 assertEquals("applied", auto.process(remote.copy(remoteId = "high"))?.reviewState)
-                assertEquals("set_bill_tags", fake.calls.single().first)
+                assertEquals(listOf("query_bills", "set_bill_tags"), fake.calls.map { it.first })
                 assertEquals(listOf("popup" to 0, "low" to 0), notices)
+                fake.refundOrigin = remote.copy(remoteId = "failed")
                 fake.nextToolResponse = """{"success":false}"""
                 assertEquals("pending", auto.process(remote.copy(remoteId = "failed"))?.reviewState)
-                assertEquals(listOf("popup" to 0, "low" to 0, "failed" to 2), notices)
+                assertEquals(listOf("popup" to 0, "low" to 0, "failed" to 4), notices)
             } finally { YiMuReviewPipeline.onPending = null }
         }
     }
@@ -187,14 +192,16 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertEquals("pending", check("ai", "auto_apply", rule.copy(fromRule = false, fromAi = true)).reviewState)
             assertEquals("pending", check("disabled", "auto_apply", rule, write = false).reviewState)
             assertTrue(fake.calls.isEmpty())
+            fake.refundOrigin = remote.copy(remoteId = "approved")
             assertEquals("applied", check("approved", "auto_apply", rule).reviewState)
             assertEquals("approved", fake.last("update_bill").str("id"))
-            assertEquals(1, fake.calls.size)
+            assertEquals(listOf("query_bills", "update_bill"), fake.calls.map { it.first })
         }
     }
 
     @Test fun partialManualApprovalReportsRemainingTagsAndRetriesWithoutRepeatingCategory() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.refundOrigin = remote
             fake.respond = { name, _ -> if (name == "set_bill_tags") """{"success":false}""" else null }
             val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config())) {
                 ReviewSuggestion(category = "早餐", tags = listOf("新"), fromRule = true)
@@ -209,9 +216,10 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertEquals("早餐", row.category)
             assertFalse(row.reviewData().has("category"))
             fake.respond = null
+            fake.refundOrigin = row
             pipe.applyReviewSuggestion(row.id)
             assertEquals("applied", db.externalBillDao().byId(row.id)!!.reviewState)
-            assertEquals(listOf("update_bill", "set_bill_tags", "set_bill_tags"), fake.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags", "query_bills", "set_bill_tags"), fake.calls.map { it.first })
         }
     }
 
@@ -231,6 +239,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
 
     @Test fun partialAutoApplyNotifiesOnlyTheRemainingTagChange() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.refundOrigin = remote
             fake.respond = { tool, _ -> if (tool == "set_bill_tags") """{"success":false}""" else null }
             val pipe = YiMuReviewPipeline(YiMuMcpClient(fake.config()), "auto_apply") {
                 ReviewSuggestion(category = "早餐", tags = listOf("新"), fromRule = true)
@@ -239,7 +248,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             YiMuReviewPipeline.onPending = { notices += it }
             try {
                 val result = pipe.process(remote)!!
-                assertEquals(listOf("update_bill", "set_bill_tags"), fake.calls.map { it.first })
+                assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), fake.calls.map { it.first })
                 assertEquals("pending", result.reviewState)
                 assertEquals("早餐", result.category)
                 val patch = JsonParser.parseString(result.suggestedPatchJson).asJsonObject
@@ -251,6 +260,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
 
     @Test fun cancellingAutoApplyAfterSavingStillNotifiesThePendingRow() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
+            fake.refundOrigin = remote
             val ready = CompletableDeferred<Unit>()
             val client = YiMuMcpClient(fake.config()).forSync {
                 ready.complete(Unit)
@@ -266,7 +276,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
                 job.cancelAndJoin()
                 assertTrue(job.isCancelled)
                 assertEquals(YiMuMcpAPI.pendingReviews().single(), notices.single())
-                assertTrue(fake.calls.isEmpty())
+                assertEquals(listOf("query_bills"), fake.calls.map { it.first })
             } finally { YiMuReviewPipeline.onPending = null }
         }
     }
@@ -310,14 +320,126 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertEquals("applied", corrected.reviewState)
             assertEquals("早餐", corrected.category)
             assertEquals("早餐", fake.last("update_bill").str("category"))
-            assertEquals(listOf("query_bills", "update_bill", "query_bills"), fake.calls.map { it.first })
+            assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), fake.calls.map { it.first })
             val trace = corrected.reviewTrace()!!
             assertEquals("rule", trace.method)
             assertEquals("餐饮", trace.mappedFrom)
             assertEquals("早餐", trace.mappedTo)
             assertEquals(time, db.ledgerSyncStateDao().get()?.lastBillSyncTime)
             assertEquals(listOf("2026-05-26", "2026-06-01"),
-                fake.calls.filter { it.first == "query_bills" }.map { it.second.str("start_date") })
+                fake.calls.filter { it.first == "query_bills" && !it.second.has("ids") }.map { it.second.str("start_date") })
+        }
+    }
+
+    @Test fun handEditedPendingCategoryIsRefreshedBeforeAnotherConfirmation() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config())) { ReviewSuggestion(category = "交通") }
+            val pending = pipe.process(remote)!!
+            val changed = pending.copy(category = "购物", remark = "新备注")
+            db.externalBillDao().update(changed)
+            server.refundOrigin = changed
+            val conflict = runCatching { pipe.applyReviewSuggestion(pending.id) }.exceptionOrNull()
+            assertTrue(conflict is McpException)
+            val refreshed = db.externalBillDao().pending().single()
+            assertEquals("购物", refreshed.category)
+            assertEquals("购物", refreshed.reviewData()["baseline"].str("category"))
+            assertEquals("交通", refreshed.reviewData().str("category"))
+            assertEquals(listOf("query_bills"), server.calls.map { it.first })
+            pipe.applyReviewSuggestion(refreshed.id)
+            val saved = db.externalBillDao().byId(pending.id)!!
+            assertEquals("交通", saved.category)
+            assertEquals("新备注", saved.remark)
+            assertEquals(setOf("id", "category"), server.last("update_bill").keySet())
+        }
+    }
+
+    @Test fun completedChangeDoesNotWriteAgainAndMissingBillCannotStayPending() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config())) { ReviewSuggestion(category = "交通") }
+            val done = pipe.process(remote)!!
+            server.refundOrigin = done.copy(category = "交通", remark = "最新")
+            pipe.applyReviewSuggestion(done.id)
+            assertEquals(listOf("query_bills"), server.calls.map { it.first })
+            assertEquals("最新", db.externalBillDao().byId(done.id)!!.remark)
+            assertEquals("applied", db.externalBillDao().byId(done.id)!!.reviewState)
+            val pending = pipe.process(remote.copy(remoteId = "gone"))!!
+            server.refundOrigin = pending
+            server.nextToolResponse = """{"success":false,"message":"账单不存在"}"""
+            assertTrue(runCatching { pipe.applyReviewSuggestion(pending.id) }.isFailure)
+            assertNull(db.externalBillDao().byId(pending.id))
+            assertTrue(db.externalBillDao().pending().isEmpty())
+        }
+    }
+
+    @Test fun exactEmptyPageDuringPreflightRemovesTheStaleSuggestionWithoutWriting() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config())) { ReviewSuggestion(category = "交通") }
+            val pending = pipe.process(remote)!!
+            server.nextToolResponse = """{"matched_count":0,"bills":[]}"""
+            assertTrue(runCatching { pipe.applyReviewSuggestion(pending.id) }.isFailure)
+            assertNull(db.externalBillDao().byId(pending.id))
+            assertEquals(listOf("query_bills"), server.calls.map { it.first })
+        }
+    }
+
+    @Test fun incomeOverrideKeepsWholePathAndConcurrentUnrelatedEdits() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config())) { ReviewSuggestion(category = "补贴") }
+            val pending = pipe.process(remote.copy(type = "income", category = "其他"))!!
+            server.refundOrigin = pending.copy(account = "新账户", remark = "新备注")
+            pipe.applyReviewSuggestion(pending.id, "工资 - 奖金")
+            val patch = server.last("update_bill")
+            assertEquals("工资 - 奖金", patch.str("category"))
+            assertEquals(setOf("id", "category"), patch.keySet())
+            val updated = db.externalBillDao().byId(pending.id)!!
+            assertEquals("新账户", updated.account)
+            assertEquals("新备注", updated.remark)
+        }
+    }
+
+    @Test fun endpointChangeDuringDuplicateAnalysisCannotCreateALinkEvenWithoutWriting() = runBlocking<Unit> {
+        val id = db.billInfoDao().insert(local)
+        val before = db.billInfoDao().queryId(id)
+        val previous = YiMuEndpoint.lastChange
+        FakeYiMuMcpServer().use { server ->
+            val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config()), allowWrite = false) {
+                YiMuEndpoint.lastChange = { 1L }
+                ReviewSuggestion(remote.category, fromRule = true)
+            }
+            try {
+                assertTrue(runCatching { pipe.process(remote) }.exceptionOrNull() is McpException)
+                assertEquals(1L, YiMuEndpoint.lastChange())
+                assertEquals(before, db.billInfoDao().queryId(id))
+                assertTrue(db.mcpWriteAuditDao().activeForBill(id).isEmpty())
+                assertNull(db.externalBillDao().find(remote.source, remote.remoteId))
+                assertTrue(server.calls.isEmpty())
+            } finally {
+                YiMuEndpoint.lastChange = previous
+            }
+        }
+    }
+
+    @Test fun analysisCannotOverwriteAChangedMirrorOrSwitchEndpoints() = runBlocking<Unit> {
+        val dao = db.externalBillDao()
+        val previous = YiMuEndpoint.lastChange
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            val changed = remote.copy(category = "新分类", remark = "手改")
+            val concurrent = YiMuReviewPipeline(client, "auto_apply") {
+                dao.upsert(changed)
+                ReviewSuggestion("交通", fromRule = true)
+            }
+            assertNull(concurrent.process(remote))
+            assertEquals("新分类", dao.find(remote.source, remote.remoteId)?.category)
+            try {
+                val switched = YiMuReviewPipeline(client) {
+                    YiMuEndpoint.lastChange = { 1L }
+                    ReviewSuggestion("交通")
+                }
+                assertNull(switched.process(remote.copy(remoteId = "other")))
+                assertNull(dao.find(remote.source, "other"))
+            } finally { YiMuEndpoint.lastChange = previous }
+            assertTrue(server.calls.isEmpty())
         }
     }
 }

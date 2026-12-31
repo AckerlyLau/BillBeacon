@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BookNameAPI
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.BookIconResolver
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.utils.PrefManager
@@ -68,8 +69,9 @@ data class BookEditResult(val success: Boolean, val message: Int)
 class BookEditViewModel(
     private val initial: BookNameModel?,
     private val repo: BookEditRepository = BookEditRepository.Default,
-    private val onResult: (BookEditResult) -> Unit = {},
+    onResult: ((BookEditResult) -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents(onResult)
     val isEditing = initial != null
     var name by mutableStateOf(initial?.name.orEmpty()); private set
     var icon by mutableStateOf(initial?.icon.orEmpty()); private set
@@ -110,7 +112,7 @@ class BookEditViewModel(
         if (recommending || saving) return
         nameError = validateBookName(name)
         nameError?.let {
-            onResult(BookEditResult(false, it))
+            events.send(BookEditResult(false, it))
             return
         }
         val current = name.trim()
@@ -151,7 +153,7 @@ class BookEditViewModel(
                 isEditing -> R.string.book_update_failed
                 else -> R.string.book_create_failed
             }
-            onResult(BookEditResult(result.isSuccess, message))
+            events.send(BookEditResult(result.isSuccess, message))
         }
     }
 }

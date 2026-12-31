@@ -80,13 +80,13 @@ object YiMuMcpAPI {
     suspend fun linkedLocalBills(remoteId: String, endpointChangedAt: Long = 0L): List<BillInfoModel> =
         Db.get().mcpWriteAuditDao().contexts(listOf(remoteId), endpointChangedAt).map { it.local }
 
-    /** 忽略冲突仅在本地结案，与未修改一木内容的「保留一木」共用同一把锁。 */
+    /** 仅忽略提示，离线可用，不据此确认一木关联。 */
     suspend fun ignoreDuplicate(
         config: YiMuMcpConfig, externalBillId: Long, snapshot: DuplicateSnapshot,
         options: LedgerSyncOptions = LedgerSyncOptions(),
-    ): LedgerSyncResult = resolveDuplicate(
-        config, externalBillId, DuplicateResolution.KEEP_REMOTE, options, snapshot = snapshot,
-    )
+    ): LedgerSyncResult = reviewGate.withLock {
+        YiMuRemoteBills(config).ignore(externalBillId, snapshot, options)
+    }
 
     suspend fun resolveDuplicate(
         config: YiMuMcpConfig, externalBillId: Long, resolution: DuplicateResolution,
@@ -117,6 +117,10 @@ object YiMuMcpAPI {
     suspend fun matchRefund(bill: BillInfoModel, config: YiMuMcpConfig) = YiMuSyncBatch.run {
         RefundMatchTool().match(bill, refundCandidates(bill, config, manual = false), config)
     }
+
+    /** 重新打开草稿只读取已选原单，不能从镜像重新签发选择凭据。 */
+    suspend fun refundOrigin(remoteId: String, endpointChangedAt: Long) =
+        Db.get().externalBillDao().find("yimu_mcp", remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
 
     fun refundFingerprint(row: ExternalBillModel): String = row.selectionFingerprint()
 

@@ -28,6 +28,7 @@ import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookBillModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.ExternalLedger
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerChannel
@@ -137,7 +138,8 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
             ?: return LedgerSyncResult.failed(CurrencyService.MISSING_RATE)
         val fee = projectAmount(billInfoModel.fee, billInfoModel.currency, base)
             ?: return LedgerSyncResult.failed(CurrencyService.MISSING_RATE)
-        val source = billInfoModel.copy(money = amount, fee = fee, currency = "")
+        val normalized = billInfoModel.standaloneRefund(settings)
+        val bill = normalized.copy(money = amount, fee = fee, currency = "")
         val id = billInfoModel.id
         if (id > 0) {
             if (YiMuSyncBatch.detached(id)) {
@@ -159,20 +161,12 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                 ) {
                     return LedgerSyncResult(true, LedgerChannel.MCP, link.remoteBillId)
                 }
-                if (!settings.enabled || !settings.silentWrite || source.type !in listOf(BillType.Expend, BillType.Income)) {
+                if (!settings.enabled || !settings.silentWrite || normalized.type !in listOf(BillType.Expend, BillType.Income)) {
                     return LedgerSyncResult.failed("已有一木账单，请在一木中修改或启用 MCP 静默更新", LedgerChannel.MCP)
                 }
-                return updateExisting(settings, source, link.remoteBillId, options)
+                return updateExisting(settings, normalized, link.remoteBillId, options)
             }
         }
-        val bill = if (billInfoModel.type == BillType.IncomeRefund) {
-            val tag = settings.refundTag.ifBlank { "退款" }
-            source.copy(
-                type = BillType.Income, cateName = settings.refundCategory.ifBlank { "退款" },
-                remark = "退款 ${billInfoModel.remark}".trim(),
-                tags = (billInfoModel.getTagList() + tag).distinct().joinToString(","),
-            )
-        } else source
         if (bill.type !in listOf(BillType.Expend, BillType.Income, BillType.Transfer, BillType.ExpendRepayment)) {
             return LedgerSyncResult.failed("一木暂不支持该账单类型")
         }
@@ -225,7 +219,9 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         settings: YiMuMcpConfig, bill: BillInfoModel, remoteId: String, options: LedgerSyncOptions,
     ): LedgerSyncResult = try {
         val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
-        client.updateLinkedBill(remoteId, bill.id, bill.asInput(), options.featureAssetManage)
+        val target = client.originalForUpdate(remoteId)
+        val input = bill.asInput().forTarget(bill, target, SettingUtils.baseCurrency())
+        client.updateLinkedBill(remoteId, bill.id, input, options.featureAssetManage, target)
         LedgerSyncResult(true, LedgerChannel.MCP, remoteId)
     } catch (e: McpException) {
         ServerLog.w("YiMu update localBillId=${bill.id} ${e.diagnostic()} failure=${e.toolFailure}${e.logDetail(settings.token)}")
@@ -330,4 +326,28 @@ internal fun BillInfoModel.asInput(): BillInput {
         notBudget = hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
         currency = if (currency.isBlank()) "" else currencyCode(),
     )
+}
+
+/** 未关联原消费的退款走普通收入，首次写入、重试和疑重处理保持同一表示。 */
+internal fun BillInfoModel.standaloneRefund(config: YiMuMcpConfig): BillInfoModel {
+    if (type != BillType.IncomeRefund || extendData.isNotBlank()) return this
+    return copy(
+        type = BillType.Income, cateName = config.refundCategory.ifBlank { "退款" },
+        remark = "退款 $remark".trim(),
+        tags = (getTagList() + config.refundTag.ifBlank { "退款" }).distinct().joinToString(","),
+    )
+}
+
+/** update_bill 没有币种参数，传入金额必须使用目标单的币种。 */
+internal fun BillInput.forTarget(
+    source: BillInfoModel, target: ExternalBillModel, base: String,
+): BillInput {
+    val targetCode = target.currency.trim().ifBlank { base }
+    val amount = when {
+        targetCode.equals(base, true) -> projectAmount(source.money, source.currency, base)
+            ?: throw McpException(McpException.Kind.TOOL, CurrencyService.MISSING_RATE)
+        targetCode.equals(currency.ifBlank { base }, true) -> source.money
+        else -> throw McpException(McpException.Kind.TOOL, "账单币种不一致，请在一木中核对")
+    }
+    return copy(amount = amount, currency = target.currency)
 }

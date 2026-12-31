@@ -5,6 +5,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import org.ezbook.server.ai.tools.CategoryTool
+import org.ezbook.server.analysis.resolveBookByNameOrDefault
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -30,7 +32,6 @@ import org.ezbook.server.ledger.yimu.withFingerprint
 import org.ezbook.server.ledger.yimu.withOrigin
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.tools.projectAmount
 import org.ezbook.server.tools.roundAmount
 import java.math.RoundingMode
 
@@ -41,6 +42,8 @@ class RefundExecutor(
     companion object {
         const val B = "strategy_b_tag_income"
         const val A = org.ezbook.server.ledger.yimu.ADJUST_ORIGIN
+        internal const val UNVERIFIED_INCOME = "退款收入写入结果待核实，请在一木核对，勿重复入账"
+        private const val DIFFERENT_CURRENCY = "原单和退款须为同一本位币，请核对币种后重新选择"
         private const val PREVIOUS_INCOME = "已有退款收入，沿用策略 B 保留原单"
         private const val DELETE_REFUSED = "一木拒绝删除原单，已回退策略 B"
         fun strategy(config: YiMuMcpConfig) = if (config.refundStrategy in listOf("strategy_a", A)) A else B
@@ -71,12 +74,12 @@ class RefundExecutor(
             // 未关联的退款是普通收入。统一由账本适配器按币种快照换算一次。
             return fallback()
         }
-        if (bill.currency.isNotBlank() && projectAmount(bill.money, bill.currency, SettingUtils.baseCurrency()) != bill.money) {
-            return failed("请先按本币确认退款金额")
-        }
+        if (ongoing?.errorMessage == UNVERIFIED_INCOME) return failed(UNVERIFIED_INCOME)
+        val base = SettingUtils.baseCurrency()
         if (!config.enabled || !config.silentWrite) return failed("原单退款需要一木 MCP 静默写入，请开启后重试")
         val target = db.externalBillDao().find("yimu_mcp", bill.extendData)?.takeIf { it.belongsToEndpoint(boundary) }
             ?: return failed("未找到原消费，请刷新后重新选择")
+        if (!RefundEligibility.acceptsCurrency(bill, target, base)) return failed(DIFFERENT_CURRENCY)
         val choice = ongoing ?: previous.firstOrNull { it.status in setOf("suggested", "failed") }
         if (choice != null && boundary > 0 && choice.createdAt <= boundary) {
             return failed("一木连接已更换，请重新选择原消费")
@@ -85,7 +88,7 @@ class RefundExecutor(
                 choice.hasSelection && !choice.matchesProof(target))) {
             return failed("原单已变更，请核对后重新选择")
         }
-        if (!RefundDetector.isRefundSignal(bill) || !target.eligible(bill)) return failed("原单不可退款或可退余额不足，请重新选择")
+        if (!RefundDetector.isRefundSignal(bill) || !target.eligible(bill, base)) return failed("原单不可退款或可退余额不足，请重新选择")
         val linkedIncome = db.mcpWriteAuditDao().activeForBill(bill.id, boundary).firstOrNull()
         if (linkedIncome != null && ongoing == null) return failed("已有退款收入，请核对原单")
         val applied = matches.byTarget(target.remoteId).filter {
@@ -103,11 +106,11 @@ class RefundExecutor(
             match = match.copy(strategy = B, reason = "${match.reason} $PREVIOUS_INCOME".trim())
         }
 
-        suspend fun stillCurrent() = isCurrent?.invoke() != false &&
+        suspend fun stillCurrent() = isCurrent?.invoke() != false && SettingUtils.baseCurrency() == base &&
             (choice?.hasSelection != true || db.billInfoDao().queryId(bill.id)?.let {
-                it.extendData == bill.extendData && it.money == bill.money && it.type == bill.type
+                it.extendData == bill.extendData && it.money == bill.money && it.type == bill.type && it.currency == bill.currency
             } == true) && db.externalBillDao().find("yimu_mcp", bill.extendData)?.let {
-                it.belongsToEndpoint(boundary) && it.sameVersion(target) && it.eligible(bill)
+                it.belongsToEndpoint(boundary) && it.sameVersion(target) && it.eligible(bill, base)
             } == true
 
         suspend fun save(state: String, error: String = "") {
@@ -122,18 +125,21 @@ class RefundExecutor(
         val label = if (partial) config.partialRefundTag.ifBlank { "部分退款" } else config.refundDoneTag.ifBlank { "已退款" }
         var firstDone = ongoing != null
         var verified = false
+        var addingIncome = false
         return try {
             val connection = YiMuConnection.client(config)
             val remote = connection.readOne(target.remoteId)
+            if (!RefundEligibility.acceptsCurrency(bill, remote, base)) return failed(DIFFERENT_CURRENCY)
             val amount = if (firstDone && match.strategy == A) net else expectedNet
-            if (!remote.matchesSelection(target, amount, applied) || !stillCurrent()) {
+            if (!remote.matchesSelection(target, amount, applied, base) || !stillCurrent()) {
                 return failed("原单已变更，请核对后重新选择")
             }
             // 仅按本地累计冲减还原财务口径。原单备注、分类、账户和标签均沿用写前查询的新值。
             val original = listOf(remote.remark, remote.remark.take(100), remote.category, remote.subCategory,
                 remote.bookName, remote.account, remote.toAccount)
             val client = connection.forSync(::stillCurrent, ReceiptIdFilter(bill, original))
-            val annotated = if (firstDone) remote.remark else "${remote.remark} [部分退款¥$refund]".trim()
+            val unit = if (base == "CNY") "¥" else "$base "
+            val annotated = if (firstDone) remote.remark else "${remote.remark} [部分退款$unit$refund]".trim()
             val tagged = McpJsonRpc.gson.toJson((remote.tagNames() + label.trim()).distinct())
             verified = true
             if (match.strategy == A && !partial) {
@@ -156,7 +162,14 @@ class RefundExecutor(
             }
             if (!removed) {
                 if (match.strategy == A) tag(client, target, true, bill.id)
-                else if (linkedIncome == null) client.addBill(income(bill, remote), bill.id)
+                else if (linkedIncome == null) {
+                    val input = income(bill, remote)
+                    // 非幂等新增先持久化待核实。取消、断连或本地回执落库失败时不得自动重发。
+                    save("confirmed", UNVERIFIED_INCOME)
+                    addingIncome = true
+                    client.addBill(input, bill.id)
+                    addingIncome = false
+                }
             }
             val digest = applied.firstNotNullOfOrNull { it.originDigest } ?: target.consumptionDigest()
             withContext(NonCancellable) {
@@ -181,6 +194,9 @@ class RefundExecutor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val rejected = e is McpException && (e.safeToFallback || e.kind == McpException.Kind.AUTH ||
+                e.kind == McpException.Kind.TOOL && e.toolFailure != McpException.ToolFailure.TARGET_MISMATCH)
+            if (addingIncome && !rejected) return failed(UNVERIFIED_INCOME)
             val error = (e as? McpException)?.message ?: "一木退款失败，请检查连接或原单后重试"
             if (verified) save(if (firstDone) "confirmed" else "failed", error)
             ServerLog.w("YiMu refund failed localBillId=${bill.id} completedFirst=$firstDone")
@@ -190,12 +206,12 @@ class RefundExecutor(
 
     /** 远端 amount 已扣 A，B 的退款收入不改变支出。累计退款可能只记录于本地。 */
     private fun ExternalBillModel.matchesSelection(
-        target: ExternalBillModel, expectedNet: Double, applied: List<RefundMatchModel>,
+        target: ExternalBillModel, expectedNet: Double, applied: List<RefundMatchModel>, base: String,
     ): Boolean {
         if (isExcluded || money != expectedNet || applied.any { it.matchType == "full" }) return false
         val external = (target.refundedAmount - applied.sumOf { it.refundAmount }).roundAmount()
         if (external < 0 || refundedAmount != external && refundedAmount != target.refundedAmount.roundAmount()) return false
-        return copy(money = target.money, refundedAmount = target.refundedAmount).sameVersion(target)
+        return copy(money = target.money, refundedAmount = target.refundedAmount).sameVersion(target, base)
     }
 
     private suspend fun tag(client: YiMuMcpClient, target: ExternalBillModel, partial: Boolean, id: Long): WriteResult {
@@ -204,9 +220,13 @@ class RefundExecutor(
     }
 
     private suspend fun income(bill: BillInfoModel, target: ExternalBillModel): BillInput {
-        val book = target.bookName.ifBlank { bill.bookName }
-        val bookId = db.bookNameDao().load().find { it.name == book }?.remoteId
-        val category = db.categoryDao().getByName(bookId, BillType.Income.name, config.refundCategory)?.name ?: "其他"
+        val book = target.bookName.ifBlank { resolveBookByNameOrDefault(bill.bookName).name }
+        val books = db.bookNameDao().load()
+        val bookId = books.find { it.name == book }?.remoteId ?: "".takeIf { books.isEmpty() }
+        val categories = bookId?.let { db.categoryDao().loadByBookAndType(it, BillType.Income.name) }.orEmpty()
+        // 一木的收入只有 category 字段，子类也须按完整路径作为一个名称发送。
+        val category = CategoryTool.resolveCategoryPath(config.refundCategory, categories)
+            ?: CategoryTool.fallbackCategory(CategoryTool.categoryPaths(categories)) ?: "其他"
         val summary = target.remark.ifBlank { target.category }.take(100)
         return BillInput("income", bill.money, bill.time, category, book = book,
             account = bill.accountNameFrom.ifBlank { bill.accountNameTo },

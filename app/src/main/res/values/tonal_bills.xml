@@ -9,4 +9,7 @@
     <string name="tonal_bill_ai">AI suggestion</string>
     <string name="tonal_bill_match">Same amount · %1$d s apart</string>
     <string name="tonal_bill_time_gap">%1$d s apart</string>
+    <string name="bill_window_changed">Bill changed. Review it in the buffer.</string>
+    <string name="bill_window_unavailable">Could not show the overlay. Review this bill in the buffer.</string>
+    <string name="export_settings_changed">Export settings changed. Export stopped.</string>
 </resources>

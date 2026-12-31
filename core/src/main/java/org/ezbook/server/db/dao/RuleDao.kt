@@ -102,6 +102,14 @@ interface RuleDao {
     suspend fun updateFlags(id: Int, enabled: Boolean, autoRecord: Boolean): Int
 
     // 批量更新所有规则的自动记账标记（全局开关切换时使用）
+    @Query("""
+        UPDATE RuleModel SET enabled=0 WHERE id=(
+            SELECT id FROM RuleModel WHERE app=:app AND name=:name AND (:type='' OR type=:type)
+            ORDER BY enabled DESC, creator='user' DESC, id DESC LIMIT 1
+        )
+    """)
+    suspend fun disableExact(app: String, name: String, type: String): Int
+
     @Query("UPDATE RuleModel SET autoRecord = :autoRecord")
     suspend fun updateAllAutoRecord(autoRecord: Boolean)
 

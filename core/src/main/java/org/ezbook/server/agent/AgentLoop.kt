@@ -79,17 +79,21 @@ class AgentLoop(
         var step = 0
         var recovered = false
         var emergency = false
+        var ruleReady = false
+        var writeReady = false
         while (step < maxSteps) {
             var body = context.payload(native)
             var estimate = body.promptEstimate()
             if (emergency || contextManager.calibrated(profile, estimate) >= profile.compactTriggerTokens) {
-                context.foldTools()
+                val previousEstimate = estimate
+                context.foldTools(emergency)
                 context.compact(native)?.let {
                     contextManager.reset()
                     emit(it)
                 }
                 body = context.payload(native)
                 estimate = body.promptEstimate()
+                if (emergency && estimate >= previousEstimate) throw AiFailure("context_overflow")
                 emergency = false
             }
             emit(AgentEvent.ContextUsage(contextManager.calibrated(profile, estimate), profile.contextLength, false))
@@ -151,6 +155,9 @@ class AgentLoop(
             var rulePlan: RuleChangePlan? = null
             var writePlan: LedgerWritePlan? = null
             for (request in requests) {
+                val proposal = request.name == PROPOSE || request.name == PROPOSE_WRITES
+                // 最后一次模型回复后没有机会再使用查询结果，提案仍可直接生成卡片。
+                if (step == maxSteps && !proposal) continue
                 if (++used > maxSteps) throw AiFailure("limit")
                 val label = toolLabels[request.name] ?: context.icons?.labels?.get(request.name)
                 // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
@@ -178,14 +185,26 @@ class AgentLoop(
                     results.add("""{"error":"validation","field":"type","retry":true}""")
                     continue
                 }
-                // 同一步可同时有两种提案，每种保留首份通过校验的预览，处理完全部调用再交给界面。
-                rulePlan = rulePlan ?: result.plan
-                writePlan = writePlan ?: result.writePlan
+                if (!ruleReady) rulePlan = rulePlan ?: result.plan
+                if (!writeReady) writePlan = writePlan ?: result.writePlan
                 results.add(result.content)
             }
-            if (requests.isEmpty() || rulePlan != null || writePlan != null) {
-                rulePlan?.let { emit(AgentEvent.PlanReady(it)) }
-                writePlan?.let { emit(AgentEvent.WritePlanReady(it)) }
+            // 先交付每类首份有效预览。并行调用的错误仍传回模型，不让重试吞掉或覆盖已有卡片。
+            rulePlan?.let {
+                emit(AgentEvent.PlanReady(it))
+                ruleReady = true
+            }
+            writePlan?.let {
+                emit(AgentEvent.WritePlanReady(it))
+                writeReady = true
+            }
+            val delivered = rulePlan != null || writePlan != null
+            val retry = delivered && results.size > 1 && results.any { content ->
+                val value = JsonParser.parseString(content)
+                value.isJsonObject && value.asJsonObject.has("error")
+            }
+            val finalCard = (delivered && !retry) || (step == maxSteps && (ruleReady || writeReady))
+            if (requests.isEmpty() || finalCard) {
                 emit(AgentEvent.Finished)
                 return@flow
             }

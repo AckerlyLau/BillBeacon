@@ -117,8 +117,10 @@ class AssetsMap {
         if (useAi && (askFrom.isNotBlank() || askTo.isNotBlank()) &&
             SettingUtils.featureAiAvailable() && SettingUtils.aiAssetMapping()) {
             AssetTool().execute(askTo, askFrom, billInfoModel.app, billInfoModel.type)?.let { json ->
-                if (askFrom.isNotBlank()) billInfoModel.accountNameFrom = json.safeGetString("asset2").ifBlank { rawFrom }
-                if (askTo.isNotBlank()) billInfoModel.accountNameTo = json.safeGetString("asset1").ifBlank { rawTo }
+                val names = AssetTool.usableNames(Db.get().assetsDao().load())
+                fun mapped(key: String, raw: String) = json.safeGetString(key).trim().takeIf { it in names } ?: raw
+                if (askFrom.isNotBlank()) billInfoModel.accountNameFrom = mapped("asset2", rawFrom)
+                if (askTo.isNotBlank()) billInfoModel.accountNameTo = mapped("asset1", rawTo)
             }
         }
         ServerLog.d("资产映射完成: type=${billInfoModel.type}")
@@ -194,7 +196,7 @@ class AssetsMap {
     /**
      * 基于卡号的资产匹配（纯函数，无数据库与日志依赖，便于单元测试）
      *
-     * 只认卡号这一个强信号：账户名中 4 位及以上的数字，在资产名中原样出现。
+     * 只认卡号这一个强信号：双方最后一段至少 4 位的数字取末四位。
      * 文本相似度匹配已移除——它把"付""中国"这类通用字的巧合重叠当成同一个资产，
      * 猜错会静默记错账，代价远大于省下一次手动映射。名字对不上就交给空映射占位符。
      *
@@ -204,12 +206,14 @@ class AssetsMap {
      */
     internal fun findByCardNumber(assets: List<AssetsModel>, accountName: String): String? {
         // 少于 4 位的数字（如"1号店""建行2"）不足以标识一张卡
-        val number = Regex("\\d{4,}").find(accountName)?.value ?: return null
+        val digits = Regex("""\d{4,}""")
+        fun tail(value: String) = digits.findAll(value).lastOrNull()?.value?.takeLast(4)
+        val number = tail(accountName) ?: return null
 
         // 不同银行的卡尾号可能相同，双方都能识别出银行名时要求一致
         val inputBank = extractBankName(accountName)
         val matched = assets.filter { candidate ->
-            if (!candidate.name.contains(number)) return@filter false
+            if (tail(candidate.name) != number) return@filter false
             val candidateBank = extractBankName(candidate.name)
             inputBank == null || candidateBank == null || candidateBank == inputBank
         }

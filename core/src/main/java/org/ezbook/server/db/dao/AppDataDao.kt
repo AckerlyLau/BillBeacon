@@ -86,7 +86,7 @@ interface AppDataDao {
           AND id NOT IN (SELECT appDataId FROM BillInfoModel WHERE appDataId>0)
           AND id NOT IN (
               SELECT COALESCE(CAST(json_extract(suggestedPatchJson, '$.appDataId') AS INTEGER), 0)
-              FROM external_bill WHERE ($OPEN_REVIEW OR reviewState IN ('applied','ignored'))
+              FROM external_bill WHERE ($OPEN_REVIEW OR reviewState IN ('applied','ignored','reviewed'))
                 AND json_valid(suggestedPatchJson)
           )
     """)

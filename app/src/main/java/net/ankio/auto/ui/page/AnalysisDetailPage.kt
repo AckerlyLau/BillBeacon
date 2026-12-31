@@ -28,7 +28,6 @@ import android.util.Base64
 import android.view.View
 import android.webkit.WebView
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.lifecycleScope
@@ -43,10 +42,12 @@ import net.ankio.auto.http.api.AnalysisTaskAPI
 import net.ankio.auto.http.api.BillAPI
 import androidx.compose.ui.graphics.asAndroidBitmap
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.autoApp
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.analysis.AnalysisDetailScreen
 import net.ankio.auto.ui.screen.analysis.AnalysisDetailViewModel
 import net.ankio.auto.ui.screen.analysis.ReportBranding
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.utils.LoadingUtils
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
@@ -60,7 +61,6 @@ import java.util.Locale
 class AnalysisDetailPage : ComposePage() {
     private val taskId get() = arguments?.getLong("task_id", -1) ?: -1
     private var webView: WebView? = null
-    private var vm: AnalysisDetailViewModel? = null
 
     init {
         // 导出长图需在创建任何 WebView 前开启
@@ -70,19 +70,21 @@ class AnalysisDetailPage : ComposePage() {
     @Composable
     override fun Content() {
         DisposableEffect(Unit) { onDispose { webView = null } }
+        val id = taskId
         val model = viewModel<AnalysisDetailViewModel>(factory = viewModelFactory {
             initializer {
-                AnalysisDetailViewModel(taskId, { AnalysisTaskAPI.getTaskById(it) }, { st, en, p ->
+                AnalysisDetailViewModel(id, { AnalysisTaskAPI.getTaskById(it) }, { st, en, p ->
                     val config = if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig().analysisLedger() else null
                     BillAPI.summary(st, en, p, config, PrefManager.baseCurrency)?.let { com.google.gson.Gson().toJsonTree(it).asJsonObject }
                 }) {
-                    ReportBranding(appLogoBase64(), getString(R.string.app_name),
+                    ReportBranding(appLogoBase64(), autoApp.getString(R.string.app_name),
                         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date()))
                 }.also { it.load() }
             }
-        }).also { vm = it }
-        LaunchedEffect(model.error) {
-            model.error?.let { ToastUtils.error(getString(it)); navigateUp() }
+        })
+        PageEventEffect(model, model.errors) {
+            ToastUtils.error(it)
+            navigateUp()
         }
         AnalysisDetailScreen(model, onBack = ::navigateUp, onShare = ::share, configureWeb = { wv -> webView = wv },
             onShareImage = ::shareImage)
@@ -135,13 +137,13 @@ class AnalysisDetailPage : ComposePage() {
         }
         startActivity(Intent.createChooser(intent, getString(R.string.analysis_share_title)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
-
-    private fun appLogoBase64(): String = runCatching {
-        val d = requireContext().getDrawable(R.mipmap.ic_launcher) ?: return ""
-        val bmp = createBitmap(d.intrinsicWidth, d.intrinsicHeight)
-        Canvas(bmp).also { d.setBounds(0, 0, it.width, it.height); d.draw(it) }
-        val os = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, os)
-        "data:image/png;base64," + Base64.encodeToString(os.toByteArray(), Base64.NO_WRAP)
-    }.getOrDefault("")
 }
+
+private fun appLogoBase64(): String = runCatching {
+    val d = autoApp.getDrawable(R.mipmap.ic_launcher) ?: return ""
+    val bmp = createBitmap(d.intrinsicWidth, d.intrinsicHeight)
+    Canvas(bmp).also { d.setBounds(0, 0, it.width, it.height); d.draw(it) }
+    val os = ByteArrayOutputStream()
+    bmp.compress(Bitmap.CompressFormat.PNG, 100, os)
+    "data:image/png;base64," + Base64.encodeToString(os.toByteArray(), Base64.NO_WRAP)
+}.getOrDefault("")

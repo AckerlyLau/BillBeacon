@@ -303,4 +303,23 @@ class RefundSelectionTest : CoreTestBase() {
             assertTrue(b.business().isEmpty())
         } }
     }
+
+    @Test fun originCurrencyBindsSelectionAndOldDraftStillRequiresAnEligibleReread() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val selected = server.select("示例午餐")
+            val foreign = selected.copy(currency = "USD")
+            assertNotEquals(YiMuMcpAPI.refundFingerprint(selected), YiMuMcpAPI.refundFingerprint(foreign))
+            assertEquals(0L, save(draft.copy(currency = "USD"), selected))
+            val saved = bills.queryId(save(draft, selected))!!
+            val pending = matches.byLocalBill(saved.id).single()
+            val oldProof = with(selected) { fingerprint(remoteId, type, money, refundedAmount, time) }
+            matches.update(pending.copy(reason = "selection-v3:$oldProof|"))
+            server.refundOrigin = foreign
+            blocked(saved, server.config())
+            assertTrue(server.business().isEmpty())
+            server.refundOrigin = selected.copy(currency = "CNY")
+            assertTrue(YiMuMcpAPI.executeRefund(saved, server.config().copy(refundStrategy = "strategy_a")).success)
+            assertEquals(listOf("delete_bill"), server.business())
+        }
+    }
 }

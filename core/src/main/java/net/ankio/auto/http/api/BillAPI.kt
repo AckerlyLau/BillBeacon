@@ -23,9 +23,11 @@ import net.ankio.auto.ui.models.OrderGroup
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.refund.RefundExecutor
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.analysis.AnalysisLedger
 import org.ezbook.server.ledger.yimu.YiMuEndpoint
+import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.analysis.StatisticsService
 import org.ezbook.server.analysis.PeriodFigures
 import org.ezbook.server.tools.roundAmount
@@ -97,16 +99,27 @@ object BillAPI {
 
     suspend fun removeIfCurrent(expected: BillInfoModel): Boolean = delete(expected.id, expected)
 
-    private suspend fun delete(id: Long, expected: BillInfoModel?): Boolean = coreCall(false) {
+    suspend fun removeIfCurrent(expected: BillInfoModel, children: List<BillInfoModel>): Boolean =
+        delete(expected.id, expected, children)
+
+    private suspend fun delete(
+        id: Long, expected: BillInfoModel?, children: List<BillInfoModel>? = null,
+    ): Boolean = coreCall(false) {
         if (id <= 0) return@coreCall false
         val db = Db.get()
-        db.withTransaction {
+        val removed = db.withTransaction {
             val bills = db.billInfoDao()
-            if (expected != null && bills.queryId(id) != expected) return@withTransaction false
-            if (bills.deleteId(id) != 1) return@withTransaction false
+            if (expected != null && bills.queryId(id) != expected) return@withTransaction null
+            val group = bills.queryGroup(id)
+            if (children != null && group.sortedBy { it.id } != children.sortedBy { it.id }) return@withTransaction null
+            if (bills.deleteId(id) != 1) return@withTransaction null
             bills.deleteGroup(id)
-            true
-        }
+            group
+        } ?: return@coreCall false
+        YiMuSyncBatch.invalidate(id)
+        removed.forEach { YiMuSyncBatch.invalidate(it.id) }
+        BillExportSignal.notifyCommitted()
+        true
     }
 
     suspend fun get(id: Long): BillInfoModel? = coreCall(null) { dao.queryId(id) }
@@ -116,8 +129,11 @@ object BillAPI {
 
     suspend fun uncommitted(): List<BillInfoModel> = coreCall(emptyList()) { dao.loadUncommitted() }
 
-    suspend fun bufferBills(sinceMillis: Long): List<BillInfoModel> =
-        coreCall(emptyList()) { dao.loadBuffer(sinceMillis) }
+    suspend fun bufferBills(sinceMillis: Long): Result<List<BillInfoModel>> =
+        readBills { dao.loadBuffer(sinceMillis) }
+
+    /** 查询出错要交给缓冲区保留上一份快照，不能当作本地原单已被删除。 */
+    suspend fun bufferSource(id: Long): BillInfoModel? = dao.queryId(id)
 
     suspend fun setSyncError(id: Long, error: String) = coreCall(Unit) { dao.updateSyncError(id, error) }
 
@@ -158,7 +174,7 @@ object BillAPI {
             .map { (date, bills) -> OrderGroup(date, bills) }
     }
 
-    suspend fun syncResult(): Result<List<BillInfoModel>> = readBills { dao.queryNoSync() }
+    suspend fun syncResult(): Result<List<BillInfoModel>> = readBills { dao.queryNoSync(RefundExecutor.UNVERIFIED_INCOME) }
 
     suspend fun sync(): List<BillInfoModel> = syncResult().getOrThrow()
 
@@ -194,7 +210,7 @@ object BillAPI {
     suspend fun getBillByGroup(id: Long): List<BillInfoModel> = coreCall(emptyList()) { dao.queryGroup(id) }
     suspend fun clear() = coreCall(Unit) { dao.clear() }
     suspend fun edit(): List<BillInfoModel> = coreCall(emptyList()) { dao.loadWaitEdit() }
-    suspend fun unGroup(id: Long) = coreCall(Unit) { dao.unGroup(id) }
+    suspend fun unGroup(id: Long) = coreCall(Unit) { dao.unGroup(id, YiMuEndpoint.lastChange()) }
 
     suspend fun range(startTime: Long = 0L, endTime: Long = System.currentTimeMillis()): List<BillInfoModel> =
         coreCall(emptyList()) { dao.getBillsByTimeRange(startTime, endTime) }

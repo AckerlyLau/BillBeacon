@@ -58,9 +58,23 @@ class HomeViewModelTest {
         val vm = HomeViewModel(env)
         assertEquals(HomeNotice.Canary, vm.notice)
         assertEquals("2.0-Canary", env.lastCanaryWarningVersion)
-        vm.dismiss()
+        vm.enableDebug()
         assertTrue(env.debugMode)
         assertNull(vm.notice)
+    }
+
+    @Test fun closingCanaryWithoutChoosingDebugKeepsThePreferenceAndAdvancesTheQueue() {
+        for (before in listOf(false, true)) {
+            val env = FakeHomeEnv("Canary", helpDocumentationOpened = false).apply { debugMode = before }
+            val vm = HomeViewModel(env)
+            vm.onResume()
+            vm.dismiss()
+            assertEquals(HomeNotice.HelpDoc, vm.notice)
+            assertEquals(before, env.debugMode)
+            vm.enableDebug()
+            assertEquals(before, env.debugMode)
+            assertEquals(HomeNotice.HelpDoc, vm.notice)
+        }
     }
 
     @Test fun helpDocQueuedAfterCanaryAndMarksRead() {

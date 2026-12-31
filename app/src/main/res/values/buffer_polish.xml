@@ -24,7 +24,7 @@
     <string name="buffer_effect_delete_linked">This will delete the YiMu bill, the local record and any other linked YiMu bills.</string>
     <string name="buffer_effect_update">Update the YiMu bill with the captured details.</string>
     <string name="buffer_effect_linked">Keep the captured bill. The YiMu duplicate may be deleted.</string>
-    <string name="buffer_effect_keep">Keep the YiMu bill without adding another.</string>
+    <string name="buffer_effect_keep">Verify the YiMu bill online and mark the local entry as synced.</string>
     <string name="buffer_effect_correct">Apply edits to the original YiMu bill.</string>
     <string name="buffer_effect_both">Keep the YiMu bill and submit another.</string>
     <string name="buffer_effect_existing">Keep both existing bills.</string>
@@ -36,7 +36,7 @@
     <string name="buffer_ignore_reviews">Ignore reviews</string>
     <string name="buffer_discard_mixed">Delete and ignore</string>
     <string name="buffer_delete_count">Permanently delete pending local bills (%1$d).</string>
-    <string name="buffer_ignore_count">Ignore the selected reviews (%1$d) and keep the original YiMu bills.</string>
+    <string name="buffer_ignore_count">Dismiss %1$d alerts without linking or submitting local entries.</string>
     <string name="buffer_empty_reviews">No bills to review</string>
     <string name="buffer_empty_records">No records</string>
     <string name="bill_transfer_from">From</string>
@@ -44,4 +44,6 @@
     <string name="bill_swap_accounts">Swap source and destination accounts</string>
     <string name="bill_merged_title">Merged bills (%1$d)</string>
     <string name="bill_merged_actions">Tap to edit or press and hold to split.</string>
+    <string name="buffer_load_failed">Could not load bills. Try again.</string>
+    <string name="buffer_effect_check_remote">Verify the YiMu bill online to finish this review.</string>
 </resources>

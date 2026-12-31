@@ -420,10 +420,17 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertTrue(r is BackupResult.Failure)
     }
 
+    // 还原历史版本已经写入磁盘的凭据。现版 DAO 必须在写入前拒绝它们。
+    private fun insertLegacyCredential(key: String, value: String) {
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO SettingModel (`key`, value) VALUES (?, ?)", arrayOf(key, value)
+        )
+    }
+
     @Test fun deviceMigrationScrubsPreferencesRoomAndExportWithoutBreakingTheLiveProfile() {
         val prefs = app.getSharedPreferences("it", 0)
         prefs.edit().putString(Setting.BILL_EXPORT_TOKEN, "private-old-export").commit()
-        drive { db.settingDao().set(Setting.BILL_EXPORT_TOKEN, "private-old-export") }
+        drive { insertLegacyCredential(Setting.BILL_EXPORT_TOKEN, "private-old-export") }
         assertEquals("private-old-export", PrefManager.billExportToken)
         assertTrue(!prefs.contains(Setting.BILL_EXPORT_TOKEN))
         PrefManager.billExportToken = "private-new-export"
@@ -508,7 +515,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         prefs.edit().putString(key, value).commit()
         val archive = app.cacheDir.resolve("legacy-token.pk")
         drive {
-            db.settingDao().set(key, value)
+            insertLegacyCredential(key, value)
             BackupFileManager(app).packData(archive.path)
             assertNull(db.settingDao().query(key))
         }

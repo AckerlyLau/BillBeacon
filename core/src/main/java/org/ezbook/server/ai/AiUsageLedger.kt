@@ -142,15 +142,19 @@ internal class AiUsageStore(
         val units = charge("input", usage.uncachedInput, config.inputPricePerMillion) +
             charge("cached", usage.cachedInput, config.cachedInputPricePerMillion ?: config.inputPricePerMillion) +
             charge("output", usage.output, config.outputPricePerMillion)
-        val total = cost + units.movePointLeft(6)
+        val previous = cost
+        val total = previous + units.movePointLeft(6)
         addProperty("cost", total)
 
         val limit = config.activeLimit?.toBigDecimal() ?: return emptyList()
+        val warning = (limit * config.warningPercent.toBigDecimal()).movePointLeft(2)
+        // 调高限额后按本次请求之前的费用重新启用尚未达到的提醒，不能漏掉本次跨线。
+        if (previous < limit) remove("limited")
+        if (previous < warning) remove("warned")
         if (get("limited")?.asBoolean == true) return emptyList()
         // 单次请求也可能同时跨过两条线。两个标记与累计费用一起提交，锁外再通知。
         val notices = mutableListOf<String>()
-        if (config.warningPercent > 0 && get("warned")?.asBoolean != true &&
-            total >= (limit * config.warningPercent.toBigDecimal()).movePointLeft(2)) {
+        if (config.warningPercent > 0 && get("warned")?.asBoolean != true && total >= warning) {
             addProperty("warned", true)
             notices += "budget_warning"
         }

@@ -185,10 +185,10 @@ class BillOperationsTest : CoreTestBase() {
         val recent = put(6, BillState.Synced)
         val queue = listOf(sameTime, pending, older)
         assertEquals(queue, BillAPI.uncommitted().map { it.id })
-        assertEquals(listOf(recent, edge, failed) + queue, BillAPI.bufferBills(5).map { it.id })
+        assertEquals(listOf(recent, edge, failed) + queue, BillAPI.bufferBills(5).getOrThrow().map { it.id })
         BillAPI.status(failed, true)
         assertEquals("", BillAPI.get(failed)!!.syncError)
-        assertEquals(listOf(recent, edge) + queue, BillAPI.bufferBills(5).map { it.id })
+        assertEquals(listOf(recent, edge) + queue, BillAPI.bufferBills(5).getOrThrow().map { it.id })
     }
 
     @Test fun snapshotAndSyncPreserveSourcesAndClearErrorsOnlyOnSuccess() = runBlocking<Unit> {

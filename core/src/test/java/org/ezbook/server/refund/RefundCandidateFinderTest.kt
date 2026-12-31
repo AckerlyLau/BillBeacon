@@ -9,6 +9,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
+import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.parseTime
 import org.ezbook.server.ledger.yimu.str
 import org.ezbook.server.testing.CoreTestBase
@@ -104,6 +105,8 @@ class RefundCandidateFinderTest : CoreTestBase() {
         val offline = RefundMatchTool { _, _ -> error("offline") }.match(refund, rows, config)
         assertEquals(RefundTier.LOW, offline.tier)
         assertEquals(rows, offline.candidates)
+        assertEquals(0L, offline.matchId)
+        assertEquals(listOf(decision.matchId), db.refundMatchDao().list().map { it.id })
     }
 
     @Test fun importedFileCannotResurrectFullyRefundedExpenseInEitherWindow() = runBlocking<Unit> {
@@ -113,5 +116,20 @@ class RefundCandidateFinderTest : CoreTestBase() {
         dao.insert(original.copy(source = "yimu_file", remoteId = "virtual",
             time = time - 45 * 86_400_000L))
         assertTrue(RefundCandidateFinder().find(refund).isEmpty())
+    }
+
+    @Test fun bothPickersAndTheMatcherExcludeCrossCurrencyPayments() = runBlocking<Unit> {
+        val usd = original.copy(currency = "USD", money = 60.0)
+        val request = refund.copy(currency = "CNY", money = 60.0)
+        db.externalBillDao().insert(usd)
+        for (manual in listOf(true, false)) assertTrue(RefundCandidateFinder().find(request, manual).isEmpty())
+        val decision = RefundMatchTool { _, _ -> error("no eligible candidate") }
+            .match(request, listOf(usd), YiMuMcpConfig())
+        assertNull(decision.matchedCandidate)
+        assertTrue(decision.candidates.isEmpty())
+        assertTrue(db.refundMatchDao().list().isEmpty())
+        val cny = usd.copy(remoteId = "cny", currency = "")
+        db.externalBillDao().insert(cny)
+        assertEquals(cny.remoteId, RefundCandidateFinder().find(request, manual = true).single().remoteId)
     }
 }

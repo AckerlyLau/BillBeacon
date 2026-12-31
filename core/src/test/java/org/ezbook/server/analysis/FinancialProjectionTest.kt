@@ -130,6 +130,37 @@ class FinancialProjectionTest : CoreTestBase() {
         assertNull(BillAPI.summary(2, 1, "错误区间"))
     }
 
+    @Test fun merchantRankingsAndCountsUseOnlyIncomeAndExpenses() = runBlocking<Unit> {
+        val dao = db.billInfoDao()
+        val expense = BillInfoModel(type = BillType.Expend, time = now, money = 1.0, shopName = "常去早餐店")
+        repeat(3) { dao.insert(expense) }
+        repeat(21) { dao.insert(expense.copy(shopName = "商户$it", money = 100.0 + it)) }
+        dao.insert(expense.copy(shopName = "   ", money = 999.0))
+        dao.insert(expense.copy(type = BillType.Transfer, currency = missing))
+        dao.insert(expense.copy(type = BillType.ExpendRepayment))
+        dao.insert(expense.copy(flag = BillInfoModel.FLAG_NOT_COUNT, money = 1000.0))
+        val page = StatisticsService.buildSummaryForWebView(now, now, "今日")
+        assertEquals(25, (page["overview"] as Map<*, *>)["totalTransactions"])
+        assertEquals(0, (page["basicStats"] as Map<*, *>)["missingRateCount"])
+        assertFalse("月光族" in page["insights"].toString())
+        val merchants = page["merchantAnalysis"] as Map<*, *>
+        val amount = merchants["topByAmount"] as List<*>
+        val frequency = merchants["topByFrequency"] as List<*>
+        assertEquals(20, amount.size)
+        assertEquals(20, frequency.size)
+        assertEquals("商户20", (amount.first() as Map<*, *>)["merchant"])
+        assertEquals("常去早餐店", (frequency.first() as Map<*, *>)["merchant"])
+        assertEquals(3, (frequency.first() as Map<*, *>)["count"])
+    }
+
+    @Test fun changeFromNetRefundUsesAbsolutePreviousBase() = runBlocking<Unit> {
+        val refund = BillInfoModel(type = BillType.IncomeRefund, time = now - 1, money = 20.0)
+        db.billInfoDao().insert(refund)
+        db.billInfoDao().insert(refund.copy(time = now, money = 5.0))
+        val page = StatisticsService.buildSummaryForWebView(now, now, "今日")
+        assertEquals("+75.0%", (page["overview"] as Map<*, *>)["expenseChange"])
+    }
+
     @Test fun minimumIntegerHashIsAValidWordCloudKey() = runBlocking<Unit> {
         val name = "polygenelubricants"
         assertEquals(Int.MIN_VALUE, name.hashCode())

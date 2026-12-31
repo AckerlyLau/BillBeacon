@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.EmptyHint
 import net.ankio.auto.ui.screen.common.billColorRes
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
@@ -44,6 +45,8 @@ import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BookBillModel
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.refund.RefundEligibility
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,7 +88,9 @@ class BillSelectorState(
 }
 
 @Composable
-fun BillSelector(state: BillSelectorState, onConfirm: (List<String>) -> Unit) {
+fun BillSelector(
+    state: BillSelectorState, refundRow: ((String) -> ExternalBillModel?)? = null, onConfirm: (List<String>) -> Unit,
+) {
     val c = AnkioTheme.colorScheme
     val t = AnkioTheme.textStyles
     val expenseColor = colorResource(billColorRes(BillType.Expend, PrefManager.isExpenseRed))
@@ -93,6 +98,9 @@ fun BillSelector(state: BillSelectorState, onConfirm: (List<String>) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
             state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            state.bills.isEmpty() && refundRow != null -> ThemeText(
+                stringResource(R.string.refund_same_currency, PrefManager.baseCurrency), t.body2, c.onSurfaceVariant,
+            )
             state.bills.isEmpty() -> EmptyHint()
             else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
                 items(state.bills, key = { it.remoteId }) { b ->
@@ -105,6 +113,12 @@ fun BillSelector(state: BillSelectorState, onConfirm: (List<String>) -> Unit) {
                                     .filter(String::isNotBlank).joinToString(" · "), t.footnote1, c.primary)
                             }
                             ThemeText(b.category, t.body1, c.onSurface)
+                            refundRow?.invoke(b.remoteId)?.let { row ->
+                                ThemeText(stringResource(R.string.refund_available_balance,
+                                    RefundEligibility.currency(row, PrefManager.baseCurrency),
+                                    BillTool.formatAmount(RefundEligibility.remaining(row))),
+                                    t.footnote1, c.primary, Modifier.testTag("refund:balance:${b.remoteId}"))
+                            }
                             ThemeText(fmt.format(Date(b.time)), t.footnote1, c.onSurfaceVariant)
                             if (b.remark.isNotEmpty()) ThemeText(b.remark, t.footnote1, c.onSurfaceVariant)
                         }

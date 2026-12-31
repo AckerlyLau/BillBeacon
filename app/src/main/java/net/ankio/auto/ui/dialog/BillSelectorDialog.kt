@@ -25,6 +25,8 @@ import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.refund.RefundEligibility
 import org.ezbook.server.refund.RefundMatchDecision
 import org.ezbook.server.refund.RefundTier
 import net.ankio.auto.ui.api.ComposeSheetDialog
@@ -61,17 +63,19 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
         decision = result
     }
 
-    private var fingerprints = emptyMap<String, String>()
+    private var origins = emptyMap<String, ExternalBillModel>()
 
     /** 预选只在本次查询仍有对应可退原单、且用户明确确认时才生效。 */
     internal fun setRefundEditor(editor: BillEditorState) = apply {
         val input = editor.refundInput
         setRefund(editor.bill.copy(), editor.recommendationFor()) { id, expense ->
+            val origin = origins[id]
             if (editor.refundInput != input || !editor.canMatch || PrefManager.refundConfig() == null ||
-                id.isNotBlank() && (expense == null || id !in fingerprints)) {
+                id.isNotBlank() && (expense == null || origin == null ||
+                    !RefundEligibility.acceptsCurrency(editor.bill, origin, PrefManager.baseCurrency))) {
                 ToastUtils.warn(R.string.yimu_refund_reselect)
             } else {
-                editor.chooseRefund(id, expense, fingerprints[id].orEmpty())
+                editor.chooseRefund(id, expense, origin?.let(YiMuMcpAPI::refundFingerprint).orEmpty(), origin)
             }
         }
     }
@@ -84,8 +88,7 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
             ToastUtils.warn(R.string.yimu_refund_reselect)
             return emptyList()
         }
-        // Compute from the original expense before reducing it to display fields.
-        fingerprints = rows.associate { it.remoteId to YiMuMcpAPI.refundFingerprint(it) }
+        origins = rows.associateBy { it.remoteId }
         return rows.map { row ->
             BookBillModel().apply {
                 remoteId = row.remoteId
@@ -105,7 +108,7 @@ class BillSelectorDialog internal constructor(context: Context) : ComposeSheetDi
                 preferred?.matchedCandidate?.remoteId, preferred?.reason.orEmpty()) { fetch() }
         }
         LaunchedEffect(state) { state.refresh() }
-        BillSelector(state) {
+        BillSelector(state, refundRow = refund?.let { { id -> origins[id] } }) {
             if (onRefund != null && (state.loading || !state.interacted && it.isEmpty())) {
                 dismiss()
                 return@BillSelector

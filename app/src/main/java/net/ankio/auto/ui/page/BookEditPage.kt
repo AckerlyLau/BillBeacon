@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
 import org.ezbook.server.tools.runCatchingExceptCancel
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.bookedit.BookEditRepository
 import net.ankio.auto.ui.screen.bookedit.BookEditScreen
@@ -55,12 +56,14 @@ class BookEditPage : ComposePage() {
     override fun Content() {
         val initial = arguments?.getString("bookModel")?.let { runCatching { Gson().fromJson(it, BookNameModel::class.java) }.getOrNull() }
         val viewModel = viewModel<BookEditViewModel>(factory = viewModelFactory {
-            initializer {
-                BookEditViewModel(initial, BookEditRepository.Default) { r ->
-                    if (r.success) { ToastUtils.info(getString(r.message)); navigateUp() } else ToastUtils.error(getString(r.message))
-                }
-            }
+            initializer { BookEditViewModel(initial, BookEditRepository.Default) }
         }).also { vm = it }
+        PageEventEffect(viewModel, viewModel.events) { result ->
+            if (result.success) {
+                ToastUtils.info(result.message)
+                navigateUp()
+            } else ToastUtils.error(result.message)
+        }
         BookEditScreen(viewModel, onBack = ::navigateUp, onPickIcon = {
             viewModel.cancelRequest()
             runCatching { picker.launch("image/*") }.onFailure {

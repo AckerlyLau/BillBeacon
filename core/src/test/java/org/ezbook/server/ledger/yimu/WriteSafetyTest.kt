@@ -103,4 +103,32 @@ class WriteSafetyTest : CoreTestBase() {
             }
         }
     }
+
+    @Test fun lostRefundIncomeReceiptStopsEvenAnExplicitRetryAfterTheTagWasWritten() = runBlocking<Unit> {
+        val original = ExternalBillModel(source = "yimu_mcp", remoteId = "O", type = "expense",
+            money = 30.0, time = bill.time - 1)
+        db.externalBillDao().insert(original)
+        val refund = bill.copy(type = BillType.IncomeRefund, extendData = original.remoteId)
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
+            server.enqueue(MockResponse().setResponseCode(202))
+            server.enqueue(MockResponse().setBody(
+                """{"jsonrpc":"2.0","id":2,"result":{"structuredContent":${original.queryResponse()}}}"""))
+            server.enqueue(MockResponse().setBody(
+                """{"jsonrpc":"2.0","id":3,"result":{"structuredContent":{"success":true,"bill_ids":["O"]}}}"""))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(MockResponse().setResponseCode(500))
+            repeat(2) {
+                val result = YiMuMcpAPI.executeRefund(refund, server.config()) { error("unexpected URI") }
+                assertFalse(result.success)
+                assertTrue(result.reason.contains("待核实"))
+            }
+            assertEquals(5, server.requestCount)
+            repeat(3) { server.takeRequest() }
+            assertTrue(server.takeRequest().body.readUtf8().contains("set_bill_tags"))
+            assertTrue(server.takeRequest().body.readUtf8().contains("add_bill"))
+            assertTrue(db.refundMatchDao().hasUnfinishedRefund(original.remoteId))
+            assertTrue(db.mcpWriteAuditDao().activeForBill(refund.id).isEmpty())
+        }
+    }
 }

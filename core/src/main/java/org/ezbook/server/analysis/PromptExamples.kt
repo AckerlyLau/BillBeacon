@@ -20,7 +20,7 @@ object PromptExamples {
             APP, if (withImage) DataType.OCR else DataType.NOTICE,
             day.atTime(12, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
             if (withImage) "支付成功  ￥18.00  $SHOP  燕麦拿铁" else "12:30 向晴川咖啡付款 18.00 元，支付成功。",
-            withImage, "餐饮,咖啡,交通,日用", "工资,奖金",
+            withImage,
         )
         AiPrompt.ASSET -> PromptInputs.asset(APP, BillType.Transfer, "零钱", "储蓄", "示例零钱,示例储蓄,示例钱包")
         AiPrompt.CATEGORY -> PromptInputs.category(

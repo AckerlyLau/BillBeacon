@@ -15,7 +15,12 @@
 
 package org.ezbook.server.tools
 
-import java.util.TimeZone
+import java.time.Clock
+import java.time.DateTimeException
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.Year
+import java.time.ZoneOffset
 
 /**
  * 日期时间工具
@@ -24,7 +29,7 @@ import java.util.TimeZone
  *
  * 解析策略（按优先级）：
  * 1) 纯数字：13位视为毫秒；10-12位视为秒
- * 2) ISO8601：优先解析 Instant/OffsetDateTime/LocalDateTime
+ * 2) ISO8601：按显式时区偏移换算，缺省时使用本地时区
  * 3) 常见格式：遍历一组常见的日期格式进行解析
  *
  * - 解析失败时抛出 IllegalArgumentException
@@ -36,7 +41,9 @@ object DateUtils {
      * @param input 输入字符串
      * @throws IllegalArgumentException 当输入不受支持时
      */
-    fun toEpochMillis(input: String): Long {
+    fun toEpochMillis(input: String): Long = toEpochMillis(input, Clock.systemDefaultZone())
+
+    internal fun toEpochMillis(input: String, clock: Clock): Long {
         val text = input.trim()
         if (text.isEmpty()) throw IllegalArgumentException("Empty datetime string")
 
@@ -50,7 +57,7 @@ object DateUtils {
         }
 
         // 2) 启发式自动识别（非纯数字）
-        return parseHeuristically(text)
+        return parseHeuristically(text, clock)
     }
 
     /**
@@ -59,89 +66,25 @@ object DateUtils {
     fun toEpochSeconds(input: String): Long = toEpochMillis(input) / 1000
 
 
-    /**
-     * 启发式日期时间解析核心（不处理输入时区、无 am/pm、无毫秒）
-     *
-     * 目标：不依赖固定模板，自动识别日期（年/月/日顺序）、时间（24h制）。
-     * 策略：
-     * 1) 规范化输入：替换中日韩时间单位与常见分隔，压缩空白，去除尾随时区标记。
-     * 2) 支持紧凑数字：yyyyMMdd[HHmm[ss]]。
-     * 3) 对带分隔的日期：优先定位 4 位年份，剩余日月根据 Locale（US -> MDY，其它 -> DMY）与 >12 的值判定。
-     * 4) 时间部分支持：HH[:mm[:ss]] 或 HHmm[ss]。
-     *
-     * 失败时抛出 IllegalArgumentException，以契合既有行为。
-     */
-    private fun parseHeuristically(input: String): Long {
+    // 仅在时间后识别数字偏移，避免把纯日期末尾的日误作负时区。
+    private val zoneSuffix = Regex("""[Zz]$|[+-]\d{2}(?::?\d{2})?$""")
+
+    private fun parseHeuristically(input: String, clock: Clock): Long {
         val normalized = normalizeInput(input)
-        val withoutZone = stripTrailingZoneInfo(normalized)
-
-        // 拆分日期与时间（使用首个空格）
-        val parts = withoutZone.split(" ", limit = 2)
-        val datePart = parts.getOrNull(0)?.trim().orEmpty()
-        val timePart = parts.getOrNull(1)?.trim().orEmpty()
-
-        val (y, m, d) = parseDatePart(datePart)
-            ?: throw IllegalArgumentException("Unsupported datetime format: $input")
-
-        val (hh, mm, ss) = if (timePart.isEmpty()) Triple(0, 0, 0) else parseTimePart(timePart)
-        // 基于本地时区（含夏令时）计算 epoch 毫秒
-        return computeEpochMillisLocal(y, m, d, hh, mm, ss)
-    }
-
-    /**
-     * 由 (year, month, day, hour, minute, second) 计算 epoch 毫秒，按本地时区解释。
-     * 方式：先计算将该本地时间按 UTC 解读的毫秒，再减去本地时区在该瞬间的偏移。
-     * 为了应对夏令时切换点的偏移变化，采用两步收敛：E1 = E0 - off(E0)；若 off(E1) 变化，则再用 off(E1)。
-     */
-    private fun computeEpochMillisLocal(
-        year: Int,
-        month: Int,
-        day: Int,
-        hour: Int,
-        minute: Int,
-        second: Int
-    ): Long {
-        val e0 = computeEpochMillisUtc(year, month, day, hour, minute, second)
-        val tz = TimeZone.getDefault()
-        var off0 = tz.getOffset(e0)
-        var e1 = e0 - off0
-        val off1 = tz.getOffset(e1)
-        if (off1 != off0) {
-            off0 = off1
-            e1 = e0 - off0
+        val zone = zoneSuffix.find(normalized)?.takeIf {
+            normalized.indexOf(' ') in 0 until it.range.first || it.value.equals("Z", ignoreCase = true)
         }
-        return e1
-    }
-
-    /**
-     * 由 (year, month, day, hour, minute, second) 直接计算自 1970-01-01T00:00:00Z 起的毫秒数。
-     * 不依赖任何 java.time API，纯数学，按 UTC 视角。
-     */
-    private fun computeEpochMillisUtc(
-        year: Int,
-        month: Int,
-        day: Int,
-        hour: Int,
-        minute: Int,
-        second: Int
-    ): Long {
-        val days = daysSinceEpoch(year, month, day)
-        val secondsOfDay = hour.toLong() * 3600L + minute.toLong() * 60L + second.toLong()
-        return days * 86_400_000L + secondsOfDay * 1_000L
-    }
-
-    /**
-     * 计算给定公历日期距离 1970-01-01 的天数（可为负）。
-     * 实现采用 Howard Hinnant 的 days_from_civil 算法，适用于前后扩展的格里高利历。
-     */
-    private fun daysSinceEpoch(year: Int, month: Int, day: Int): Long {
-        val y = year - if (month <= 2) 1 else 0
-        val era = Math.floorDiv(y, 400)
-        val yoe = y - era * 400
-        val monthIndex = month + if (month > 2) -3 else 9 // Mar=0,...,Jan=10,Feb=11
-        val doy = (153 * monthIndex + 2) / 5 + day - 1
-        val doe = yoe * 365 + yoe / 4 - yoe / 100 + yoe / 400 + doy
-        return era * 146097L + doe - 719468L
+        val parts = normalized.take(zone?.range?.first ?: normalized.length).trimEnd().split(" ", limit = 2)
+        val (y, m, d) = parseDatePart(parts.first(), clock)
+            ?: throw IllegalArgumentException("Unsupported datetime format: $input")
+        try {
+            val time = parts.getOrNull(1)?.let(::parseTimePart) ?: LocalTime.MIDNIGHT
+            val dateTime = LocalDateTime.of(y, m, d, time.hour, time.minute, time.second)
+            val offset = zone?.let { ZoneOffset.of(it.value.uppercase()) }
+            return dateTime.atZone(offset ?: clock.zone).toInstant().toEpochMilli()
+        } catch (e: DateTimeException) {
+            throw IllegalArgumentException("Invalid time or offset", e)
+        }
     }
 
     /**
@@ -154,7 +97,7 @@ object DateUtils {
         val lower = input.trim()
             // 去掉小数秒（18:50:30.123），否则下方 '.' -> '-' 会破坏时间部分
             .replace(Regex("(\\d{1,2}:\\d{2}:\\d{2})[.,]\\d+"), "$1")
-            .replace("T", " ")
+            .replace("T", " ", ignoreCase = true)
             .replace("年", "-")
             .replace("月", "-")
             .replace("日", " ")
@@ -169,32 +112,7 @@ object DateUtils {
         return lower.replace("\\s+".toRegex(), " ").trim().trimEnd(':').trim()
     }
 
-    /**
-     * 去除尾随时区标记（Z、±HH:mm、±HHmm、±HH），不做任何时区换算。
-     */
-    private fun stripTrailingZoneInfo(input: String): String {
-        var s = input.trim()
-        if (s.endsWith("Z", ignoreCase = true)) s = s.removeSuffix("Z").trim()
-        // 仅当存在时间部分（时区只能跟在时间后）时才剥离 ±HH[:mm]；
-        // 否则纯日期「2024-02-29」的「-29」会被误当成时区剥掉
-        if (!s.contains(' ')) return s
-        val tzMatch = Regex("(?<=\\d:\\d{2}|\\d:\\d{2}:\\d{2})([+-])(\\d{2})(?::?(\\d{2}))?$").find(s)
-        if (tzMatch != null) {
-            s = s.removeRange(tzMatch.range).trim()
-        }
-        return s
-    }
-
-    /**
-     * 解析日期部分（带分隔符）。优先识别 4 位年份；月日歧义时：
-     * - 若两者都 ≤12，使用 Locale：US -> MDY，其它 -> DMY；
-     * - 若一个 >12，则该值为日。
-     */
-    /**
-     * 解析日期部分（带分隔符/紧凑格式），不构造 LocalDate，直接返回 (year, month, day)。
-     * 返回 null 表示无法解析或日期非法（如 2025-02-30）。
-     */
-    private fun parseDatePart(date: String): Triple<Int, Int, Int>? {
+    private fun parseDatePart(date: String, clock: Clock): Triple<Int, Int, Int>? {
         if (date.isEmpty()) return null
         // 纯数字日期（可能是 yyyyMMdd 或 MMdd）
         if (date.matches(Regex("^\\d{8}$"))) {
@@ -205,7 +123,7 @@ object DateUtils {
         }
         if (date.matches(Regex("^\\d{4}$"))) {
             // MMdd 格式，补充当前年份
-            val y = currentYear()
+            val y = currentYear(clock)
             val m = date.substring(0, 2).toInt()
             val d = date.substring(2, 4).toInt()
             return if (isValidDate(y, m, d)) Triple(y, m, d) else null
@@ -218,7 +136,7 @@ object DateUtils {
             val a = tokens[0].toIntOrNull() ?: return null
             val b = tokens[1].toIntOrNull() ?: return null
             val (m, d) = resolveMonthDay(a, b)
-            val y = currentYear()
+            val y = currentYear(clock)
             return if (isValidDate(y, m, d)) Triple(y, m, d) else null
         }
         
@@ -285,21 +203,7 @@ object DateUtils {
         return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
     }
 
-    /**
-     * 获取当前年份
-     */
-    private fun currentYear(): Int {
-        val now = System.currentTimeMillis()
-        val tz = TimeZone.getDefault()
-        val offset = tz.getOffset(now)
-        val localMillis = now + offset
-        // 从 epoch 毫秒反推年份（近似，足够日常使用）
-        val days = (localMillis / 86_400_000L).toInt() + 719468
-        val era = Math.floorDiv(days, 146097)
-        val doe = days - era * 146097
-        val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-        return yoe + era * 400
-    }
+    internal fun currentYear(clock: Clock = Clock.systemDefaultZone()): Int = Year.now(clock).value
 
     /**
      * 解析月日顺序：
@@ -314,40 +218,12 @@ object DateUtils {
         }
     }
 
-    /**
-     * 解析时间部分，不使用 LocalTime，直接返回 (hour, minute, second)。
-     */
-    private fun parseTimePart(timeRaw: String): Triple<Int, Int, Int> {
-        val s = timeRaw.trim().lowercase()
-
-        // 带分隔的时间 HH[:mm[:ss]]
-        val sep = Regex("^(\\d{1,2})(?::(\\d{1,2}))?(?::(\\d{1,2}))?$")
-        val m1 = sep.matchEntire(s)
-        if (m1 != null) {
-            val hh = m1.groupValues[1].toInt()
-            val mm = m1.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }?.toInt() ?: 0
-            val ss = m1.groupValues.getOrNull(3)?.takeIf { it.isNotEmpty() }?.toInt() ?: 0
-            return Triple(hh, mm, ss)
+    private fun parseTimePart(timeRaw: String): LocalTime {
+        val parts = when {
+            timeRaw.matches(Regex("""\d{1,2}(?::\d{1,2}){0,2}""")) -> timeRaw.split(':')
+            timeRaw.matches(Regex("""\d{4}(?:\d{2})?""")) -> timeRaw.chunked(2)
+            else -> throw IllegalArgumentException("Unsupported time format: $timeRaw")
         }
-
-        // 紧凑时间 HH、HHmm 或 HHmmss
-        if (s.matches(Regex("^\\d{2}$"))) {
-            val hh = s.substring(0, 2).toInt()
-            return Triple(hh, 0, 0)
-        }
-        if (s.matches(Regex("^\\d{4}$"))) {
-            val hh = s.substring(0, 2).toInt()
-            val mm = s.substring(2, 4).toInt()
-            return Triple(hh, mm, 0)
-        }
-        if (s.matches(Regex("^\\d{6}$"))) {
-            val hh = s.substring(0, 2).toInt()
-            val mm = s.substring(2, 4).toInt()
-            val ss = s.substring(4, 6).toInt()
-            return Triple(hh, mm, ss)
-        }
-
-        // 无法解析时间
-        throw IllegalArgumentException("Unsupported time format: $timeRaw")
+        return LocalTime.of(parts[0].toInt(), parts.getOrNull(1)?.toInt() ?: 0, parts.getOrNull(2)?.toInt() ?: 0)
     }
 }

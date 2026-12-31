@@ -18,6 +18,7 @@
 package com.google.android.accessibility.selecttospeak
 
 import android.accessibilityservice.AccessibilityService
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService.Companion.instance
@@ -44,6 +45,11 @@ import net.ankio.auto.utils.Debounce
  */
 class SelectToSpeakService : AccessibilityService() {
 
+    /** 仅在本进程核对。页面内容只保留摘要，不放入 Intent。 */
+    internal data class CaptureWindow(
+        val packageName: String, val windowId: Int, val activity: String, val signature: String,
+    )
+
     companion object {
         /** 当前服务实例，null 表示服务未运行 */
         @Volatile
@@ -60,21 +66,41 @@ class SelectToSpeakService : AccessibilityService() {
         var topActivity: String? = null
             private set
 
+        private const val RESERVATION_MS = 5_000L
+        private var reservedWindow: CaptureWindow? = null
         private var lastContentFingerprint: String? = null
         private var reservedAt = 0L
         private var ticket = 0L
 
         @Synchronized
-        internal fun reserve(fingerprint: String, now: Long): Long? {
-            if (lastContentFingerprint == fingerprint && now - reservedAt in 0 until 5_000L) return null
+        internal fun reserve(fingerprint: String, now: Long, window: CaptureWindow? = null): Long? {
+            if (lastContentFingerprint == fingerprint && now - reservedAt in 0 until RESERVATION_MS) return null
+            reservedWindow = window
             lastContentFingerprint = fingerprint
             reservedAt = now
             return ++ticket
         }
 
         @Synchronized
+        private fun clearReservation() {
+            reservedWindow = null
+            lastContentFingerprint = null
+        }
+
+        @Synchronized
         fun releaseFailed(id: Long) {
-            if (id != 0L && id == ticket) lastContentFingerprint = null
+            if (id != 0L && id == ticket) clearReservation()
+        }
+
+        @Synchronized
+        private fun matches(id: Long, window: CaptureWindow): Boolean {
+            return id == ticket && window == reservedWindow &&
+                SystemClock.elapsedRealtime() - reservedAt in 0 until RESERVATION_MS
+        }
+
+        @Synchronized
+        internal fun complete(id: Long) {
+            if (id != 0L && id == ticket) reservedWindow = null
         }
 
         var structFp: String? = null
@@ -134,14 +160,30 @@ class SelectToSpeakService : AccessibilityService() {
         return true
     }
 
+    private fun setForeground(pkg: String?, activity: String?) {
+        if (pkg != topPackage || activity != topActivity || pkg == null) {
+            contentChangeDebounce.cancel()
+            structFp = null
+            clearReservation()
+        }
+        topPackage = pkg
+        topActivity = activity
+    }
+
+    private inline fun <T> withRoot(read: (AccessibilityNodeInfo) -> T): T? {
+        val node = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        return try { read(node) } finally { node.recycle() }
+    }
+
     suspend fun getTopPackage(): String? = withTimeoutOrNull(10_000L) {
-        topPackage?.takeIf { it.isNotBlank() }?.let { return@withTimeoutOrNull it }
         while (instance === this@SelectToSpeakService) {
-            val node = runCatching { rootInActiveWindow }.getOrNull()
-            if (node != null) {
-                val pkg = try { node.packageName?.toString() } finally { node.recycle() }
-                return@withTimeoutOrNull pkg?.takeIf(::filterPkg)?.also { topPackage = it }
+            withRoot { node ->
+                val pkg = node.packageName?.toString()?.takeIf(::filterPkg)
+                if (pkg != topPackage || pkg == null) setForeground(pkg, null)
+                return@withTimeoutOrNull pkg
             }
+            // 无障碍树暂未就绪时允许取最近的前台事件。自动截图另行要求实际读取到窗口。
+            topPackage?.let { return@withTimeoutOrNull it }
             delay(500)
         }
         null
@@ -158,18 +200,19 @@ class SelectToSpeakService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-        val pkg = event.packageName?.toString() ?: return
-        if (!filterPkg(pkg)) return
+        val pkg = event.packageName?.toString()
+        if (pkg == null || !filterPkg(pkg)) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) setForeground(null, null)
+            return
+        }
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                topPackage = pkg
-                topActivity = event.className?.toString()?.takeIf { it.isNotBlank() }
-                Logger.d("[OcrTopApp] cache updated: topPackage=$pkg topActivity=$topActivity")
+                setForeground(pkg, event.className?.toString()?.takeIf { it.isNotBlank() })
             }
 
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                if (!PrefManager.ocrAccessibilityAutoTrigger) return
+                if (!PrefManager.ocrAccessibilityAutoTrigger || pkg != topPackage) return
                 contentChangeDebounce.run()
             }
 
@@ -179,27 +222,35 @@ class SelectToSpeakService : AccessibilityService() {
         }
     }
 
-    /** 防抖后的实际处理：收集结构指纹进行匹配，内容指纹去重 */
+    /** 从同一棵活动窗口树读取结构和内容，避免把切页后的文字归给之前的应用。 */
     private fun processContentChange() {
         val pkg = topPackage ?: return
-        val activity = topActivity ?: ""
-        // 收集视图结构指纹用于精确匹配页面，并同步到伴生对象供手动 OCR 记住页面复用
-        val currentStructFp = collectStructureFingerprint()
-        structFp = currentStructFp
-        if (!PageSignatureManager.matches(pkg, activity, currentStructFp)) {
-            Logger.d("Page not matched: pkg=$pkg, activity=$activity")
-            return
-        }
-
-        val rawText = collectPageText(maxDepth = 50)
-        if (rawText.isBlank()) {
-            Logger.d("Page text empty, skip: pkg=$pkg")
-            return
-        }
-        if (!AnalysisUtils.inWhitelist(rawText) || AnalysisUtils.inBlackList(rawText)) return
-        val contentFp = generateFingerprint("$pkg|$activity|$rawText")
-        val id = reserve(contentFp, android.os.SystemClock.elapsedRealtime()) ?: return
+        if (!PrefManager.ocrAccessibilityAutoTrigger || pkg !in PrefManager.appWhiteList) return
+        val activity = topActivity.orEmpty()
+        val id = withRoot { root ->
+            if (root.packageName?.toString() != pkg) return
+            val structure = buildStructureSkeleton(root, 0, 5)
+            structFp = structure
+            if (!PageSignatureManager.matches(pkg, activity, structure)) return
+            val text = collectTextFromNodeWithWebView(root, 0, 50)
+            if (text.isBlank() || !AnalysisUtils.inWhitelist(text) || AnalysisUtils.inBlackList(text)) return
+            val window = CaptureWindow(pkg, root.windowId, activity, generateFingerprint("$structure|$text"))
+            reserve(generateFingerprint("$pkg|$activity|$text"), SystemClock.elapsedRealtime(), window)
+        } ?: return
         OcrService.request(this, manual = false, reservation = id)
+    }
+
+    /** 截图前后各核对一次。背部双击没有预订票据，也要求前后为同一窗口。 */
+    internal fun captureWindow(pkg: String, reservation: Long): CaptureWindow? {
+        if (instance !== this || pkg != topPackage || pkg !in PrefManager.appWhiteList) return null
+        if (reservation != 0L && !PrefManager.ocrAccessibilityAutoTrigger) return null
+        return withRoot { root ->
+            if (root.packageName?.toString() != pkg) return null
+            val structure = buildStructureSkeleton(root, 0, 5)
+            val text = collectTextFromNodeWithWebView(root, 0, 50)
+            val window = CaptureWindow(pkg, root.windowId, topActivity.orEmpty(), generateFingerprint("$structure|$text"))
+            window.takeIf { reservation == 0L || matches(reservation, it) }
+        }
     }
 
     /** 交易内容独立于结构匹配。保留金额、单号及时间，仅缓存摘要。 */
@@ -218,15 +269,7 @@ class SelectToSpeakService : AccessibilityService() {
      * - id: viewIdResourceName 最后一段（如 btn_submit）
      * - name: contentDescription 归一化后（数字替换为 #，截断 30 字符）
      */
-    fun collectStructureFingerprint(): String {
-        val root = runCatching { rootInActiveWindow }.getOrNull()
-        if (root == null) {
-            Logger.d("rootInActiveWindow is null, cannot collect structure")
-            return ""
-        }
-        return try { buildStructureSkeleton(root, 0, 5) } finally { root.recycle() }
-    }
-
+    fun collectStructureFingerprint(): String = withRoot { buildStructureSkeleton(it, 0, 5) }.orEmpty()
 
     /**
      * 递归构建结构骨架：class + id + name，每层最多取前 10 个子节点。
@@ -268,24 +311,6 @@ class SelectToSpeakService : AccessibilityService() {
             id?.let { append("#$it") }
             name?.let { append("@$it") }
         }
-    }
-
-    /**
-     * 从当前窗口无障碍树收集文本（最多 [maxDepth] 层）
-     * 用于生成内容指纹，供 [PageSignatureManager.matches] 模糊匹配
-     *
-     * 策略：
-     * 1. 常规遍历收集原生控件文本
-     * 2. 专项处理 WebView：findAccessibilityNodeInfosByText 对 WebView 无效，需先递归找出 WebView 节点再遍历其子控件
-     * 3. WebView 子控件无 ID，只能获取 contentDescription 等有限信息；加载完成后可获取包括屏幕外在内的全部内容
-     */
-    private fun collectPageText(maxDepth: Int): String {
-        val root = runCatching { rootInActiveWindow }.getOrNull()
-        if (root == null) {
-            Logger.d("rootInActiveWindow is null, cannot collect page text")
-            return ""
-        }
-        return try { collectTextFromNodeWithWebView(root, 0, maxDepth) } finally { root.recycle() }
     }
 
     /**
@@ -331,9 +356,6 @@ class SelectToSpeakService : AccessibilityService() {
         contentChangeDebounce.cancel()
         if (instance !== this) return
         instance = null
-        lastContentFingerprint = null
-        structFp = null
-        topPackage = null
-        topActivity = null
+        setForeground(null, null)
     }
 }

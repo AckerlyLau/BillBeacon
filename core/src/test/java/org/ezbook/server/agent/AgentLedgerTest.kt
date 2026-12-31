@@ -5,6 +5,9 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.ledger.yimu.ADJUST_ORIGIN
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -726,6 +729,30 @@ class AgentLedgerTest : CoreTestBase() {
         assertEquals(0, counts["drifted"].asInt)
         assertEquals(0, counts["misclassifiedCandidates"].asInt)
         assertEquals(1, call(BILLS, "month" to month, "book" to "日常")["items"].asJsonArray.size())
+    }
+
+    @Test fun reconcileDefaultBookUsesNetExpenseAndPreservesHyphenatedIncome() = runBlocking<Unit> {
+        db.settingDao().set(Setting.DEFAULT_BOOK_NAME, "日常")
+        val id = local("purchase", money = 30.0)
+        db.billInfoDao().update(requireNotNull(db.billInfoDao().queryId(id)).copy(bookName = "默认账本"))
+        val salary = local("income", category = "工资-兼职")
+        db.billInfoDao().update(requireNotNull(db.billInfoDao().queryId(salary)).copy(type = BillType.Income))
+        db.refundMatchDao().insert(RefundMatchModel(targetRemoteId = "purchase", refundAmount = 8.0,
+            status = "applied", matchType = "partial", strategy = ADJUST_ORIGIN))
+        var paid = 22.0
+        mcp.respond = { _, args ->
+            val rows = if (args.string("book") == "日常") listOf(remote("purchase", amount = paid),
+                remote("income", "工资-兼职").apply { addProperty("type", "income") }) else emptyList()
+            obj("bills" to rows).toString()
+        }
+        val summary = call(RECONCILE, "month" to month, "book" to "默认账本")["summary"].asJsonObject
+        assertEquals("日常", mcp.last("query_bills").string("book"))
+        assertEquals(0, summary["drifted"].asInt)
+        assertEquals(0, summary["missingInYiMu"].asInt)
+        paid = 21.0
+        val change = call(RECONCILE, "month" to month, "book" to "日常")["drifted"].asJsonArray.single().asJsonObject
+        assertEquals(22.0, change["localAmount"].asDouble, 0.0)
+        assertEquals(21.0, change["amount"].asDouble, 0.0)
     }
 
     @Test fun scopedInspectionHonorsParentRowsRealSecondCategoriesAndEveryPage() = runBlocking {

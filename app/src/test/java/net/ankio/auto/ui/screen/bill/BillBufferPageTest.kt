@@ -317,7 +317,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(BufferFilter.COMMITTED, applied.filter)
         assertEquals("Food", applied.audit.winnerSnapshot.cateName)
         assertEquals(localSnapshot, applied.audit.loserSnapshot)
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertFalse("categoryTrace" in server.updated || "mergeAudit" in server.updated || "Local sample" in server.updated)
         assertEquals(local, drive { BillAPI.get(local.id) })
     }
@@ -547,7 +547,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(server.tools.isEmpty())
     }
 
-    @Test fun batchIgnoreClosesDuplicatesAndCategoryOfflineWithoutRequeuingTheCaptures() {
+    @Test fun batchIgnoreOnlyDismissesTheAlertWithoutConfirmingOrRewritingLocalBills() {
         val retry = bill(BillState.Edited, "duplicate")
         val draft = bill(BillState.Wait2Edit)
         val duplicate = review("duplicate_suspected", """{"localBillId":${retry.id}}""")
@@ -569,7 +569,7 @@ class BillBufferPageTest : AppServerTestBase() {
             dao.update(dao.byId(duplicate)!!.copy(money = 35.0))
         }
         node(ConfirmTags.OK).performClick()
-        await { notices().none { it in 7203..7205 } &&
+        await { notices() == setOf(7204, 7205) &&
             compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
         drive {
             for (id in listOf(duplicate, second, category)) {
@@ -577,14 +577,13 @@ class BillBufferPageTest : AppServerTestBase() {
             }
             assertEquals(35.0, db.externalBillDao().byId(duplicate)!!.money, 0.0)
             for (row in listOf(retry, draft)) {
-                assertEquals(row.copy(state = BillState.Synced, syncError = ""), BillAPI.get(row.id))
+                assertEquals(row, BillAPI.get(row.id))
+                assertTrue(db.mcpWriteAuditDao().activeForBill(row.id).isEmpty())
             }
-            assertTrue(BillAPI.uncommitted().isEmpty())
-            assertTrue(loadBuffer(0).all { it.filter == BufferFilter.COMMITTED })
+            assertEquals(setOf(retry, draft), BillAPI.uncommitted().toSet())
+            assertEquals(setOf(retry, draft), loadBuffer(0).filterIsInstance<BufferEntry.Local>().map { it.bill }.toSet())
         }
-        val synced = CountDownLatch(1)
-        BillTool.syncBills { synced.countDown() }
-        await { synced.count == 0L }
+        assertTrue(server.tools.isEmpty())
         assertEquals(0, license.requestCount)
         assertNull(shadowOf(app).nextStartedActivity)
     }
@@ -682,7 +681,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:recommend").performClick()
         node(ConfirmTags.OK).performClick()
         await { drive { db.externalBillDao().byId(target)?.reviewState == "applied" } }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertEquals(listOf("Tag"), drive { db.externalBillDao().byId(target)!!.toDisplayBill().getTagList() })
         assertEquals("R1", drive { db.mcpWriteAuditDao().activeForBill(saved.id).single().remoteBillId })
         assertEquals("pending", drive { db.externalBillDao().byId(other)?.reviewState })
@@ -707,7 +706,7 @@ class BillBufferPageTest : AppServerTestBase() {
         await { compose.onAllNodesWithText(app.getString(R.string.close)).fetchSemanticsNodes().isEmpty() }
         node("buffer:apply:review:$id").performScrollTo().performTouchInput { click(center) }
         await { drive { db.externalBillDao().byId(id)?.reviewState == "applied" } }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertTrue("R1" in server.updated && "Food" in server.updated)
         assertEquals(local, drive { BillAPI.get(local.id) })
     }
@@ -820,7 +819,7 @@ class BillBufferPageTest : AppServerTestBase() {
         click("buffer:resolve:UPDATE_REMOTE_WITH_LOCAL")
         assertTrue(server.tools.isEmpty())
         node("buffer:confirm").performClick()
-        await { server.tools.size == 1 && visible("buffer:compare:review:$id") }
+        await { server.tools.size == 2 && visible("buffer:compare:review:$id") }
         assertEquals(local, drive { BillAPI.get(local.id) })
         assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
         assertEquals(setOf(7203, 7204, 7205), notices())
@@ -829,7 +828,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:all").performClick()
         node("buffer:recommend").performClick()
         await { drive { BillAPI.get(local.id)?.state == BillState.Synced } }
-        assertEquals(listOf("update_bill", "update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.tools)
         assertEquals(listOf("Tag"), drive { db.externalBillDao().byId(id)!!.toDisplayBill().getTagList() })
         assertEquals("applied", drive { db.externalBillDao().byId(id)?.reviewState })
         assertEquals(pending, drive { BillAPI.get(pending.id) })
@@ -859,7 +858,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:filter:PENDING_REVIEW").performScrollTo().performClick()
         click("buffer:ignore:review:$category")
         await { 7203 !in notices() }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill", "query_bills"), server.tools)
     }
 
     @Test fun autoMergeCountsOlderReviewsBeyondTheFirstPageAndChecksTheSelectedApp() {
@@ -1037,6 +1036,52 @@ class BillBufferPageTest : AppServerTestBase() {
         for (bill in listOf(row, hidden, saved)) assertNull(drive { BillAPI.get(bill.id) })
     }
 
+    @Test fun unchangedResumeKeepsEditsButAChangedReviewCannotBeWritten() {
+        val id = review()
+        val vm = BillBufferViewModel()
+        vm.reload()
+        await { vm.entries.size == 1 }
+        val row = vm.entries.single() as BufferEntry.CategoryReview
+        val edits = ReviewEdits(row.displayBill.copy(cateName = "午餐"), rememberCategory = false)
+        vm.reload()
+        await { vm.entries.singleOrNull() !== row && vm.entries.size == 1 }
+        val editedElsewhere = row.external.copy(remark = "different")
+        assertFalse(row.matches(BufferEntry.CategoryReview(editedElsewhere, row.suggestedPatch)))
+        vm.process(listOf(row), edits = edits)
+        await { !vm.busy && vm.entries.singleOrNull()?.status == BufferStatus.APPLIED }
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
+        assertEquals("午餐", drive { db.externalBillDao().byId(id)?.category })
+    }
+
+    @Test fun failedRefreshRetainsRowsAndSelectionOnlyForTheSameEndpoint() {
+        val id = review()
+        val vm = BillBufferViewModel()
+        vm.reload()
+        await { vm.entries.size == 1 }
+        vm.toggleMulti()
+        vm.toggleAll()
+        val rows = vm.entries
+        drive { PrefManager.drainForTest() }
+        val unavailable = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) = error("unavailable")
+            }).build()
+        Db.useForTest(unavailable)
+        try {
+            vm.reload()
+            await { vm.failed }
+            assertEquals(rows, vm.entries)
+            assertEquals(setOf("review:$id"), vm.selected)
+            PrefManager.yimuMcpUrl = license.url("/another").toString()
+            vm.reload()
+            await { vm.failed && vm.entries.isEmpty() }
+            assertTrue(vm.selected.isEmpty())
+        } finally {
+            Db.useForTest(db)
+            unavailable.close()
+        }
+    }
+
     @Test fun failedBufferLoadNeverClearsNotifications() {
         val row = bill(BillState.Edited)
         val category = review()
@@ -1140,7 +1185,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName("尾号一号卡") == null })
         node("buffer:confirm").assertIsDisplayed().performClick()
         await { drive { AssetsMapAPI.getByName("尾号一号卡")?.mapName == "早餐卡" } }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         for (value in listOf("家庭", "餐饮", "早点", "早餐卡", "现场更正")) assertTrue(value in server.updated)
         val stored = drive { BillAPI.get(local.id)!! }
         assertEquals(BillState.Synced, stored.state)
@@ -1182,7 +1227,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals("pending", drive { db.externalBillDao().byId(id)!!.reviewState })
         node("buffer:category:apply").performClick()
         await { drive { db.externalBillDao().byId(id)?.reviewState == "applied" } }
-        assertEquals(listOf("update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertEquals("午餐", drive { db.externalBillDao().byId(id)!!.subCategory })
     }
 
@@ -1210,7 +1255,7 @@ class BillBufferPageTest : AppServerTestBase() {
         await { visible("buffer:correct:review:$id") && !visible("buffer:category:apply") }
         attempt()
         await { drive { CategoryRuleAPI.list().isNotEmpty() } }
-        assertEquals(listOf("update_bill", "update_bill"), server.tools)
+        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.tools)
         assertTrue("餐饮" in server.updated && "早餐" in server.updated)
         val stored = drive { db.externalBillDao().byId(id)!! }
         assertEquals("applied", stored.reviewState)
@@ -1266,7 +1311,7 @@ class BillBufferPageTest : AppServerTestBase() {
         await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
         assertNull(drive { BillAPI.get(local.id) })
         assertNull(drive { db.externalBillDao().byId(id) })
-        assertEquals(listOf("delete_bill"), server.tools)
+        assertEquals(listOf("query_bills", "delete_bill"), server.tools)
         assertTrue("R1" in server.updated)
         assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName("示例原账户") == null })
         assertNull(shadowOf(app).nextStartedActivity)
@@ -1288,7 +1333,7 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:confirm").assertTextEquals(app.getString(R.string.buffer_delete_remote)).performClick()
         await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
         assertNull(drive { db.externalBillDao().byId(id) })
-        assertEquals(listOf("delete_bill"), server.tools)
+        assertEquals(listOf("query_bills", "delete_bill"), server.tools)
         assertTrue("R1" in server.updated)
     }
 
@@ -1306,7 +1351,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(selected.size.height.toFloat(), selected.boundsInRoot.height, 1f)
         node("buffer:confirm").assertTextEquals(app.getString(R.string.buffer_delete_both)).performClick()
         await { ShadowToast.getTextOfLatestToast() == "拒绝删除" && visible("buffer:compare:review:$id") }
-        assertEquals(listOf("delete_bill"), server.tools)
+        assertEquals(listOf("query_bills", "query_bills", "delete_bill"), server.tools)
         assertTrue("R1" in server.updated)
         assertEquals(local, drive { BillAPI.get(local.id) })
         assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
@@ -1319,7 +1364,8 @@ class BillBufferPageTest : AppServerTestBase() {
         click("buffer:resolve:DISCARD_BOTH")
         node("buffer:confirm").performClick()
         await { compose.onNodeWithText(app.getString(R.string.buffer_empty_reviews)).isDisplayed() }
-        assertEquals(listOf("delete_bill", "delete_bill", "delete_bill"), server.tools)
+        assertEquals(listOf("query_bills", "query_bills", "delete_bill",
+            "query_bills", "query_bills", "delete_bill", "delete_bill"), server.tools)
         assertTrue("R2" in server.updated)
         assertNull(drive { BillAPI.get(local.id) })
         assertTrue(drive { db.mcpWriteAuditDao().activeForBill(local.id).isEmpty() })
@@ -1345,7 +1391,7 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
     }
 
-    @Test fun keepRemoteAfterRevertingEditsClosesLocallyEvenIfMcpIsDisabled() {
+    @Test fun keepRemoteAfterRevertingEditsStillNeedsConfirmationFromYiMu() {
         val local = bill(BillState.Edited)
         val id = review("duplicate_suspected", """{"localBillId":${local.id}}""")
         open(pending = true)
@@ -1358,8 +1404,10 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:effect").assertTextEquals(app.getString(R.string.buffer_effect_keep))
         PrefManager.yimuMcpEnabled = false
         node("buffer:confirm").performClick()
-        await { drive { db.externalBillDao().byId(id)?.reviewState == "ignored" } }
-        assertEquals(BillState.Synced, drive { BillAPI.get(local.id)?.state })
+        await { !visible("buffer:confirm") && ShadowToast.getTextOfLatestToast() != null }
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(id)?.reviewState })
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertTrue(drive { db.mcpWriteAuditDao().activeForBill(local.id).isEmpty() })
         assertEquals("Morning", drive { db.externalBillDao().byId(id)?.remark })
         assertEquals(0, license.requestCount)
     }
@@ -1462,8 +1510,8 @@ class BillBufferPageTest : AppServerTestBase() {
         assertTrue(server.tools.isEmpty())
     }
 
-    @Test fun keepRemoteArchivesDraftWithoutWriting() = resolve(DuplicateResolution.KEEP_REMOTE)
-    @Test fun keepLocalUpdatesTheRemoteBill() = resolve(DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL, "update_bill")
+    @Test fun keepRemoteArchivesDraftWithoutWriting() = resolve(DuplicateResolution.KEEP_REMOTE, "query_bills")
+    @Test fun keepLocalUpdatesTheRemoteBill() = resolve(DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL, "query_bills", "update_bill")
     @Test fun keepBothCreatesOnlyOneAdditionalBill() = resolve(DuplicateResolution.KEEP_BOTH, "add_bill")
 
     private fun resolve(choice: DuplicateResolution, vararg tools: String) {

@@ -31,6 +31,7 @@ import net.ankio.auto.ai.RegexRuleTool
 import net.ankio.auto.http.api.JsAPI
 import net.ankio.auto.http.api.RuleManageAPI
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BottomSheetDialogBuilder
@@ -90,8 +91,9 @@ class RuleEditV3Page : ComposePage() {
         val rule = remember { initialRule() }
         if (rule == null) { androidx.compose.runtime.LaunchedEffect(Unit) { navigateUp() }; return }
         val vm = viewModel<RuleEditV3ViewModel>(factory = viewModelFactory {
-            initializer { RuleEditV3ViewModel(rule, Repo) { e -> post { handle(e) } } }
+            initializer { RuleEditV3ViewModel(rule, Repo) }
         })
+        PageEventEffect(vm, vm.events, ::handle)
         RuleEditV3Screen(vm, onBack = ::navigateUp, onAction = { action ->
             val source = webView
             source?.evaluateJavascript("getFormData()") { raw ->

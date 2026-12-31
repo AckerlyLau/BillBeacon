@@ -153,7 +153,7 @@ object DefaultData {
 2) 禁止猜测，只能使用输入中明确出现的数据。
 3) 忽略营销/广告及任何非交易文本（如验证码/登录提醒/快递通知/系统提示/聊天/新闻/纯营销）。如果内容与账单无关或没有交易信号（无明确金额/关键词/账户），返回 {}。
 4) 人名不能作为账户名。
-5) cateName 必须严格从 Category Data（按收入/支出区分）中选择；无精确匹配则填“其他”。
+5) 只提取交易字段，分类由后续规则单独处理。
 6) 默认值：currency="CNY"；fee=0；money=0.00；可选文本为空字符串；timeText=""。
 7) 数值：money/fee 输出绝对值；money 保留 2 位小数；小数点用 "."。
 8) 输出必须是合法 JSON，字段名严格与 schema 一致，不得多字段或尾随逗号。
@@ -161,7 +161,6 @@ object DefaultData {
 # 字段规则
 - accountNameFrom：付款账户（如 支付宝/微信/银行卡/理财/余额宝）。
 - accountNameTo：收款账户（若明确出现，否则 ""）。
-- cateName：按 type 从对应的 Category Data 列表中选一个，禁止臆造。
 - currency：若出现则用 3 字母 ISO；否则 "CNY"。
 - fee：明确的手续费；否则 0。
 - money：交易金额（不是余额/限额/可用额度）。
@@ -176,7 +175,6 @@ object DefaultData {
 
 # 消歧规则
 - 若出现多个金额，选标注为 支付/收款/退款/转账 的金额；不要选 余额/限额。
-- 若多个分类都匹配，选最具体；仍不确定则填 ""。
 - OCR 噪声/歧义时宁可缺省也不编造。
 - 原始数据含糊时，可结合 Context 提升候选优先级，但不得凭空生成字段值。
 
@@ -184,7 +182,6 @@ object DefaultData {
 {
   "accountNameFrom": "",
   "accountNameTo": "",
-  "cateName": "",
   "currency": "CNY",
   "fee": 0,
   "money": 0.00,
@@ -196,12 +193,10 @@ object DefaultData {
 
 # 示例
 输入：支付宝消费，商户：肯德基，支付金额￥36.50，账户余额...，时间2024-08-02 12:01:22
-Category Data: 餐饮,交通,购物
 输出：
-{"accountNameFrom":"支付宝","accountNameTo":"","cateName":"餐饮","currency":"CNY","fee":0,"money":36.50,"shopItem":"","shopName":"肯德基","type":"Expend","timeText":"2024-08-02 12:01:22"}
+{"accountNameFrom":"支付宝","accountNameTo":"","currency":"CNY","fee":0,"money":36.50,"shopItem":"","shopName":"肯德基","type":"Expend","timeText":"2024-08-02 12:01:22"}
 
 输入：推广信息：本店大促销...
-Category Data: 餐饮,交通
 输出：
 {}
 """.trimIndent()

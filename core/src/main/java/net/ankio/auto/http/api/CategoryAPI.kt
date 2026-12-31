@@ -36,11 +36,15 @@ object CategoryAPI {
         SettingAPI.set(Setting.HASH_CATEGORY, md5)
     }
 
+    suspend fun replaceBook(remoteBookId: String, data: List<CategoryModel>) =
+        Db.get().categoryDao().replaceBook(remoteBookId, data)
+
     suspend fun save(category: CategoryModel): Long = coreCall(0L) {
         val db = Db.get()
         val dao = db.categoryDao()
         if (category.id == 0L) db.withTransaction {
             val id = dao.insert(category)
+            if (category.remoteId.isNotBlank()) return@withTransaction id
             val saved = checkNotNull(dao.getById(id))
             saved.remoteId = id.toString()
             dao.update(saved)

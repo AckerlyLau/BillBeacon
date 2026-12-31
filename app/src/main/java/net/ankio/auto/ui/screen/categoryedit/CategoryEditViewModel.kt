@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.CategoryIconResolver
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import org.ezbook.server.constant.BillType
@@ -67,8 +68,9 @@ fun filterIcons(icons: List<CategoryModel>, query: String): List<CategoryModel> 
 class CategoryEditViewModel(
     val args: CategoryEditArgs,
     private val repo: CategoryEditRepository,
-    private val onEvent: (CategoryEditEvent) -> Unit = {},
+    onEvent: ((CategoryEditEvent) -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents(onEvent)
     val isEditing = args.categoryId > 0
     private var model = CategoryModel()
 
@@ -103,7 +105,7 @@ class CategoryEditViewModel(
         }
     }
 
-    private fun fail(res: Int) { onEvent(CategoryEditEvent.Toast(res, true)); onEvent(CategoryEditEvent.Close) }
+    private fun fail(res: Int) { events.send(CategoryEditEvent.Toast(res, true)); events.send(CategoryEditEvent.Close) }
 
     fun updateName(v: String) {
         if (name == v) return
@@ -124,7 +126,7 @@ class CategoryEditViewModel(
         if (recommending || saving || !loaded) return
         val current = name.trim()
         if (current.isEmpty()) {
-            onEvent(CategoryEditEvent.Toast(R.string.category_name_empty, true))
+            events.send(CategoryEditEvent.Toast(R.string.category_name_empty, true))
             return
         }
         recommending = true
@@ -158,11 +160,11 @@ class CategoryEditViewModel(
     private var saving = false
 
     fun save() {
-        if (saving) return
+        if (saving || !loaded) return
         cancelRequest()
         val n = name.trim()
-        if (n.isEmpty()) { onEvent(CategoryEditEvent.Toast(R.string.category_name_empty, true)); return }
-        val icon = selected ?: run { onEvent(CategoryEditEvent.Toast(R.string.category_icon_empty, true)); return }
+        if (n.isEmpty()) { events.send(CategoryEditEvent.Toast(R.string.category_name_empty, true)); return }
+        val icon = selected ?: run { events.send(CategoryEditEvent.Toast(R.string.category_icon_empty, true)); return }
         model.apply {
             this.name = n
             if (!isEditing) {
@@ -177,8 +179,8 @@ class CategoryEditViewModel(
             val id = runCatchingExceptCancel { repo.save(model) }.getOrDefault(0L)
             if (id <= 0) saving = false
             if (id > 0) {
-                onEvent(CategoryEditEvent.Toast(R.string.save_category_success, false)); onEvent(CategoryEditEvent.Close)
-            } else onEvent(CategoryEditEvent.Toast(R.string.save_failed, true))
+                events.send(CategoryEditEvent.Toast(R.string.save_category_success, false)); events.send(CategoryEditEvent.Close)
+            } else events.send(CategoryEditEvent.Toast(R.string.save_failed, true))
         }
     }
 }

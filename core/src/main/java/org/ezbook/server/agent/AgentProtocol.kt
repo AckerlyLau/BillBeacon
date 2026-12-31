@@ -146,20 +146,40 @@ private val categoryRequest = Regex("分[类類]|categor(?:y|ies)", RegexOption.
 private val assetRequest = Regex("[资資][产產]|[账帐賬帳][户戶号號]|\\b(?:assets?|accounts?)\\b|asset_icon", RegexOption.IGNORE_CASE)
 private val assetItem = Regex("[银銀]行卡|信用卡|储蓄卡|借记卡|工资卡|钱包|现金|支付宝|微信支付|零钱通|余额宝|\\b(?:wallets?|cards?)\\b", RegexOption.IGNORE_CASE)
 
-internal fun requestedIcons(questions: Sequence<String>): IconTask? {
-    var fallback: IconTask? = null
-    for (text in questions) {
-        IconTask.entries.firstOrNull { task -> task.labels.keys.any { it in text } }?.let { return it }
-        val book = bookRequest.containsMatchIn(text)
-        if (!iconRequest.containsMatchIn(text) && !(book && "封面" in text)) continue
-        if (categoryRequest.containsMatchIn(text)) return IconTask.CATEGORY
-        if (assetRequest.containsMatchIn(text)) return IconTask.ASSET
-        if (book) return IconTask.BOOK
-        if (assetItem.containsMatchIn(text)) return IconTask.ASSET
-        // “换个图标”继承上次明确的对象。首次只提了图标则沿用分类配图。
-        fallback = IconTask.CATEGORY
+private val iconFollowUp = Regex(
+    """^(?:请|帮我|麻烦|那就|再|也|都)*(?:换[成为个一张下]|改成|改用|用另|选另|下一批|重选|重新配|替换|补齐|补全)""" +
+        """|^(?:继续|剩下的|其余的)(?:吧|配|换|也|下一批|[。！!]|$)""" +
+        """|^(?:change (?:it|to)|try another|replace|next batch|the rest|switch to)\b|^continue[.!]?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun iconSubject(text: String): IconTask? {
+    IconTask.entries.firstOrNull { task -> task.labels.keys.any { it in text } }?.let { return it }
+    val book = bookRequest.containsMatchIn(text)
+    if (!iconRequest.containsMatchIn(text) && !(book && "封面" in text)) return null
+    return when {
+        categoryRequest.containsMatchIn(text) -> IconTask.CATEGORY
+        assetRequest.containsMatchIn(text) -> IconTask.ASSET
+        book -> IconTask.BOOK
+        assetItem.containsMatchIn(text) -> IconTask.ASSET
+        else -> null
     }
-    return fallback
+}
+
+internal fun requestedIcons(questions: Sequence<String>): IconTask? {
+    val turns = questions.iterator()
+    if (!turns.hasNext()) return null
+    val current = turns.next().trimStart()
+    iconSubject(current)?.let { return it }
+    // 只有配图追问继承紧邻的提问。普通查账不能沿用资产图标模式的数字遮盖。
+    val mentionsIcon = iconRequest.containsMatchIn(current)
+    if (!mentionsIcon && !iconFollowUp.containsMatchIn(current)) return null
+    if (turns.hasNext()) {
+        val previous = turns.next()
+        iconSubject(previous)?.let { return it }
+        if (iconRequest.containsMatchIn(previous)) return IconTask.CATEGORY
+    }
+    return IconTask.CATEGORY.takeIf { mentionsIcon }
 }
 
 /** 编辑器预览与实际对话共用。附加内容不参与内置协议的缩进处理。 */

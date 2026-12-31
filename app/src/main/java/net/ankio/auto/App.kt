@@ -116,6 +116,9 @@ open class App : Application(), SingletonImageLoader.Factory {
         PrefManager.bindAi()
         CurrencyService.setEnabledProvider { PrefManager.featureMultiCurrency }
         org.ezbook.server.ledger.yimu.YiMuEndpoint.lastChange = { PrefManager.yimuEndpointChangedAt }
+        org.ezbook.server.analysis.SimilarBillMatcher.historyEndpoint = {
+            PrefManager.yimuEndpointChangedAt.takeIf { PrefManager.usesYiMuLedger() && PrefManager.yimuMcpEnabled }
+        }
         org.ezbook.server.analysis.AnalysisLedger.provider = {
             if (PrefManager.usesYiMuLedger()) PrefManager.yimuConfig().analysisLedger() else null
         }

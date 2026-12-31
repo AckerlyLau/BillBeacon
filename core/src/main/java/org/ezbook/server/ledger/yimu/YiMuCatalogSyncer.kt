@@ -121,11 +121,15 @@ class YiMuCatalogSyncer(private val client: YiMuMcpClient) {
             }
         }
 
-        val icons = paths(previous).filterNot { (row, _) -> row.icon.isNullOrBlank() }
-            .associate { (row, path) -> path to row.icon }
-        if (icons.isEmpty()) return
+        val oldByPath = paths(previous).associate { (row, path) -> path to row }.toMutableMap()
         for ((row, path) in paths(incoming)) {
-            if (row.icon.isNullOrBlank()) icons[path]?.let { row.icon = it }
+            val old = oldByPath.remove(path) ?: continue
+            row.id = old.id
+            val icon = old.icon.orEmpty()
+            if (icon.isNotBlank() && (row.icon.isNullOrBlank() || icon.startsWith("builtin:") ||
+                    icon.startsWith("data:image/") || icon.startsWith("content://"))) {
+                row.icon = icon
+            }
         }
     }
 }

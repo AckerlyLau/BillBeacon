@@ -111,6 +111,30 @@ class YiMuMcpTest : CoreTestBase() {
         assertTrue(runCatching { client.queryAllBills(BillQuery(limit = 2)) }.exceptionOrNull() is McpException)
     }
 
+    @Test fun catalogRefreshKeepsIdsAndPersonalIconsAcrossRemoteRenumberingAndBooks() = scenario {
+        val catalog = db.categoryDao()
+        YiMuMcpAPI.syncCatalog(config())
+        val icons = listOf("builtin:cate_icon_food", "data:image/png;base64,AA==", "content://sample/picture")
+        val original = catalog.all().sortedBy { it.id }
+        original.forEachIndexed { index, row ->
+            catalog.updateIcon(row.id, if (row.remoteBookId == "10") icons[index % icons.size] else "https://example.test/old")
+        }
+        val saved = catalog.all()
+        respond = { name, _ -> if (name == "list_categories")
+            """{"expense":[{"name":"餐饮","id":101,"icon":"https://example.test/new",
+               "sub_categories":[{"name":"早餐","id":102,"icon":"https://example.test/new"}]}],
+               "income":[{"name":"工资","icon":"https://example.test/new"}]}""" else null }
+        YiMuMcpAPI.syncCatalog(config())
+        val refreshed = catalog.all()
+        assertEquals(6, refreshed.size)
+        for (row in saved) {
+            val updated = refreshed.single { it.remoteBookId == row.remoteBookId && it.name == row.name }
+            assertEquals(row.id, updated.id)
+            if (row.isChild()) assertNotEquals(row.remoteParentId, updated.remoteParentId)
+            assertEquals(if (row.remoteBookId == "10") row.icon else "https://example.test/new", updated.icon)
+        }
+    }
+
     @Test fun catalogIsCompleteAndFailureDoesNotEraseThePreviousSnapshot() = scenario {
         val result = YiMuMcpAPI.syncCatalog(config())
         assertEquals(CatalogResult("家庭", 2, 6, 4, 2), result)

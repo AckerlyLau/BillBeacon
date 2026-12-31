@@ -18,4 +18,5 @@
     <string name="agent_period_unavailable">%1$s\nTotals unavailable. Ask the assistant to check this period.</string>
     <string name="agent_period_details">Where did I spend the most during this period? Show the main transactions.</string>
     <string name="agent_period_suggestions">Which expenses could I adjust based on this period?</string>
+    <string name="agent_receipt_save_failed">The result could not be saved. Further actions stopped. Check your ledger before continuing.</string>
 </resources>

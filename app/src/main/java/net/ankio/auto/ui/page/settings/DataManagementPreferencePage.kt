@@ -64,6 +64,14 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
 
+/** 目录选择器可能只授予临时访问权，拿到持久授权后才能替换原有路径。 */
+internal fun saveBackupPath(uri: Uri, persist: (Uri, Int) -> Unit): Boolean {
+    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    if (runCatching { persist(uri, flags) }.isFailure) return false
+    PrefManager.localBackupPath = uri.toString()
+    return true
+}
+
 /** 数据管理设置：备份/恢复/WebDAV/账单导出 */
 class DataManagementPreferencePage : PrefsPage() {
     override val titleRes = R.string.setting_title_data_management
@@ -94,11 +102,15 @@ class DataManagementPreferencePage : PrefsPage() {
     }
 
     private val backupFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val backUpNow = isBackupTriggered
+        isBackupTriggered = false
         uri ?: return@registerForActivityResult
-        saveBackupPath(uri)
+        if (!saveBackupPath(uri, autoApp.contentResolver::takePersistableUriPermission)) {
+            ToastUtils.error(R.string.backup_error_permission)
+            return@registerForActivityResult
+        }
         controller.invalidate()
-        if (isBackupTriggered) {
-            isBackupTriggered = false
+        if (backUpNow) {
             launchUi { toast(backupManager.createLocalBackup(), R.string.backup_success) }
         }
     }
@@ -230,12 +242,6 @@ class DataManagementPreferencePage : PrefsPage() {
     }
 
     override fun createController() = DataManagementPrefs.controller(DataManagementPrefs.store(), effects)
-
-    private fun saveBackupPath(uri: Uri) {
-        PrefManager.localBackupPath = uri.toString()
-        requireContext().contentResolver.takePersistableUriPermission(
-            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-    }
 
     private fun hasAccessPermission(): Boolean {
         val target = PrefManager.localBackupPath.ifEmpty { DefaultData.LOCAL_BACKUP_PATH }.toUri()

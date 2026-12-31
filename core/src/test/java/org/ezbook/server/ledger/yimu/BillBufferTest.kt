@@ -101,7 +101,7 @@ class BillBufferTest : CoreTestBase() {
         assertEquals("", audit.loserSnapshot.syncError)
         assertEquals(remote.remoteId, links.activeForBill(bill.id).single().remoteBillId)
         assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH).success)
-        assertEquals(listOf("query_bills"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills"), calls.map { it.first })
     }
 
     @Test fun staleCategoryIgnoreCannotBypassDuplicateReview() = scenario {
@@ -124,17 +124,17 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(parent, BillAPI.get(parent.id))
         assertEquals(row, dao.pending().single())
         assertTrue(YiMuMcpAPI.ignoreDuplicate(offline, row.id, snapshot).success)
-        assertEquals("link", links.activeForBill(parent.id).single().action)
+        assertTrue(links.activeForBill(parent.id).isEmpty())
         assertFalse(YiMuMcpAPI.ignoreDuplicate(offline, row.id, snapshot).success)
         assertTrue(dao.pending().isEmpty())
         val archived = dao.byId(row.id)!!
         assertEquals("ignored", archived.reviewState)
-        assertEquals("remote", archived.audit().winnerSide)
-        for (source in listOf(parent, child)) {
-            assertEquals(source.copy(state = BillState.Synced, syncError = ""), BillAPI.get(source.id))
-        }
-        assertEquals(row.remoteId, links.activeForBill(parent.id).single().remoteBillId)
-        assertTrue(BillAPI.uncommitted().isEmpty())
+        assertFalse(archived.reviewData().has("mergeAudit"))
+        assertEquals(parent, BillAPI.get(parent.id))
+        assertEquals(child, BillAPI.get(child.id))
+        assertEquals(parent.id, BillAPI.uncommitted().single().id)
+        assertNull(YiMuReviewPipeline(YiMuMcpClient(config())).process(remote))
+        assertTrue(links.activeForBill(parent.id).isEmpty())
         assertEquals(listOf("query_bills"), calls.map { it.first })
     }
 
@@ -147,13 +147,21 @@ class BillBufferTest : CoreTestBase() {
         val displayed = row.toDisplayBill()
         assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, corrections(displayed), snapshot).success)
         assertEquals(refreshed, dao.pending().single())
-        // 没有实际编辑时，即使一木后续手删也不发查询或写入。
+        // 无编辑也须看到当前版本。明确查无此单时只清失效镜像，不能伪造关联。
+        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, displayed, snapshot).success)
         nextToolResponse = """{"matched_count":0,"bills":[]}"""
-        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, displayed, snapshot).success)
+        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE).success)
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertTrue(links.activeForBill(bill.id).isEmpty())
+        assertNull(dao.byId(row.id))
+        // 重新拉取后，仍可正常核验并保留真实的远端账单。
+        dao.insert(refreshed)
+        refundOrigin = refreshed
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE).success)
         val archived = dao.byId(row.id)!!
         assertEquals(refreshed.remark, archived.remark)
         assertEquals(refreshed.remark, archived.audit().winnerSnapshot.remark)
-        assertEquals(listOf("query_bills"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "query_bills"), calls.map { it.first })
     }
 
     @Test fun keepBothRetriesRefusedSubmissionWithoutRecheckingOrPrematureArchive() = scenario {
@@ -201,14 +209,16 @@ class BillBufferTest : CoreTestBase() {
     @Test fun updateDecisionResumesAfterTagFailureAndLinksOnlyOnSuccess() = scenario {
         val bill = save()
         val row = detect(bill)
+        refundOrigin = row
         respond = { tool, _ -> if (tool == "set_bill_tags") """{"ok":false}""" else null }
         assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL).success)
         assertEquals("duplicate_suspected", dao.byId(row.id)!!.reviewState)
         assertEquals(bill, BillAPI.get(bill.id))
         assertTrue(links.list().isEmpty())
         respond = null
+        refundOrigin = dao.byId(row.id)!!
         assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL).success)
-        assertEquals(listOf("query_bills", "update_bill", "set_bill_tags", "set_bill_tags"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "set_bill_tags", "query_bills", "set_bill_tags"), calls.map { it.first })
         val stored = dao.byId(row.id)!!
         assertEquals("applied", stored.reviewState)
         assertEquals(listOf("旧", "新"), stored.tagNames())
@@ -262,8 +272,9 @@ class BillBufferTest : CoreTestBase() {
         assertFalse(decide().success)
         assertEquals(1, calls.size)
         db.billInfoDao().update(bill)
-        nextToolResponse = """{"matched_count":0,"bills":[]}"""
+        nextToolResponse = """{"matched_count":1,"bills":[]}"""
         assertFalse(decide().success)
+        assertEquals(row, dao.byId(row.id))
         nextToolResponse = remote.copy(currency = "USD").queryResponse()
         assertFalse(decide().success)
         assertEquals("USD", dao.pending().single().currency)
@@ -338,7 +349,9 @@ class BillBufferTest : CoreTestBase() {
         linkBill(synced.id, "own")
         val review = YiMuReviewPipeline(YiMuMcpClient(config())).process(remote)!!
         assertEquals(synced.id, review.duplicateLocalId())
-        dao.insert(remote.copy(remoteId = "own"))
+        val other = remote.copy(remoteId = "own")
+        dao.insert(other)
+        refundOrigin = other
         return synced to review
     }
 
@@ -383,7 +396,9 @@ class BillBufferTest : CoreTestBase() {
             assertTrue(YiMuSyncBatch.stale(row.remoteId) && YiMuSyncBatch.stale("own"))
             assertTrue(YiMuSyncBatch.detached(bill.id))
         }
-        assertEquals(listOf("delete_bill" to row.remoteId, "delete_bill" to "own"), calls.map { it.first to it.second.str("id") })
+        assertEquals(listOf("query_bills", "query_bills", "delete_bill", "delete_bill"), calls.map { it.first })
+        assertEquals(listOf(row.remoteId, "own"), calls.take(2).map { it.second["ids"].asJsonArray.single().asString })
+        assertEquals(listOf(row.remoteId, "own"), calls.drop(2).map { it.second.str("id") })
         assertEquals(0, dao.count())
         assertNull(BillAPI.get(bill.id))
         assertNull(BillAPI.get(child.id))
@@ -393,14 +408,30 @@ class BillBufferTest : CoreTestBase() {
             assertEquals(0, it.getInt(0))
         }
         assertFalse(discard(row, bill).success)
-        assertEquals(2, calls.size)
+        assertEquals(4, calls.size)
+    }
+
+    @Test fun discardAfterManualDeletionDoesNotSendASecondDelete() = scenario {
+        val bill = save()
+        val row = detect(bill)
+        nextToolResponse = """{"matched_count":0,"bills":[]}"""
+        assertTrue(discard(row, bill).success)
+        assertEquals(listOf("query_bills", "query_bills"), calls.map { it.first })
+        assertNull(BillAPI.get(bill.id))
+        assertNull(dao.byId(row.id))
     }
 
     @Test fun discardContinuesAfterAnExplicitlyMissingRemote() = scenario {
         val (bill, row) = linkedReview()
-        nextToolResponse = """{"success":false,"message":"原账单已删除"}"""
+        respond = { tool, args ->
+            when {
+                tool == "query_bills" -> remote.queryResponse()
+                tool == "delete_bill" && args.str("id") == row.remoteId -> """{"success":false,"message":"原账单已删除"}"""
+                else -> null
+            }
+        }
         assertTrue(discard(row, bill).success)
-        assertEquals(listOf(row.remoteId, "own"), calls.map { it.second.str("id") })
+        assertEquals(listOf(row.remoteId, "own"), calls.filter { it.first == "delete_bill" }.map { it.second.str("id") })
         assertNull(BillAPI.get(bill.id))
         assertTrue(links.list().isEmpty())
         assertEquals(0, dao.count())
@@ -410,13 +441,14 @@ class BillBufferTest : CoreTestBase() {
         val (bill, row) = linkedReview()
         val child = save(local.copy(groupId = bill.id))
         val own = dao.find(row.source, "own")
-        respond = { _, args ->
-            if (args.str("id") == "own") """{"success":false,"message":"没有删除权限"}""" else null
+        respond = { tool, args ->
+            if (tool == "query_bills") remote.queryResponse()
+            else if (args.str("id") == "own") """{"success":false,"message":"没有删除权限"}""" else null
         }
         val result = discard(row, bill)
         assertFalse(result.success)
         assertEquals("没有删除权限", result.reason)
-        assertEquals(listOf(row.remoteId, "own"), calls.map { it.second.str("id") })
+        assertEquals(listOf(row.remoteId, "own"), calls.filter { it.first == "delete_bill" }.map { it.second.str("id") })
         assertNull(dao.byId(row.id))
         assertEquals(own, dao.find(row.source, "own"))
         assertEquals("own", links.activeForBill(bill.id).single().remoteBillId)
@@ -429,10 +461,10 @@ class BillBufferTest : CoreTestBase() {
         val edited = bill.copy(remark = "重新编辑")
         respond = { name, _ ->
             if (name == "delete_bill") runBlocking { db.billInfoDao().update(edited) }
-            null
+            if (name == "query_bills") remote.queryResponse() else null
         }
         assertFalse(discard(row, bill).success)
-        assertEquals(listOf(row.remoteId), calls.map { it.second.str("id") })
+        assertEquals(listOf(row.remoteId), calls.filter { it.first == "delete_bill" }.map { it.second.str("id") })
         assertNull(dao.byId(row.id))
         assertNotNull(dao.find(row.source, "own"))
         assertEquals("own", links.activeForBill(bill.id).single().remoteBillId)
@@ -475,13 +507,14 @@ class BillBufferTest : CoreTestBase() {
         val offline = discard(row, bill, config().copy(enabled = false))
         assertEquals("一木 MCP 未启用", offline.reason)
         assertEquals(listOf("query_bills"), calls.map { it.first })
+        refundOrigin = remote
         nextToolResponse = """{"success":false,"message":"not found"}"""
         assertFalse(discard(row, bill).success)
         assertEquals(row, dao.pending().single())
         assertEquals(bill, BillAPI.get(bill.id))
         assertTrue(discard(row, bill).success)
         assertNull(BillAPI.get(bill.id))
-        assertEquals(listOf("query_bills", "delete_bill", "delete_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "delete_bill", "query_bills", "delete_bill"), calls.map { it.first })
     }
 
     @Test fun discardWithoutLocalOnlyDeletesTheReviewedRemote() = scenario {
@@ -492,7 +525,7 @@ class BillBufferTest : CoreTestBase() {
         linkBill(other.id, "other")
         assertTrue(discard(row, null).success)
         assertEquals(row.remoteId, last("delete_bill").str("id"))
-        assertEquals(listOf("query_bills", "delete_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "delete_bill"), calls.map { it.first })
         assertEquals(other, BillAPI.get(other.id))
         assertEquals("other", links.activeForBill(other.id).single().remoteBillId)
         assertEquals(0, dao.count())
@@ -580,7 +613,7 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(row, dao.byId(row.id))
         assertEquals(bill, BillAPI.get(bill.id))
         assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_BOTH, assets).success)
-        assertEquals(listOf("query_bills", "add_transfer"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "add_transfer"), calls.map { it.first })
         assertEquals("余额", last("add_transfer").str("to_account"))
         assertEquals(BillState.Synced, BillAPI.get(bill.id)!!.state)
     }
@@ -675,7 +708,7 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(bill, BillAPI.get(bill.id))
         assertEquals(row, dao.byId(row.id))
         assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, KEEP_REMOTE, assets, editedBill = target).success)
-        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills"), calls.map { it.first })
     }
 
     @Test fun correctedKeepBothAddsTheLocalSelectionOnly() = scenario {
@@ -722,7 +755,7 @@ class BillBufferTest : CoreTestBase() {
         assertEquals(remote.category, audit.loserSnapshot.cateName)
         assertEquals(remote.account, audit.loserSnapshot.accountNameFrom)
         assertEquals(edits.cateName, BillAPI.get(bill.id)?.cateName)
-        assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "set_bill_tags"), calls.map { it.first })
     }
 
     @Test fun categoryOverrideReplacesSuggestionIncludingClearingOldChild() = scenario {
@@ -730,6 +763,7 @@ class BillBufferTest : CoreTestBase() {
             ReviewSuggestion(category = "餐饮", subCategory = "午餐")
         }
         val one = review.process(remote.copy(category = "购物", subCategory = "日用"))!!
+        refundOrigin = one
         YiMuMcpAPI.applyReview(config(), one.id, categoryOverride = "交通")
         assertEquals("交通", last("update_bill").str("category"))
         assertEquals("", last("update_bill")["sub_category"].asString)
@@ -737,9 +771,49 @@ class BillBufferTest : CoreTestBase() {
         assertEquals("manual", dao.byId(one.id)?.reviewTrace()?.method)
         assertEquals("交通", dao.byId(one.id)?.reviewTrace()?.result)
         val two = review.process(remote.copy(remoteId = "second"))!!
+        refundOrigin = two
         YiMuMcpAPI.applyReview(config(), two.id, "出行 - 地铁")
         assertEquals("出行", dao.byId(two.id)?.category)
         assertEquals("地铁", dao.byId(two.id)?.subCategory)
         assertTrue(YiMuMcpAPI.pendingReviews().isEmpty())
+    }
+
+    @Test fun discardPreflightsAPreviouslyUnseenRemoteRefundAcrossTheWholeGroup() = scenario {
+        val (bill, row) = linkedReview()
+        refundOrigin = remote.copy(remoteId = "own", refundedAmount = 1.0)
+        assertFalse(discard(row, bill).success)
+        assertEquals(listOf("query_bills", "query_bills"), calls.map { it.first })
+        assertEquals(row, dao.pending().single())
+        assertEquals(bill, BillAPI.get(bill.id))
+        assertEquals("own", links.activeForBill(bill.id).single().remoteBillId)
+    }
+
+    @Test fun localDecisionNeedsAnUnchangedLiveBillAndClearsAConfirmedMissingTarget() = scenario {
+        val parent = save()
+        val row = detect(parent)
+        refundOrigin = remote.copy(money = 55.0)
+        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL).success)
+        assertEquals(55.0, dao.pending().single().money, 0.0)
+        assertEquals(parent, BillAPI.get(parent.id))
+        assertTrue(calls.all { it.first == "query_bills" })
+        nextToolResponse = """{"success":false,"message":"原账单已删除"}"""
+        assertFalse(YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL).success)
+        assertNull(dao.byId(row.id))
+        assertEquals(parent, BillAPI.get(parent.id))
+        assertTrue(links.activeForBill(parent.id).isEmpty())
+    }
+
+    @Test fun standaloneRefundCanBeKeptAsIncomeInALocalDecision() = scenario {
+        val source = save(local.copy(type = BillType.IncomeRefund, remark = "退回"))
+        val income = remote.copy(type = "income")
+        respond = { name, _ -> if (name == "query_bills") income.queryResponse() else null }
+        val row = detect(source)
+        assertTrue(YiMuMcpAPI.resolveDuplicate(config(), row.id, UPDATE_REMOTE_WITH_LOCAL).success)
+        val stored = dao.byId(row.id)!!
+        assertEquals("income", stored.type)
+        assertEquals("退款", stored.category)
+        assertTrue("退款" in stored.tagNames())
+        assertEquals(BillState.Synced, BillAPI.get(source.id)?.state)
+        assertEquals(0, calls.count { it.first == "add_bill" })
     }
 }

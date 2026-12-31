@@ -15,6 +15,13 @@
 
 package net.ankio.auto.ui.screen.aisummary
 
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import net.ankio.auto.R
 import net.ankio.auto.testing.MainDispatcherRule
 import org.ezbook.server.constant.AnalysisTaskStatus
@@ -44,6 +51,42 @@ class AiSummaryViewModelTest {
 
     @Test fun refreshCadence() {
         assertEquals(listOf(1, 2, 3, 4, 5, 8, 12, 16), (1..16).filter(::shouldAutoRefresh))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun refreshOnlyWhileTasksArePendingOrRunning() = runTest {
+        val store = FakeAnalysisRepo(task(1), task(2, AnalysisTaskStatus.FAILED))
+        var reads = 0
+        val repository = object : AnalysisTaskRepository by store {
+            override suspend fun page(page: Int, size: Int): List<AnalysisTaskModel> {
+                reads++
+                return store.page(page, size)
+            }
+        }
+        val vm = AiSummaryViewModel(repository)
+        fun advance(ms: Long) {
+            Snapshot.sendApplyNotifications()
+            runCurrent()
+            advanceTimeBy(ms)
+            runCurrent()
+        }
+        try {
+            advance(120_000)
+            assertEquals(1, reads)
+            vm.create("本周", 0, 10)
+            advance(1)
+            assertEquals(2, reads)
+            store.data[2] = task(3, AnalysisTaskStatus.PROCESSING)
+            advance(15_000)
+            assertEquals(3, reads)
+            store.data[2] = task(3, AnalysisTaskStatus.COMPLETED)
+            advance(15_000)
+            assertEquals(4, reads)
+            advance(120_000)
+            assertEquals(4, reads)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test fun createSuccessAndFailure() {

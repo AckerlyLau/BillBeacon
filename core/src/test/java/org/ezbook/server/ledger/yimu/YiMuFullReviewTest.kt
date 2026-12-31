@@ -27,6 +27,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class YiMuFullReviewTest : CoreTestBase() {
+    @org.junit.Before fun enableCurrentMirror() {
+        org.ezbook.server.analysis.SimilarBillMatcher.historyEndpoint = { 0L }
+    }
+
+    @org.junit.After fun detachMirror() {
+        org.ezbook.server.analysis.SimilarBillMatcher.historyEndpoint = { null }
+    }
+
     private val dao get() = db.externalBillDao()
     private val now = parseTime("2026-06-02 00:03")!!
     private val original = ExternalBillModel(
@@ -202,6 +210,7 @@ class YiMuFullReviewTest : CoreTestBase() {
                 assertEquals("购物", corrected.category)
                 assertEquals("餐饮", corrected.reviewData().str("category"))
                 assertTrue(server.calls.isEmpty())
+                server.refundOrigin = corrected
                 auto.applyReviewSuggestion(corrected.id)
                 assertEquals("applied", dao.byId(corrected.id)?.reviewState)
                 assertEquals("餐饮", dao.byId(corrected.id)?.category)
@@ -210,11 +219,12 @@ class YiMuFullReviewTest : CoreTestBase() {
                 assertEquals(setOf("id", "category"), server.last("update_bill").keySet())
 
                 db.categoryRuleDao().insertExact(CategoryRuleModel().apply { js = """return {category:"餐饮"};"""; sort = -1 })
+                server.refundOrigin = original.copy(remoteId = "third")
                 val ruled = auto.process(original.copy(remoteId = "third"))!!
                 assertEquals("rule", ruled.reviewTrace()?.method)
                 assertEquals("餐饮", ruled.category)
                 assertEquals(2, ai.requestCount)
-                assertEquals(listOf("update_bill", "update_bill"), server.calls.map { it.first })
+                assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.calls.map { it.first })
             }
         }
     }
@@ -432,13 +442,14 @@ class YiMuFullReviewTest : CoreTestBase() {
                 assertEquals("餐饮", pending.reviewTrace()!!.similar.single().category)
                 assertEquals(pending.reviewSourceId(), audit.winnerSnapshot.appDataId)
 
+                server.refundOrigin = pending
                 YiMuMcpAPI.applyReview(config, pending.id)
                 val applied = dao.byId(pending.id)!!
                 assertEquals("applied", applied.reviewState)
                 assertEquals("餐饮", applied.audit().winnerSnapshot.cateName)
                 assertEquals(audit.loserSnapshot, applied.audit().loserSnapshot)
                 assertEquals(pending.reviewTrace(), applied.reviewTrace())
-                assertEquals(listOf("update_bill", "update_bill"), server.calls.map { it.first })
+                assertEquals(listOf("update_bill", "query_bills", "update_bill"), server.calls.map { it.first })
                 assertEquals(setOf("id", "category"), server.last("update_bill").keySet())
                 assertTrue(dao.pending().isEmpty())
             }

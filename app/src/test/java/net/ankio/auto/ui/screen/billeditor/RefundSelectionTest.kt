@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -55,6 +56,7 @@ class RefundSelectionTest : AppServerTestBase() {
     private val verifiedTargets = CopyOnWriteArrayList<String>()
     private val updates = CopyOnWriteArrayList<Double>()
     @Volatile private var remoteAmount = 50.0
+    @Volatile private var originRefunded = 0.0
     @Volatile private var exactAliasFields: String? = null
     @Volatile private var revision = 0
     @Volatile private var online = true
@@ -83,7 +85,7 @@ class RefundSelectionTest : AppServerTestBase() {
                                 if (!online) return MockResponse().setResponseCode(503)
                                 val fields = exactAliasFields?.let { exact ->
                                     if (query.has("ids")) exact else """"remote_id":"330","money":50,"refundedAmount":0"""
-                                } ?: """"bill_id":"330","amount":$remoteAmount"""
+                                } ?: """"bill_id":"330","amount":$remoteAmount,"refunded_amount":$originRefunded"""
                                 """{"structuredContent":{"bills":[{$fields,"type":"expense","time":${now - 60000 - revision},"category":"服饰","remark":"$path-$revision","account":"card-$revision","book":"primary"}]}}"""
                             }
                             else -> {
@@ -381,6 +383,24 @@ class RefundSelectionTest : AppServerTestBase() {
         assertPreserved(saved)
         assertEquals(chosen.reason, selection(saved).reason)
     }
+
+    @Test fun selectionAndEditorShowTheSameCurrencyAndRefundableBalance() {
+        originRefunded = 15.0
+        val source = bill().copy(money = 20.0)
+        compose.runOnUiThread { BillEditorDialog.showLedgerBill(compose.activity, source, null) {} }
+        await { visible(BillEditorTags.BILLS) }
+        openPicker()
+        val label = app.getString(R.string.refund_available_balance, "CNY", BillTool.formatAmount(35.0))
+        compose.onNodeWithTag("refund:balance:330", useUnmergedTree = true).assertTextContains(label)
+        click(BillSelectorTags.OK)
+        await { visible("refund:balance") }
+        compose.onNodeWithTag("refund:balance").assertTextContains(label)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun changingOnlyTheLiveCurrencyPreventsDeletion() = verifyPickerAliases(
+        """"remote_id":"330","money":50,"currency":"USD"""",
+    )
 
     @Test fun fullRefundRechecksTheRemoteAmountWithoutAnotherSearch() = staleAtSource(50.0) { remoteAmount = 8.0 }
     @Test fun partialRefundRechecksTheRemoteAmountWithoutAnotherSearch() = staleAtSource(15.0) { remoteAmount = 8.0 }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import net.ankio.auto.ui.screen.common.PageEventEffect
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.assetedit.AssetEditEvent
 import net.ankio.auto.ui.screen.assetedit.AssetEditRepository
@@ -34,15 +35,14 @@ class AssetEditPage : ComposePage() {
     override fun Content() {
         val id = arguments?.getLong("assetId", 0L) ?: 0L
         val vm = viewModel<AssetEditViewModel>(factory = viewModelFactory {
-            initializer {
-                AssetEditViewModel(id, AssetEditRepository.Default, assetTypes(PrefManager.featureDebt)) { e ->
-                    when (e) {
-                        is AssetEditEvent.Toast -> if (e.error) ToastUtils.error(getString(e.res)) else ToastUtils.info(getString(e.res))
-                        AssetEditEvent.Close -> navigateUp()
-                    }
-                }
-            }
+            initializer { AssetEditViewModel(id, AssetEditRepository.Default, assetTypes(PrefManager.featureDebt)) }
         })
+        PageEventEffect(vm, vm.events) { event ->
+            when (event) {
+                is AssetEditEvent.Toast -> if (event.error) ToastUtils.error(event.res) else ToastUtils.info(event.res)
+                AssetEditEvent.Close -> navigateUp()
+            }
+        }
         AssetEditScreen(vm, onBack = ::navigateUp)
     }
 }

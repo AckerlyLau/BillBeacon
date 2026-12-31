@@ -442,7 +442,24 @@ class AgentContextCompactionTest : CoreTestBase() {
         val result = loop().run("问题").toList()
         assertEquals(AgentEvent.Failed("context_overflow"), result.last())
         assertTrue(key !in result.toString() && token !in result.toString())
+        assertEquals(1, server.requestCount)
+        assertEquals(AgentEvent.Failed("context_overflow"), loop().run("另一问").toList().last())
         assertEquals(2, server.requestCount)
+    }
+
+    @Test fun firstToolResultCanShrinkAnOverflowEvenWithoutOlderHistory() = runBlocking {
+        ok(tool("native", "list_catalog"))
+        error(400, "context_length_exceeded")
+        ok(finalReply("native"))
+        val events = loop().run("看看目录", pairs(2)).toList()
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals("list_catalog", events.filterIsInstance<AgentEvent.ToolRunning>().single().name)
+        next()
+        val first = next()
+        val retry = next()
+        assertTrue("compacted" in retry.messages().last())
+        assertTrue(retry.toString().length < first.toString().length)
+        assertEquals(3, server.requestCount)
     }
 
     private fun tool(protocol: String, name: String): JsonObject = when (protocol) {

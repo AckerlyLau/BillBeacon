@@ -67,9 +67,11 @@ class HomeViewModel(private val env: HomeEnv) : ViewModel() {
         return false
     }
 
-    /** 次按钮 / 关闭 */
-    fun dismiss() {
-        if (notice == HomeNotice.Canary) env.debugMode = true
+    fun enableDebug() {
+        if (notice != HomeNotice.Canary) return
+        env.debugMode = true
         next()
     }
+
+    fun dismiss() = next()
 }

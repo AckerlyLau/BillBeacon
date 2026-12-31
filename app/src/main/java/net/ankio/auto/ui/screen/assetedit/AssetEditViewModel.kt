@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AssetsAPI
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.AssetIconResolver
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import org.ezbook.server.ai.tools.AssetIconTool
@@ -59,8 +60,9 @@ class AssetEditViewModel(
     private val assetId: Long,
     private val repo: AssetEditRepository,
     val types: List<AssetsType>,
-    private val onEvent: (AssetEditEvent) -> Unit = {},
+    onEvent: ((AssetEditEvent) -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents(onEvent)
     val isEditing = assetId > 0
     private var initial: AssetsModel? = null
     private var suggestedName: String? = null
@@ -84,7 +86,7 @@ class AssetEditViewModel(
             val model = result.getOrNull()
             if (model == null) {
                 showError(if (result.isFailure) R.string.asset_load_failed else R.string.asset_not_found)
-                onEvent(AssetEditEvent.Close)
+                events.send(AssetEditEvent.Close)
                 return@launch
             }
             initial = model
@@ -155,7 +157,7 @@ class AssetEditViewModel(
         }
     }
 
-    private fun showError(message: Int) = onEvent(AssetEditEvent.Toast(message, true))
+    private fun showError(message: Int) = events.send(AssetEditEvent.Toast(message, true))
 
     fun save() {
         if (!loaded || saving) return
@@ -175,8 +177,8 @@ class AssetEditViewModel(
         viewModelScope.launch {
             val result = runCatchingExceptCancel { repo.save(draft) }
             if (result.getOrDefault(0L) > 0L) {
-                onEvent(AssetEditEvent.Toast(R.string.save_asset_success, false))
-                onEvent(AssetEditEvent.Close)
+                events.send(AssetEditEvent.Toast(R.string.save_asset_success, false))
+                events.send(AssetEditEvent.Close)
             } else {
                 saving = false
                 showError(if (result.exceptionOrNull() is AssetsAPI.DuplicateName) R.string.asset_duplicate_name else R.string.save_failed)

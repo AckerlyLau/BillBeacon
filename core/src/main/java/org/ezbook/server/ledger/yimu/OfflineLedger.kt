@@ -16,13 +16,14 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 internal const val ADJUST_ORIGIN = "strategy_a_adjust_origin"
 
 internal fun BillInfoModel.localRow(): ExternalBillModel {
-    val (category, child) = categoryPair()
+    val (category, child) = if (type == BillType.Income) cateName.trim() to "" else categoryPair()
     return ExternalBillModel(
         type = when (type) {
             BillType.Expend -> "expense"
             BillType.Income -> "income"
             BillType.Transfer -> "transfer"
             BillType.IncomeRefund -> "refund"
+            BillType.ExpendRepayment -> "repayment"
             else -> type.name
         },
         time = time, money = money, fee = fee, bookName = bookName, category = category, subCategory = child,
@@ -67,17 +68,26 @@ internal suspend fun AppDatabase.links(local: List<BillInfoModel>, remote: List<
     }
 }
 
+internal suspend fun AppDatabase.remoteContexts(rows: List<ExternalBillModel>, endpointChangedAt: Long) =
+    rows.map { it.remoteId }.chunked(400)
+        .flatMap { mcpWriteAuditDao().contexts(it, endpointChangedAt) }
+        .distinctBy { it.remoteBillId }.associate { it.remoteBillId to it.local }
+
+internal suspend fun AppDatabase.originRefunds(endpointChangedAt: Long) =
+    refundMatchDao().byStatus("applied").filter {
+        it.strategy == ADJUST_ORIGIN && (endpointChangedAt == 0L || it.createdAt > endpointChangedAt)
+    }.groupBy { it.targetRemoteId }
+
 /** 双向账本离线投影仅用一木镜像。策略 A 的镜像保留原值供退款校验，展示时还原净额。 */
 internal suspend fun AppDatabase.remoteRows(start: Long, end: Long, endpointChangedAt: Long = 0L): List<CachedBill> = withTransaction {
-    val adjustments = refundMatchDao().byStatus("applied").filter {
-        it.strategy == ADJUST_ORIGIN && (endpointChangedAt == 0L || it.createdAt > endpointChangedAt)
-    }
-        .groupBy { it.targetRemoteId }
-    externalBillDao().ledgerRange(start, end).filter { it.belongsToEndpoint(endpointChangedAt) }.mapNotNull { row ->
+    val adjustments = originRefunds(endpointChangedAt)
+    val rows = externalBillDao().ledgerRange(start, end).filter { it.belongsToEndpoint(endpointChangedAt) }
+    val contexts = remoteContexts(rows, endpointChangedAt)
+    rows.mapNotNull { row ->
         val refunds = adjustments[row.remoteId].orEmpty()
         if (refunds.any { it.matchType == "full" }) return@mapNotNull null
         val net = if (refunds.isEmpty()) row else row.copy(money = (row.money - refunds.sumOf { it.refundAmount }).roundAmount())
-        CachedBill(net, null)
+        if (net.money <= 0) null else CachedBill(net, contexts[row.remoteId])
     }
 }
 

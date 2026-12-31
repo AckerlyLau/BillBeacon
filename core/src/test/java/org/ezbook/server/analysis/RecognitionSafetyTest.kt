@@ -142,6 +142,7 @@ class RecognitionSafetyTest : CoreTestBase() {
             SettingAPI.setBatch(mapOf(Setting.FEATURE_AI_AVAILABLE to "true", Setting.AI_ASSET_MAPPING to "true",
                 Setting.SETTING_ASSET_MANAGER to "true", Setting.API_PROVIDER to "ChatGPT",
                 Setting.API_MODEL to "test", Setting.API_URI to server.url("/").toString().trimEnd('/')))
+            for (label in listOf("来源", "目标")) db.assetsDao().insert(AssetsModel().apply { name = label })
             for (type in listOf(BillType.ExpendLending, BillType.ExpendRepayment, BillType.IncomeLending,
                 BillType.IncomeRepayment, BillType.Transfer)) {
                 val expense = type == BillType.ExpendLending || type == BillType.ExpendRepayment

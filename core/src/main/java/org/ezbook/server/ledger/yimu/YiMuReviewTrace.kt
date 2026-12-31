@@ -24,6 +24,12 @@ internal fun JsonObject.evidence() = args(
     "appDataId" to get("appDataId"), "categoryTrace" to get("categoryTrace"), "mergeAudit" to get("mergeAudit"),
 )
 
+/** 只留下本次审阅会写入的字段基准，不复制备注或原始响应。 */
+internal fun ExternalBillModel.reviewBaseline() = args(
+    "type" to type, "category" to category, "sub_category" to subCategory,
+    "book" to bookName, "account" to account,
+)
+
 internal fun ExternalBillModel.reviewTrace(): CategoryTrace? =
     reviewData()["categoryTrace"]?.let { json.fromJson(it, CategoryTrace::class.java) }
 
@@ -84,6 +90,7 @@ internal suspend fun ExternalBillModel.recordFusion(
         classified -> decision.decision(before)
         else -> decision.decision(before).copy(result = path())
     }
+    if (state == "pending" && !keepSuggestion) data.add("baseline", reviewBaseline())
     val sourceId = reviewSource(before, state)
     val audit = MergeAudit("merged", "auto", "remote", local.id,
         remoteSnapshot(trace, sourceId), local.localSnapshot())

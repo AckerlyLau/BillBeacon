@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -58,6 +59,18 @@ import org.robolectric.annotation.GraphicsMode
 class BillScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test fun rowHidesTheConfiguredDefaultAndLabelsOtherBooks() {
+        val prefs = BillRowPrefs(true, "CNY", false, false, true, false, true, "个人账本")
+        compose.setContent { TestTheme {
+            androidx.compose.foundation.layout.Column {
+                BillRow(bill(1).copy(bookName = "个人账本"), prefs = prefs)
+                BillRow(bill(2).copy(bookName = "家庭账本"), prefs = prefs)
+            }
+        } }
+        compose.onNodeWithText("个人账本", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("家庭账本", useUnmergedTree = true).assertIsDisplayed()
+    }
 
     private fun layout(tag: String): TextLayoutResult {
         val result = mutableListOf<TextLayoutResult>()

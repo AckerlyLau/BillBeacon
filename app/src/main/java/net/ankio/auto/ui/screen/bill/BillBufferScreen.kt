@@ -408,6 +408,7 @@ fun BillBufferScreen(
             BufferFilters(vm, onTriage)
             val rows = vm.visible
             if (vm.failed) ActionRow(Modifier.padding(horizontal = d.dimens.pageMargin).padding(top = 10.dp)) {
+                ThemeText(stringResource(R.string.buffer_load_failed), d.type.rowSub, d.colors.danger)
                 CompactActionButton(R.string.yimu_ledger_retry, ActionTone.PRIMARY, "buffer:retry", onClick = vm::reload)
             }
             val duplicateCount = vm.duplicateCount

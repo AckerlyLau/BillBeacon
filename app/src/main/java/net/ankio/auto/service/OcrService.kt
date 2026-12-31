@@ -31,11 +31,13 @@ import net.ankio.auto.ui.dialog.RememberPageDialog
 import net.ankio.auto.ui.utils.DisplayUtils
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.ui.utils.ruleDiscardMessage
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
 import net.ankio.ocr.OcrProcessor
 import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.LogLevel
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.intent.IntentType
 import org.ezbook.server.models.BillResultModel
 import org.ezbook.server.models.ResultModel
@@ -168,7 +170,7 @@ class OcrService : ICoreService() {
             triggerVibration()
             previousBanner?.get()?.destroy()
             previousBanner = java.lang.ref.WeakReference(ocrView)
-            recognized = executeOcrFlow(pkg, manual)
+            recognized = executeOcrFlow(pkg, manual, reservation)
         } catch (e: CancellationException) {
             ocrView.destroy()
             throw e
@@ -177,22 +179,23 @@ class OcrService : ICoreService() {
             ocrView.destroy()
             if (manual) android.widget.Toast.makeText(captureContext, R.string.ocr_error_ocr_failed, android.widget.Toast.LENGTH_SHORT).show()
         } finally {
-            if (!recognized) SelectToSpeakService.releaseFailed(reservation)
+            if (recognized) SelectToSpeakService.complete(reservation)
+            else SelectToSpeakService.releaseFailed(reservation)
             ocrDoing = false
             captureLock.unlock()
         }
     }
 
     // 保持在同一协程里，取包名、截图或识别被取消都经过同一个 finally。
-    private suspend fun executeOcrFlow(packageName: String, manual: Boolean): Boolean {
+    private suspend fun executeOcrFlow(packageName: String, manual: Boolean, reservation: Long): Boolean {
         val ctx = captureContext
         try {
-            val fingerprint = SelectToSpeakService.instance?.collectStructureFingerprint()
-                ?.takeIf { it.isNotBlank() } ?: SelectToSpeakService.structFp.orEmpty()
+            val fingerprint = if (manual) SelectToSpeakService.instance?.collectStructureFingerprint()
+                ?.takeIf { it.isNotBlank() } ?: SelectToSpeakService.structFp.orEmpty() else ""
             val activity = SelectToSpeakService.topActivity.orEmpty()
             val (useVision, data) = withContext(Dispatchers.IO) {
                 val vision = visionEnabled()
-                vision to performOcrCapture(vision, manual)
+                vision to performOcrCapture(vision, manual, packageName, reservation)
             }
             if (data == null) return false
             if (!useVision && (!AnalysisUtils.inWhitelist(data) || AnalysisUtils.inBlackList(data))) {
@@ -203,7 +206,7 @@ class OcrService : ICoreService() {
             val result = withContext(Dispatchers.IO) { send2JsEngine(data, packageName, manual) }
             val bill = result.data?.billInfoModel
             if (bill != null) {
-                ocrView.showSuccess(ctx, String.format("¥%.2f", bill.money)) {
+                ocrView.showSuccess(ctx, successAmount(bill)) {
                     if (manual && PrefManager.ocrAccessibilityAutoTrigger &&
                         !PageSignatureManager.matches(packageName, activity, fingerprint)) {
                         val host = if (ctx is CoreService) ctx
@@ -235,7 +238,9 @@ class OcrService : ICoreService() {
         ocrView.showError(ctx, message ?: ctx.getString(R.string.ocr_no_bill), manual)
     }
 
-    private suspend fun performOcrCapture(useVision: Boolean, manual: Boolean): String? {
+    private suspend fun performOcrCapture(
+        useVision: Boolean, manual: Boolean, packageName: String, reservation: Long,
+    ): String? {
         val ctx = captureContext
         val file = File.createTempFile("ocr-", ".png", ctx.externalCacheDir ?: ctx.cacheDir)
         var current: Bitmap? = null
@@ -247,7 +252,13 @@ class OcrService : ICoreService() {
         var error = R.string.ocr_screenshot_failed
         try {
             return runCatchingExceptCancel {
+                val service = SelectToSpeakService.instance
+                val before = if (manual) null else service?.captureWindow(packageName, reservation)
+                    ?: return@runCatchingExceptCancel null
                 check(OcrTools.takeScreenshot(file))
+                if (!manual && before != service?.captureWindow(packageName, reservation)) {
+                    return@runCatchingExceptCancel null
+                }
                 error = R.string.ocr_error_capture_failed
                 withContext(Dispatchers.Main) {
                     ocrView.show(ctx, ctx.getString(R.string.ocr_status_processing_screenshot))
@@ -334,6 +345,11 @@ class OcrService : ICoreService() {
         private val captureLock = Mutex()
         private var previousBanner: java.lang.ref.WeakReference<OcrViews>? = null
         private const val RESERVATION = "ocr_reservation"
+
+        internal fun successAmount(bill: BillInfoModel): String {
+            val code = if (bill.currency.isBlank()) PrefManager.baseCurrency else bill.currencyCode()
+            return BillTool.currencySymbol(code) + String.format("%.2f", bill.money)
+        }
 
         internal fun visionEnabled(): Boolean {
             if (!PrefManager.featureAiAvailable || !PrefManager.aiVisionRecognition || !PrefManager.aiBillRecognition) {

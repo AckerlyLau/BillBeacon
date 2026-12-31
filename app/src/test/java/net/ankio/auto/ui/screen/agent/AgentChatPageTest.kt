@@ -520,18 +520,18 @@ class AgentChatPageTest : AppServerTestBase() {
 
     @Test fun overflowErrorIsReadableAndFailedQuestionIsNotInFutureHistory() {
         open()
-        repeat(2) {
-            license.enqueue(MockResponse().setResponseCode(413)
-                .setBody("""{"error":{"code":"context_length_exceeded","message":"too many tokens"}}"""))
-        }
+        // 没有历史或工具结果可折叠，不能原样重发。
+        license.enqueue(MockResponse().setResponseCode(413)
+            .setBody("""{"error":{"code":"context_length_exceeded","message":"too many tokens"}}"""))
         compose.field("agent:input").performTextInput("超长分析")
         compose.onNodeWithTag("agent:send").performClick()
-        waitUntil { exists("agent:send") && license.requestCount == 2 }
+        waitUntil { exists("agent:send") && license.requestCount == 1 }
         compose.onNodeWithText(app.getString(R.string.agent_context_overflow)).assertIsDisplayed()
         compose.onNodeWithText("too many tokens", substring = true).assertDoesNotExist()
-        repeat(2) { assertEquals(listOf("超长分析"), sentMessages()) }
+        assertEquals(listOf("超长分析"), sentMessages())
         ask("精简提问", "精简答复")
         assertEquals(listOf("精简提问"), sentMessages())
+        assertEquals(2, license.requestCount)
         compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
     }
 
@@ -555,6 +555,29 @@ class AgentChatPageTest : AppServerTestBase() {
         tap("agent:model")
         assertEquals(R.id.aiConfigPage, destination)
         compose.onNodeWithTag("ai:choices").assertDoesNotExist()
+    }
+
+    @Test fun changingSettingsWhileStreamingDefersModelAndTokenRefreshUntilStop() {
+        val page = open()
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())["ai_tab", AgentChatViewModel::class.java] }
+        val frame = """data: {"choices":[{"delta":{"content":"分析中"}}]}""" + "\n\n"
+        license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(frame + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
+        compose.field("agent:input").performTextInput("统计本周")
+        tap("agent:send")
+        waitUntil { vm.turns.lastOrNull()?.text == "分析中" }
+        val tokens = vm.usedTokens
+        assertTrue(tokens > 0)
+        compose.runOnIdle {
+            PrefManager.saveAiProfile(chatProfile().copy(model = "next-model"), "")
+            page.onResume()
+        }
+        compose.waitForIdle()
+        assertEquals(tokens, vm.usedTokens)
+        assertEquals("custom-m", vm.model)
+        tap("agent:stop")
+        waitUntil { vm.ready && vm.model == "next-model" }
+        assertEquals(1, license.requestCount)
     }
 
     @Test fun returningFromInstructionsReestimatesTheSameModelWithoutSending() {
@@ -1442,7 +1465,69 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(before, drive { AgentSessions.access { list() } })
     }
 
+    @Test fun unavailableSessionStoreStopsBatchUntilReceiptCanBeSaved() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val page = open()
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())["ai_tab", AgentChatViewModel::class.java] }
+        proposeWrites(addBill, addBill.replace("示例新增", "第二笔"))
+        waitUntil { vm.canManageSessions }
+        val index = app.filesDir.resolve("agent_sessions/index.json")
+        val valid = index.readText()
+        fun rows() = drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) }
+        try {
+            index.writeText("invalid")
+            click("agent:write:execute")
+            waitUntil { vm.sessionError && !vm.saving }
+            assertEquals(app.getString(R.string.agent_receipt_save_failed), ShadowToast.getTextOfLatestToast())
+            assertEquals("示例新增", rows().single().remark)
+            assertTrue(vm.turns.single().writeStates.getValue(0).done)
+            assertEquals(setOf(1), vm.turns.single().writeSelected)
+            compose.runOnIdle { vm.newSession() }
+            waitUntil { !vm.loadingSession }
+            assertEquals(1, vm.turns.size)
+        } finally {
+            index.writeText(valid)
+        }
+        click("agent:write:execute")
+        waitUntil { vm.ready && !vm.sessionError }
+        assertEquals(listOf("示例新增", "第二笔").sorted(), rows().map { it.remark }.sorted())
+        val saved = drive { AgentSessions.access { read(list().single()) } }
+        val restored = ChatTurn(saved.messages.single().question)
+        drive { restored.restore(saved.messages.single()) }
+        assertEquals(2, restored.writeStates.values.count { it.done })
+        assertTrue(restored.writeSelected.isEmpty())
+    }
+
     @Test fun savingALedgerWriteAllowsOpeningButLocksSessionActions() {
+        runWithSavingWrite { assertDrawerLocked() }
+        waitUntil { enabled("agent:write:undo:0") }
+        tap("agent:drawer")
+        tap("agent:new")
+        awaitDrawerClosed()
+        assertEquals(3, drive { AgentSessions.access { list().size } })
+    }
+
+    @Test fun analysisSwitchWaitsForWriteAndStoresReceiptInOriginalChat() {
+        val request = AnalysisRequest(1704103200000L, 1704106800000L, 10.0, 2.0)
+        lateinit var original: SessionInfo
+        val vm = runWithSavingWrite { chat ->
+            original = chat.active
+            compose.runOnIdle { chat.openAnalysis(request) }
+            waitUntil { chat.loadingSession }
+            assertEquals(original, chat.active)
+            assertTrue(chat.saving)
+        }
+        waitUntil { vm.active.period == request.key && vm.canManageSessions }
+        assertTrue(vm.turns.isEmpty())
+        val saved = drive { AgentSessions.access { read(original) } }
+        val restored = ChatTurn(saved.messages.single().question)
+        drive { restored.restore(saved.messages.single()) }
+        assertTrue(restored.writeStates.getValue(0).done)
+        assertTrue(restored.writeSelected.isEmpty())
+        assertTrue(drive { AgentSessions.access { read(vm.active).messages.isEmpty() } })
+    }
+
+    private fun runWithSavingWrite(whileSaving: (AgentChatViewModel) -> Unit): AgentChatViewModel {
         seedSessions(2)
         assertEquals(2, drive { AgentSessions.access { list().size } })
         MockWebServer().use { mcp ->
@@ -1457,21 +1542,19 @@ class AgentChatPageTest : AppServerTestBase() {
                     return reply
                 }
             }
-            open()
+            val page = open()
+            val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())["ai_tab", AgentChatViewModel::class.java] }
             proposeWrites(addBill)
             try {
                 click("agent:write:execute")
                 waitUntil { "add_bill" in ledger.tools }
-                assertDrawerLocked()
+                whileSaving(vm)
             } finally {
                 release.countDown()
             }
-            waitUntil { enabled("agent:write:undo:0") }
+            waitUntil { !vm.saving }
             assertEquals(listOf("add_bill"), ledger.tools)
-            tap("agent:drawer")
-            tap("agent:new")
-            awaitDrawerClosed()
-            assertEquals(3, drive { AgentSessions.access { list().size } })
+            return vm
         }
     }
 

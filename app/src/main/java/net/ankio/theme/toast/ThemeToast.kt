@@ -160,7 +160,8 @@ object ThemeToast {
     ) {
         fun detach() {
             try {
-                if (view.isAttachedToWindow) wm.removeViewImmediate(view)
+                // addView 成功后即已注册，首帧 attach 前也需要移除。
+                wm.removeViewImmediate(view)
             } catch (_: Exception) {}
             owner.destroy()
         }

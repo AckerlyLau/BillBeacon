@@ -189,7 +189,7 @@ internal suspend fun YiMuMcpClient.readStatistics(q: StatsQuery, privacy: AgentP
                 obj("book" to book))
         }
         "tags" -> statRows(listTags().map { obj("name" to it.name, "group" to it.group) })
-        "write_log" -> statRows(listWriteLog(minOf(50, q.limit + q.offset)).map {
+        "write_log" -> statRows(listWriteLog(minOf(50, q.offset + q.limit + 1)).map {
             obj("id" to privacy.reference(it.id), "action" to it.action, "summary" to it.summary,
                 "time" to it.time.timeText(), "undone" to it.undone)
         })

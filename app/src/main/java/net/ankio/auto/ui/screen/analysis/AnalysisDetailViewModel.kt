@@ -26,6 +26,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.common.PageEvents
 import org.ezbook.server.db.model.AnalysisTaskModel
 
 
@@ -111,7 +112,12 @@ class AnalysisDetailViewModel(
     var content by mutableStateOf<AnalysisContent?>(null); private set
     var loading by mutableStateOf(true); private set
     /** 致命错误（字符串资源），宿主提示后返回 */
-    var error by mutableStateOf<Int?>(null); private set
+    internal val errors = PageEvents<Int>()
+    var error: Int? = null
+        private set(value) {
+            field = value
+            value?.let(errors::send)
+        }
     var privacy by mutableStateOf(false); private set
     /** WebView 就绪后由宿主注入 */
     var runJs: ((String) -> Unit)? = null

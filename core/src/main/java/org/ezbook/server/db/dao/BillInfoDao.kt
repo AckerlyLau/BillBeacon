@@ -139,10 +139,11 @@ interface BillInfoDao {
         UPDATE BillInfoModel SET groupId=-1,
         state=CASE WHEN EXISTS (
             SELECT 1 FROM mcp_write_audit a WHERE a.localBillId=:id AND $ACTIVE_LINK
+                AND (:endpointChangedAt=0 OR a.createdAt>:endpointChangedAt)
         ) THEN 'Synced' ELSE 'Wait2Edit' END
         WHERE id=:id AND groupId!=-1
     """)
-    suspend fun unGroup(id: Long)
+    suspend fun unGroup(id: Long, endpointChangedAt: Long)
 
     @Query("DELETE FROM BillInfoModel WHERE id =:id")
     suspend fun deleteId(id: Long): Int
@@ -150,8 +151,16 @@ interface BillInfoDao {
     @Query("SELECT * FROM BillInfoModel WHERE groupId=-1 AND state!='Synced' AND time >= :start AND time < :end ORDER BY time DESC, id DESC")
     suspend fun pendingBetween(start: Long, end: Long): List<BillInfoModel>
 
-    @Query("SELECT * FROM BillInfoModel WHERE state = 'Edited' and groupId = -1")
-    suspend fun queryNoSync(): List<BillInfoModel>
+    // 待核实的退款仍显示在缓冲区，不能再次进入自动提交队列。
+    @Query("""
+        SELECT * FROM BillInfoModel b WHERE state = 'Edited' AND groupId = -1
+        AND NOT EXISTS (
+            SELECT 1 FROM refund_match r WHERE r.localBillId = b.id
+              AND r.status = 'confirmed' AND r.errorMessage = :unverifiedIncome
+        )
+    """)
+    suspend fun queryNoSync(unverifiedIncome: String): List<BillInfoModel>
+
 
     @Query("""
         UPDATE BillInfoModel SET state=:status,

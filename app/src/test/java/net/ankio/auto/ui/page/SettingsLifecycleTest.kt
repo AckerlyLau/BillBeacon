@@ -26,6 +26,7 @@ import net.ankio.auto.ui.nav.NavRegistry
 import net.ankio.auto.ui.page.settings.AIAssistantPreferencePage
 import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.page.settings.DataManagementPreferencePage
+import net.ankio.auto.ui.page.settings.saveBackupPath
 import net.ankio.auto.ui.page.settings.RecordingPreferencePage
 import net.ankio.auto.ui.page.settings.SystemPreferencePage
 import net.ankio.auto.ui.page.settings.UiSettingsPage
@@ -73,6 +74,21 @@ class SettingsLifecycleTest : AppServerTestBase() {
     }
 
     private fun item(key: String) = compose.onNodeWithTag(PrefsTags.item(key))
+
+    @Test fun onlyPersistedDirectoryGrantsReplaceTheBackupFolder() {
+        val old = "content://test/tree/old"
+        val next = android.net.Uri.parse("content://test/tree/new")
+        PrefManager.localBackupPath = old
+        assertFalse(saveBackupPath(next) { _, _ -> throw SecurityException() })
+        assertEquals(old, PrefManager.localBackupPath)
+        assertTrue(saveBackupPath(next) { uri, flags ->
+            assertEquals(next, uri)
+            assertEquals(old, PrefManager.localBackupPath)
+            assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION, flags)
+        })
+        assertEquals(next.toString(), PrefManager.localBackupPath)
+    }
 
     @Test fun assistantSettingsLinkToOneConfigAndChatEvenWhenAiIsOff() {
         PrefManager.featureAiAvailable = false

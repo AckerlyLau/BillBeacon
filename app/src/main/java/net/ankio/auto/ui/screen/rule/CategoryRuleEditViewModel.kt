@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
+import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.R
 import org.ezbook.server.db.model.CategoryRuleModel
 
@@ -47,13 +48,24 @@ sealed interface RuleEditor {
 private val TIME_RE = Regex("^([01]?\\d|2[0-3]):[0-5]?\\d$")
 fun isValidTime(t: String) = TIME_RE.matches(t.trim())
 
+internal data class CategoryRuleNotice(val res: Int, val saved: Boolean = false)
+
 class CategoryRuleEditViewModel(
     model: CategoryRuleModel?,
     private val save: suspend (CategoryRuleModel) -> Unit,
     private val fmt: (Int, List<String>) -> String,
-    private val toast: (Int) -> Unit,
-    private val onSaved: () -> Unit,
+    toast: ((Int) -> Unit)? = null,
+    onSaved: (() -> Unit)? = null,
 ) : ViewModel() {
+    internal val events = PageEvents<CategoryRuleNotice>(
+        if (toast == null && onSaved == null) null else { notice ->
+            toast?.invoke(notice.res)
+            if (notice.saved) onSaved?.invoke()
+        }
+    )
+
+    private fun toast(res: Int) = events.send(CategoryRuleNotice(res))
+
     private val rule = model ?: CategoryRuleModel()
     var spec by mutableStateOf(CategoryRuleSpec.parse(model?.element)); private set
     var editor by mutableStateOf<RuleEditor?>(null); private set
@@ -117,7 +129,7 @@ class CategoryRuleEditViewModel(
         saving = true
         viewModelScope.launch {
             runCatchingExceptCancel { save(rule) }
-                .onSuccess { toast(R.string.save_rule_success); onSaved() }
+                .onSuccess { events.send(CategoryRuleNotice(R.string.save_rule_success, saved = true)) }
                 .onFailure { saving = false; toast(R.string.error_text) }
         }
     }

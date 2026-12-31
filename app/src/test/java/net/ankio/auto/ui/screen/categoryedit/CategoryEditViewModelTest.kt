@@ -92,6 +92,25 @@ class CategoryEditViewModelTest {
         assertEquals(listOf(CategoryEditEvent.Toast(R.string.save_category_success, false), CategoryEditEvent.Close), events)
     }
 
+    @Test fun cannotSaveACategoryWhileTheOriginalIsStillLoading() {
+        val load = CompletableDeferred<CategoryModel>()
+        val store = FakeCategoryEditRepository()
+        val delayed = object : CategoryEditRepository by store {
+            override suspend fun get(id: Long) = load.await()
+        }
+        val vm = CategoryEditViewModel(CategoryEditArgs(categoryId = 42), delayed)
+        assertFalse(vm.loaded)
+        vm.updateName("提前输入")
+        vm.selectIcon(store.iconList.first())
+        vm.save()
+        assertTrue(store.saved.isEmpty())
+        load.complete(CategoryModel().apply { id = 42; name = "午餐"; icon = "u/餐饮" })
+        assertTrue(vm.loaded)
+        vm.save()
+        assertEquals(42L, store.saved.single().id)
+        assertEquals("午餐", store.saved.single().name)
+    }
+
     @Test fun editKeepsNameAndHandlesMissing() {
         val repo = FakeCategoryEditRepository(CategoryModel().apply { id = 3; name = "午饭"; icon = "u/餐饮" })
         val vm = CategoryEditViewModel(CategoryEditArgs(categoryId = 3), repo)

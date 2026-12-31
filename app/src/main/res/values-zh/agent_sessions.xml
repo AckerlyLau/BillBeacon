@@ -18,4 +18,5 @@
     <string name="agent_period_unavailable">%1$s\n暂未取得收支合计，可在提问时重新查账。</string>
     <string name="agent_period_details">这段时间哪几类支出最多？请列出主要明细。</string>
     <string name="agent_period_suggestions">结合这段收支，哪些开支可以调整？</string>
+    <string name="agent_receipt_save_failed">执行结果未能保存，已停止后续操作。请先核对账本。</string>
 </resources>

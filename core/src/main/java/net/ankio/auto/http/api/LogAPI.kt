@@ -33,6 +33,7 @@ import org.ezbook.server.platform.CoreProcess
 object LogAPI {
     // 导出时固定自增 ID 上限，并推迟旧行清理。新日志仍可入库，文件写入期间无需锁住整个数据库。
     private val cleanupMutex = Mutex()
+    private val writeMutex = Mutex()
 
     suspend fun <T> withExportSnapshot(export: suspend (maxId: Int) -> T): T = cleanupMutex.withLock {
         export(Db.get().logDao().latestId())
@@ -75,53 +76,47 @@ object LogAPI {
      * 当缓冲区达到BATCH_SIZE或距离上次发送超过FLUSH_INTERVAL时自动批量发送
      */
     suspend fun add(logModel: LogModel) = withContext(Dispatchers.IO) {
-        val toSend = synchronized(buffer) {
+        val flushNow = synchronized(buffer) {
             buffer.add(logModel)
-            val shouldFlush = buffer.size >= BATCH_SIZE ||
-                    System.currentTimeMillis() - lastFlushTime > FLUSH_INTERVAL
-            if (shouldFlush) {
-                takeAllLocked()
-            } else {
-                // 缓冲区刚开始积攒时安排一次延迟发送，否则空闲前的最后几条日志会一直滞留在内存中
-                if (pending == null) {
-                    pending = CoreProcess.scope.launch {
-                        delay(FLUSH_INTERVAL)
-                        val logs = synchronized(buffer) {
-                            if (pending !== coroutineContext[Job]) return@launch
-                            takeAllLocked()
-                        }
-                        if (logs.isNotEmpty()) send(logs)
-                    }.also { job ->
-                        timers.add(job)
-                        job.invokeOnCompletion { synchronized(buffer) { timers.remove(job) } }
-                    }
+            val full = buffer.size >= BATCH_SIZE || System.currentTimeMillis() - lastFlushTime > FLUSH_INTERVAL
+            if (!full && pending == null) {
+                pending = CoreProcess.scope.launch {
+                    delay(FLUSH_INTERVAL)
+                    send(coroutineContext[Job])
+                }.also { job ->
+                    timers.add(job)
+                    job.invokeOnCompletion { synchronized(buffer) { timers.remove(job) } }
                 }
-                null
             }
+            full
         }
-        toSend?.let { send(it) }
+        if (flushNow) send()
     }
 
-    /** 立即发送缓冲区中的全部日志 */
-    suspend fun flush() = withContext(Dispatchers.IO) {
-        val toSend = synchronized(buffer) { takeAllLocked() }
-        if (toSend.isNotEmpty()) send(toSend)
-    }
+    suspend fun flush() = withContext(Dispatchers.IO) { send() }
 
-    private fun takeAllLocked(): List<LogModel> {
+    private fun takeAllLocked(timer: Job? = null): List<LogModel> {
+        if (timer != null && pending !== timer) return emptyList()
+        if (pending !== timer) pending?.cancel()
+        pending = null
         val snapshot = buffer.toList()
         buffer.clear()
         lastFlushTime = System.currentTimeMillis()
-        pending = null
         return snapshot
     }
 
-    private suspend fun send(logs: List<LogModel>) {
+    // 先拿写锁再取快照，防止 clear 后被较早的延时批次写回。
+    private suspend fun send(timer: Job? = null) {
+        val dao = writeMutex.withLock {
+            val logs = synchronized(buffer) { takeAllLocked(timer) }
+            if (logs.isEmpty()) return
+            runCatchingExceptCancel {
+                Db.get().logDao().also { it.insert(logs) }
+            }.onFailure { Log.e("LogAPI", "Failed to store logs") }.getOrNull()
+        } ?: return
         runCatchingExceptCancel {
-            val dao = Db.get().logDao()
-            dao.insert(logs)
             cleanupMutex.withLock { dao.clearOld() }
-        }.onFailure { Log.e("LogAPI", "Failed to store logs") }
+        }.onFailure { Log.e("LogAPI", "Failed to prune logs") }
     }
 
     suspend fun list(
@@ -138,7 +133,11 @@ object LogAPI {
     suspend fun getApps(): List<String> = coreCall(emptyList()) { Db.get().logDao().getApps() }
 
     suspend fun clear() = coreCall(Unit) {
-        flush()
-        cleanupMutex.withLock { Db.get().logDao().clear() }
+        cleanupMutex.withLock {
+            writeMutex.withLock {
+                synchronized(buffer) { takeAllLocked() }
+                Db.get().logDao().clear()
+            }
+        }
     }
 }

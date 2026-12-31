@@ -17,13 +17,14 @@ import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.yimu.localRow
 import org.ezbook.server.ledger.yimu.path
 import org.ezbook.server.ledger.yimu.tags
+import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.BillExportSignal
 
-private fun LedgerOperation.newBills(): List<BillInfoModel> = when (this) {
+private fun LedgerOperation.newBills(base: String): List<BillInfoModel> = when (this) {
     is LedgerOperation.Add -> bills.map { input ->
         BillInfoModel(
             type = if (input.type == "expense") BillType.Expend else BillType.Income,
-            money = input.amount, time = input.time, accountNameFrom = input.account,
+            money = input.amount, currency = base, time = input.time, accountNameFrom = input.account,
             cateName = listOf(input.category, input.subCategory).filter(String::isNotBlank).joinToString(" - "),
             remark = input.remark, state = BillState.Synced,
         ).apply {
@@ -33,7 +34,7 @@ private fun LedgerOperation.newBills(): List<BillInfoModel> = when (this) {
         }
     }
     is LedgerOperation.Transfer -> listOf(BillInfoModel(
-        type = BillType.Transfer, money = amount, fee = -fee, time = time,
+        type = BillType.Transfer, money = amount, currency = base, fee = -fee, time = time,
         accountNameFrom = from, accountNameTo = to, remark = remark, state = BillState.Synced,
     ))
     else -> invalid("action")
@@ -92,7 +93,7 @@ class LocalLedgerMcpAdapter : McpLedgerAdapter {
             if (before.map { it.displayRow() } != preview.before) changed()
             when (op) {
                 is LedgerOperation.Add, is LedgerOperation.Transfer -> {
-                    val inserted = op.newBills().map { it.copy(id = dao.insert(it)) }
+                    val inserted = op.newBills(SettingUtils.baseCurrency()).map { it.copy(id = dao.insert(it)) }
                     Snapshot(emptyList(), inserted)
                 }
                 is LedgerOperation.Delete -> {
@@ -155,7 +156,7 @@ class UriLedgerMcpAdapter(
 
     override suspend fun execute(confirmed: LedgerConfirmation, preview: WritePreview): WriteReceipt {
         val db = confirmed.db
-        val bill = preview.operation.newBills().single()
+        val bill = preview.operation.newBills(SettingUtils.baseCurrency()).single()
         val result = ledger.syncBill(bill, options) { uri ->
             confirmed.ensureCurrent()
             launcher.launch(uri)

@@ -138,6 +138,7 @@ object LocalRuleCompiler {
                             return Number.isFinite(parsed) ? parsed.toString() : '';
                         };
                         money = normalizeAmount(money);
+                        if (money !== '') money = Math.abs(Number(money)).toString();
                         fee = normalizeAmount(fee);
                         return {
                             type: type,
@@ -149,7 +150,7 @@ object LocalRuleCompiler {
                             fee: fee,
                             currency: currency,
                             timeText: time,
-                            channel: ""
+                            channel: ${gson.toJson("${spec.app}:${spec.type}")}
                         };
                     }
                     return null;

@@ -10,21 +10,28 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.yimu.fingerprint
 import org.ezbook.server.ledger.yimu.selectionReason
+import org.ezbook.server.settings.SettingUtils
 
 /** 与 sameVersion 一致，包括累计退款，但排除镜像行号、拉取时间和复核状态。 */
 internal fun ExternalBillModel.selectionFingerprint() = fingerprint(
-    remoteId, type, money, refundedAmount, time,
+    remoteId, type, money, refundedAmount, time, currency.trim().uppercase(),
 )
 
 // 在建议理由前保存不可逆的来源标记，展示时只还原理由。
 // 不占用回执号，未附着的后台建议（localBillId=0）本身不能授权同步。
-private const val PREFIX = "selection-v3:"
+private const val PREFIX = "selection-v4:"
+private const val V3 = "selection-v3:"
 private const val LEGACY = "selection-v2:"
 internal fun selectionProof(version: String) = PREFIX + version + "|"
 
-internal val RefundMatchModel.hasSelection get() = selectionReason.startsWith(PREFIX) || selectionReason.startsWith(LEGACY)
+internal val RefundMatchModel.hasSelection get() =
+    selectionReason.startsWith(PREFIX) || selectionReason.startsWith(V3) || selectionReason.startsWith(LEGACY)
 
 internal fun RefundMatchModel.matchesProof(target: ExternalBillModel): Boolean {
+    if (selectionReason.startsWith(V3)) {
+        val prior = with(target) { fingerprint(remoteId, type, money, refundedAmount, time) }
+        return selectionReason.startsWith("$V3$prior|")
+    }
     if (!selectionReason.startsWith(LEGACY)) return selectionReason.startsWith(selectionProof(target.selectionFingerprint()))
     // 仅校验升级前待同步的旧凭据，避免已冲减、待补标签的退款在升级后无法续做。
     val previous = with(target) {
@@ -48,7 +55,7 @@ internal suspend fun saveSelection(
     val audit = db.mcpWriteAuditDao()
     val target = checkNotNull(db.externalBillDao().find("yimu_mcp", bill.extendData))
     val boundary = YiMuEndpoint.lastChange()
-    check(target.belongsToEndpoint(boundary) && target.eligible(bill))
+    check(target.belongsToEndpoint(boundary) && target.eligible(bill, SettingUtils.baseCurrency()))
     check(!matches.hasUnfinishedRefund(target.remoteId, boundary) && audit.activeForBill(bill.id).isEmpty())
     val previous = matches.byLocalBill(bill.id)
     check(previous.all { it.canReplace() })

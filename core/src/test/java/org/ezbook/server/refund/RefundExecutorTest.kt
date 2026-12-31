@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
@@ -55,13 +56,13 @@ class RefundExecutorTest : CoreTestBase() {
 
     @Test fun partialRefundRereadReflectsRemoteDetailsAndIncomeBudgetFlag() = runBlocking<Unit> {
         val bills = db.externalBillDao()
-        bills.insert(origin.copy(isNotBudget = true, location = "示例地点", currency = "USD"))
+        bills.insert(origin.copy(isNotBudget = true, location = "示例地点", currency = "CNY"))
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, _ ->
                 if (tool == "query_bills") args("bills" to listOf(args(
                     "id" to origin.remoteId, "type" to origin.type, "amount" to origin.money,
                     "time" to origin.time, "remark" to "新备注",
-                    "not_into_budget" to true, "location" to "新地点", "currency" to "USD",
+                    "not_into_budget" to true, "location" to "新地点", "currency" to "CNY",
                 ))).toString() else null
             }
             val payment = refund.copy(flag = BillInfoModel.FLAG_NOT_BUDGET)
@@ -70,7 +71,7 @@ class RefundExecutorTest : CoreTestBase() {
             assertEquals("新备注", updated.remark)
             assertTrue(updated.isNotBudget)
             assertEquals("新地点", updated.location)
-            assertEquals("USD", updated.currency)
+            assertEquals("CNY", updated.currency)
             val link = db.mcpWriteAuditDao().byLocalBill(payment.id).single()
             val income = bills.find(origin.source, link.remoteBillId)!!
             // 退款收入是新写入的一木单，不能把本地偏好当作一木已确认的状态。
@@ -150,10 +151,10 @@ class RefundExecutorTest : CoreTestBase() {
             assertEquals("confirmed", db.refundMatchDao().byLocalBill(refund.id).single().status)
             assertEquals(0.0, balance(), 0.001)
             fake.respond = null
-            assertTrue(send().success)
+            assertTrue(send().reason.contains("待核实"))
             assertEquals(1, fake.calls.count { it.first == "set_bill_tags" })
-            assertEquals(2, fake.calls.count { it.first == "add_bill" })
-            assertEquals(24.51, balance(), 0.001)
+            assertEquals(1, fake.calls.count { it.first == "add_bill" })
+            assertEquals(0.0, balance(), 0.001)
         }
     }
 
@@ -314,6 +315,43 @@ class RefundExecutorTest : CoreTestBase() {
             assertEquals("confirmed", failed.status)
             assertTrue(db.mcpWriteAuditDao().list().isEmpty())
             assertFalse(note in failed.toString() + answer)
+        }
+    }
+
+    @Test fun matchingAmountInAnotherCurrencyCannotAuthorizeEitherStrategy() = runBlocking<Unit> {
+        val other = origin.copy(currency = "USD")
+        db.externalBillDao().insert(other)
+        val full = refund.copy(money = 60.0, currency = "CNY")
+        FakeYiMuMcpServer().use { fake ->
+            fake.refundOrigin = other
+            for (strategy in listOf("strategy_a", "strategy_b")) {
+                val config = fake.config().copy(refundStrategy = strategy)
+                val failure = YiMuMcpAPI.executeRefund(full, config)
+                assertFalse(failure.success)
+                assertTrue(failure.reason.contains("币种"))
+                assertTrue(fake.calls.isEmpty())
+            }
+            db.externalBillDao().upsert(origin)
+            val stale = YiMuMcpAPI.executeRefund(full, fake.config().copy(refundStrategy = "strategy_a"))
+            assertFalse(stale.success)
+            assertEquals(listOf("query_bills"), fake.calls.map { it.first })
+            assertTrue(db.refundMatchDao().list().isEmpty())
+        }
+    }
+
+    @Test fun strategyBResolvesTheExpenseBooksUniqueIncomePath() = runBlocking<Unit> {
+        db.externalBillDao().insert(origin)
+        db.bookNameDao().insert(BookNameModel().apply { name = origin.bookName; remoteId = "B" })
+        db.categoryDao().insert(CategoryModel().apply { name = "售后"; remoteBookId = "B"; remoteId = "P" })
+        db.categoryDao().insert(CategoryModel().apply { name = "退款"; remoteBookId = "B"; remoteParentId = "P" })
+        db.categoryDao().insert(CategoryModel().apply { name = "退款"; remoteBookId = "other" })
+        FakeYiMuMcpServer().use { fake ->
+            fake.refundOrigin = origin
+            assertTrue(YiMuMcpAPI.executeRefund(refund.copy(bookName = "其他账本"), fake.config()).success)
+            val written = fake.last("add_bill")
+            assertEquals(origin.bookName, written.str("book"))
+            assertEquals("售后 - 退款", written.str("category"))
+            assertFalse(written.has("sub_category"))
         }
     }
 }

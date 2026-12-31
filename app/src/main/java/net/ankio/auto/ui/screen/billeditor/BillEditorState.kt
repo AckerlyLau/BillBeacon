@@ -28,6 +28,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.db.model.BookBillModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.refund.RefundDetector
 import org.ezbook.server.refund.RefundMatchDecision
 import org.ezbook.server.refund.RefundTier
@@ -42,10 +43,10 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     // 匹配只依赖这些识别字段。备注、分类和标签编辑不应打断在途匹配。
     data class RefundInput(
         val type: BillType, val money: Double, val time: Long, val from: String,
-        val to: String, val shop: String, val item: String,
+        val to: String, val shop: String, val item: String, val currency: String,
     )
     private fun BillInfoModel.matchInput() = RefundInput(
-        type, money, time, accountNameFrom, accountNameTo, shopName, shopItem,
+        type, money, time, accountNameFrom, accountNameTo, shopName, shopItem, currency,
     )
 
     val refundInput: RefundInput get() {
@@ -83,6 +84,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         selectedRefund = null
         autoLinked = null
         manualExpense = null
+        manualOrigin = null
         refund = null
     }
 
@@ -91,6 +93,8 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     // null 表示未选，空字符串表示用户已经明确解绑。独立于可能被合并替换的账单对象。
     private var selectedRefund: String? = bill.extendData.takeIf { it.isNotBlank() }
     val chosenByUser get() = selectedRefund != null
+    var manualOrigin by mutableStateOf<ExternalBillModel?>(null)
+        private set
     var manualExpense by mutableStateOf<BookBillModel?>(null)
         private set
     private var autoLinked: String? = null
@@ -133,13 +137,14 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
 
     fun chooseRefund(
         id: String, expense: BookBillModel? = null,
-        selectionFingerprint: String = "",
+        selectionFingerprint: String = "", origin: ExternalBillModel? = null,
     ) {
         if (saving) return
         if (matchInput != refundInput) resetSelection()
         this.selectionFingerprint = if (id.isBlank()) "" else selectionFingerprint
         matchInput = refundInput
         selectedRefund = id
+        manualOrigin = origin?.takeIf { id.isNotBlank() && it.remoteId == id }
         manualExpense = expense?.takeIf { id.isNotBlank() && it.remoteId == id }
         matching = false
         autoLinked = null
@@ -152,6 +157,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         selectionFingerprint = ""
         refund = null
         manualExpense = null
+        manualOrigin = null
     }
 
     fun finishSave() { saving = false }

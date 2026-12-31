@@ -4,6 +4,7 @@
  */
 package org.ezbook.server.agent
 
+import org.ezbook.server.constant.Setting
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.async
@@ -60,6 +61,14 @@ class LedgerWriteExecutorTest : CoreTestBase() {
                 else -> null
             }
         }
+    }
+
+    @Test fun newLocalBillsAndTransfersUseTheConfiguredBaseCurrency() = runBlocking {
+        db.settingDao().set(Setting.SETTING_BASE_CURRENCY, "EUR")
+        val plan = plan(batch, transfer)
+        executor.execute(plan, plan.items.mapTo(mutableSetOf()) { it.id })
+        assertEquals(3, rows().size)
+        assertTrue(rows().all { it.currency == "EUR" })
     }
 
     @Test fun previewAllSevenReadsOnlyAndExecutionUpdatesMirrorsAndCanUndo() = runBlocking<Unit> {

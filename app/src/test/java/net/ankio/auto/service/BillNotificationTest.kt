@@ -356,7 +356,7 @@ class BillNotificationTest : AppServerTestBase() {
             YiMuMcpAPI.pullAndReview(PrefManager.yimuConfig(), days = 7)
         }
         val row = result.newBills.single()
-        val expectedCalls = if (mode == "suggest") listOf("query_bills") else listOf("query_bills", "update_bill")
+        val expectedCalls = if (mode == "suggest") listOf("query_bills") else listOf("query_bills", "query_bills", "update_bill")
         assertEquals(expectedCalls, server.tools)
         assertEquals(expectedState, row.reviewState)
         val pending = if (expectedState == "pending") 1 else 0

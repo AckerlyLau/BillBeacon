@@ -35,6 +35,7 @@ internal class YiMuSyncBatch private constructor() : AbstractCoroutineContextEle
         }
 
         fun mirrorChanged(remoteId: String) {
+            YiMuLedgerReader.resetReports()
             if (remoteId.isNotBlank()) running.forEach { it.changed.add(remoteId) }
         }
 

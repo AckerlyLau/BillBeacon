@@ -158,6 +158,7 @@ class BillServicePipelineTest : CoreTestBase() {
     }
 
     @Test fun ruleMatchSavesBillWithoutCallingAi() {
+        set(Setting.RULE_VERSION, "demo-rule-v2")
         js.bill = """{"type":"Expend","money":23.4,"shopName":"星巴克","channel":"微信","time":$now}"""
         val r = analyze("com.tencent.mm", """{"title":"微信支付","text":"已支付¥23.40","t":$now}""")
         assertEquals(200, r.code)
@@ -169,6 +170,7 @@ class BillServicePipelineTest : CoreTestBase() {
         // 原始数据被记录且标记命中
         val data = runBlocking { db.dataDao().load(10, 0, "", null, null, null) }.single()
         assertEquals(true, data.match)
+        assertEquals("demo-rule-v2", data.version)
         assertEquals(data.id, bill.appDataId)
         assertEquals(data.id, runBlocking { db.billInfoDao().queryId(bill.id) }!!.appDataId)
         assertEquals("", bill.syncError)
@@ -191,6 +193,24 @@ class BillServicePipelineTest : CoreTestBase() {
         assertEquals(false, first.appDataId == second.appDataId)
         assertEquals(first.appDataId, db.billInfoDao().queryId(first.id)!!.appDataId)
         assertEquals(second.appDataId, db.billInfoDao().queryGroup(first.id).single().appDataId)
+        assertEquals(0, ai.requestCount)
+    }
+
+    @Test fun lateSmsCannotReplaceMerchantAndItemWithThePaymentChannel() = runBlocking<Unit> {
+        set(Setting.AUTO_GROUP, "true")
+        set(Setting.NOTE_FORMAT, "【商户名称】 - 【商品名称】")
+        db.ruleDao().insert(RuleModel().apply {
+            app = "com.android.phone"; type = "NOTICE"; name = "短信"; systemRuleName = "sms"
+            js = "/*RULE_MARK*/"; creator = "system"; enabled = true
+        })
+        val parent = BillInfoModel(app = "com.tencent.mm", channel = "微信", auto = true, time = now,
+            state = BillState.Edited, type = BillType.Expend, money = 17.0,
+            shopName = "示例咖啡", shopItem = "拿铁", remark = "示例咖啡 - 拿铁")
+        val id = db.billInfoDao().insert(parent)
+        js.bill = """{"type":"Expend","money":17,"shopName":"微信支付","channel":"银行短信","time":${parent.time + 500}}"""
+        val child = analyze("com.android.phone", """{"text":"已支付17元"}""").data!!.billInfoModel
+        assertEquals(id, child.groupId)
+        assertEquals(parent.remark, db.billInfoDao().queryId(id)!!.remark)
         assertEquals(0, ai.requestCount)
     }
 
@@ -390,7 +410,24 @@ class BillServicePipelineTest : CoreTestBase() {
         }
     }
 
+    @Test fun emptyDirectorySkipsAiAndUnknownModelAnswerRetainsTheRawAccount() = runBlocking<Unit> {
+        set(Setting.SETTING_ASSET_MANAGER, "true")
+        set(Setting.AI_ASSET_MAPPING, "true")
+        assertEquals(null, AssetTool().execute("", "未知", "demo", BillType.Expend))
+        assertEquals(0, ai.requestCount)
+        db.assetsDao().insert(AssetsModel().apply { name = "零钱" })
+        enqueueAi("""说明 {"asset1":"","asset2":"不存在的账户"}""")
+        val row = BillInfoModel(accountNameFrom = "原始账户")
+        AssetsMap().setAssetsMap(row)
+        assertEquals("原始账户", row.accountNameFrom)
+        enqueueAi("""匹配结果 {"asset1":"","asset2":"零钱"}""")
+        AssetsMap().setAssetsMap(row)
+        assertEquals("零钱", row.accountNameFrom)
+        assertEquals(2, ai.requestCount)
+    }
+
     @Test fun assetAndCategoryAcceptMarkdownFences() = runBlocking {
+        db.assetsDao().insert(AssetsModel().apply { name = "零钱" })
         enqueueAi("```json\n{\"asset1\":\"现金\",\"asset2\":\"零钱\"}\n```")
         val result = AssetTool().execute("", "零钱", "demo", BillType.Expend)
         assertEquals("零钱", result?.get("asset2")?.asString)

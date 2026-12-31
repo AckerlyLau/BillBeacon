@@ -505,18 +505,55 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun parallelInvalidRuleCanRetryWithoutDroppingOrRepeatingTheBillCard() = runBlocking {
+        fun rule(category: String) = obj("summary" to "分类修正", "operations" to listOf(createRule(category = category)))
+        enqueue(choice(obj("tool_calls" to listOf(
+            call(PROPOSE_WRITES, addBillProposal().toString()), call(PROPOSE, rule("餐饮 - 饮").toString(), 1)))))
+        enqueue(choice(obj("tool_calls" to listOf(call("list_catalog")))))
+        enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, rule("餐饮 - 饮品").toString())))))
+        val events = AgentLoop(client(), registry).run("生成记账和分类预览").toList()
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals("新增一笔", events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan.summary)
+        assertEquals("分类修正", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
+        next()
+        val messages = next().getAsJsonArray("messages").toList().takeLast(2)
+        assertTrue("preview" in messages.first().toString())
+        assertTrue("餐饮 - 饮品" in messages.last().toString())
+        assertTrue(db.ruleRows().isEmpty())
+        assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
+    }
+
+    @Test fun assetIconsOnlyCarryIntoImmediateIconFollowUpsAndDoNotMaskLaterAmounts() {
+        val task = ConversationPair("为资产配图", "选好图标")
+        val amount = "123456789012"
+        fun payload(current: String, history: List<ConversationPair>) =
+            ConversationContext(client(), AgentPrivacy("", ""), history, "之前用 list_asset_icons 给资产配图", current)
+                .payload(true).toString()
+        assertTrue(ASSET_ICONS in payload("再换一个", listOf(task)))
+        for (history in listOf(emptyList(), listOf(task), listOf(task, ConversationPair("上月总额", "二十")))) {
+            val normal = payload("继续查询大于 $amount 的收入", history)
+            assertFalse("UPDATE_ASSET_ICON" in normal)
+            assertTrue(amount in normal)
+        }
+        assertFalse("UPDATE_ASSET_ICON" in payload("继续", listOf(task, ConversationPair("上月总额", "二十"))))
+    }
+
     @Test fun outOfScopeCategoryIconCannotRideAlongsideAValidBillProposal() = runBlocking {
         val category = db.categoryDao().all().single { it.name == "饮品" }
         val op = obj("type" to "UPDATE_CATEGORY_ICON", "id" to category.id, "iconKey" to "coffee")
         val proposal = obj("summary" to "分类配图", "operations" to listOf(op))
         enqueue(choice(obj("tool_calls" to listOf(
             call(PROPOSE_WRITES, addBillProposal().toString()), call(PROPOSE, proposal.toString(), 1)))))
+        enqueue(reply("已保留支出预览。"))
         val events = AgentLoop(client(), registry).run("给账本配图，同时记一笔餐饮支出").toList()
         assertEquals(listOf(PROPOSE_WRITES, PROPOSE), events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
         assertTrue(events.none { it is AgentEvent.PlanReady })
         assertEquals("add_bill", events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan.items.single().action)
         assertEquals(AgentEvent.Finished, events.last())
-        assertEquals(1, server.requestCount)
+        assertEquals(2, server.requestCount)
+        next()
+        val correction = next().getAsJsonArray("messages").last().asJsonObject
+        assertTrue(JsonParser.parseString(correction["content"].asString).asJsonObject["retry"].asBoolean)
         assertTrue(db.ruleChangeAuditDao().list().isEmpty())
         assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
     }
@@ -816,6 +853,7 @@ class AgentLoopTest : CoreTestBase() {
         repeat(16) { enqueue(choice(obj("tool_calls" to listOf(call("list_catalog"))))) }
         val events = AgentLoop(client(), registry).run("repeat").toList()
         assertEquals(16, server.requestCount)
+        assertEquals(15, events.filterIsInstance<AgentEvent.ToolRunning>().size)
         assertEquals(AgentEvent.Failed("limit"), events.last())
     }
 
