@@ -174,3 +174,28 @@ internal fun LedgerOperation.preview(before: List<ExternalBillModel>, log: Strin
         "#${row.remoteId} · ${row.describe()}\n${changes.ifEmpty { "无变化" }}"
     }
 }
+
+/** 用已确认的精确时间和拆分后的单项重建工具参数。省略的时间不能在下次打开时变成“现在”。 */
+internal fun LedgerOperation.sessionInput(): JsonObject {
+    fun BillInput.fields() = obj(
+        "type" to type, "amount" to amount, "time" to time, "category" to category,
+        "sub_category" to subCategory, "account" to account, "book" to book, "remark" to remark,
+        "tags" to tags, "is_excluded" to excluded,
+    )
+    val args = when (this) {
+        is LedgerOperation.Add -> if (action == "add_bill") bills.single().fields()
+            else obj("bills" to bills.map { it.fields() })
+        is LedgerOperation.Transfer -> obj("from_account" to from, "to_account" to to,
+            "amount" to amount, "time" to time, "fee" to fee, "remark" to remark)
+        is LedgerOperation.Update -> with(patch) {
+            obj("id" to ids.single(), "type" to type, "amount" to amount, "time" to time,
+                "category" to category, "sub_category" to subCategory, "account" to account,
+                "book" to book, "remark" to remark, "is_excluded" to excluded,
+                "is_reimburse" to reimburse, "tags" to tags, "create_tags" to createTags)
+        }
+        is LedgerOperation.Tags -> obj("ids" to ids, "add" to add, "remove" to remove, "create_tags" to create)
+        is LedgerOperation.Delete -> obj("id" to ids.single())
+        is LedgerOperation.Undo -> obj("id" to logId)
+    }
+    return obj("action" to action, "args" to args)
+}

@@ -515,15 +515,19 @@ private fun PlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
     var confirm by remember(turn.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(colors.card, corner).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val title = if (applied == null) plan.summary else plan.appliedSummary(turn.selected)
+        val title = if (applied == null) plan.summary else turn.appliedSummary.ifBlank {
+            plan.appliedSummary(turn.selected)
+        }
         ThemeText(title, text.title4, colors.text)
         for (change in plan.changes) {
             val selected = change.id in turn.selected
-            if (applied == null || selected) ChangeRow(change, selected, applied == null && ready) {
-                turn.selected = if (it) turn.selected + change.id else turn.selected - change.id
+            if (applied == null || selected) ChangeRow(change, selected, applied == null && ready && !turn.expired) {
+                vm.selectRule(turn, change.id, it)
             }
         }
         when {
+            turn.expired -> ThemeText(stringResource(R.string.agent_plan_expired), text.body2, colors.warning,
+                Modifier.testTag("agent:expired"))
             applied == null -> ThemePrimaryButton({ vm.apply(turn) },
                 stringResource(R.string.agent_apply, turn.selected.size),
                 Modifier.fillMaxWidth().testTag("agent:apply"), enabled = ready && turn.selected.isNotEmpty())

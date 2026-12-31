@@ -38,6 +38,7 @@ import org.ezbook.server.agent.AppliedChanges
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.ConversationPair
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import org.ezbook.server.agent.PlanSnapshots
 import org.ezbook.server.agent.RuleChangeExecutor
 import org.ezbook.server.agent.RuleChangePlan
 import org.ezbook.server.constant.DefaultData
@@ -56,6 +57,9 @@ internal class ChatTurn(val question: String) {
     var writePlan by mutableStateOf<LedgerWritePlan?>(null)
     var writeStates by mutableStateOf<Map<Int, WriteItemState>>(emptyMap())
     var selected by mutableStateOf(emptySet<Int>())
+    var writeSelected by mutableStateOf(emptySet<Int>())
+    var appliedSummary by mutableStateOf("")
+    var expired by mutableStateOf(false)
     var applied by mutableStateOf<AppliedChanges?>(null)
     var undone by mutableStateOf(false)
     var corrected by mutableStateOf<Int?>(null)
@@ -67,14 +71,45 @@ internal class ChatTurn(val question: String) {
         private set
 
     fun finish() {
-        // 写入明细、回执和撤销快照仅存在于本次会话卡片，恢复历史不会重建执行入口。
-        val summary = if (writePlan != null) "已生成账单变更提案，执行状态请核对账本。" else plan?.summary.orEmpty()
-        val answer = when {
-            summary.isBlank() || summary == text -> text
-            text.isBlank() -> summary
-            else -> "$text\n$summary"
-        }
+        // 上下文只含最终正文和摘要，不把审核细节或思考当成已经执行的事实。
+        val answer = listOfNotNull(text, plan?.summary,
+            writePlan?.let { "已生成账单变更提案，执行状态请核对账本。" })
+            .filter(String::isNotBlank).distinct().joinToString("\n")
         if (error == null && answer.isNotBlank()) pair = ConversationPair(question, LogPrivacy.sessionText(answer))
+    }
+
+    suspend fun restore(message: Exchange) {
+        text = message.body ?: message.answer.orEmpty()
+        thinking = message.thinking
+        message.answer?.let { pair = ConversationPair(question, it) }
+        if (pair == null) error = AiNotice(R.string.agent_interrupted)
+        restoreCard(message.ruleCard) { raw ->
+            val saved = PlanSnapshots.restoreRule(raw)
+            plan = saved.plan
+            selected = saved.selected
+            applied = saved.applied
+            undone = saved.undone
+            appliedSummary = saved.appliedSummary
+            expired = saved.expired
+        }
+        restoreCard(message.writeCard) { raw ->
+            val saved = PlanSnapshots.restoreWrites(raw)
+            writePlan = saved.plan
+            writeSelected = saved.selected
+            writeStates = saved.states
+        }
+    }
+
+    // 单张卡片无法解析时仍保留本轮正文、另一张卡和其他历史。
+    private suspend fun restoreCard(raw: String?, restore: suspend (String) -> Unit) {
+        if (raw == null) return
+        try {
+            restore(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = AiNotice(R.string.agent_card_unavailable)
+        }
     }
 }
 
@@ -219,19 +254,20 @@ internal class AgentChatViewModel : ViewModel() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { sessionAction(block) }
     }
 
-    private fun restore(session: ChatSession, keepDraft: Boolean = false) {
+    private suspend fun restore(session: ChatSession, keepDraft: Boolean = false) {
+        val restored = withContext(Dispatchers.IO) {
+            session.messages.map { message -> ChatTurn(message.question).apply { restore(message) } }
+        }
+        display(session, restored, keepDraft)
+    }
+
+    private fun display(session: ChatSession, restored: List<ChatTurn>, keepDraft: Boolean = false) {
         estimateJob?.cancel()
         if (!keepDraft && session.info.id != active.id) input = ""
         iconDraft.value = ""
         active = session.info
         turns.clear()
-        for (message in session.messages) {
-            turns += ChatTurn(message.question).apply {
-                text = message.answer.orEmpty()
-                finish()
-                if (pair == null) error = AiNotice(R.string.agent_interrupted)
-            }
-        }
+        turns.addAll(restored)
         conversationSummary = session.summary
         compactedCount = session.compacted
         analysis = session.analysis
@@ -241,20 +277,22 @@ internal class AgentChatViewModel : ViewModel() {
         contextManager = AgentContextManager()
     }
 
-    private fun persist(): Job {
-        val snapshot = ChatSession(active, turns.map { Exchange(it.question, it.pair?.answer) },
+    private fun persist(selectionOnly: Boolean = false): Job {
+        val messages = turns.map { it.snapshot() }
+        val snapshot = ChatSession(active, emptyList(),
             conversationSummary, compactedCount, analysis, usedTokens)
         return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // 页面退出时也完成已排队的原子替换，后续读取排在写入之后。
-            pendingSaves++
+            // 勾选已在内存生效，紧接着重开快捷助手可以直接复用。后续磁盘读取仍排在本次写入之后。
+            if (!selectionOnly) pendingSaves++
             withContext(NonCancellable) {
                 sessionError = try {
-                    AgentSessions.access { save(snapshot) }
+                    AgentSessions.access { save(snapshot.copy(messages = messages.map { it() })) }
                     false
                 } catch (_: Exception) {
                     true
                 } finally {
-                    pendingSaves--
+                    if (!selectionOnly) pendingSaves--
                 }
             }
         }
@@ -275,7 +313,7 @@ internal class AgentChatViewModel : ViewModel() {
         val sameTask = turns.firstOrNull()?.question == LogPrivacy.sessionText(prompt.trim())
         if (sameTask) {
             val pending = turns.any { turn ->
-                turn.applied == null && turn.plan?.changes?.any {
+                !turn.expired && turn.applied == null && turn.plan?.changes?.any {
                     it.type == ChangeType.UPDATE_CATEGORY_ICON || it.type == ChangeType.UPDATE_BOOK_ICON ||
                         it.type == ChangeType.UPDATE_ASSET_ICON
                 } == true
@@ -283,7 +321,7 @@ internal class AgentChatViewModel : ViewModel() {
             if (pending || iconDraft.value.isNotBlank()) return true
         } else if (turns.isNotEmpty() || analysis.isNotEmpty() || active.period.isNotEmpty()) {
             // send 将新会话连同首个问题一次持久化，无需先发布空会话。
-            restore(ChatSession(), keepDraft = true)
+            display(ChatSession(), emptyList(), keepDraft = true)
         }
         send(mutableStateOf(prompt))
         return true
@@ -335,7 +373,7 @@ internal class AgentChatViewModel : ViewModel() {
         if (!canClear) return
         stop()
         editor.value = ""
-        restore(ChatSession(SessionInfo(id = active.id)))
+        display(ChatSession(SessionInfo(id = active.id)), emptyList())
         persist()
     }
 
@@ -395,11 +433,21 @@ internal class AgentChatViewModel : ViewModel() {
                             turn.text = prefix + event.text
                             previewStart = null
                         }
-                        is AgentEvent.ThinkingDelta -> if (turn != null) turn.thinking += event.text
+                        is AgentEvent.ThinkingDelta -> if (turn != null) {
+                            if (turn.tool.isNotEmpty() && turn.thinking.isNotBlank()) turn.thinking += "\n\n"
+                            turn.tool = ""
+                            turn.thinking += event.text
+                        }
+                        is AgentEvent.IntermediateText -> if (turn != null) {
+                            turn.text = turn.text.removeSuffix(event.text)
+                            turn.thinking = listOf(turn.thinking, event.text).filter(String::isNotBlank)
+                                .joinToString("\n\n")
+                            previewStart = null
+                        }
                         is AgentEvent.ToolRunning -> turn?.tool = event.name
                         is AgentEvent.WritePlanReady -> if (turn != null) {
                             turn.writePlan = event.plan
-                            turn.selected = event.plan.items.filterNot {
+                            turn.writeSelected = event.plan.items.filterNot {
                                 it.action == "delete_bill" || it.action == "undo_write"
                             }.mapTo(mutableSetOf()) { it.id }
                         }
@@ -446,16 +494,30 @@ internal class AgentChatViewModel : ViewModel() {
         }
     }
 
+    fun selectRule(turn: ChatTurn, id: Int, on: Boolean) {
+        if (!ready || turn !in turns || turn.applied != null || turn.expired) return
+        turn.selected = if (on) turn.selected + id else turn.selected - id
+        persist(selectionOnly = true)
+    }
+
+    fun selectWrites(turn: ChatTurn, ids: Set<Int>) {
+        if (!ready || turn !in turns) return
+        turn.writeSelected = ids
+        persist(selectionOnly = true)
+    }
+
     fun executeWrites(turn: ChatTurn) {
         val plan = turn.writePlan ?: return
-        val selected = turn.selected
+        val selected = turn.writeSelected
         if (turn !in turns || selected.isEmpty()) return
         transaction {
             withContext(Dispatchers.IO) {
                 writer.execute(plan, selected) { id, status ->
-                    withContext(Dispatchers.Main.immediate) {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
                         turn.writeStates = turn.writeStates + (id to status)
-                        if (!status.retryable) turn.selected = turn.selected - id
+                        if (!status.retryable) turn.writeSelected = turn.writeSelected - id
+                        // 每项完成就先落盘，即使后续项失败或退出页面也保留本笔回执。
+                        persist().join()
                     }
                 }
             }
@@ -468,15 +530,17 @@ internal class AgentChatViewModel : ViewModel() {
         transaction {
             val status = withContext(Dispatchers.IO) { writer.undo(plan, id) }
             turn.writeStates = turn.writeStates + (id to status)
+            persist().join()
         }
     }
 
     fun apply(turn: ChatTurn) {
         val plan = turn.plan ?: return
-        if (turn.applied != null || turn.selected.isEmpty()) return
+        if (turn !in turns || turn.expired || turn.applied != null || turn.selected.isEmpty()) return
         val chosen = turn.selected
         transaction {
             turn.applied = withContext(Dispatchers.IO) { executor.apply(plan, chosen) }
+            persist().join()
         }
     }
 
@@ -484,6 +548,7 @@ internal class AgentChatViewModel : ViewModel() {
         executor.rollback(id)
         turns.filter { it.applied?.auditId == id }.forEach { it.undone = true }
         audits = audits?.map { if (it.id == id) it.copy(undone = true) else it }
+        persist().join()
     }
 
     fun history(more: Boolean = false) = transaction {

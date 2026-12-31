@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.analysis.seedExpenseBook
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryMapModel
@@ -28,6 +29,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     private val local = BillInfoModel(type = BillType.Expend, time = time, money = 18.0, accountNameFrom = "钱包")
 
     @Test fun mergedCategorySpellingNeedsNeitherReviewNorLinkedBillUpdate() = runBlocking<Unit> {
+        db.seedExpenseBook("账本甲", "食品餐饮 - 午餐", "其他")
         db.categoryRuleDao().insert(CategoryRuleModel().apply {
             js = """return {category: "食品餐饮 - 午餐"};"""
         })
@@ -289,10 +291,14 @@ class YiMuReviewPipelineTest : CoreTestBase() {
     }
 
     @Test fun realCategoryMappingAndPullCursorAreIdempotentUnderConcurrency() = runBlocking<Unit> {
+        db.seedExpenseBook("家庭", "餐饮", "早餐")
+        db.categoryRuleDao().insert(CategoryRuleModel().apply {
+            js = """if (shopName === '豆浆店') return {category:'餐饮'};"""
+        })
         db.categoryMapDao().insert(CategoryMapModel().apply { name = "餐饮"; mapName = "早餐" })
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { name, _ -> if (name == "query_bills")
-                """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","category":"餐饮"}]}"""
+                """{"bills":[{"id":"one","type":"expense","amount":21,"time":"2026-06-02 00:02","remark":"豆浆店","category":"餐饮"}]}"""
                 else null }
             val client = YiMuMcpClient(fake.config())
             val puller = YiMuBillPuller(client, YiMuReviewPipeline(client, "auto_apply"), now = { time })
@@ -306,7 +312,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertEquals("早餐", fake.last("update_bill").str("category"))
             assertEquals(listOf("query_bills", "update_bill", "query_bills"), fake.calls.map { it.first })
             val trace = corrected.reviewTrace()!!
-            assertEquals("mapping", trace.method)
+            assertEquals("rule", trace.method)
             assertEquals("餐饮", trace.mappedFrom)
             assertEquals("早餐", trace.mappedTo)
             assertEquals(time, db.ledgerSyncStateDao().get()?.lastBillSyncTime)

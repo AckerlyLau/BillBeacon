@@ -52,7 +52,7 @@ class RuleChangeExecutor(
                 operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
                 beforeJson = json.toJson(before), afterJson = json.toJson(after),
             )
-            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections) to after
+            AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections, audit.appliedAt) to after
         }
     }
 
@@ -159,10 +159,10 @@ class RuleChangeExecutor(
         } catch (error: Exception) {
             // 查询失败只计本组，写入失败只计当笔。还没尝试的目标和失败项一起保留供下次确认。
             org.ezbook.server.log.ServerLog.w("History correction interrupted: ${error.javaClass.simpleName}")
-            val remaining = AppliedChanges(applied.auditId, applied.corrections.drop(processed))
+            val remaining = applied.remaining(processed)
             return HistoryResult(updated, processed - updated, inFlight, remaining)
         }
-        return HistoryResult(updated, processed - updated, 0, AppliedChanges(applied.auditId, emptyList()))
+        return HistoryResult(updated, processed - updated, 0, applied.remaining(processed))
     }
 }
 

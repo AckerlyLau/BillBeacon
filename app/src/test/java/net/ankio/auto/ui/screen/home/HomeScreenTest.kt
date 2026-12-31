@@ -456,7 +456,7 @@ class HomeScreenTest : AppServerTestBase() {
                 } else {
                     arrived.countDown()
                     check(release.await(10, TimeUnit.SECONDS))
-                    """{"content":"，再看结论"}"""
+                    """{"content":"本月餐费最多。"}"""
                 }
                 val frame = """data: {"choices":[{"delta":$delta}]}"""
                 val usage = """data: {"choices":[],"usage":{"prompt_tokens":30720,"completion_tokens":5}}"""
@@ -469,7 +469,8 @@ class HomeScreenTest : AppServerTestBase() {
             select(HomeTabs.AI)
             compose.field("agent:input").performTextInput("开始分析")
             compose.onNodeWithTag("agent:send").performClick()
-            await { arrived.count == 0L && compose.onAllNodesWithText("先看目录").fetchSemanticsNodes().isNotEmpty() }
+            await { arrived.count == 0L && compose.onAllNodesWithTag("agent:thinking").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("先看目录").assertDoesNotExist()
             compose.onNodeWithTag("agent:compact").assertIsNotEnabled()
             select(HomeTabs.SETTING)
             compose.onNodeWithTag("agent:input").assertDoesNotExist()
@@ -479,11 +480,15 @@ class HomeScreenTest : AppServerTestBase() {
             assertTrue(vm.running)
             release.countDown()
             await { !vm.running }
-            assertEquals("先看目录，再看结论", vm.turns.single().text)
+            assertEquals("先看目录", vm.turns.single().thinking)
+            assertEquals("本月餐费最多。", vm.turns.single().text)
             select(HomeTabs.HOME)
             select(HomeTabs.ORDER)
             select(HomeTabs.AI)
-            compose.onNodeWithText("先看目录，再看结论").assertIsDisplayed()
+            compose.onNodeWithText("本月餐费最多。").assertIsDisplayed()
+            compose.onNodeWithText("先看目录").assertDoesNotExist()
+            compose.onNodeWithTag("agent:thinking").performClick()
+            compose.onNodeWithText("先看目录").assertIsDisplayed()
             compose.onNodeWithTag("agent:usage").assertTextEquals("24% · 128K")
                 .assertContentDescriptionEquals(app.getString(R.string.agent_context_usage_measured, "24% · 128K"))
             compose.onNodeWithTag("agent:send").assertExists()

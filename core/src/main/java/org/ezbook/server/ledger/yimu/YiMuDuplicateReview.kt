@@ -158,7 +158,7 @@ internal suspend fun checkBeforeInsert(
 }
 
 internal suspend fun saveDuplicate(
-    remote: ExternalBillModel, bill: BillInfoModel, origin: String,
+    remote: ExternalBillModel, bill: BillInfoModel, origin: String, trace: CategoryTrace? = null,
 ): ExternalBillModel {
     val local = requireNotNull(bill.toDedupCandidate(SettingUtils.baseCurrency()))
     val recommended = DuplicateDetector.recommendSide(requireNotNull(remote.toDedupCandidate()), local)
@@ -170,7 +170,7 @@ internal suspend fun saveDuplicate(
         "account" to bill.accountNameFrom.ifBlank { bill.accountNameTo }, "toAccount" to bill.accountNameTo,
         "remark" to bill.remark, "shopName" to bill.shopName, "shopItem" to bill.shopItem,
     )
-    return saveReview(remote, "duplicate_suspected", patch)
+    return saveReview(remote, "duplicate_suspected", patch, trace)
 }
 
 /** 只能由调用者的 Room 事务调用。远端来源与本地识别来源分别保留，防止覆盖。 */
@@ -194,13 +194,15 @@ internal suspend fun reviewSource(row: ExternalBillModel, state: String): Long {
     return prior.id
 }
 
-internal suspend fun saveReview(row: ExternalBillModel, state: String, patch: JsonObject): ExternalBillModel {
+internal suspend fun saveReview(
+    row: ExternalBillModel, state: String, patch: JsonObject, decision: CategoryTrace? = null,
+): ExternalBillModel {
     val sourceId = reviewSource(row, state)
     patch.addProperty("appDataId", sourceId)
     if (state == "duplicate_suspected") {
         // 人工更新原单和更新标签可能分两次成功，后续重试也必须能解释被覆盖前的原单。
         val trace = row.reviewTrace() ?: CategoryTrace(originalCategory = row.path(), result = row.path())
-        patch.add("categoryTrace", McpJsonRpc.gson.toJsonTree(trace))
+        patch.add("categoryTrace", McpJsonRpc.gson.toJsonTree(decision ?: trace))
         patch.add("originalRemote", McpJsonRpc.gson.toJsonTree(row.remoteSnapshot(trace, sourceId)))
     }
     val review = row.copy(origin = "external_auto", reviewState = state, suggestedPatchJson = patch.toString())

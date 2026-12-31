@@ -180,12 +180,13 @@ private fun systemPrompt(native: Boolean, extraInstructions: String, icons: Icon
     accounts 可传 includeInvestments，account_flow 必传 account。investment_records 可选 investment、type(all/buy/sell/income)和日期。debts 用 includeSettled，reimbursements 用 includeEnded。write_log 最近 1..50 条。books、categories、tags 查询目录。分类统计和对比可用 withSubCategory，标签统计可用 mergeSubTags。
     query_yimu_bills 按 ids 查时忽略日期，sort 可选 time_desc/time_asc/amount_desc/amount_asc，includeExcluded 默认 true。默认近30天，最多180天，keyword 可查备注或地点，limit 1..50，续查传 offset=nextOffset。isExcluded 表示不计收支，notIntoBudget 仅表示不计预算。reconcile_ledger 默认本月，最多90天。
     missingInYiMu 仅表示在查询范围内未找到，请先核对日期、账本和关联。misclassifiedCandidates 是待核对建议。rulesEvaluated=false 时未完成规则巡检。
-    仅在用户明确要求时调用 propose_ledger_writes(summary,operations) 生成预览并结束本轮。必须由用户在卡片勾选并确认执行，绝不能声称已写入。每项为 action 加以下扁平字段，最多20项。
+    仅在用户明确要求时调用 propose_ledger_writes(summary,operations) 生成预览。必须由用户在卡片勾选并确认执行，绝不能声称已写入。每项为 action 加以下扁平字段，最多20项。
     add_bill 必填 type(expense/income)、amount、category，可选 sub_category、time(yyyy-MM-dd HH:mm)、account、book、remark、tags。is_excluded 仅限本地账本，一木不支持写入不计收支、不计预算、报销或地点。add_bills 的 bills 数组每笔同上。add_transfer 填 from_account、to_account、amount，可选 fee、time、remark。
     改删前查账获得真实 id，禁止猜测。update_bill 用 id 加变化字段，tags 整组替换。set_bill_tags 用 ids 和 add/remove 字符串数组。delete_bill 用 id。undo_write 先查 write_log 再用日志 id。URI 应用仅可新增，本地撤销请用已执行卡片。
     可用 Markdown。图表数据严格来自本轮工具返回值，不得估造。用三个反引号加 chart 独立围栏包裹 JSON，type 选 pie/bar/line/rank。示例 {"type":"bar","title":"分类","labels":["甲","乙"],"values":[1,2],"unit":"元"}，双序列用 series 数组替代 values，每项含 name 和 values。
     查账与对账严格只读。若用户希望调整分类规则，先查 list_catalog 和 search_category_rules，再调用 propose_rule_changes。未经用户在卡片逐项确认绝不声称已执行。
-    不输出密钥、JS、脚本或原始账单。每步优先调用一个工具。检索截断时用关键词或 offset。校验失败用合法候选修正。
+    原生工具模式下，用户同时要求调整规则和写账时，先完成必要查询，再在同一步同时调用 propose_rule_changes 和 propose_ledger_writes。同类操作合并为一次提案。两张卡片分别等待用户确认，不能声称已执行。
+    不输出密钥、JS、脚本或原始账单。其余情况每步优先调用一个工具。检索截断时用关键词或 offset。校验失败用合法候选修正。
     提案 propose_rule_changes(summary, operations) 每次 1..20 项，目标不重复，每项 type 为 ${standardChanges.joinToString()}。${icons?.instructions.orEmpty()}
     编辑、删除、禁用、排序用查询到的数值 id，新建省略 id。开关填 enabled，排序填整数 sort（越小越优先，分类规则可为负数）。
     rule_requires_update 表示旧规则的脚本或收支方向需要修正，请使用 UPDATE_CATEGORY_RULE 单独生成更新预览。

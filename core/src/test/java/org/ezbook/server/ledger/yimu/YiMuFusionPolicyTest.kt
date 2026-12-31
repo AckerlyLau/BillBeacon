@@ -6,6 +6,7 @@ package org.ezbook.server.ledger.yimu
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.analysis.seedExpenseBook
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.AssetsModel
@@ -16,6 +17,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 class YiMuFusionPolicyTest : CoreTestBase() {
@@ -27,6 +29,10 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         type = BillType.Expend, money = remote.money, time = remote.time, bookName = remote.bookName,
         accountNameFrom = remote.account, state = BillState.Edited, syncError = "待同步", auto = true,
     )
+    @Before fun catalog() = runBlocking {
+        db.seedExpenseBook("家庭", "餐饮 - 早餐", "餐饮 - 午餐", "餐饮 - 正餐", "交通", "出行", "购物", "其他")
+    }
+
     private val links get() = db.mcpWriteAuditDao()
     private val bills get() = db.billInfoDao()
     private suspend fun save(bill: BillInfoModel) = bill.copy(id = bills.insert(bill))
@@ -45,14 +51,15 @@ class YiMuFusionPolicyTest : CoreTestBase() {
 
     @Test fun ruleAndMappingRunOnCombinedContextAndNeverSendAmountOrDirection() = runBlocking<Unit> {
         db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
-            js = """if (shopName === '示例小店' && shopItem === '园区' && window.channel.includes('通知')
+            js = """if (shopName === '巷口食堂' && shopItem === '豆浆' && window.channel.includes('通知')
                 && ruleName.includes('短信')) return {category:'早点',remark:'规则生成',tags:['规则','已有']};"""
         })
         db.categoryMapDao().insert(CategoryMapModel().apply { name = "早点"; mapName = "餐饮 - 早餐" })
         val row = remote.copy(category = "购物", remark = "示例小店", location = "园区", tagsJson = """["已有"]""",
             isExcluded = true, isNotBudget = true, isReimburse = true, fee = 1.0)
         val parent = save(local.copy(shopName = "财付通", ruleName = "银行卡短信", tags = "已有,父单"))
-        val child = save(local.copy(groupId = parent.id, channel = "通知", tags = "子单,已有"))
+        val child = save(local.copy(groupId = parent.id, channel = "通知", shopName = "巷口食堂",
+            shopItem = "豆浆", tags = "子单,已有"))
         val mapped = reviewRules(row, parent.copy(cateName = "早点"))
         assertTrue(mapped.fromRule)
         assertFalse(mapped.fromAi)
@@ -214,6 +221,19 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             val result = pair(YiMuMcpClient(server.config()), remote.copy(category = "餐饮"), parent)
             assertEquals("餐饮 - 午餐", result.row.path())
             assertEquals(setOf("id", "sub_category"), server.last("update_bill").keySet())
+        }
+    }
+
+    @Test fun anOldRuleTraceIsEvidenceOnTheOriginalButNotAnActiveRule() = runBlocking<Unit> {
+        val historical = save(local.copy(cateName = "餐饮",
+            categoryTrace = """{"method":"rule","result":"餐饮","mappedFrom":"早点","mappedTo":"餐饮"}"""))
+        FakeYiMuMcpServer().use { server ->
+            val row = pair(YiMuMcpClient(server.config()), remote.copy(category = "购物"), historical).row
+            assertEquals("购物", row.path())
+            assertEquals("餐饮", row.reviewTrace()?.localCategory)
+            assertEquals("购物", row.reviewTrace()?.yimuCategory)
+            assertEquals(historical.categoryTrace, bills.queryId(historical.id)?.categoryTrace)
+            assertTrue(server.calls.isEmpty())
         }
     }
 

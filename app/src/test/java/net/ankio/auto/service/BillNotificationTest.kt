@@ -33,10 +33,13 @@ import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.ai.TokenUsage
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryMapModel
+import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.YiMuReviewPipeline
@@ -335,14 +338,21 @@ class BillNotificationTest : AppServerTestBase() {
     private fun checkCategoryReview(mode: String, expectedState: String, refused: Boolean = false) {
         val server = LedgerTestServer(license)
         val time = System.currentTimeMillis() - 60_000
-        server.rows = """[{"bill_id":"R18","type":"expense","amount":21,"time":$time,"category":"餐饮"}]"""
+        server.rows = """[{"bill_id":"R18","type":"expense","amount":21,"time":$time,"category":"餐饮","book":"日常","remark":"清晨食堂"}]"""
         server.refuseWrite = refused
         server.reply = """{"success":true,"bill_id":"R18"}"""
         PrefManager.yimuMcpSilentWrite = true
         PrefManager.yimuReviewMode = mode
         app.registerBillNotifications()
         val result = drive {
-            db.categoryMapDao().insert(CategoryMapModel().apply { name = "餐饮"; mapName = "早餐" })
+            db.bookNameDao().insertOrReplace(BookNameModel().apply { name = "日常"; remoteId = "day" })
+            db.categoryDao().insert(CategoryModel().apply {
+                remoteBookId = "day"; remoteId = "breakfast"; name = "早餐"; type = BillType.Expend
+            })
+            db.settingDao().set(Setting.JS_CATEGORY, """var category={get:function(m,t,shop){
+                if (shop === "清晨食堂") return {category:"早饭"};
+            }};""")
+            db.categoryMapDao().insert(CategoryMapModel().apply { name = "早饭"; mapName = "早餐" })
             YiMuMcpAPI.pullAndReview(PrefManager.yimuConfig(), days = 7)
         }
         val row = result.newBills.single()

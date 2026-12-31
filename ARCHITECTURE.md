@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.5。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.6。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -48,6 +48,12 @@ flowchart TD
 1. [BillService](core/src/main/java/org/ezbook/server/analysis/BillService.kt) 处理新输入和历史样本重放。新输入可关联 `AppDataModel`。重放在提取、映射和分类后返回预览，跳过新账单入库。识别、分类和资产映射分别判断是否需要模型。详见[规则引擎](docs/rule-engine-design.md)。
 2. 宿主通过 `BillService.inProcessIntentHandler` 分发账单。前台浮窗服务不可用或用户关闭前台服务时，由 [InProcessBillOverlayHost](app/src/main/java/net/ankio/auto/service/overlay/InProcessBillOverlayHost.kt) 接收。浮窗编排集中在 [BillWindowManager](app/src/main/java/net/ankio/auto/service/overlay/BillWindowManager.kt)。
 3. [AppAdapterManager](app/src/main/java/net/ankio/auto/adapter/AppAdapterManager.kt) 负责读取所选应用、组装同步选项和注入 URI 调起能力。[ExternalLedger](core/src/main/java/org/ezbook/server/ledger/ExternalLedger.kt) 声明能力并返回 `LedgerSyncResult`。同一版本的并发提交共享结果，回执只能确认对应版本。URI 调起成功只表示系统接受跳转。
+
+### 分类与双边仲裁
+
+[CategoryEngine](core/src/main/java/org/ezbook/server/analysis/CategoryEngine.kt) 依次检查自定义规则、云端分类脚本和可选的 AI 兜底。每次输出均经分类映射和当前账本、收支方向的目录校验。[YiMuReviewRules](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewRules.kt) 将一木备注分别填入商户与商品字段。原分类与地点不参与一木单边规则匹配。
+
+合并时先独立计算两侧分类，一木侧没有有效结果则参考原分类。两侧一致可省去仲裁请求。有实质分歧且允许 AI 分类时，再将合并详情、双方分类与最多 10 笔相似历史交给模型。分类判断不能越过合并安全检查。疑似重复保留原单快照，详情另读 `CategoryTrace` 中的分类来源、映射、两侧候选和参考记录，旧 JSON 缺失的新字段默认为空。
 
 ## 一木与本地数据
 
@@ -117,7 +123,8 @@ flowchart TD
 - [AiProtocol](core/src/main/java/org/ezbook/server/ai/AiProtocol.kt) 统一 OpenAI Chat、OpenAI Responses、Google Gemini、Anthropic Claude。[AgentLoop](core/src/main/java/org/ezbook/server/agent/AgentLoop.kt) 支持原生工具与 JSON ReAct。`maxSteps` 来自 [MAX_MODEL_CALLS](core/src/main/java/org/ezbook/server/ai/ModelReply.kt)，每轮主循环最多 **16 步**，工具请求累计也受 16 次限制。压缩、能力回退等可能涉及额外请求，步数不能当作 HTTP 请求计数。
 - [AgentContextManager](core/src/main/java/org/ezbook/server/agent/AgentContextManager.kt) 用模型返回的输入用量校准估算。初始上下文长度 128000，最大输出 8192，压缩阈值 85%。触发线为 `max(1024, (上下文长度 - 输出预留) × 阈值 / 100)`，取整数，初始为 101836。最大输出留空或填 0 时，不强传上限，仍预留 8192 与上下文四分之一中的较小值。
 - 超线时可折叠早期工具结果，并把较早的完整问答归纳成摘要，自动压缩保留最近两轮。上下文超限时每轮至多紧急压缩重试一次。
-- [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要和分析上下文。恢复后不重建可执行的提案卡片。回复区用 Compose 渲染 Markdown 和图表。
+- [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要、分析上下文及脱敏后的折叠内容和确认卡。原生工具一次返回多个调用时，先处理该步，再分别交付规则与账单提案。需要继续请求模型的中间说明移入「思考过程」，最终说明与两类卡片共用一条回复。
+- [PlanSnapshots](core/src/main/java/org/ezbook/server/agent/PlanSnapshots.kt) 区分只读展示和待验证指令。待应用规则按当前库重新提案并核对指纹，旧值变动时保留只读快照。已应用规则按审计记录核对撤销状态。待执行账单在用户再次确认时复验目标与原单，已执行回执不能重放。会话文件不保存可执行脚本、数据库实体或账单撤销凭据。
 
 ## 工具与写入确认
 

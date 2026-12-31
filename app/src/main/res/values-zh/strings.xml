@@ -1523,6 +1523,8 @@
     <string name="agent_voice_error">语音识别不可用，请检查麦克风权限或直接输入文字。</string>
     <string name="agent_apply">应用选中变更（%1$d）</string>
     <string name="agent_applied">已应用 · 一键撤销</string>
+    <string name="agent_plan_expired">规则或目录已变动，该提案已过期，请重新生成。</string>
+    <string name="agent_card_unavailable">无法恢复此确认卡，请重新生成提案。</string>
     <string name="agent_undone">已撤销</string>
     <string name="agent_correct">修正近 7 天的 %1$d 笔一木分类</string>
     <string name="agent_correct_note">将核对并更新一木中的分类。撤销规则不会恢复已修改的一木账单。</string>

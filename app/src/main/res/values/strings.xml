@@ -1553,6 +1553,8 @@
     <string name="agent_voice_error">Speech recognition unavailable. Check microphone access or type instead.</string>
     <string name="agent_apply">Apply selected (%1$d)</string>
     <string name="agent_applied">Applied · Undo</string>
+    <string name="agent_plan_expired">Rules or catalog entries have changed. Generate a new proposal to continue.</string>
+    <string name="agent_card_unavailable">This confirmation card could not be restored. Generate a new proposal.</string>
     <string name="agent_undone">Undone</string>
     <string name="agent_correct">Correct %1$d recent YiMu bills</string>
     <string name="agent_correct_note">Check and update categories in YiMu. Undoing rules will not restore changed bills.</string>

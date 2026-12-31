@@ -317,7 +317,10 @@ class RuleChangePlan internal constructor(
 }
 class AppliedChanges internal constructor(
     val auditId: Long, val corrections: List<HistoryCorrection>,
-)
+    internal val appliedAt: Long,
+) {
+    internal fun remaining(processed: Int) = AppliedChanges(auditId, corrections.drop(processed), appliedAt)
+}
 
 class RuleValidationError(val field: String, val candidates: List<String> = emptyList()) :
     IllegalArgumentException("Invalid rule change: $field")

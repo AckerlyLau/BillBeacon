@@ -75,7 +75,7 @@ internal fun BillDecisionDetailSheet(item: DecisionBill, onDismiss: () -> Unit) 
     val d = AnkioTheme.design
     val bill = item.bill
     val trace = remember(item) {
-        bill.takeIf { it.categoryTrace.isNotBlank() }?.decisionTrace() ?: item.trace
+        item.trace ?: bill.takeIf { it.categoryTrace.isNotBlank() }?.decisionTrace()
     }
     ThemeBottomSheet(onDismissRequest = onDismiss) {
         FormSheetLayout(actions = {
@@ -169,10 +169,13 @@ private fun OriginalBill(item: DecisionBill, source: AppDataModel?) {
 @Composable
 private fun CategoryDecision(trace: CategoryTrace?) {
     val d = AnkioTheme.design
+    val mapped = trace != null && trace.mappedFrom.isNotBlank() && trace.mappedTo.isNotBlank()
+    val arbitration = trace?.arbitration == true
     val label = when (trace?.method) {
-        "rule" -> R.string.decision_rule
+        "rule" -> if (mapped) R.string.decision_rule_mapped else R.string.decision_rule
+        "cloud_rule" -> if (mapped) R.string.decision_cloud_mapped else R.string.decision_cloud_rule
         "mapping" -> R.string.decision_mapping
-        "ai" -> R.string.decision_ai
+        "ai" -> if (arbitration) R.string.decision_arbitration else R.string.decision_ai
         "manual" -> R.string.decision_manual
         "fallback" -> R.string.decision_fallback
         else -> R.string.decision_unknown
@@ -184,13 +187,22 @@ private fun CategoryDecision(trace: CategoryTrace?) {
             .replace(" || ", " ${stringResource(R.string.or)} ")
         ThemeText(conditions, d.type.body.copy(lineBreak = LineBreak.Heading), d.colors.text)
     }
-    if (trace.mappedFrom.isNotBlank() && trace.mappedTo.isNotBlank()) {
+    if (mapped) {
         ThemeText("${trace.mappedFrom} → ${trace.mappedTo}", d.type.body, d.colors.text)
     }
     if (trace.aiModel.isNotBlank()) {
         ThemeText(stringResource(R.string.decision_model, trace.aiModel), d.type.rowSub, d.colors.text)
     }
-    if (trace.originalCategory.isNotBlank()) {
+    if (arbitration) {
+        Column(Modifier.fillMaxWidth().testTag("buffer:detail:directions")
+            .background(d.colors.tonalLow, RoundedCornerShape(12.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val missing = stringResource(R.string.bill_uncategorized)
+            ThemeText(stringResource(R.string.decision_local_category, trace.localCategory.ifBlank { missing }), d.type.body, d.colors.text)
+            ThemeText(stringResource(R.string.decision_yimu_category, trace.yimuCategory.ifBlank { missing }), d.type.body, d.colors.text)
+        }
+    }
+    if (trace.originalCategory.isNotBlank() && (!arbitration || trace.originalCategory != trace.yimuCategory)) {
         ThemeText(stringResource(if (trace.method == "ai") R.string.decision_reference else R.string.decision_original,
             trace.originalCategory), d.type.rowSub, d.colors.muted)
     }

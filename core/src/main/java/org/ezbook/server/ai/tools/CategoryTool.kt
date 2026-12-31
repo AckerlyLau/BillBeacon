@@ -51,9 +51,9 @@ class CategoryTool {
         dataType: DataType,
         categories: List<CategoryModel>,
     ): String? = classify(data, app, dataType, categories, emptyList(), "").category
-        ?: fallbackCategory(categoryPaths(categories))
+        ?.let { resolveCategoryPath(it, categories) } ?: fallbackCategory(categoryPaths(categories))
 
-    /** 只有模型实际返回了目录中的分类，才能把分类依据归于 AI。 */
+    /** 返回模型候选或请求失败原因，账本映射和溯源由分析层统一处理。 */
     internal data class Classification(val category: String? = null, val reason: String = "")
 
     internal suspend fun classify(
@@ -63,6 +63,8 @@ class CategoryTool {
         categories: List<CategoryModel>,
         history: List<String>,
         originalCategory: String,
+        localCategory: String = "",
+        yimuCategory: String = "",
     ): Classification {
         val categoryPaths = categoryPaths(categories)
         if (categoryPaths.isEmpty()) {
@@ -75,6 +77,7 @@ class CategoryTool {
         val key = SettingUtils.apiKey("")
         val user = PromptInputs.category(
             data, app, dataType, history, originalCategory, categoryPaths.map { safeCategoryField(it, key) },
+            safeCategoryField(localCategory, key), safeCategoryField(yimuCategory, key),
         )
 
         // 调用 AI 进行分类选择
@@ -86,9 +89,7 @@ class CategoryTool {
             return Classification(reason = AiFailure.from(it).code)
         }
         if (response.isBlank()) return Classification(reason = "empty")
-        val selected = resolveCategoryPath(response, categories)
-            ?: return Classification(reason = "invalid_category")
-        return Classification(category = selected)
+        return Classification(category = response.trim())
     }
 
     suspend fun loadCategories(bookRemoteId: String, billType: BillType): List<CategoryModel> {
@@ -127,6 +128,12 @@ class CategoryTool {
 
             val paths = categoryPaths(categories)
             paths.firstOrNull { it == name }?.let { return it }
+            // 本地历史账单也会以“父类-子类”存储。优先精确名称，再核实完整父子路径。
+            val divider = name.indexOf('-')
+            if (divider in 1 until name.lastIndex) {
+                val path = name.take(divider).trim() + " - " + name.drop(divider + 1).trim()
+                if (path in paths) return path
+            }
 
             val namesByRemoteId = categories
                 .filter { it.remoteId.isNotBlank() }

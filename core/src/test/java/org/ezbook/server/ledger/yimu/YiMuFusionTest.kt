@@ -11,6 +11,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.analysis.seedExpenseBook
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
@@ -42,6 +43,7 @@ class YiMuFusionTest : CoreTestBase() {
         YiMuAdapter { auto() }.syncBill(bill, LedgerSyncOptions()) { error("unexpected URI") }
 
     private fun scenario(block: suspend FakeYiMuMcpServer.() -> Unit) = runBlocking<Unit> {
+        db.seedExpenseBook("家庭", "餐饮 - 早餐", "交通", "其他")
         db.settingDao().set(Setting.AUTO_GROUP, "false")
         db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
             js = """if(shopName === '巷口豆浆' && shopItem === '豆浆') return {category:'餐饮 - 早餐'};"""

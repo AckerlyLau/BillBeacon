@@ -46,7 +46,7 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
     val d = AnkioTheme.design
     val ready = !vm.running && !vm.saving && !vm.loadingSession
     val pending = plan.items.filter { turn.writeStates[it.id].selectable() }
-    val selected = pending.filter { it.id in turn.selected }
+    val selected = pending.filter { it.id in turn.writeSelected }
     val deletions = selected.count { it.action == "delete_bill" }
     val destructive = pending.any { it.action == "delete_bill" }
     val surface = if (destructive) lerp(d.colors.card, d.colors.danger, .045f) else d.colors.card
@@ -66,7 +66,7 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
             val id = item.id
             val state = turn.writeStates[id]
             val deleting = item.action == "delete_bill"
-            val checked = id in turn.selected
+            val checked = id in turn.writeSelected
             val (label, color) = when (item.action) {
                 "add_bill" -> R.string.agent_write_add to d.colors.success
                 "add_bills" -> R.string.agent_write_batch to d.colors.success
@@ -87,7 +87,7 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).testTag("agent:write:select:$id")
                             .toggleable(checked, enabled = ready, role = Role.Checkbox) { on ->
-                                turn.selected = if (on) turn.selected + id else turn.selected - id
+                                vm.selectWrites(turn, if (on) turn.writeSelected + id else turn.writeSelected - id)
                             }.heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -137,7 +137,7 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
             if (deletions > 0) {
                 val colors = AnkioTheme.colorScheme
                 val cancel: @Composable (Modifier) -> Unit = { modifier ->
-                    ThemeSecondaryButton({ turn.selected = emptySet() }, stringResource(R.string.tonal_agent_deselect),
+                    ThemeSecondaryButton({ vm.selectWrites(turn, emptySet()) }, stringResource(R.string.tonal_agent_deselect),
                         modifier.testTag("agent:write:cancel"), enabled = ready)
                 }
                 val confirm: @Composable (Modifier) -> Unit = { modifier ->

@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.analysis.seedExpenseBook
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
@@ -38,6 +39,7 @@ class YiMuAutoMergeTest : CoreTestBase() {
     private val links get() = db.mcpWriteAuditDao()
 
     private fun scenario(block: suspend FakeYiMuMcpServer.() -> Unit) = runBlocking<Unit> {
+        db.seedExpenseBook("日常", "餐饮", "其他")
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, _ -> if (tool == "query_bills") remote.queryResponse() else null }
             fake.block()

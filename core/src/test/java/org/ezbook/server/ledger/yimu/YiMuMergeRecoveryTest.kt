@@ -6,6 +6,7 @@ package org.ezbook.server.ledger.yimu
 
 import kotlinx.coroutines.runBlocking
 import net.ankio.auto.http.api.YiMuMcpAPI
+import org.ezbook.server.analysis.seedExpenseBook
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -18,6 +19,7 @@ import org.junit.Test
 
 class YiMuMergeRecoveryTest : CoreTestBase() {
     @Test fun bufferRetryAfterTagFailureOnlySendsTheOutstandingDelta() = runBlocking<Unit> {
+        db.seedExpenseBook("家庭", "餐饮 - 早餐", "其他")
         val remote = ExternalBillModel(source = "yimu_mcp", remoteId = "801", type = "expense",
             time = parseTime("2026-06-02 08:30")!!, money = 10.0, account = "示例银行(1234)",
             bookName = "家庭", category = "其他", tagsJson = """["原单"]""", remark = "保留原备注")

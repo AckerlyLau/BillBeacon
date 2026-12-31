@@ -16,6 +16,7 @@ import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookNameModel
+import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RuleModel
@@ -194,6 +195,7 @@ class BillServicePipelineTest : CoreTestBase() {
     }
 
     @Test fun wechatAfterBlockedSmsRerunsRulesOnlyForAnAutomaticParent() = runBlocking<Unit> {
+        db.seedExpenseBook("日常", "早餐", "其他")
         set(Setting.AUTO_GROUP, "true")
         val dao = db.billInfoDao()
         for (auto in listOf(true, false)) {
@@ -237,15 +239,24 @@ class BillServicePipelineTest : CoreTestBase() {
 
     @Test fun originalAiCategoryStillNeedsReviewAfterAnUnclassifiedNotificationJoins() = runBlocking<Unit> {
         val row = prepareGroupedPayment()
+        set(Setting.AI_CATEGORY_RECOGNITION, "true")
         enqueueAi("""{"type":"Expend","money":15,"shopName":"示例小店","cateName":"餐饮","channel":"银行短信"}""")
+        enqueueAi("餐饮")
         val first = analyze("com.android.phone", """{"text":"示例小店消费15元"}""").data!!.billInfoModel
         assertTrue(first.generateByAi())
+        assertEquals("ai", first.decisionTrace().method)
+        // 通知本身没有有效分类，合并后的父单重新按完整信息分类。
+        enqueueAi("其他")
+        enqueueAi("餐饮")
         js.bill = """{"type":"Expend","money":15,"channel":"微信","time":${first.time},"cateName":"其他"}"""
         val next = analyze("com.tencent.mm", """{"text":"已支付15元"}""").data!!.billInfoModel
         assertEquals(first.id, next.groupId)
+        assertEquals("其他", next.cateName)
         val parent = db.billInfoDao().queryId(first.id)!!
         assertEquals("餐饮", parent.cateName)
         assertFalse(parent.generateByAi())
+        assertEquals(4, ai.requestCount)
+        set(Setting.AI_CATEGORY_RECOGNITION, "false")
         FakeYiMuMcpServer().use { mcp ->
             val review = YiMuReviewPipeline(YiMuMcpClient(mcp.config())).process(row)
             assertEquals("pending", review?.reviewState)
@@ -266,13 +277,17 @@ class BillServicePipelineTest : CoreTestBase() {
             val config = mcp.config()
             YiMuReviewPipeline(YiMuMcpClient(config)).process(row)
             assertEquals(BillState.Synced, dao.queryId(parentId)?.state)
+            set(Setting.AI_CATEGORY_RECOGNITION, "true")
             enqueueAi("""{"type":"Expend","money":15,"shopName":"示例小店","cateName":"餐饮","channel":"微信"}""")
+            enqueueAi("餐饮")
             val notification = AnalysisParams("com.tencent.mm", "NOTICE", false,
                 """{"title":"微信支付","text":"示例小店消费15元"}""")
             val child = BillService(db).use { it.analyze(notification, app) }.data!!.billInfoModel
             assertEquals(parentId, child.groupId)
             assertTrue(dao.queryGroup(parentId).single().generateByAi())
             assertEquals("餐饮", dao.queryId(parentId)?.cateName)
+            assertEquals("ai", child.decisionTrace().method)
+            set(Setting.AI_CATEGORY_RECOGNITION, "false")
 
             // 父单现在展示合并名称，不能据此把同一份 AI 结果当成独立的分类依据。
             YiMuMcpAPI.reviewMerged(config, parentId)
@@ -288,7 +303,9 @@ class BillServicePipelineTest : CoreTestBase() {
             assertEquals(setOf("id", "category"), update.keySet())
             assertEquals("餐饮", update["category"].asString)
             assertEquals(1, db.mcpWriteAuditDao().activeForBill(parentId).size)
-            assertEquals(1, ai.requestCount)
+            assertEquals(2, ai.requestCount)
+            assertTrue(ai.takeRequest().body.readUtf8().contains("示例小店消费15元"))
+            assertTrue(ai.takeRequest().body.readUtf8().contains("Current Order Details"))
         }
     }
 
@@ -311,6 +328,48 @@ class BillServicePipelineTest : CoreTestBase() {
     private fun enqueueAi(content: String) {
         ai.enqueue(MockResponse().setHeader("Content-Type", "application/json")
             .setBody("""{"choices":[{"message":{"role":"assistant","content":${Gson().toJson(content)}}}]}"""))
+    }
+
+    @Test fun invalidRecognizedCategoryFallsThroughToMappedAiWithLocalHistory() = runBlocking {
+        db.seedExpenseBook("日常", "餐饮 - 工作餐", "其他")
+        db.categoryMapDao().insert(CategoryMapModel().apply { name = "午间简餐"; mapName = "餐饮 - 工作餐" })
+        db.settingDao().set(Setting.AI_CATEGORY_RECOGNITION, "true")
+        val at = now
+        db.billInfoDao().insert(BillInfoModel(type = BillType.Expend, time = at - 86_400_000L, money = 16.0,
+            state = BillState.Synced, bookName = "日常", shopName = "合成食堂", cateName = "餐饮 - 工作餐"))
+        js.bill = """{"type":"Expend","money":16,"shopName":"合成食堂","cateName":"过期分类","time":$at}"""
+        enqueueAi("午间简餐")
+        val result = BillService(db, jsExecutor = js).use {
+            it.analyze(AnalysisParams("com.tencent.mm", "NOTICE", true, """{"text":"已支付"}"""), app)
+        }
+        val trace = result.data!!.billInfoModel.decisionTrace()
+        assertEquals("ai", trace.method)
+        assertEquals("餐饮 - 工作餐", trace.result)
+        assertEquals("午间简餐", trace.mappedFrom)
+        assertEquals(trace.result, trace.mappedTo)
+        assertEquals(trace.result, trace.similar.single().category)
+        assertEquals(1, ai.requestCount)
+    }
+
+    @Test fun validRecognitionCategoryCannotShortCircuitOrReplaceTheClassificationStep() = runBlocking {
+        db.seedExpenseBook("日常", "交通", "餐饮", "其他")
+        js.bill = """{"type":"Expend","money":16,"shopName":"示例食堂","cateName":"交通"}"""
+        suspend fun classify(): BillInfoModel = BillService(db, jsExecutor = js).use {
+            it.analyze(AnalysisParams("com.tencent.mm", "NOTICE", true, """{"text":"已支付"}"""), app)
+                .data!!.billInfoModel
+        }
+        assertEquals("其他", classify().cateName)
+        assertEquals(0, ai.requestCount)
+        db.settingDao().set(Setting.AI_CATEGORY_RECOGNITION, "true")
+        enqueueAi("餐饮")
+        val classified = classify()
+        assertEquals("餐饮", classified.cateName)
+        assertEquals("ai", classified.decisionTrace().method)
+        enqueueAi("目录外")
+        val fallback = classify()
+        assertEquals("其他", fallback.cateName)
+        assertEquals("invalid_category", fallback.decisionTrace().reason)
+        assertEquals(2, ai.requestCount)
     }
 
     @Test fun cardMatchPrecedesAiAndUnmatchedAccountStillUsesAi() {

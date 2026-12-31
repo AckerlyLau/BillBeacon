@@ -20,7 +20,13 @@
     <string name="decision_source">来源 · %1$s</string>
     <string name="decision_raw">采集时的原文</string>
     <string name="decision_recognition_model">识别模型 · %1$s</string>
-    <string name="decision_rule">命中分类规则</string>
+    <string name="decision_rule">命中自定义分类规则</string>
+    <string name="decision_cloud_rule">命中云端分类规则</string>
+    <string name="decision_cloud_mapped">云端规则 → 分类映射</string>
+    <string name="decision_rule_mapped">自定义规则 → 分类映射</string>
+    <string name="decision_arbitration">AI 分类仲裁</string>
+    <string name="decision_local_category">本地方向分类 · %1$s</string>
+    <string name="decision_yimu_category">一木方向分类 · %1$s</string>
     <string name="decision_mapping">命中分类映射</string>
     <string name="decision_ai">AI 分类与复核</string>
     <string name="decision_manual">用户手动指定了分类</string>

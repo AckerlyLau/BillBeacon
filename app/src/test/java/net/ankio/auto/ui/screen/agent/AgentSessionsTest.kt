@@ -4,6 +4,7 @@
  */
 package net.ankio.auto.ui.screen.agent
 
+import com.google.gson.JsonObject
 import java.net.URLEncoder
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CoroutineStart
@@ -16,6 +17,8 @@ import net.ankio.auto.storage.backup.BackupFileManager
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.agent.RuleChangeValidator
+import org.ezbook.server.db.model.AssetsModel
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +46,8 @@ class AgentSessionsTest : AppServerTestBase() {
             val saved = drive {
                 AgentSessions.access {
                     val info = SessionInfo(title = "计划 $key")
-                    save(ChatSession(info, listOf(Exchange(text, secret.joinToString(" ")), Exchange(escaped, encoded)),
+                    save(ChatSession(info, listOf(Exchange(text, secret.joinToString(" "),
+                        thinking = "分析 $key / $token", body = "建议 $escaped"), Exchange(escaped, encoded)),
                         summary = "归纳 registered-example", compacted = 1, analysis = token))
                     read(list().single())
                 }
@@ -58,6 +62,47 @@ class AgentSessionsTest : AppServerTestBase() {
         } finally {
             LogPrivacy.protect("chat-test", "")
         }
+    }
+
+    @Test fun credentialsInCardFieldsAreRedactedAndCannotBecomeExecutablePlaceholders() {
+        val sensitive = "example-private-mapping"
+        val op = JsonObject().apply {
+            addProperty("type", "UPSERT_ASSET_MAP")
+            addProperty("name", sensitive)
+            addProperty("mapName", "日常卡")
+        }
+        val turn = ChatTurn("请核对账户")
+        turn.plan = drive {
+            db.assetsDao().insert(AssetsModel().apply { name = "日常卡" })
+            RuleChangeValidator().propose("添加映射", listOf(op))
+        }
+        turn.selected = setOf(1)
+        turn.finish()
+        LogPrivacy.protect("session-card-test", sensitive)
+        try {
+            val encode = turn.snapshot()
+            val saved = drive { AgentSessions.access {
+                save(ChatSession(messages = listOf(encode())))
+                read(list().single()).messages.single()
+            } }
+            assertFalse(folder.listFiles()!!.any { sensitive in it.readText() })
+            val reopened = ChatTurn(saved.question)
+            drive { reopened.restore(saved) }
+            assertTrue(reopened.expired)
+            assertTrue("日常卡" in reopened.plan!!.changes.single().after.orEmpty())
+        } finally {
+            LogPrivacy.protect("session-card-test", "")
+        }
+    }
+
+    @Test fun oldJsonWithoutCardsStillLoadsTheRecordedConversation() {
+        val row = SessionInfo(title = "早先的会话")
+        folder.mkdirs()
+        folder.resolve("${row.id}.json").writeText(
+            """{"messages":[{"question":"记了什么","answer":"午餐"}],"summary":"汇总","compacted":1}""")
+        val restored = drive { AgentSessions.access { read(row) } }
+        assertEquals(Exchange("记了什么", "午餐"), restored.messages.single())
+        assertEquals(1, restored.compacted)
     }
 
     @Test fun unfinishedTurnAndOrphanedAtomicWriteDoNotReplaceLastCompleteReply() {

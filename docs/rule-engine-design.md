@@ -52,8 +52,8 @@ tags: [开发者, 规则引擎, OCR]
 
 1. 提取后保留原始账户名，再执行资产映射。转账清空收支分类并解析账本。其他账单进入分类逻辑。
 2. [CategoryRuleDao.loadEnabled](../core/src/main/java/org/ezbook/server/db/dao/CategoryRuleDao.kt) 只读取启用的分类规则，按 `sort` 升序、同序按 `id` 降序。自定义规则优先使用清洗后的商户和商品，未命中再运行云端分类脚本。编辑账单时可「记住分类」，也可加上当前时段条件。
-3. 选择目标账本，结合规则输出与已有分类做映射，再按收支方向核对目标目录。同名子类优先使用完整的「父类 - 子类」路径。以午餐为例，可让「午间食堂」命中自己账本里的「餐饮 - 午餐」。
-4. 本地账单缺少有效分类或无法在目录中解析时，可按开关调用识别模型。**一木新单的复核另有判断**。[YiMuReviewRules](../core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewRules.kt) 若未得到有效的规则或映射结果，开启 AI 分类时，即便一木已有具体分类，仍可调用模型复核。
+3. [CategoryEngine](../core/src/main/java/org/ezbook/server/analysis/CategoryEngine.kt) 对每步输出做分类映射，再按账本及收支方向核对目录。若结果为空、属于「其他」「其它」「未分类」或不能解析，继续下一步。两种规则都未命中才按开关请求 AI。本地仍无有效结果时归入「其他」。
+4. [YiMuReviewRules](../core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewRules.kt) 对一木新单采用相同顺序。规则的商户与商品都取自一木备注。原分类只在模型复核或回退时提供参考。双边一致无需额外仲裁。有分歧时，开启 AI 分类可结合两侧结果、合并后的订单详情和相似历史作判断。
 5. [SimilarBillMatcher](../core/src/main/java/org/ezbook/server/analysis/SimilarBillMatcher.kt) 清理支付渠道字样，比较商户、商品、备注和地点等信息。相似度至少 0.65 才入选，再结合时段、新近程度与金额排序，最多取 10 笔。分类提示优先参考相似历史，其次看本笔描述，最后参考一木原分类。
 
 本地决策依据保存在 `BillInfoModel.categoryTrace`。在缓冲区点「详情」可查看已记录的来源和决策。旧记录可能没有追溯信息。分类建议与[跨渠道查重](user-guide/accounting-app-selection.md#多渠道合并与分类复核)分开处理。

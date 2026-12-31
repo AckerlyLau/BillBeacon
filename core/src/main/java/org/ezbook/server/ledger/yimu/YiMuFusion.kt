@@ -9,12 +9,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.toDedupCandidate
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.BillExportSignal
 
@@ -66,7 +68,7 @@ internal suspend fun reconcilePair(
     if (pending && remote.duplicateLocalId() != local.id) changedBill()
     val base = SettingUtils.baseCurrency()
 
-    suspend fun queue(failed: Boolean = false): FusionResult {
+    suspend fun queue(trace: CategoryTrace? = null, failed: Boolean = false): FusionResult {
         // 人工已处理的远端单不能翻案；不相容的新来源也不能被标作已提交。
         if (closed) {
             // 哨兵跳过即可，写前查重则必须明确中止，不能向提交方返回成功。
@@ -80,11 +82,19 @@ internal suspend fun reconcilePair(
             if (latest != expected && latest?.reviewState != remote.reviewState) changedBill()
             val row = if (latest == expected) remote else requireNotNull(latest)
             when {
-                pending -> row.copy(id = dao.upsert(row))
+                pending -> {
+                    // 再次分析只更新分类证据，不能覆盖人工确认依赖的两份原始快照。
+                    val updated = if (trace == null || trace == row.reviewTrace()) row else {
+                        val data = row.reviewData()
+                        data.add("categoryTrace", McpJsonRpc.gson.toJsonTree(trace))
+                        row.copy(suggestedPatchJson = data.toString())
+                    }
+                    updated.copy(id = dao.upsert(updated))
+                }
                 // 已挂靠的来源后来缺少汇率或方向变化时，不为推荐算法虚构本币金额。
                 local.toDedupCandidate(base) == null || row.toDedupCandidate() == null ->
                     saveReview(row, "duplicate_suspected", args("localBillId" to local.id, "origin" to origin))
-                else -> saveDuplicate(row, local, origin)
+                else -> saveDuplicate(row, local, origin, trace)
             }
         }
         if (!pending) notifyReview(review)
@@ -97,7 +107,8 @@ internal suspend fun reconcilePair(
         db.refundMatchDao().hasActiveLink(local.id, remote.remoteId, endpointChangedAt) ||
         db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, emptyList(), endpointChangedAt).any { it.remoteBillId != remote.remoteId }
 
-    if (isProtected() || !policy.compatible(base, duplicateWindow())) return queue()
+    if (isProtected() || !policy.isCandidate(base, duplicateWindow()) ||
+        closed && !policy.compatibleSources()) return queue()
     val plan = when {
         !closed -> policy.plan(db.assetsDao().load(), analyze, mode) ?: return queue()
         // 已修正分类的自动合并单仍可用迟到的短信补全账户，不能重做分类或翻案。
@@ -111,7 +122,8 @@ internal suspend fun reconcilePair(
     // 规则和 AI 分析期间允许编辑、退款，发包前复核归属和完整来源。
     if (bills.queryId(local.id) != local || dao.find(remote.source, remote.remoteId) != expected ||
         sourcesFor(remote.remoteId, local, endpointChangedAt) != sources) changedBill()
-    if (isProtected()) return queue()
+    val trace = plan.classification.trace
+    if (isProtected() || plan.reviewOnly) return queue(trace)
     val update = plan.update.takeIf { allowWrite }
     var written = false
     if (client != null && update != null) {
@@ -119,14 +131,14 @@ internal suspend fun reconcilePair(
             client.updateLinkedBill(remote.remoteId, 0, update, true, remote)
             written = true
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { runCatching { queue() } }
+            withContext(NonCancellable) { runCatching { queue(trace) } }
             throw e
         } catch (e: McpException) {
             // 仅分类写回被拒时，来源仍可挂靠。原单缺失、目标不符及其他补全失败仍保留人工核对。
             if (e.toolFailure != McpException.ToolFailure.OTHER ||
                 !(plan.classification.fromRule || plan.classification.fromAi) ||
                 update.copy(category = remote.category, subCategory = remote.subCategory) != remote.asInput()
-            ) return queue(failed = true)
+            ) return queue(trace, failed = true)
         }
     }
     val result = withContext(NonCancellable) {

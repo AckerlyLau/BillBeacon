@@ -16,6 +16,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookNameModel
+import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -92,7 +93,7 @@ class YiMuFullReviewTest : CoreTestBase() {
             set(Setting.FEATURE_AI_AVAILABLE, "true")
             set(Setting.AI_CATEGORY_RECOGNITION, "true")
             set(Setting.AI_ASSET_MAPPING, "false")
-            set(Setting.JS_CATEGORY, "var category={get:function(){ return {category:'购物'} }};")
+            set(Setting.JS_CATEGORY, "var category={get:function(){ return {category:'未分类'} }};")
             set(Setting.API_PROVIDER, "ChatGPT")
             set(Setting.API_URI, ai.url("/v1").toString())
             set(Setting.API_MODEL, "fixture-model")
@@ -112,6 +113,39 @@ class YiMuFullReviewTest : CoreTestBase() {
 
     private fun MockWebServer.reply(category: String) = enqueue(MockResponse().setHeader("Content-Type", "application/json")
         .setBody("""{"choices":[{"message":{"role":"assistant","content":"$category"}}]}"""))
+
+    @Test fun onlyTrimmedYiMuRemarkFeedsBothRuleStagesAndOriginalMappingNeverRunsFirst() = runBlocking<Unit> {
+        MockWebServer().use { ai ->
+            configure(ai)
+            db.categoryMapDao().insert(CategoryMapModel().apply { name = "购物"; mapName = "餐饮" })
+            db.categoryMapDao().insert(CategoryMapModel().apply { name = "午餐"; mapName = "餐饮" })
+            db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
+                js = """if (shopName === '园区' || shopItem === '园区') return {category:'餐饮'};
+                    if (shopName === '示例食堂' && shopItem === '示例食堂') return {category:'已删除'};"""
+            })
+            db.settingDao().set(Setting.JS_CATEGORY, """var category={get:function(m,t,shop,item){
+                if(shop==='示例食堂' && item==='示例食堂') return {category:'午餐'};
+            }};""")
+            val trace = reviewRules(original.copy(remark = "  示例食堂  ")).trace!!
+            assertEquals("cloud_rule", trace.method)
+            assertEquals("午餐", trace.mappedFrom)
+            assertEquals("餐饮", trace.mappedTo)
+            assertEquals("购物", trace.originalCategory)
+            val blank = original.copy(remark = " ")
+            db.settingDao().set(Setting.AI_CATEGORY_RECOGNITION, "false")
+            assertEquals("购物", reviewRules(blank).category)
+            assertEquals(0, ai.requestCount)
+            db.settingDao().set(Setting.AI_CATEGORY_RECOGNITION, "true")
+            ai.reply("午餐")
+            val fallback = reviewRules(blank).trace!!
+            assertEquals("ai", fallback.method)
+            assertEquals("午餐", fallback.mappedFrom)
+            assertEquals("餐饮", fallback.result)
+            assertEquals(1, ai.requestCount)
+            val prompt = ai.takeRequest().body.readUtf8()
+            assertTrue(prompt.contains("园区") && prompt.contains("External Ledger Original Category"))
+        }
+    }
 
     @Test fun skippedFailedAndInvalidReviewsPreserveCategoryWithoutClaimingAiApproval() = runBlocking<Unit> {
         MockWebServer().use { ai ->
@@ -193,9 +227,180 @@ class YiMuFullReviewTest : CoreTestBase() {
 
     private fun ExternalBillModel.audit() = McpJsonRpc.gson.fromJson(reviewData()["mergeAudit"], MergeAudit::class.java)
 
+    @Test fun alreadyMatchingAndIndependentlyConvergingSourcesNeverNeedAnArbitrator() = runBlocking<Unit> {
+        MockWebServer().use { ai ->
+            configure(ai)
+            FakeYiMuMcpServer().use { server ->
+                val client = YiMuMcpClient(server.config())
+                val pipe = YiMuReviewPipeline(client, mode = "auto_apply")
+                saveSource(original)
+                val same = pipe.process(original)!!.reviewTrace()!!
+                assertFalse(same.arbitration)
+                assertEquals("购物", same.localCategory)
+                assertEquals("购物", same.yimuCategory)
+                assertTrue(server.calls.isEmpty())
+
+                db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
+                    js = """if (shopItem === '工作午餐') return {category:'餐饮'};"""
+                })
+                db.settingDao().set(Setting.JS_CATEGORY, """var category={get:function(m,t,shop,item){
+                    if(shop==='示例食堂' && item==='示例食堂') return {category:'餐饮'};
+                }};""")
+                val next = original.copy(remoteId = "next", money = 18.0)
+                saveSource(next)
+                val merged = pipe.process(next)!!
+                assertEquals("餐饮", merged.category)
+                assertEquals("餐饮", merged.reviewTrace()!!.localCategory)
+                assertEquals("餐饮", merged.reviewTrace()!!.yimuCategory)
+                assertEquals("rule", merged.reviewTrace()!!.method)
+                assertEquals(0, ai.requestCount)
+                assertEquals(listOf("update_bill"), server.calls.map { it.first })
+            }
+        }
+    }
+
+    private suspend fun conflictingRules() {
+        db.categoryDao().insert(CategoryModel().apply {
+            name = "交通"; remoteId = "4"; remoteBookId = "10"; type = BillType.Expend
+        })
+        db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
+            js = """if (shopItem === '工作午餐') return {category:'餐饮'};
+                if (shopName === '站点付款' && shopItem === '站点付款' && !ruleName && !window.channel)
+                    return {category:'交通'};"""
+        })
+    }
+
+    @Test fun autoFusionUsesMergedTopTenAndWritesOnlyTheArbitratedCategory() = runBlocking<Unit> {
+        MockWebServer().use { ai ->
+            configure(ai)
+            conflictingRules()
+            // 两侧分别只有一部分历史命中。取合并后的最高十条，不包括当前账单自己。
+            for (day in 2..13) dao.insert(original.copy(
+                remoteId = "earlier$day", time = now - day * 86_400_000L, location = "",
+                remark = if (day % 2 == 0) "站点付款" else "工作午餐", category = "交通",
+            ))
+            val remote = original.copy(remark = "站点付款")
+            val localId = saveSource(remote)
+            val local = db.billInfoDao().queryId(localId)!!
+            db.billInfoDao().update(local.copy(remark = "午休记录"))
+            ai.reply("交通")
+            FakeYiMuMcpServer().use { server ->
+                val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config()), mode = "auto_apply")
+                val saved = pipe.process(remote)!!
+                assertEquals("applied", saved.reviewState)
+                assertEquals("交通", saved.category)
+                val trace = saved.reviewTrace()!!
+                assertEquals("餐饮", trace.localCategory)
+                assertEquals("交通", trace.yimuCategory)
+                assertEquals("购物", trace.originalCategory)
+                assertEquals("ai", trace.method)
+                assertEquals("fixture-model", trace.aiModel)
+                assertEquals(10, trace.similar.size)
+                assertEquals(5, trace.similar.count { "站点付款" in it.detail })
+                assertEquals(4, trace.similar.count { "工作午餐" in it.detail })
+                assertTrue(trace.arbitration)
+                assertEquals("购物", saved.audit().loserSnapshot.cateName)
+                assertEquals(trace, saved.audit().winnerSnapshot.decisionTrace())
+                assertEquals(1, ai.requestCount)
+                val prompt = ai.takeRequest().body.readUtf8()
+                listOf("Top 10", "本地方向分类：餐饮", "一木方向分类：交通", "购物", "示例食堂", "工作午餐",
+                    "午休记录", "站点付款", "园区").forEach { assertTrue(it, it in prompt) }
+                assertFalse(prompt.contains(original.account))
+                assertEquals(listOf("update_bill"), server.calls.map { it.first })
+                assertEquals(setOf("id", "category"), server.last("update_bill").keySet())
+                assertEquals("交通", server.last("update_bill").str("category"))
+            }
+        }
+    }
+
+    @Test fun cardConflictQueuesEvidenceSeparatelyFromBothUnmodifiedSnapshots() = runBlocking<Unit> {
+        MockWebServer().use { ai ->
+            configure(ai)
+            conflictingRules()
+            val remote = original.copy(remark = "站点付款", account = "示例卡8765")
+            val localId = saveSource(remote)
+            val before = db.billInfoDao().queryId(localId)!!
+            ai.reply("餐饮")
+            FakeYiMuMcpServer().use { server ->
+                val saved = YiMuReviewPipeline(YiMuMcpClient(server.config()), mode = "auto_apply").process(remote)!!
+                assertEquals("duplicate_suspected", saved.reviewState)
+                val data = saved.reviewData()
+                val trace = saved.reviewTrace()!!
+                assertEquals("餐饮", trace.localCategory)
+                assertEquals("交通", trace.yimuCategory)
+                assertEquals("餐饮", trace.result)
+                assertEquals("ai", trace.method)
+                assertEquals(1, trace.similar.size)
+                assertEquals(1, ai.requestCount)
+                assertEquals("购物", saved.category)
+                assertEquals(localId, saved.duplicateLocalId())
+                assertTrue(saved.reviewSourceId()!! > 0)
+                assertTrue(data.str("recommended") in listOf("local", "remote"))
+                val local = McpJsonRpc.gson.fromJson(data["originalLocal"], BillInfoModel::class.java)
+                val originalRemote = McpJsonRpc.gson.fromJson(data["originalRemote"], BillInfoModel::class.java)
+                assertEquals(before.localSnapshot(), local)
+                assertEquals(remote.path(), originalRemote.cateName)
+                assertEquals(remote.remark, originalRemote.remark)
+                assertEquals(remote.path(), originalRemote.decisionTrace().result)
+                assertEquals(before, db.billInfoDao().queryId(localId))
+                assertTrue(db.mcpWriteAuditDao().activeForBill(localId).isEmpty())
+                assertTrue(server.calls.isEmpty())
+            }
+        }
+    }
+
+    @Test fun retiredLocalCategoryDoesNotMaskOneSidedDisagreement() = runBlocking<Unit> {
+        MockWebServer().use { ai ->
+            configure(ai)
+            conflictingRules()
+            val remote = original.copy(remark = "站点付款")
+            val local = BillInfoModel(type = BillType.Expend, bookName = remote.bookName, money = remote.money,
+                time = remote.time, shopName = "街角小店", cateName = "旧目录分类")
+            ai.reply("未分类")
+            ai.reply("餐饮")
+            val trace = reviewRules(remote, local).trace!!
+            assertEquals("", trace.localCategory)
+            assertEquals("交通", trace.yimuCategory)
+            assertEquals("购物", trace.originalCategory)
+            assertEquals("餐饮", trace.result)
+            assertEquals(2, ai.requestCount)
+            val first = ai.takeRequest().body.readUtf8()
+            assertTrue("街角小店" in first && "站点付款" !in first)
+            val second = ai.takeRequest().body.readUtf8()
+            assertTrue("本地方向分类：未分类" in second && "一木方向分类：交通" in second)
+        }
+    }
+
+    @Test fun invalidArbitrationCannotSilentlyCommitEitherRuleOverTheOriginal() = runBlocking<Unit> {
+        MockWebServer().use { ai ->
+            configure(ai)
+            conflictingRules()
+            val remote = original.copy(remark = "站点付款")
+            saveSource(remote)
+            ai.reply("目录外")
+            FakeYiMuMcpServer().use { server ->
+                val result = YiMuReviewPipeline(YiMuMcpClient(server.config()), mode = "auto_apply").process(remote)!!
+                val trace = result.reviewTrace()!!
+                assertEquals("购物", result.category)
+                assertEquals("购物", trace.result)
+                assertEquals("fallback", trace.method)
+                assertEquals("invalid_category", trace.reason)
+                assertEquals("餐饮", trace.localCategory)
+                assertEquals("交通", trace.yimuCategory)
+                assertEquals("餐饮", trace.similar.single().category)
+                assertEquals(1, ai.requestCount)
+                assertTrue(server.calls.isEmpty())
+            }
+        }
+    }
+
     @Test fun linkedAiSuggestionKeepsBothSourcesAndOnlyWritesCategoryOnApproval() = runBlocking<Unit> {
         MockWebServer().use { ai ->
             configure(ai)
+            // 两侧相同已不再请求 AI。让一木备注命中另一条有效规则，实测建议模式的仲裁与人工写回。
+            db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
+                js = """if (shopItem === '示例食堂') return {category:'餐饮'};"""
+            })
             ai.reply("餐饮")
             FakeYiMuMcpServer().use { server ->
                 val remote = original.copy(account = "")
@@ -206,6 +411,8 @@ class YiMuFullReviewTest : CoreTestBase() {
                 assertEquals("pending", pending.reviewState)
                 assertEquals("购物", pending.category)
                 assertEquals("餐饮", pending.reviewData().str("category"))
+                assertEquals("购物", pending.reviewTrace()?.localCategory)
+                assertEquals("餐饮", pending.reviewTrace()?.yimuCategory)
                 assertEquals(BillState.Synced, db.billInfoDao().queryId(localId)?.state)
                 assertEquals(remote.remoteId, db.mcpWriteAuditDao().activeForBill(localId).single().remoteBillId)
                 assertEquals(1, ai.requestCount)

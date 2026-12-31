@@ -1,6 +1,6 @@
 # 烽火识账安全策略
 
-安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.3.5 对应。
+安全修复面向 [BillBeacon 最新发布版](https://github.com/AckerlyLau/BillBeacon/releases)。应用 ID 为 `com.ackerly.billbeacon`。以下行为与 v1.3.6 对应。
 
 ## 私下报告问题
 
@@ -12,7 +12,7 @@
 
 [PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将设备凭据放在 `noBackupFilesDir` 下独立的 MMKV 存储中。模型档案的名称、协议、地址、模型名与两个用途 ID 可同步到 Room。档案密钥通过 `deviceSecret(Setting.AI_PROFILE_KEYS)` 读取，识别端兼容键 `API_KEY` 也属于设备凭据。请把密钥填在专用字段，勿写进档案名、URL、提示词或规则。
 
-| 操作 | v1.3.5 的处理 | 建议 |
+| 操作 | v1.3.6 的处理 | 建议 |
 | --- | --- | --- |
 | 改 AI 档案 | [编辑器](app/src/main/java/net/ankio/auto/ui/screen/intro/ai/AiViewModel.kt) 比较协议和解析后的地址。切换协议或改变地址会清空草稿中继承的密钥，单改名称或模型不会。取消编辑不改已保存的档案。 | 先确定协议与地址，再填密钥。手动输入的新密钥不再视为继承值，继续改地址时请自行核对。 |
 | 恢复普通备份中的模型档案 | 本机已有密钥仅在档案 ID、协议和基础地址都对应时沿用。恢复旧格式配置另按旧配置迁移。 | 换机后重新输入密钥，分别测试识别和助手。 |
@@ -51,7 +51,7 @@
 > [!IMPORTANT]
 > 本地限额依据服务返回的用量估算。手动对话、生成报告、选图标和配置测试仍可发送，已发出的请求也可能继续计费。如需严格控制支出，请同时设置服务商的额度限制。
 
-助手问答与压缩摘要保存在应用私有目录，可在助手里清空或删除会话。
+助手问答、压缩摘要、折叠的中间说明、确认卡与执行回执保存在应用私有目录。即使经过凭据脱敏，内容仍可能包含金额、商户和规则样本，可在助手里清空或删除会话。重进会话不会自动执行提案，失效的规则卡与已完成的账单项只能查看。规则撤销状态以本机数据库中的审计记录为准。
 
 [系统备份规则](app/src/main/res/xml/data_extraction_rules.xml) 排除了云备份和设备迁移。应用自己的 [`.pk` 备份](app/src/main/java/net/ankio/auto/storage/backup/BackupFileManager.kt) 不包含助手会话，**普通备份仍含账单、原始识别数据和设置**。如需保护这些内容，请在创建备份前开启「加密新备份」，并把恢复码与文件分开保存。
 

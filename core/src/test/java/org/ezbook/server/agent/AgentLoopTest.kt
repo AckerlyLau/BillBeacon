@@ -65,6 +65,8 @@ class AgentLoopTest : CoreTestBase() {
     private fun call(name: String, args: String = "{}", index: Int = 0) =
         obj("index" to index, "id" to "fn$index", "type" to "function",
             "function" to obj("name" to name, "arguments" to args))
+    private fun addBillProposal() = obj("summary" to "新增一笔", "operations" to listOf(
+        obj("action" to "add_bill", "amount" to 13, "type" to "expense", "category" to "餐饮")))
     private fun next() = JsonParser.parseString(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).asJsonObject
 
     @Test fun profileUsesMigratedEndpointAndIsolatesTemporaryGemini() = runBlocking {
@@ -354,6 +356,30 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals("Bearer $key", server.takeRequest().getHeader("Authorization"))
     }
 
+    @Test fun nativeStreamingReclassifiesEachToolPrefaceOnceWithoutReplayingTheAnswer() = runBlocking {
+        enqueue(choice(obj("reasoning_content" to "核对")), reply("先查"),
+            choice(obj("content" to "分类。", "tool_calls" to listOf(call("list_catalog")))))
+        enqueue(reply("再查"), choice(obj("tool_calls" to listOf(call("search_category_rules")))), reply("规则。"))
+        enqueue(reply("还没有"), reply("分类规则。"))
+        val events = AgentLoop(client(), registry).run("检查分类规则").toList()
+        assertEquals(listOf(
+            AgentEvent.ThinkingDelta("核对"),
+            AgentEvent.TextDelta("先查"), AgentEvent.TextDelta("分类。"),
+            AgentEvent.ToolRunning("list_catalog", toolLabels.getValue("list_catalog")),
+            AgentEvent.IntermediateText("先查分类。"),
+            AgentEvent.TextDelta("再查"), AgentEvent.TextDelta("规则。"),
+            AgentEvent.ToolRunning("search_category_rules", toolLabels.getValue("search_category_rules")),
+            AgentEvent.IntermediateText("再查规则。"),
+            AgentEvent.TextDelta("还没有"), AgentEvent.TextDelta("分类规则。"), AgentEvent.Finished,
+        ), events.filterNot { it is AgentEvent.ContextUsage })
+        assertEquals(3, server.requestCount)
+        repeat(2) { next() }
+        // 移入折叠区仅改变展示。后续模型请求仍保留原生工具调用与正文的对应关系。
+        val history = next().getAsJsonArray("messages").map { it.asJsonObject }.filter { it.has("tool_calls") }
+        assertEquals(listOf("先查分类。", "再查规则。"), history.map { it["content"].asString })
+        assertEquals("核对", history.first()["reasoning_content"].asString)
+    }
+
     @Test fun unsupportedToolsDowngradeOnceAndCacheByEndpointAndModel() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(422).setBody("""{"message":"tools are not supported here"}"""))
         enqueue(reply("""{"action":"tool","name":"list_catalog","args":{}}"""))
@@ -428,23 +454,71 @@ class AgentLoopTest : CoreTestBase() {
     @Test fun nativeAndReactWriteProposalsEndTheTurnWithoutSendingWrites() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { mcp ->
             val tools = AgentToolRegistry(db) { YiMuMcpLedgerAdapter(mcp.config()) }
-            val args = obj("summary" to "新增一笔", "operations" to listOf(
-                obj("action" to "add_bill", "amount" to 13, "type" to "expense", "category" to "餐饮")))
+            val args = addBillProposal()
             for (mode in listOf("native", "react")) {
+                val before = mcp.calls.size
                 if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(
                     call(PROPOSE_WRITES, args.toString()), call(STATS, index = 1)))))
                 else enqueue(reply(obj("action" to "tool", "name" to PROPOSE_WRITES, "args" to args).toString()))
                 val events = AgentLoop(client(mode), tools).run("预览").toList()
-                assertEquals(listOf(PROPOSE_WRITES), events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+                val expected = if (mode == "native") listOf(PROPOSE_WRITES, STATS) else listOf(PROPOSE_WRITES)
+                assertEquals(expected, events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
                 val plan = events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan
                 assertEquals("add_bill", plan.items.single().action)
-                assertEquals(AgentEvent.Finished, events.last())
+                assertEquals(listOf(AgentEvent.WritePlanReady(plan), AgentEvent.Finished), events.takeLast(2))
+                assertTrue(events.none { it is AgentEvent.IntermediateText })
                 assertTrue(PROPOSE_WRITES in next().toString())
-                assertTrue(mcp.calls.isEmpty())
+                assertEquals(if (mode == "native") listOf("get_overview") else emptyList(),
+                    mcp.calls.drop(before).map { it.first })
                 assertEquals(0, db.externalBillDao().count())
             }
             assertEquals(2, server.requestCount)
         }
+    }
+
+    @Test fun nativeRuleAndBillProposalsInEitherOrderKeepBothCardsAndFinalExplanation() = runBlocking {
+        val rule = PROPOSE to obj("summary" to "咖啡分类", "operations" to listOf(createRule()))
+        val write = PROPOSE_WRITES to addBillProposal()
+        for (batch in listOf(listOf(rule, write), listOf(write, rule))) {
+            val calls = batch.mapIndexed { index, (tool, args) -> call(tool, args.toString(), index) }
+            enqueue(reply("请分别确认"), choice(obj("content" to "两项变更。", "tool_calls" to calls)))
+            val events = AgentLoop(client(), registry).run("预览咖啡分类规则并记一笔餐饮支出").toList()
+            val ruleCard = events.filterIsInstance<AgentEvent.PlanReady>().single()
+            val billCard = events.filterIsInstance<AgentEvent.WritePlanReady>().single()
+            assertEquals("咖啡分类", ruleCard.plan.summary)
+            assertEquals(ChangeType.CREATE_CATEGORY_RULE, ruleCard.plan.changes.single().type)
+            assertEquals("新增一笔", billCard.plan.summary)
+            assertEquals("add_bill", billCard.plan.items.single().action)
+            assertEquals(listOf(
+                AgentEvent.TextDelta("请分别确认"), AgentEvent.TextDelta("两项变更。"),
+                AgentEvent.ToolRunning(batch.first().first, toolLabels.getValue(batch.first().first)),
+                AgentEvent.ToolRunning(batch.last().first, toolLabels.getValue(batch.last().first)),
+                ruleCard, billCard, AgentEvent.Finished,
+            ), events.afterEstimate())
+            val prompt = next().getAsJsonArray("messages").first().asJsonObject["content"].asString
+            assertTrue("同时调用 $PROPOSE 和 $PROPOSE_WRITES" in prompt)
+            assertTrue("分别等待用户确认" in prompt && "不能声称已执行" in prompt)
+            assertTrue(db.ruleRows().isEmpty())
+            assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+            assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun outOfScopeCategoryIconCannotRideAlongsideAValidBillProposal() = runBlocking {
+        val category = db.categoryDao().all().single { it.name == "饮品" }
+        val op = obj("type" to "UPDATE_CATEGORY_ICON", "id" to category.id, "iconKey" to "coffee")
+        val proposal = obj("summary" to "分类配图", "operations" to listOf(op))
+        enqueue(choice(obj("tool_calls" to listOf(
+            call(PROPOSE_WRITES, addBillProposal().toString()), call(PROPOSE, proposal.toString(), 1)))))
+        val events = AgentLoop(client(), registry).run("给账本配图，同时记一笔餐饮支出").toList()
+        assertEquals(listOf(PROPOSE_WRITES, PROPOSE), events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+        assertTrue(events.none { it is AgentEvent.PlanReady })
+        assertEquals("add_bill", events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan.items.single().action)
+        assertEquals(AgentEvent.Finished, events.last())
+        assertEquals(1, server.requestCount)
+        assertTrue(db.ruleChangeAuditDao().list().isEmpty())
+        assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
     }
 
     @Test fun schemaDescribesLedgerFieldsSeparatelyFromRuleChanges() {

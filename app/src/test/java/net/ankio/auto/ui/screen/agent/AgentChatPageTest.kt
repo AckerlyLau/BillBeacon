@@ -810,7 +810,7 @@ class AgentChatPageTest : AppServerTestBase() {
         compose.onNodeWithTag("agent:select:2").assertIsOff()
         compose.onNodeWithTag("agent:apply").assertTextContains(app.getString(R.string.agent_apply, 1))
         click("agent:apply")
-        waitUntil { exists("agent:undo") }
+        waitUntil { enabled("agent:undo") }
         assertEquals("银联", runBlocking { db.assetsMapDao().list().single().name })
         click("agent:undo")
         waitUntil { exists("agent:undone") }
@@ -870,9 +870,10 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(listOf(before), rows())
         assertEquals(1, license.requestCount)
         val saved = app.filesDir.resolve("agent_sessions").listFiles()!!.joinToString { it.readText() }
-        for (field in listOf("示例原单", "示例新增", "delete_bill", "propose_ledger_writes", "writeStates")) {
-            assertFalse(field in saved)
+        for (field in listOf("示例原单", "示例新增", "delete_bill", "writeStates")) {
+            assertTrue(field in saved)
         }
+        assertFalse("propose_ledger_writes" in saved || "undoToken" in saved || "test-agent-" in saved)
     }
 
     @Config(qualifiers = "en-rUS-w320dp-h640dp-night")
@@ -1005,7 +1006,7 @@ class AgentChatPageTest : AppServerTestBase() {
         open()
         sendProposal()
         click("agent:apply")
-        waitUntil { exists("agent:undo") }
+        waitUntil { enabled("agent:undo") }
         clearCurrentConversation()
         tap("agent:drawer")
         waitUntil { enabled("agent:history") }
@@ -1603,6 +1604,141 @@ class AgentChatPageTest : AppServerTestBase() {
         assertTrue(cleared.messages.isEmpty() && cleared.summary.isBlank() && cleared.info.title.isBlank())
     }
 
+    /** 重建 VM 只读磁盘会话，不保留内存里的执行器或撤销令牌。 */
+    private fun restartingChat(): () -> AgentChatViewModel {
+        val current = mutableStateOf(AgentChatViewModel())
+        compose.setContent {
+            val vm = current.value
+            key(vm) {
+                LaunchedEffect(vm) { vm.refresh("") }
+                TestTheme { AgentChatScreen(vm, null) {} }
+            }
+        }
+        waitUntil { current.value.model == "custom-m" }
+        return {
+            waitUntil { current.value.canManageSessions }
+            compose.runOnIdle { current.value = AgentChatViewModel() }
+            waitUntil { exists("agent:input") && current.value.model == "custom-m" && !current.value.loadingSession }
+            current.value
+        }
+    }
+
+    @Test fun ruleSelectionSurvivesReopeningAppliedAuditAndUndoStayInSync() {
+        val restart = restartingChat()
+        sendProposal()
+        click("agent:select:2")
+        val vm = restart()
+        compose.onNodeWithTag("agent:select:2").assertIsOff()
+        compose.onNodeWithTag("agent:apply").assertIsEnabled().assertTextContains(app.getString(R.string.agent_apply, 1))
+        val original = vm.active
+        compose.runOnIdle { vm.newSession() }
+        waitUntil { vm.active != original && vm.canManageSessions }
+        compose.runOnIdle { vm.selectSession(original) }
+        waitUntil { enabled("agent:apply") && vm.canManageSessions }
+        compose.onNodeWithTag("agent:select:2").assertIsOff()
+        click("agent:apply")
+        waitUntil { enabled("agent:undo") }
+        val audit = drive { db.ruleChangeAuditDao().list().single() }
+        assertEquals("银联", drive { db.assetsMapDao().list().single().name })
+        val applied = restart().turns.single()
+        assertEquals(audit.id, applied.applied?.auditId)
+        compose.onNodeWithTag("agent:apply").assertDoesNotExist()
+        compose.onNodeWithTag("agent:undo").assertIsEnabled()
+        // 另一界面通过历史记录撤销，本会话仍保存「已应用」的旧值。
+        drive { org.ezbook.server.agent.RuleChangeExecutor().rollback(audit.id) }
+        assertTrue(restart().turns.single().undone)
+        compose.onNodeWithTag("agent:undone").assertExists()
+        compose.onNodeWithTag("agent:undo").assertDoesNotExist()
+        assertEquals(1, license.requestCount)
+    }
+
+    @Test fun changedDirectoryRestoresThePreviewButCannotApplyIt() {
+        val restart = restartingChat()
+        sendProposal()
+        drive { db.assetsMapDao().insert(org.ezbook.server.db.model.AssetsMapModel().apply {
+            name = "银联"
+            mapName = "其他账户"
+        }) }
+        val vm = restart()
+        compose.onNodeWithText("映射测试").assertExists()
+        compose.onNodeWithTag("agent:expired").assertExists()
+        compose.onNodeWithTag("agent:select:1").assertIsNotEnabled()
+        compose.onNodeWithTag("agent:apply").assertDoesNotExist()
+        compose.runOnIdle { vm.apply(vm.turns.single()) }
+        assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
+        assertEquals("其他账户", drive { db.assetsMapDao().list().single().mapName })
+        assertEquals(1, license.requestCount)
+    }
+
+    @Test fun restoredCardsWithOverlappingIdsAreIndependentAndWritesStayReadOnlyAfterExecution() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val original = existingBill()
+        val restart = restartingChat()
+        val rule = """{"summary":"补齐映射","operations":[{"type":"UPSERT_ASSET_MAP","name":"云闪付","mapName":"现金"}]}"""
+        val write = """{"summary":"检查账单","operations":[$addBill,{"action":"delete_bill","id":"${original.id}"}]}"""
+        fun call(id: Int, name: String, arguments: String) =
+            """{"id":"t$id","type":"function","function":{"name":"$name","arguments":${Gson().toJson(arguments)}}}"""
+        fun step(text: String, vararg calls: String) = MockResponse().setBody(
+            """{"choices":[{"message":{"content":"$text","tool_calls":[${calls.joinToString()}]}}]}""")
+        license.enqueue(step("先检查待办。", call(1, "search_buffer_pending", "{}")))
+        license.enqueue(step("再检查账户。", call(2, "list_catalog", "{}")))
+        license.enqueue(step("请分别核对两项操作。", call(3, "propose_ledger_writes", write),
+            call(4, "propose_rule_changes", rule)))
+        compose.field("agent:input").performTextInput("处理账单并补齐映射")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { enabled("agent:apply") && enabled("agent:write:execute") }
+        compose.onNodeWithTag("agent:select:1").assertIsOn()
+        compose.onNodeWithTag("agent:write:select:1").assertIsOff()
+        click("agent:select:1")
+        click("agent:write:select:1")
+        val restored = restart().turns.single()
+        assertEquals("请分别核对两项操作。", restored.text)
+        assertEquals("先检查待办。\n\n再检查账户。", restored.thinking)
+        compose.onNodeWithText("先检查待办。", substring = true).assertDoesNotExist()
+        click("agent:thinking")
+        compose.onNodeWithText(restored.thinking).assertExists()
+        compose.onNodeWithTag("agent:select:1").assertIsOff()
+        compose.onNodeWithTag("agent:write:select:1").assertIsOn()
+        click("agent:write:select:1")
+        click("agent:write:execute")
+        waitUntil { enabled("agent:write:undo:0") }
+        click("agent:select:1")
+        click("agent:apply")
+        waitUntil { enabled("agent:undo") }
+        val vm = restart()
+        compose.onNodeWithTag("agent:write:status:0").assertExists()
+        compose.onNodeWithTag("agent:write:select:0").assertDoesNotExist()
+        compose.onNodeWithTag("agent:write:undo:0").assertDoesNotExist()
+        compose.onNodeWithTag("agent:write:select:1").assertIsOff()
+        compose.onNodeWithTag("agent:undo").assertIsEnabled()
+        assertEquals("云闪付", drive { db.assetsMapDao().list().single().name })
+        // 重开后还能执行原先未选择的第二项，第一项绝不能再执行。
+        click("agent:write:select:1")
+        click("agent:write:execute")
+        waitUntil { enabled("agent:write:undo:1") && vm.canManageSessions }
+        val rows = drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) }
+        assertEquals("示例新增", rows.single().remark)
+        assertEquals(2, restart().turns.single().writeStates.values.count { it.done })
+        compose.onNodeWithTag("agent:write:execute").assertDoesNotExist()
+        assertEquals(3, license.requestCount)
+    }
+
+    @Test fun restoredDeleteRechecksOriginalBillOnConfirmation() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val original = existingBill()
+        val restart = restartingChat()
+        proposeWrites(addBill, """{"action":"delete_bill","id":"${original.id}"}""")
+        click("agent:write:select:0")
+        click("agent:write:select:1")
+        val vm = restart()
+        val changed = original.copy(money = 45.0)
+        drive { db.billInfoDao().update(changed) }
+        click("agent:write:execute")
+        waitUntil { exists("agent:write:status:1") && vm.canManageSessions }
+        assertFalse(vm.turns.single().writeStates.getValue(1).done)
+        assertEquals(changed, drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).single() })
+    }
+
     @Test fun coldRestoreKeepsSummaryAndOnlyReplaysCompleteUncompressedPairs() {
         val current = mutableStateOf(AgentChatViewModel())
         compose.setContent {
@@ -1627,15 +1763,18 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(1, snapshot.compacted)
         assertEquals("账户：现金，用于早饭", snapshot.summary)
         val raw = dir.listFiles()!!.joinToString { it.readText() }
-        assertFalse("propose_rule_changes" in raw || "UPSERT_ASSET_MAP" in raw ||
-            "仅测试推理块" in raw || "离线卡" in raw || "tool_calls" in raw)
+        assertTrue("UPSERT_ASSET_MAP" in raw && "仅测试推理块" in raw && "离线卡" in raw)
+        assertFalse("propose_rule_changes" in raw || "tool_calls" in raw || "test-agent-" in raw)
         compose.runOnIdle { current.value = AgentChatViewModel() }
         waitUntil { current.value.model == "custom-m" }
         showSummary(1)
         tap("agent:summary")
         compose.onNodeWithText(snapshot.summary).assertExists()
         compose.onNodeWithText("映射测试").assertExists()
-        compose.onNodeWithTag("agent:apply").assertDoesNotExist()
+        compose.onNodeWithTag("agent:apply").assertIsEnabled()
+        compose.onNodeWithText("仅测试推理块").assertDoesNotExist()
+        click("agent:thinking")
+        compose.onNodeWithText("仅测试推理块").assertExists()
         assertEquals(3, license.requestCount)
         ask("追问", "答复")
         val sent = sentMessages()

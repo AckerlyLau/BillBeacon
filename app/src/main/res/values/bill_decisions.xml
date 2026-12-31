@@ -20,7 +20,13 @@
     <string name="decision_source">Source · %1$s</string>
     <string name="decision_raw">Original message</string>
     <string name="decision_recognition_model">Recognition model · %1$s</string>
-    <string name="decision_rule">Matched category rule</string>
+    <string name="decision_rule">Matched custom category rule</string>
+    <string name="decision_cloud_rule">Matched cloud category rule</string>
+    <string name="decision_cloud_mapped">Cloud rule → category mapping</string>
+    <string name="decision_rule_mapped">Custom rule → category mapping</string>
+    <string name="decision_arbitration">AI category arbitration</string>
+    <string name="decision_local_category">Local category · %1$s</string>
+    <string name="decision_yimu_category">YiMu category · %1$s</string>
     <string name="decision_mapping">Matched category mapping</string>
     <string name="decision_ai">AI categorization and review</string>
     <string name="decision_manual">Category chosen manually</string>

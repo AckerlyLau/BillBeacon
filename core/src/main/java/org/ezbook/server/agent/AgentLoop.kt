@@ -23,6 +23,8 @@ sealed interface AgentEvent {
     /** ReAct 读到 final 前缀时的临时显示。整轮响应到齐后由正式 TextDelta 替换。 */
     data class PreviewDelta(val text: String) : AgentEvent
     data class TextDelta(val text: String) : AgentEvent
+    /** 本步还需追问模型，将已通过 TextDelta 展示的整段正文移入思考区。 */
+    data class IntermediateText(val text: String) : AgentEvent
     data class PlanReady(val plan: RuleChangePlan) : AgentEvent
     data class WritePlanReady(val plan: LedgerWritePlan) : AgentEvent
     data object Finished : AgentEvent
@@ -144,12 +146,10 @@ class AgentLoop(
                     }
                 }
             }
-            if (requests.isEmpty()) {
-                emit(AgentEvent.Finished)
-                return@flow
-            }
             val results = mutableListOf<String>()
             val historyCalls = mutableListOf<ToolRequest>()
+            var rulePlan: RuleChangePlan? = null
+            var writePlan: LedgerWritePlan? = null
             for (request in requests) {
                 if (++used > maxSteps) throw AiFailure("limit")
                 val label = toolLabels[request.name] ?: context.icons?.labels?.get(request.name)
@@ -169,27 +169,27 @@ class AgentLoop(
                     results.add("""{"error":"invalid_arguments"}""")
                     continue
                 }
-                // 配图提案成功即停止；校验失败时不把模型误填的图片或账户原文再送回上下文。
+                // 配图校验失败时不把模型误填的图片或账户原文再送回上下文。
                 if (context.icons != IconTask.ASSET || request.name != PROPOSE) {
                     historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
                 }
                 val result = tools.call(request.name, args, adapter, profile.key)
-                if (result.writePlan != null) {
-                    emit(AgentEvent.WritePlanReady(result.writePlan))
-                    emit(AgentEvent.Finished)
-                    return@flow
+                if (result.plan?.changes?.any { it.type.isIcon && it.type != context.icons?.change } == true) {
+                    results.add("""{"error":"validation","field":"type","retry":true}""")
+                    continue
                 }
-                if (result.plan != null) {
-                    if (result.plan.changes.any { it.type.isIcon && it.type != context.icons?.change }) {
-                        results.add("""{"error":"validation","field":"type","retry":true}""")
-                        continue
-                    }
-                    emit(AgentEvent.PlanReady(result.plan))
-                    emit(AgentEvent.Finished)
-                    return@flow
-                }
+                // 同一步可同时有两种提案，每种保留首份通过校验的预览，处理完全部调用再交给界面。
+                rulePlan = rulePlan ?: result.plan
+                writePlan = writePlan ?: result.writePlan
                 results.add(result.content)
             }
+            if (requests.isEmpty() || rulePlan != null || writePlan != null) {
+                rulePlan?.let { emit(AgentEvent.PlanReady(it)) }
+                writePlan?.let { emit(AgentEvent.WritePlanReady(it)) }
+                emit(AgentEvent.Finished)
+                return@flow
+            }
+            if (native && step < maxSteps && text.isNotEmpty()) emit(AgentEvent.IntermediateText(text))
             context.steps += Turn("assistant", if (native) privacy.conversation(text) else "",
                 historyCalls, results, privacy.conversation(reply.thought.toString()),
                 reasoningBlocks = reply.reasoningBlocks.filterNot { privacy.sensitive(it) })

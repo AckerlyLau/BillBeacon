@@ -256,7 +256,6 @@ class BillService(
                 // 自动提交仍在队列时允许迟到的渠道补齐商户和重新命中规则，保留人工确认值。
                 if (needsRecategorize(finalBill, billInfo)) {
                     if (!BillMerger.isUserLocked(finalBill)) {
-                        if (!finalBill.hasValidCategory() && billInfo.hasValidCategory()) finalBill.cateName = billInfo.cateName
                         if (billInfo.shopName.isNotBlank() && billInfo.remark.isNotBlank()) finalBill.remark = billInfo.remark
                         categorize(finalBill, dataType)
                     }
@@ -487,21 +486,13 @@ class BillService(
         }
     }
 
-    /**
-     * 对账单进行自动分类处理
-     *
-     * 如果账单需要重新分类，则使用分类规则引擎来确定账本和分类。
-     * 分类规则基于账单的类型、金额、商家名称和商品信息。
-     *
-     * @param bill 需要分类的账单信息
-     */
+    /** 自定义规则与云脚本分开执行，调用方可在两步之间校验目录。 */
     internal suspend fun categoryRule(
-        bill: BillInfoModel, includeCloud: Boolean = true,
+        bill: BillInfoModel, cloudOnly: Boolean = false, verbatim: Boolean = false,
     ): Pair<JsonObject, JsonObject?> {
-        // 自定义分类规则匹配前统一清洗商户元数据：
-        // 与自动记住分类时的清洗策略保持一致，避免“保存时清洗、匹配时未清洗”导致规则失效。
-        val sanitizedShopName = sanitizeCategoryMetaForRule(bill.shopName)
-        val sanitizedShopItem = sanitizeCategoryMetaForRule(bill.shopItem)
+        // 本地商户字段的清洗与“记住分类”一致；一木只用原单去除首尾空白后的备注。
+        val sanitizedShopName = if (verbatim) bill.shopName else sanitizeCategoryMetaForRule(bill.shopName)
+        val sanitizedShopItem = if (verbatim) bill.shopItem else sanitizeCategoryMetaForRule(bill.shopItem)
 
         val win = JsonObject().apply {
             addProperty("type", bill.type.name)
@@ -518,8 +509,12 @@ class BillService(
             addProperty("channel", bill.channel)
         }
 
-        val rules = db.categoryRuleDao().loadEnabled()
-        val js = ruleGenerator.category(rules, includeCloud)
+        val rules = if (cloudOnly) emptyList() else db.categoryRuleDao().loadEnabled()
+        val js = if (cloudOnly) {
+            val script = SettingUtils.jsCategory()
+            if (script.isBlank()) return win to null
+            ruleGenerator.buildCategoryJs(SettingUtils.jsCommon(), script, emptyList())
+        } else ruleGenerator.category(rules, includeCloud = false)
         val categoryJson = runCatchingExceptCancel {
             Gson().fromJson(
                 executeJs(js, win.toString()),
@@ -528,9 +523,8 @@ class BillService(
         }.getOrNull()
         val matched = categoryJson?.remove("__ruleIndex")?.asInt?.let(rules::getOrNull)
         val result = categoryJson.safeGetStringNonBlank("category", "")
-        bill.recordDecision(if (result.isNotBlank() && result !in listOf("其他", "其它", "未分类")) {
-            CategoryTrace("rule", rule = matched?.conditionSummary().orEmpty(), result = result)
-        } else CategoryTrace(result = bill.cateName))
+        bill.recordDecision(CategoryTrace(if (cloudOnly) "cloud_rule" else "rule",
+            rule = matched?.conditionSummary().orEmpty(), result = result))
         ServerLog.d("Category rule evaluated")
         return win to categoryJson
     }
@@ -541,39 +535,15 @@ class BillService(
             bill.bookName = resolveBookByNameOrDefault(bill.bookName).name
             return
         }
-        val (_, categoryJson) = categoryRule(bill)
-        // 设置账本名称与分类（优先规则结果，否则默认值）
-        // 将账本指针（如"默认账本"）解析为数据库中真实存在的账本名称
-        val rawBookName = categoryJson.safeGetStringNonBlank("book", SettingUtils.bookName())
-        val resolvedBook = resolveBookByNameOrDefault(rawBookName)
-        bill.bookName = resolvedBook.name
-        bill.cateName = pickRuleCategory(categoryJson.safeGetStringNonBlank("category", ""), bill.cateName)
-        bill.remark = categoryJson.safeGetStringNonBlank("remark", bill.remark)
-        val categoryTool = CategoryTool()
-        val categories = categoryTool.loadCategories(resolvedBook.remoteId, bill.type)
-
-        // 先应用用户分类映射，再判断分类规则结果是否真实存在于当前账本。
-        var resolvedCategory = resolveMappedCategory(bill, categories)
-        val needsAiCategory = !bill.hasValidCategory()
-
-        // AI分类识别需要总开关和分类开关同时开启
-        if ((needsAiCategory || resolvedCategory == null) &&
-            SettingUtils.featureAiAvailable() &&
-            SettingUtils.aiCategoryRecognition()
-        ) {
-            bill.cateName = classifyWithHistory(categoryTool, bill, dataType, categories)
-                .takeUnless { it.isNullOrEmpty() } ?: bill.cateName
-            ServerLog.d("AI category evaluated")
-
-            resolvedCategory = resolveMappedCategory(bill, categories)
+        val engine = CategoryEngine.load(this)
+        val choice = engine.classify(bill, dataType)
+        bill.bookName = choice.book
+        bill.cateName = choice.category.ifBlank {
+            CategoryTool.fallbackCategory(CategoryTool.categoryPaths(engine.catalog(choice.book, bill))) ?: "其他"
         }
-
-        if (resolvedCategory == null) {
-            bill.cateName = CategoryTool.fallbackCategory(CategoryTool.categoryPaths(categories))
-                ?: bill.cateName
-            ServerLog.d("Category fallback evaluated")
-        }
-        bill.recordDecision(bill.decisionTrace().copy(result = bill.cateName))
+        if (choice.remark.isNotBlank()) bill.remark = choice.remark
+        if (choice.tags.isNotEmpty()) bill.setTagList((bill.getTagList() + choice.tags).distinct())
+        bill.recordDecision(choice.trace.copy(result = bill.cateName))
     }
 
     /**
@@ -663,10 +633,7 @@ internal fun formatRuleName(rawRuleName: String, dataType: DataType): String {
 /** AI 识别账单的规则名：优先显示模型名（本地/兼容服务下提供商名不具辨识度），格式保持 "{名称} 生成" */
 internal fun aiRuleName(provider: String, model: String): String = "${model.ifBlank { provider }} 生成"
 
-/**
- * 分类规则结果与识别阶段已有分类的合并：
- * 分类规则给出有效分类时优先；否则保留识别规则/AI 识别已给出的分类；都没有时为「其他」。
- */
+/** 规则助手试跑已分类的历史单时保留既有分类。新单由 CategoryEngine 独立判定。 */
 internal fun pickRuleCategory(ruleCategory: String, existing: String): String {
     fun valid(c: String) = c.isNotBlank() && c != "其他" && c != "其它"
     return when {

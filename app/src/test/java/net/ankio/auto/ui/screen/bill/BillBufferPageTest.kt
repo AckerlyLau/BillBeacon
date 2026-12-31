@@ -155,6 +155,33 @@ class BillBufferPageTest : AppServerTestBase() {
         await { !visible("buffer:detail") }
     }
 
+    @Test fun cloudRuleFollowedByMappingIsDistinctFromHistoricalMapping() {
+        val trace = CategoryTrace(method = "cloud_rule", mappedFrom = "购物", mappedTo = "购物消费", result = "购物消费")
+        val id = review("reviewed", Gson().toJson(mapOf("categoryTrace" to trace)))
+        open()
+        click("buffer:detail:review:$id")
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_cloud_mapped))
+        compose.onNodeWithText("购物 → 购物消费").assertExists()
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun duplicateDetailShowsArbitrationEvidenceWithoutChangingEitherSide() {
+        val trace = CategoryTrace(method = "ai", aiModel = "示例模型", originalCategory = "其他",
+            localCategory = "正餐", yimuCategory = "咖啡", result = "咖啡", arbitration = true,
+            similar = listOf(SimilarBill("12:30", 16.0, "日常账本", "北岸咖啡", "通知", "咖啡", 0.93)))
+        val id = review("duplicate_suspected", Gson().toJson(mapOf("categoryTrace" to trace)))
+        val before = drive { db.externalBillDao().byId(id)!! }
+        open()
+        click("buffer:detail:review:$id")
+        node("buffer:detail:method").assertTextEquals(app.getString(R.string.decision_arbitration))
+        compose.onNodeWithText(app.getString(R.string.decision_local_category, "正餐")).assertExists()
+        compose.onNodeWithText(app.getString(R.string.decision_yimu_category, "咖啡")).assertExists()
+        node("buffer:similar:0").performScrollTo().assertIsDisplayed()
+        closeDetails()
+        assertEquals(before, drive { db.externalBillDao().byId(id) })
+        assertTrue(server.tools.isEmpty())
+    }
+
     @Test fun failedAiReviewShowsTheSafeReasonWithoutInventingHistory() {
         val trace = CategoryTrace(originalCategory = "Food", result = "Food", reason = "http_401")
         val id = review("reviewed", Gson().toJson(mapOf("categoryTrace" to trace)))
@@ -856,6 +883,14 @@ class BillBufferPageTest : AppServerTestBase() {
     }
 
     @Test fun autoMergeUsesTheWholeQueueOnceAndKeepsOnlyFailedPairsForRetry() {
+        // 自动采纳的分类必须在当前账本中存在。
+        drive {
+            db.bookNameDao().insertOrReplace(BookNameModel().apply { name = "日常"; remoteId = "daily" })
+            db.categoryDao().insert(CategoryModel().apply {
+                remoteBookId = "daily"; remoteId = "food"; remoteParentId = "-1"
+                name = "Food"; type = BillType.Expend
+            })
+        }
         val local = bill(BillState.Edited, "duplicate")
         val other = bill(BillState.Edited, "duplicate", time = now - 60_000)
         val first = review("duplicate_suspected", """{"localBillId":${local.id}}""")

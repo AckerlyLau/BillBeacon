@@ -2,19 +2,16 @@ package org.ezbook.server.ledger.yimu
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.analysis.AssetsMap
-import org.ezbook.server.analysis.BillMerger
 import org.ezbook.server.analysis.BillService
-import org.ezbook.server.analysis.CategoryProcessor
+import org.ezbook.server.analysis.CategoryChoice
+import org.ezbook.server.analysis.CategoryEngine
 import org.ezbook.server.analysis.CategoryTrace
-import org.ezbook.server.analysis.classifyWithHistory
 import org.ezbook.server.analysis.decisionTrace
-import org.ezbook.server.analysis.resolveBookByNameOrDefault
+import org.ezbook.server.analysis.isUnclassified
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.DefaultData
-import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.settings.SettingUtils
@@ -51,107 +48,91 @@ data class ReviewSuggestion(
 internal fun List<String>.cleanTags() = map(String::trim).filter(String::isNotEmpty).distinct()
 internal fun ExternalBillModel.tagNames() = JsonParser.parseString(tagsJson).asJsonArray.map { it.asString }.cleanTags()
 
-private val fallbackCategories = setOf("", "其他", "其它", "未分类", "Other")
-internal fun String.isFallbackCategory() = substringBefore('-').trim() in fallbackCategories
+internal fun String.isFallbackCategory() = isUnclassified()
 internal fun BillInfoModel.hasAiCategory() =
     generateByAi() || categoryTrace.isNotBlank() && decisionTrace().method == "ai"
 
 internal fun String.explicitBook(defaultBook: String = DefaultData.DEFAULT_BOOK_NAME) =
     trim().takeUnless { it == DefaultData.DEFAULT_BOOK_NAME || it == defaultBook.trim() }.orEmpty()
 
-/** 分类脚本仍使用原入口。只有脚本或实际映射命中才是确定性来源，目录展开本身不算规则。 */
+/** 双侧规则相互隔离。一木没有商户/商品字段，只把同一份备注分别代入。 */
 internal suspend fun reviewRules(
     row: ExternalBillModel, local: BillInfoModel? = null, allowAi: Boolean = true,
     localAi: Boolean = local?.hasAiCategory() == true && !local.cateName.isFallbackCategory(),
+    sources: List<BillInfoModel> = emptyList(),
 ): ReviewSuggestion {
     if (row.type !in listOf("expense", "income")) return ReviewSuggestion()
     val original = row.path()
-    val merchant = local?.shopName?.takeUnless { it.isBlank() || it.trim() in BillMerger.paymentChannels }
-    val note = row.remark.takeUnless { it.trim() in BillMerger.paymentChannels }.orEmpty()
-    val item = local?.shopItem.orEmpty()
-    val bill = BillInfoModel(
+    val note = row.remark.trim()
+    val remote = BillInfoModel(
         type = if (row.type == "expense") BillType.Expend else BillType.Income, money = row.money,
-        time = row.time, bookName = row.bookName, cateName = original, fee = local?.fee ?: row.fee,
-        accountNameFrom = local?.accountNameFrom.orEmpty().ifBlank { local?.accountNameTo.orEmpty() }.ifBlank { row.account },
-        shopName = merchant ?: note.ifBlank { row.location },
-        shopItem = when {
-            local == null -> row.remark
-            merchant != null -> item
-            else -> listOf(item, row.location).filter(String::isNotBlank).distinct().joinToString(" ").ifBlank { note }
-        },
-        remark = listOf(row.remark, local?.remark.orEmpty()).filter(String::isNotBlank).distinct().joinToString(" "),
-        channel = local?.channel.orEmpty(), ruleName = local?.ruleName.orEmpty(),
-        app = local?.app.orEmpty().ifBlank { "com.wangc.bill" },
+        time = row.time, bookName = row.bookName, fee = row.fee, accountNameFrom = row.account,
+        shopName = note, shopItem = note, remark = note, app = "com.wangc.bill",
     )
-    // 已下载的通用分类脚本可能总有猜测，不能用它代替用户规则或跳过独立的 AI 复核。
-    val (_, raw) = BillService().use { it.categoryRule(bill, includeCloud = false) }
-    val rule = raw ?: JsonObject()
-    val book = rule.str("book").takeIf { name ->
-        name.isNotBlank() && Db.get().bookNameDao().load().any { it.name == name }
-    }.orEmpty()
-    // 多渠道不把一木的明确账本改成另一账本；要用实际保留的目录校验分类。
-    val targetBook = if (local == null) book.ifBlank { row.bookName } else
-        row.bookName.explicitBook().ifBlank { book.explicitBook() }.ifBlank { local.bookName }
-    val target = resolveBookByNameOrDefault(targetBook)
-    val tool = CategoryTool()
-    val categories = tool.loadCategories(target.remoteId, bill.type)
-    val scripted = rule.str("category").trim().takeUnless { it.isFallbackCategory() }.orEmpty()
-    val mappings = Db.get().categoryMapDao().loadWithoutLimit()
-    fun mappingFor(value: String) = mappings.firstOrNull {
-        value.isNotBlank() && it.name == value && it.mapName.isNotBlank() && it.mapName != value
-    }
-    // 一木原分类上的明确映射同样有效。目录展开、AI 来源上单纯的名称规范化不算规则命中。
-    val localCategory = local?.cateName?.takeUnless { it.isFallbackCategory() }
-    val source = when {
-        scripted.isNotEmpty() -> scripted
-        localCategory != null && !localAi && mappingFor(localCategory) != null -> localCategory
-        mappingFor(original) != null -> original
-        else -> localCategory ?: original
-    }
-    bill.cateName = source
-    val mapping = mappingFor(source)
-    val mapped = CategoryProcessor { mappings }.setCategoryMap(bill, categories)
-    val valid = !bill.cateName.isFallbackCategory() && (mapped != null || categories.isEmpty())
-    val fromRule = valid && (scripted.isNotBlank() || mapping != null && (!localAi || source == original))
-    var proposed = if (valid) bill.cateName else original
+    // 融合时以最终保留的账本为准；规则指定的不同账本仍交给合并强度判断。
+    val fixedBook = if (local == null) "" else row.bookName.explicitBook().ifBlank { local.bookName.explicitBook() }
     val ai = allowAi && SettingUtils.featureAiAvailable()
-    var inferred = false
-    val trace = when {
-        fromRule -> bill.decisionTrace().copy(
-            method = if (scripted.isNotBlank()) "rule" else "mapping",
-            mappedFrom = if (mapping != null) source else "",
-            mappedTo = if (mapping != null) proposed else "",
-            originalCategory = original, result = proposed,
-        )
-        ai && SettingUtils.aiCategoryRecognition() -> {
-            // 包括已有明确分类的一木单。原分类只是弱参考，不能阻断对合并后上下文的复核。
-            bill.bookName = target.name
-            val selected = classifyWithHistory(tool, bill, DataType.DATA, categories, row, local?.id ?: 0L)
-            if (!selected.isNullOrBlank() && !selected.isFallbackCategory()) {
-                proposed = selected
-                inferred = true
-            }
-            bill.decisionTrace().copy(result = proposed)
+    val (left, right, trace) = BillService().use { service ->
+        val engine = CategoryEngine.load(service, ai)
+        val left = local?.let {
+            engine.classify(it, DataType.DATA, fixedBook = fixedBook, remoteId = row.remoteId,
+                localAi = localAi, localCategory = it.cateName)
         }
-        local != null && valid && localCategory != null -> local.decisionTrace().copy(
-            originalCategory = original, result = proposed,
-        )
-        else -> CategoryTrace(originalCategory = original, result = proposed)
+        val right = engine.classify(remote, DataType.DATA, original = row,
+            fixedBook = fixedBook.ifBlank { left?.requestedBook.orEmpty() }, localId = local?.id ?: 0L,
+            localCategory = left?.category.orEmpty())
+        val trace = if (local != null && left != null) {
+            engine.combine(row, local, left, right, sources)
+        } else right.trace.copy(result = right.category.ifBlank { original }, originalCategory = original)
+        Triple(left, right, trace)
     }
-    bill.cateName = proposed
+    val bill = (local ?: remote).copy(cateName = trace.result,
+        accountNameFrom = local?.accountNameFrom.orEmpty().ifBlank { local?.accountNameTo.orEmpty() }.ifBlank { row.account })
     val (parent, child) = when {
-        proposed == original -> row.category to row.subCategory
-        row.type == "income" -> proposed to ""
+        trace.result == original -> row.category to row.subCategory
+        row.type == "income" -> trace.result to ""
         else -> bill.categoryPair()
     }
-    val categoryFromAi = inferred || localAi && !fromRule && valid
+    val fromAi = trace.method == "ai"
+    var inferred = fromAi
     AssetsMap().setAssetsMap(bill, useAi = false, createPlaceholders = false)
     if (local == null && bill.accountNameFrom == row.account && ai && SettingUtils.aiAssetMapping()) {
         AssetsMap().setAssetsMap(bill, useAi = true)
         inferred = inferred || bill.accountNameFrom != row.account
     }
-    val tags = rule.field("tags")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }
-        ?: rule.str("tags", "tag").split(',', '，').map(String::trim)
-    return ReviewSuggestion(parent, child, bill.accountNameFrom, book, tags, confidence = if (inferred) 0.7 else 1.0,
-        remark = rule.str("remark"), fromRule = fromRule, fromAi = categoryFromAi, trace = trace)
+    return ReviewSuggestion(parent, child, bill.accountNameFrom,
+        book = left?.requestedBook.orEmpty().ifBlank { right.requestedBook },
+        tags = (left?.tags.orEmpty() + right.tags).distinct(), confidence = if (inferred) 0.7 else 1.0,
+        remark = left?.remark.orEmpty().ifBlank { right.remark },
+        fromRule = trace.method == "rule" || trace.method == "cloud_rule", fromAi = fromAi, trace = trace)
+}
+
+private suspend fun CategoryEngine.combine(
+    row: ExternalBillModel, local: BillInfoModel, left: CategoryChoice, right: CategoryChoice,
+    sources: List<BillInfoModel>,
+): CategoryTrace {
+    val original = row.path()
+    val localCat = left.category
+    val yimuCat = right.category.ifBlank { original }
+    val disagreement = when {
+        localCat == yimuCat -> false
+        localCat.isNotBlank() && !yimuCat.isFallbackCategory() -> true
+        else -> !original.isFallbackCategory() && (localCat.ifBlank { yimuCat } != original)
+    }
+    if (aiEnabled && disagreement) {
+        // 精确规则匹配需要单个真实商户名。仅仲裁时才拼入其它渠道的细节，保留每个词干独立参与相似度计算。
+        val extra = listOf(row.remark) + sources.flatMap { listOf(it.shopName, it.shopItem, it.remark) }
+        val merged = local.copy(bookName = right.book, money = row.money, time = row.time)
+        val decision = arbitrate(merged, row, localCat, yimuCat, extra)
+        // 仲裁失败时不依据某一侧的猜测静默改写一木。
+        return decision.copy(result = decision.result.ifBlank { original })
+    }
+    val best = when {
+        left.fromRule -> left
+        right.fromRule -> right
+        localCat.isNotEmpty() -> left
+        else -> right
+    }
+    return best.trace.copy(originalCategory = original, localCategory = localCat,
+        yimuCategory = yimuCat, result = best.category.ifBlank { original })
 }

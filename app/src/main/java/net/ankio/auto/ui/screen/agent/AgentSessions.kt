@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.ankio.auto.autoApp
 import net.ankio.auto.storage.LogPrivacy
+import org.ezbook.server.agent.PlanSnapshots
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,8 +22,36 @@ internal data class SessionInfo(
     val period: String = "",
 )
 
-// 只保存问题、已结束的回答或提案摘要。工具参数、计划、选中状态、推理和流式预览均不进入文件。
-internal data class Exchange(val question: String, val answer: String?)
+// answer 是可进入下一轮上下文的精简答复。思考和审核快照只在本机展示。
+internal data class Exchange(
+    val question: String,
+    val answer: String?,
+    val thinking: String = "",
+    val body: String? = null,
+    val ruleCard: String? = null,
+    val writeCard: String? = null,
+)
+
+/** 在主线程捕获本次操作对应的不可变选择和回执，序列化与脱敏留在串行存储线程。 */
+internal fun ChatTurn.snapshot(): () -> Exchange {
+    val question = question
+    val answer = pair?.answer
+    val thinking = thinking
+    val rule = plan
+    val checked = selected
+    val applied = applied
+    val undone = undone
+    val writes = writePlan
+    val writeChecked = writeSelected
+    val states = writeStates
+    val body = if (rule != null || writes != null) text else null
+    return {
+        Exchange(question, answer, thinking, body,
+            rule?.let { PlanSnapshots.encodeRule(it, checked, applied, undone, LogPrivacy::sessionText) },
+            writes?.let { PlanSnapshots.encodeWrites(it, writeChecked, states, LogPrivacy::sessionText) })
+    }
+}
+
 internal data class ChatSession(
     val info: SessionInfo = SessionInfo(),
     val messages: List<Exchange> = emptyList(),
@@ -87,7 +116,11 @@ internal class AgentSessionStore(private val folder: File) {
         val rows = json.getJSONArray("messages")
         val messages = List(rows.length()) {
             val row = rows.getJSONObject(it)
-            Exchange(row.getString("question"), row.optString("answer").takeIf(String::isNotBlank))
+            Exchange(
+                row.getString("question"), row.optString("answer").takeIf(String::isNotBlank),
+                row.optString("thinking"), row.opt("body") as? String,
+                row.optJSONObject("plan")?.toString(), row.optJSONObject("writePlan")?.toString(),
+            )
         }
         val summary = json.optString("summary")
         val count = if (summary.isBlank()) 0 else json.optInt("compacted")
@@ -101,6 +134,11 @@ internal class AgentSessionStore(private val folder: File) {
         for (message in session.messages) {
             val row = JSONObject().put("question", LogPrivacy.sessionText(message.question))
             message.answer?.let { row.put("answer", LogPrivacy.sessionText(it)) }
+            if (message.thinking.isNotBlank()) row.put("thinking", LogPrivacy.sessionText(message.thinking))
+            message.body?.let { row.put("body", LogPrivacy.sessionText(it)) }
+            // 卡片编码逐字段调用 sessionText，避免直接替换 JSON 串破坏转义和结构。
+            message.ruleCard?.let { row.put("plan", JSONObject(it)) }
+            message.writeCard?.let { row.put("writePlan", JSONObject(it)) }
             transcript.put(row)
         }
         val json = JSONObject().put("messages", transcript)

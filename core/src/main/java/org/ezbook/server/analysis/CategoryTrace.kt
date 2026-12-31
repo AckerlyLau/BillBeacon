@@ -17,6 +17,9 @@ data class CategoryTrace(
     val result: String = "",
     val reason: String = "",
     val recognitionModel: String = "",
+    val localCategory: String = "",
+    val yimuCategory: String = "",
+    val arbitration: Boolean = false,
 )
 
 data class SimilarBill(
