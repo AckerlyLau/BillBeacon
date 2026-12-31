@@ -188,15 +188,14 @@ class McpHttpClient private constructor(
     }
 
     suspend fun callTool(name: String, arguments: JsonObject = JsonObject()): JsonElement =
-        callChecked(name, arguments)
+        callChecked(name, arguments).data
 
     internal suspend fun callChecked(
         name: String,
         arguments: JsonObject,
         beforeSend: (suspend () -> Unit)? = null,
-        inspectEnvelope: ((JsonObject) -> Unit)? = null,
-        verifyTarget: ((JsonObject) -> Unit)? = null,
-    ): JsonElement {
+        verifyTarget: ((McpToolResponse) -> Unit)? = null,
+    ): McpToolResponse {
         val params = JsonObject().apply {
             addProperty("name", name)
             add("arguments", arguments)
@@ -207,8 +206,8 @@ class McpHttpClient private constructor(
         val readOnly = name in loggableTools && name !in WRITES
         return sessionCall(readOnly) {
             beforeSend?.invoke()
-            rpc("tools/call", params, tool = name, verifyTarget = verifyTarget) {
-                McpJsonRpc.toolData(it, inspectEnvelope)
+            request("tools/call", params, tool = name) { envelope, id ->
+                McpJsonRpc.result(envelope, requireNotNull(id), verifyTarget)
             }
         }
     }
@@ -216,7 +215,14 @@ class McpHttpClient private constructor(
     /** 先校验 RPC 和工具业务回执，避免把 HTTP 200 的拒绝响应误记为成功。 */
     private suspend fun <T> rpc(
         method: String, params: JsonObject? = null, notification: Boolean = false,
-        tool: String? = null, verifyTarget: ((JsonObject) -> Unit)? = null, decode: (JsonObject) -> T,
+        decode: (JsonObject) -> T,
+    ): T = request(method, params, notification) { envelope, id ->
+        decode(if (id == null) envelope else McpJsonRpc.rpcObject(envelope, id))
+    }
+
+    private suspend fun <T> request(
+        method: String, params: JsonObject?, notification: Boolean = false, tool: String? = null,
+        decode: (JsonObject, Long?) -> T,
     ): T {
         val attempt = McpAttempt()
         val started = System.nanoTime()
@@ -229,7 +235,7 @@ class McpHttpClient private constructor(
         val value = try {
             val id = if (notification) null else ids.incrementAndGet()
             val envelope = exchange(method, params, id, attempt)
-            decode(if (id == null) envelope else McpJsonRpc.result(envelope, id, verifyTarget))
+            decode(envelope, id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

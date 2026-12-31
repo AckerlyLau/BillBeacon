@@ -3,19 +3,21 @@ package org.ezbook.server.agent
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import org.ezbook.server.ai.tools.CategoryTool
-import org.ezbook.server.analysis.resolveBookName
+import org.ezbook.server.analysis.CategoryBooks
+import org.ezbook.server.analysis.validCategoryPath
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.dao.CategoryIconRow
 import org.ezbook.server.db.model.AssetsMapModel
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.CategoryMapModel
-import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.CategoryModel
+import org.ezbook.server.db.model.CategoryRuleModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 
 internal val json = Gson()
 
@@ -114,11 +116,7 @@ internal data class RuleRow(
             id
         }
         RuleTable.DATA_RULE -> db.ruleDao().insert(recognitionModel())
-        RuleTable.CAPTURE_CONFIG -> {
-            val key = CaptureKey.parse(name).setting
-            if (missing) db.settingDao().deleteKeys(listOf(key)) else db.settingDao().set(key, mapName)
-            id
-        }
+        RuleTable.CAPTURE_CONFIG -> id // 审计语句完成后按批写入偏好。
         RuleTable.RULE -> db.categoryRuleDao().insertExact(CategoryRuleModel().also {
             it.id = id.coerceAtLeast(0); it.enabled = enabled; it.sort = sort
             it.creator = creator; it.js = js; it.element = element
@@ -146,9 +144,12 @@ internal suspend fun AppDatabase.ruleRows() = buildList {
 }
 
 /** 变更的只读依赖。历史样本只是评估依据，不把有新账单入队当成配置冲突。 */
-internal data class RuleState(val rows: List<RuleRow>, val catalog: Catalog, val common: String) {
+internal data class RuleState(
+    val rows: List<RuleRow>, val catalog: Catalog, val common: String,
+    val cloud: String = "", val assetsEnabled: Boolean = false,
+) {
     fun matches(current: RuleState) = rows == current.rows && common == current.common &&
-        catalog.sameDirectory(current.catalog)
+        cloud == current.cloud && assetsEnabled == current.assetsEnabled && catalog.sameDirectory(current.catalog)
 }
 
 /** 只为分类/映射评估加载账单依赖。识别规则按 ID、采集项按白名单键做快照。 */
@@ -175,7 +176,8 @@ internal class RuleScope(private val keys: Set<Pair<RuleTable, Long>>) {
     }
 
     suspend fun state(db: AppDatabase) = if (usesBills) {
-        RuleState(rows(db), db.catalog(), SettingUtils.jsCommon())
+        RuleState(rows(db), db.catalog(), SettingUtils.jsCommon(), SettingUtils.jsCategory(),
+            SettingUtils.featureAssetManager())
     } else {
         RuleState(rows(db), Catalog(emptyMap(), emptyMap(), emptyList(), emptyList(), "", emptyMap()), "")
     }
@@ -213,15 +215,14 @@ internal data class Catalog(
         categories == other.categories && defaultName == other.defaultName &&
         assetRows.map { it.name to it.extras } == other.assetRows.map { it.name to it.extras }
 
-    fun effectiveBook(name: String) = resolveBookName(name, books.keys, defaultName)
+    val ruleBooks = CategoryBooks(books.keys, defaultName)
 
-    /** 与 BillService 复用同一套单级/子分类解析和非 AI 兜底。 */
-    fun resolve(book: String, type: BillType, category: String): String {
-        val direction = CategoryTool.categoryType(type) ?: return category
-        val legal = categories[book]?.get(direction.name) ?: return category
-        if (category in legal) return category
-        val rows = source[books.getValue(book) to direction].orEmpty()
-        return CategoryTool.resolveCategoryPath(category, rows) ?: CategoryTool.fallbackCategory(legal) ?: category
+    fun effectiveBook(name: String) = ruleBooks.target(name)
+
+    fun resolve(book: String, type: BillType, category: String): String? {
+        val direction = CategoryTool.categoryType(type) ?: return null
+        val bookId = books[book] ?: return null
+        return validCategoryPath(category, source[bookId to direction].orEmpty())
     }
 
     fun checkMapping(book: String, type: BillType, target: String, legacy: Boolean) {
@@ -241,6 +242,7 @@ internal data class Catalog(
 internal suspend fun AppDatabase.catalog(): Catalog {
     val books = bookNameDao().load().associate { it.name to it.remoteId }
     val categories = categoryDao().all().filterNot { it.isAddBtn() || it.isPanel() }
+        .sortedWith(compareBy({ it.sort }, { it.id }))
         .groupBy { it.remoteBookId to it.type }
     val paths = books.mapValues { (_, book) ->
         listOf(BillType.Expend, BillType.Income).associate { type ->
@@ -290,15 +292,17 @@ class HistoryCorrection internal constructor(row: ExternalBillModel, sample: Bil
     private val merchant = sample.shopName
     private val item = sample.shopItem
     private val rule = sample.ruleName
+    private val channel = sample.channel
 
     internal fun matches(bill: ExternalBillModel) =
         bill.remoteId == remoteId && bill.time == time && bill.bookName == book && bill.type == type &&
             bill.money == amount && bill.remark == remark &&
-            listOf(bill.category, bill.subCategory).filter(String::isNotBlank).joinToString(" - ") == previous
+            CategoryPath.join(bill.category, bill.subCategory) == previous
 
     internal fun matchesContext(bill: BillInfoModel?) =
         if (bill == null) contextId == 0L
-        else bill.id == contextId && bill.shopName == merchant && bill.shopItem == item && bill.ruleName == rule
+        else bill.id == contextId && bill.shopName == merchant && bill.shopItem == item &&
+            bill.ruleName == rule && bill.channel == channel
 }
 
 class RuleChangePlan internal constructor(

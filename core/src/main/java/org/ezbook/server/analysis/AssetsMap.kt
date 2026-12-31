@@ -20,6 +20,7 @@ import org.ezbook.server.tools.*
 
 import org.ezbook.server.ai.tools.AssetTool
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AssetsMapModel
 import org.ezbook.server.db.model.AssetsModel
@@ -40,7 +41,8 @@ import org.ezbook.server.log.ServerLog
  * - 责任链模式的映射查找，逻辑清晰易维护
  * - 智能的错误处理，确保系统稳定性
  */
-class AssetsMap {
+class AssetsMap(database: AppDatabase? = null) {
+    private val db by lazy { database ?: Db.get() }
 
     // 懒加载缓存：首次访问时从数据库加载，后续复用内存数据
     private var assets: List<AssetsModel> = emptyList()
@@ -65,7 +67,7 @@ class AssetsMap {
      */
     private suspend fun getAssets(): List<AssetsModel> {
         if (assets.isEmpty()) {
-            assets = Db.get().assetsDao().load()
+            assets = db.assetsDao().load()
             ServerLog.d("资产列表已加载: ${assets.size} 条")
         }
         return assets
@@ -76,7 +78,7 @@ class AssetsMap {
      */
     private suspend fun getAssetsMap(): List<AssetsMapModel> {
         if (assetsMap.isEmpty()) {
-            assetsMap = Db.get().assetsMapDao().list()
+            assetsMap = db.assetsMapDao().list()
             ServerLog.d("资产映射列表已加载: ${assetsMap.size} 条")
         }
         return assetsMap
@@ -116,8 +118,8 @@ class AssetsMap {
         val askTo = rawTo.takeIf { to && localTo == null && !it.endsWith("支付") }.orEmpty()
         if (useAi && (askFrom.isNotBlank() || askTo.isNotBlank()) &&
             SettingUtils.featureAiAvailable() && SettingUtils.aiAssetMapping()) {
-            AssetTool().execute(askTo, askFrom, billInfoModel.app, billInfoModel.type)?.let { json ->
-                val names = AssetTool.usableNames(Db.get().assetsDao().load())
+            AssetTool(db).execute(askTo, askFrom, billInfoModel.app, billInfoModel.type)?.let { json ->
+                val names = AssetTool.usableNames(db.assetsDao().load())
                 fun mapped(key: String, raw: String) = json.safeGetString(key).trim().takeIf { it in names } ?: raw
                 if (askFrom.isNotBlank()) billInfoModel.accountNameFrom = mapped("asset2", rawFrom)
                 if (askTo.isNotBlank()) billInfoModel.accountNameTo = mapped("asset1", rawTo)
@@ -186,7 +188,7 @@ class AssetsMap {
         // 6. 创建空白占位符（在 AI 之前，避免 AI 不稳定导致错过创建）
         if (createPlaceholders && !billInfoModel.generateByAi() && SettingUtils.autoAssetMap()) {
             runCatchingExceptCancel {
-                Db.get().assetsMapDao().ensurePlaceholder(rawName)
+                db.assetsMapDao().ensurePlaceholder(rawName)
             }
         }
         return null

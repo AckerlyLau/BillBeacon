@@ -47,8 +47,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BookBillModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.refund.RefundEligibility
-import java.text.SimpleDateFormat
-import java.util.Date
+import org.ezbook.server.tools.LedgerTime
 import java.util.Locale
 
 object BillSelectorTags {
@@ -94,7 +93,6 @@ fun BillSelector(
     val c = AnkioTheme.colorScheme
     val t = AnkioTheme.textStyles
     val expenseColor = colorResource(billColorRes(BillType.Expend, PrefManager.isExpenseRed))
-    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
             state.loading -> ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -119,7 +117,7 @@ fun BillSelector(
                                     BillTool.formatAmount(RefundEligibility.remaining(row))),
                                     t.footnote1, c.primary, Modifier.testTag("refund:balance:${b.remoteId}"))
                             }
-                            ThemeText(fmt.format(Date(b.time)), t.footnote1, c.onSurfaceVariant)
+                            ThemeText(LedgerTime.MINUTE.format(b.time), t.footnote1, c.onSurfaceVariant)
                             if (b.remark.isNotEmpty()) ThemeText(b.remark, t.footnote1, c.onSurfaceVariant)
                         }
                         ThemeText(String.format(Locale.getDefault(), "-%.2f", b.money), t.body1, expenseColor)

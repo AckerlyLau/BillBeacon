@@ -64,6 +64,9 @@ internal fun jsonBool(value: JsonElement?): Boolean? = when (value.scalar()?.low
     else -> null
 }
 
+/** 工具回执的只读视图。保留原始信封用于核对分页与写入目标，不在响应树中增删字段。 */
+internal class McpToolResponse(val data: JsonElement, val envelopes: List<JsonObject>)
+
 object McpJsonRpc {
     const val VERSION = "2025-06-18"
     internal val gson = Gson()
@@ -78,24 +81,29 @@ object McpJsonRpc {
     internal fun parse(raw: String): JsonObject =
         try { JsonParser.parseString(raw).asJsonObject } catch (_: Exception) { invalidResponse() }
 
-    internal fun result(response: JsonObject, id: Long, verifyTarget: ((JsonObject) -> Unit)? = null): JsonObject {
+    internal fun result(
+        response: JsonObject, id: Long, verifyTarget: ((McpToolResponse) -> Unit)? = null,
+    ): McpToolResponse = unpack(rpcObject(response, id, verifyTarget), verifyTarget)
+
+    internal fun rpcObject(
+        response: JsonObject, id: Long, verifyTarget: ((McpToolResponse) -> Unit)? = null,
+    ): JsonObject {
         if (response["jsonrpc"].scalar() != "2.0" || response["id"].scalar() != id.toString()) invalidResponse()
         response["error"]?.takeUnless { it.isJsonNull }?.let {
             if (!it.isJsonObject || response["result"]?.isJsonNull == false) invalidResponse()
             val code = jsonInt(it.asJsonObject["code"]) ?: invalidResponse()
             val message = it.asJsonObject["message"]
             if (code == -32603 || message.scalar().isNullOrBlank() || !message.asJsonPrimitive.isString) invalidResponse()
-            verifyTarget?.invoke(response)
-            toolFailure(response, writing = true)
+            val parts = envelopeParts(response, writing = true)
+            verifyTarget?.invoke(McpToolResponse(response, parts))
+            toolFailure(response, writing = true, parts = parts)
         }
         val value = response["result"] ?: invalidResponse()
-        val result = when {
+        return when {
             value.isJsonObject -> value.asJsonObject
             verifyTarget != null && (value.isJsonNull || jsonBool(value) == true) -> JsonObject()
             else -> invalidResponse()
         }
-        verifyTarget?.invoke(result)
-        return result
     }
 
     // 结构化结果优先。仅在缺失时使用首段文本，展示文案不能覆盖主回执。
@@ -123,24 +131,16 @@ object McpJsonRpc {
         }
     }
 
-    // 在 data 拆包覆盖同名字段之前，核对工具信封、主结果和 RPC 错误详情。
-    internal fun envelopes(root: JsonObject, writing: Boolean = true): List<JsonObject> = buildList {
-        fun collect(obj: JsonObject) {
-            if (size >= 12) invalidResponse()
-            // 超时和内部错误不证明写入失败。状态码不能当作账单缺失的原因。
-            if (writing) for ((name, value) in obj.entrySet()) {
-                if (fieldKey(name) !in outcomeFields) continue
-                if (uncertain.containsMatchIn(value.scalar().orEmpty())) invalidResponse()
-            }
-            add(obj)
-            for (name in listOf("data", "result", "error")) {
-                obj[name]?.takeIf { it.isJsonObject }?.let { collect(it.asJsonObject) }
-            }
-        }
-        collect(root)
-        val payload = selectPayload(root)
-        if (payload !== root && payload.isJsonObject) collect(payload.asJsonObject)
-        if (writing && jsonBool(payload) == false) invalidResponse()
+    // 只认协议层、业务 data 和明确的错误详情，不深入账单正文、标签或任意嵌套对象。
+    internal fun envelopeParts(root: JsonObject, writing: Boolean): List<JsonObject> {
+        fun JsonObject.child(name: String) = get(name)?.takeIf { it.isJsonObject }?.asJsonObject
+        val error = root.child("error")
+        val data = root.child("data")
+        val parts = listOfNotNull(root, data, root.child("result"), error, error?.child("data"), data?.child("error"))
+        if (writing && parts.any { part -> part.entrySet().any { (key, value) ->
+            fieldKey(key) in outcomeFields && uncertain.containsMatchIn(value.scalar().orEmpty())
+        } }) invalidResponse()
+        return parts
     }
 
     private val uncertain = Regex("""(?i)timed?[\s_-]*out|超时|internal[\s_-]+(?:server[\s_-]+)?error|内部错误""")
@@ -149,7 +149,7 @@ object McpJsonRpc {
     private val outcomeFields = messages + setOf("status", "code", "errorcode")
 
     internal fun toolFailure(
-        obj: JsonObject, writing: Boolean = false, parts: List<JsonObject> = envelopes(obj, writing), conflict: Boolean = false,
+        obj: JsonObject, writing: Boolean = false, parts: List<JsonObject> = envelopeParts(obj, writing), conflict: Boolean = false,
         targets: Set<String> = emptySet(),
     ): Nothing {
         val code = parts.firstNotNullOfOrNull { jsonInt(it["code"]) }
@@ -212,24 +212,31 @@ object McpJsonRpc {
             """$SUBJECT (?:(?:has been|was|is) )?(?:manually )?(?:modified|changed|edited))"""
     )
 
-    internal fun toolData(result: JsonObject, inspectEnvelope: ((JsonObject) -> Unit)? = null): JsonElement {
-        fun inspect(obj: JsonObject) {
-            if (isRejected(obj)) toolFailure(result)
-            inspectEnvelope?.invoke(obj)
+    internal fun toolData(result: JsonObject): JsonElement = unpack(result).data
+
+    internal fun unpack(result: JsonObject, verifyTarget: ((McpToolResponse) -> Unit)? = null): McpToolResponse {
+        val writing = verifyTarget != null
+        val payload = selectPayload(result)
+        if (writing && jsonBool(payload) == false) invalidResponse()
+        val parts = buildList {
+            addAll(envelopeParts(result, writing))
+            if (payload !== result && payload.isJsonObject) addAll(envelopeParts(payload.asJsonObject, writing))
         }
-        inspect(result)
-        var payload = selectPayload(result)
-        repeat(12) {
-            if (!payload.isJsonObject) return payload
-            val obj = payload.asJsonObject
-            if (obj !== result) inspect(obj)
-            val data = obj["data"]?.takeUnless { it.isJsonNull || it.isJsonArray } ?: return obj
-            if (!data.isJsonObject) return data
-            for ((key, value) in obj.entrySet()) {
-                if (key != "data" && !data.asJsonObject.has(key)) data.asJsonObject.add(key, value)
+        val data = if (!payload.isJsonObject) payload else {
+            val outer = payload.asJsonObject
+            val inner = outer["data"]
+            when {
+                inner == null || inner.isJsonNull || inner.isJsonArray -> outer
+                !inner.isJsonObject -> inner
+                else -> JsonObject().apply {
+                    for ((key, value) in outer.entrySet()) if (key != "data") add(key, value)
+                    for ((key, value) in inner.asJsonObject.entrySet()) add(key, value)
+                }
             }
-            payload = data
         }
-        invalidResponse()
+        val response = McpToolResponse(data, parts)
+        verifyTarget?.invoke(response)
+        if (parts.any(::isRejected)) toolFailure(result, writing, parts)
+        return response
     }
 }

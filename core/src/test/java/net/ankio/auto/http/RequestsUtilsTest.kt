@@ -1,7 +1,14 @@
 package net.ankio.auto.http
 
 import com.google.gson.JsonObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.SocketPolicy
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -26,6 +33,9 @@ class RequestsUtilsTest {
                 )
                 "/retry" -> if (server.requestCount == 1) MockResponse().setResponseCode(408)
                     else MockResponse().setBody("retried")
+                "/partial" -> MockResponse().setBody("incomplete".repeat(500))
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                "/stall" -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
                 "/fail" -> MockResponse().setResponseCode(500).setBody("boom")
                 "/empty-fail" -> MockResponse().setResponseCode(404)
                 else -> MockResponse().setBody("ok:${request.method}")
@@ -103,6 +113,22 @@ class RequestsUtilsTest {
         server.takeRequest()
         assertEquals("ok:POST", c.upload("$base/u", f).getOrThrow())
         assertTrue(server.takeRequest().getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+    }
+
+    @Test fun interruptedDownloadKeepsPreviousFileAndCancellationStopsWaiting() = runBlocking {
+        val dir = Files.createTempDirectory("download-test").toFile()
+        try {
+            val target = File(dir, "snapshot.pk").apply { writeText("previous") }
+            assertTrue(client().download("$base/partial", target).isFailure)
+            server.takeRequest()
+            val job = launch(Dispatchers.Default) { client().download("$base/stall", target).getOrThrow() }
+            assertEquals("/stall", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            withTimeout(3_000) { job.cancelAndJoin() }
+            assertEquals("previous", target.readText())
+            assertEquals(listOf(target), dir.listFiles()?.toList())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun concurrentHeaderMutationIsSafe() = runBlocking {

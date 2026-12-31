@@ -25,6 +25,13 @@ interface RefundMatchDao {
     @Query("SELECT * FROM refund_match WHERE localBillId=:id ORDER BY id DESC")
     suspend fun byLocalBill(id: Long): List<RefundMatchModel>
 
+    @Query("""
+        SELECT * FROM refund_match WHERE targetRemoteId IN (:ids)
+            AND (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND $ACTIVE_REFUND
+        ORDER BY id DESC
+    """)
+    suspend fun activeForTargets(ids: List<String>, endpointChangedAt: Long): List<RefundMatchModel>
+
     @Query("SELECT * FROM refund_match WHERE targetRemoteId=:remoteId ORDER BY id DESC")
     suspend fun byTarget(remoteId: String): List<RefundMatchModel>
 
@@ -66,12 +73,6 @@ interface RefundMatchDao {
             (status='confirmed' OR (status='failed' AND writeLogIdsJson!='[]')))
     """)
     suspend fun hasUnfinishedRefund(id: String, endpointChangedAt: Long = 0L): Boolean
-
-    @Query("""
-        SELECT EXISTS(SELECT 1 FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND
-            $ACTIVE_REFUND AND (updatedAt>=:since OR status IN ('failed','confirmed')))
-    """)
-    suspend fun preserveSnapshot(id: String, since: Long, endpointChangedAt: Long = 0L): Boolean
 
     @Query("SELECT * FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND status='applied' AND strategy='strategy_a_adjust_origin' AND matchType='partial'")
     suspend fun adjustments(id: String, endpointChangedAt: Long = 0L): List<RefundMatchModel>

@@ -104,7 +104,7 @@ class BillEditorDialog internal constructor(context: Context) : ComposeSheetDial
         LaunchedEffect(s, bill.currency) {
             val base = PrefManager.baseCurrency
             s.fillMissingRate(base) { draft ->
-                PrefManager.featureMultiCurrency && PrefManager.syncCurrencySettings() &&
+                PrefManager.featureMultiCurrency &&
                     CurrencyService.ensureRate(draft, base, persist = false) &&
                     PrefManager.featureMultiCurrency && PrefManager.baseCurrency == base
             }

@@ -23,10 +23,11 @@ import androidx.room.Room.databaseBuilder
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.ezbook.server.constant.Setting
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.ezbook.server.constant.Setting
+import org.ezbook.server.preferences.SettingsProvider
 import java.io.File
 import java.io.IOException
 
@@ -71,6 +72,10 @@ object Db {
             .addMigrations(MIGRATION_25_26)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
+                    if (SettingsProvider.current != null) {
+                        db.execSQL(REMOVE_OLD_PREFERENCES, Setting.coreStateKeys.toTypedArray())
+                        return
+                    }
                     val keys = Setting.credentialKeys + unsafeAiMirrors(db.query(AI_MIRRORS, aiFields))
                     db.execSQL("DELETE FROM SettingModel WHERE `key` IN (${keys.joinToString { "?" }})", keys.toTypedArray())
                 }
@@ -120,6 +125,11 @@ object Db {
         }
     }
 
+    // 旧版用户偏好只是一份可能过期的副本。不可将其写回宿主，尤其是刚恢复的备份。
+    private val REMOVE_OLD_PREFERENCES =
+        "DELETE FROM SettingModel WHERE `key` NOT IN (${Setting.coreStateKeys.joinToString { "?" }}) " +
+            "AND `key` NOT GLOB '${Setting.RATE_PREFIX}*'"
+
     // Older gateways could store authentication in the URL itself. Drop unsafe mirrors on
     // both sides of a restore, including the detached database before it goes into an archive.
     private const val AI_MIRRORS = "SELECT `key`, value FROM SettingModel WHERE `key` IN (?, ?, ?)"
@@ -141,8 +151,12 @@ object Db {
             check(copy.version > 0 && copy.isDatabaseIntegrityOk) { "Invalid database" }
             copy.execSQL("DELETE FROM LogModel")
             // Only the detached snapshot is compacted. Never export or import device credentials.
-            val keys = (Setting.credentialKeys + unsafeAiMirrors(copy.rawQuery(AI_MIRRORS, aiFields))).toTypedArray()
-            copy.delete("SettingModel", "`key` IN (${keys.joinToString { "?" }})", keys)
+            if (SettingsProvider.current != null) {
+                copy.execSQL(REMOVE_OLD_PREFERENCES, Setting.coreStateKeys.toTypedArray())
+            } else {
+                val keys = (Setting.credentialKeys + unsafeAiMirrors(copy.rawQuery(AI_MIRRORS, aiFields))).toTypedArray()
+                copy.delete("SettingModel", "`key` IN (${keys.joinToString { "?" }})", keys)
+            }
             copy.execSQL("VACUUM")
         }
     }

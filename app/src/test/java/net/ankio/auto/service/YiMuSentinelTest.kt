@@ -23,7 +23,6 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.analysis.AssetsMap
 import org.ezbook.server.analysis.DuplicateDetector
-import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.PullResult
@@ -42,10 +41,10 @@ class YiMuSentinelTest : AppServerTestBase() {
         PrefManager.debugMode = true
         PrefManager.yimuMcpEnabled = true
         PrefManager.yimuSentinelPayNotify = true
-        db.settingDao().set(Setting.DEBUG_MODE, "true")
-        db.settingDao().set(Setting.SETTING_ASSET_MANAGER, "true")
+        PrefManager.debugMode = true
+        PrefManager.featureAssetManage = true
         val input = "支付 ¥25.60 收款方：保密商户，保密备注"
-        db.settingDao().set(Setting.AUTO_GROUP, "true")
+        PrefManager.autoGroup = true
         val bill = BillInfoModel(time = 1_800_000L, money = 25.60, channel = "sms",
             shopName = "保密商户", remark = "保密备注", accountNameFrom = "保密账户")
         AssetsMap().setAssetsMap(bill, useAi = false)

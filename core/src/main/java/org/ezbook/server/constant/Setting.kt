@@ -278,4 +278,19 @@ object Setting {
     )
     val credentialKeys = localOnlyKeys
     internal val reservedKeys = localOnlyKeys + MANAGED_CATEGORIES
+
+    // 数据库只承载与业务数据一起备份、恢复的内部状态；用户选择由宿主提供。
+    internal val coreStateKeys = listOf(
+        JS_COMMON, JS_CATEGORY, HASH_ASSET, HASH_BILL, HASH_BOOK, HASH_CATEGORY, HASH_BAOXIAO_BILL,
+        HASH_TAG, MANAGED_CATEGORIES,
+    )
+    internal const val RATE_PREFIX = "currency_rates_"
+    internal fun isCoreState(key: String) = key in coreStateKeys || key.startsWith(RATE_PREFIX)
+
+    internal fun checkValue(key: String, value: String) {
+        require(key !in credentialKeys)
+        if (key == API_URI || key == AGENT_API_URI || key == AI_PROFILES) {
+            require(org.ezbook.server.log.redactSensitiveFields(value, diagnostics = false) == value)
+        }
+    }
 }

@@ -17,6 +17,7 @@ package org.ezbook.server.engine
 
 import com.google.gson.Gson
 import org.ezbook.server.constant.DataType
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.db.model.CategoryRuleModel
@@ -64,9 +65,9 @@ object RuleGenerator {
 
     /** 忽略规则先单独跑完原文和表单格式，避免原文上的普通规则抢先记账。 */
     internal suspend fun recognitionScripts(
-        app: String, type: DataType, creator: String, scope: RuleScope,
+        app: String, type: DataType, creator: String, scope: RuleScope, db: AppDatabase,
     ): List<String> {
-        val rules = loadRules(app, type, creator, scope)
+        val rules = loadRules(app, type, creator, scope, db)
         if (rules.isEmpty()) return emptyList()
         val common = SettingUtils.jsCommon()
         if (creator != "user") return listOf(buildRuleJs(common, rules))
@@ -84,19 +85,21 @@ object RuleGenerator {
         app: String,
         type: DataType,
         creator: String?,
-        scope: RuleScope
+        scope: RuleScope,
+        db: AppDatabase = Db.get(),
     ): List<RuleModel> {
+        val dao = db.ruleDao()
         return when (scope) {
             RuleScope.Enabled -> when (creator) {
-                "system" -> Db.get().ruleDao().loadAllEnabledByCreator(app, type.name, "system")
-                "user" -> Db.get().ruleDao().loadAllEnabledByCreator(app, type.name, "user")
-                else -> Db.get().ruleDao().loadAllEnabled(app, type.name)
+                "system" -> dao.loadAllEnabledByCreator(app, type.name, "system")
+                "user" -> dao.loadAllEnabledByCreator(app, type.name, "user")
+                else -> dao.loadAllEnabled(app, type.name)
             }
 
             RuleScope.Disabled -> when (creator) {
-                "system" -> Db.get().ruleDao().loadAllDisabledByCreator(app, type.name, "system")
-                "user" -> Db.get().ruleDao().loadAllDisabledByCreator(app, type.name, "user")
-                else -> Db.get().ruleDao().loadAllDisabled(app, type.name)
+                "system" -> dao.loadAllDisabledByCreator(app, type.name, "system")
+                "user" -> dao.loadAllDisabledByCreator(app, type.name, "user")
+                else -> dao.loadAllDisabled(app, type.name)
             }
         }
     }
@@ -167,14 +170,20 @@ object RuleGenerator {
         SettingUtils.jsCommon(), if (includeCloud) SettingUtils.jsCategory() else "", rules.map { it.js }
     )
 
-    internal fun buildCategoryJs(commonJs: String, category: String, custom: List<String>): String {
+    internal fun buildCategoryJs(commonJs: String, category: String, custom: List<String>) = """
+        var window = JSON.parse(data);
+        ${categoryCommon(commonJs)}
+        ${categoryBody(category, custom)}
+        if (categoryInfo != null) print(JSON.stringify(categoryInfo));
+    """.trimIndent()
+
+    /** 正式识账和批量试跑共用参数顺序、原始/规整字段选择及云脚本调用约定。 */
+    internal fun categoryBody(category: String, custom: List<String>): String {
         // 记录真正 return 的规则位置，不能用相同的目标分类反推条件。
         val categoryCustom = custom.mapIndexed { index, js ->
             "try { __matchedCategoryRule=$index;\n$js\n} catch (e) {}"
         }.joinToString("\n")
         return """
-            var window = JSON.parse(data);
-            ${categoryCommon(commonJs)}
             var __matchedCategoryRule = -1;
             function getCategory(money,type,shopName,shopItem,time,ruleName){ $categoryCustom return null;};
             // 自定义分类规则优先使用清洗后的商户元数据，避免动态数字影响匹配稳定性
@@ -191,11 +200,8 @@ object RuleGenerator {
                 $category
                 categoryInfo = category.get(window.money, window.type, window.shopName, window.shopItem, window.time, window.ruleName);
             }
-            if (categoryInfo != null) {
-                if (window.traceCategory && categoryInfo && __matchedCategoryRule >= 0) {
-                    categoryInfo.__ruleIndex = __matchedCategoryRule;
-                }
-                print(JSON.stringify(categoryInfo));
+            if (window.traceCategory && categoryInfo && __matchedCategoryRule >= 0) {
+                categoryInfo.__ruleIndex = __matchedCategoryRule;
             }
         """.trimIndent()
     }

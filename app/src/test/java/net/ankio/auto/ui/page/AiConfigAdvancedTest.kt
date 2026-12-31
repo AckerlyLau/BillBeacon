@@ -334,7 +334,6 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         waitFor { ShadowToast.getTextOfLatestToast() == app.getString(R.string.agent_react_ok) }
         assertFalse(JsonParser.parseString(request().body.readUtf8()).asJsonObject.has("max_tokens"))
         val profile = drive {
-            PrefManager.syncAllToBackend()
             AgentSettings.client().profile
         }
         assertEquals("base-model", profile.model)

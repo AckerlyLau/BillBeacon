@@ -4,8 +4,11 @@
  */
 package org.ezbook.server.ledger.yimu
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.analysis.seedExpenseBook
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
@@ -15,10 +18,13 @@ import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class YiMuFusionPolicyTest : CoreTestBase() {
     private val remote = ExternalBillModel(
@@ -39,7 +45,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
     private suspend fun pair(
         client: YiMuMcpClient?, row: ExternalBillModel, bill: BillInfoModel, level: String = "standard",
         allowWrite: Boolean = true, mode: String = "suggest", analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
-    ) = reviewGate.withLock { reconcilePair(client, row, bill, "sentinel", level, allowWrite, analyze, mode) }
+    ) = reconcilePair(client, row, bill, "sentinel", level, allowWrite, analyze, mode)
 
     private suspend fun checkManual(result: FusionResult, bill: BillInfoModel) {
         assertFalse(result.failed)
@@ -47,6 +53,92 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         assertEquals(bill.id, result.row.duplicateLocalId())
         assertEquals(bill, bills.queryId(bill.id))
         assertTrue(links.activeForBill(bill.id).none { it.remoteBillId == result.row.remoteId })
+    }
+
+    @Test fun changedChildDuringAnalysisStopsWriteWithoutBlockingOtherBills() = runBlocking<Unit> {
+        val parent = save(local.copy(shopName = "示例商户"))
+        val child = save(local.copy(groupId = parent.id, shopItem = "早餐"))
+        val edited = child.copy(shopItem = "午餐")
+        FakeYiMuMcpServer().use { server ->
+            val entered = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            val job = async {
+                runCatching {
+                    pair(YiMuMcpClient(server.config()), remote, parent, mode = "auto_apply") {
+                        entered.complete(Unit)
+                        resume.await()
+                        ReviewSuggestion("餐饮", "早餐", fromRule = true)
+                    }
+                }
+            }
+            try {
+                withTimeout(5_000) {
+                    entered.await()
+                    assertTrue(YiMuMcpAPI.deleteRemoteBill(server.config(), "other").success)
+                    assertEquals(1, bills.update(edited))
+                }
+            } finally {
+                resume.complete(Unit)
+            }
+            assertTrue(job.await().exceptionOrNull() is McpException)
+            assertEquals(listOf("delete_bill"), server.calls.map { it.first })
+            assertEquals(edited, bills.queryId(child.id))
+            assertEquals(parent, bills.queryId(parent.id))
+            assertTrue(links.activeForBill(parent.id).isEmpty())
+            assertNull(db.externalBillDao().find(remote.source, remote.remoteId))
+        }
+    }
+
+    @Test fun editDuringRemoteWriteIsNotReplacedByTheConfirmedSnapshot() = runBlocking<Unit> {
+        val bill = save(local.copy(shopName = "示例商户"))
+        val edited = bill.copy(money = 21.0)
+        val key = db.externalBillDao().insert(remote)
+        val original = remote.copy(id = key)
+        FakeYiMuMcpServer().use { server ->
+            val entered = CompletableDeferred<Unit>()
+            val resume = CountDownLatch(1)
+            server.respond = { name, _ ->
+                if (name == "update_bill") {
+                    entered.complete(Unit)
+                    resume.await(10, TimeUnit.SECONDS)
+                }
+                null
+            }
+            val job = async {
+                runCatching {
+                    pair(YiMuMcpClient(server.config()), original, bill, mode = "auto_apply") {
+                        ReviewSuggestion("餐饮", "早餐", fromRule = true)
+                    }
+                }
+            }
+            try {
+                withTimeout(5_000) {
+                    entered.await()
+                    assertEquals(1, bills.update(edited))
+                }
+            } finally {
+                resume.countDown()
+            }
+            assertTrue(job.await().exceptionOrNull() is McpException)
+            assertEquals(listOf("update_bill"), server.calls.map { it.first })
+            assertEquals(original, db.externalBillDao().byId(key))
+            assertEquals(edited, bills.queryId(bill.id))
+            assertTrue(links.activeForBill(bill.id).isEmpty())
+        }
+    }
+
+    @Test fun failureToMarkSyncedRollsBackMirrorAndLinkTogether() = runBlocking<Unit> {
+        val bill = save(local.copy(shopName = "示例商户", cateName = "餐饮"))
+        val old = remote.copy(category = "餐饮")
+        val key = db.externalBillDao().insert(old)
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_sync BEFORE UPDATE OF state ON BillInfoModel BEGIN SELECT RAISE(ABORT,'stop'); END"
+        )
+        val error = runCatching { pair(null, old.copy(id = key), bill) }.exceptionOrNull()
+        assertTrue(error is android.database.sqlite.SQLiteException)
+        assertEquals(old.copy(id = key), db.externalBillDao().byId(key))
+        assertTrue(links.activeForBill(bill.id).isEmpty())
+        assertEquals(bill, bills.queryId(bill.id))
     }
 
     @Test fun ruleAndMappingRunOnCombinedContextAndNeverSendAmountOrDirection() = runBlocking<Unit> {

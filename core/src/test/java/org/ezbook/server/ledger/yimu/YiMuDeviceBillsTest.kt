@@ -5,11 +5,36 @@
 package org.ezbook.server.ledger.yimu
 
 import kotlinx.coroutines.runBlocking
+import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
 
 class YiMuDeviceBillsTest : CoreTestBase() {
+    @Test fun envelopeIsReadOnceWithoutChangingTheWireObject() {
+        val data = args("bills" to listOf(args("id" to 1)))
+        val envelope = args("structuredContent" to args("data" to data, "book_name" to "日常", "matched_count" to 1))
+        val original = envelope.deepCopy()
+        val response = McpJsonRpc.unpack(envelope)
+        assertEquals("日常", response.data.str("book_name"))
+        assertEquals(1, response.data.items("bills").size)
+        assertEquals(original, envelope)
+    }
+
+    @Test fun explicitPaginationWinsOverAmountTotals() = runBlocking {
+        FakeYiMuMcpServer().use { server ->
+            val client = YiMuMcpClient(server.config())
+            for (metadata in listOf(""""matched_count":1,"total":660""", """"total_count":1,"total":8.50""",
+                """"meta":{"pagination":{"total":1}},"total":660""",
+                """"pagination":{"has_more":false},"total":660""", """"total":8.50""")) {
+                server.nextToolResponse = """{$metadata,"bills":[{"id":12,"time":"2026-06-02 00:03","type":"expense","amount":8.50}]}"""
+                val page = client.queryBills()
+                assertEquals("12", page.bills.single().remoteId)
+                assertFalse(page.truncated)
+            }
+        }
+    }
+
     @Test fun matchedCountPagesAllRowsButOnlyNotIntoTotalExcludesMoney() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->
             fake.respond = { tool, params ->

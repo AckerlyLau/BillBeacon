@@ -20,7 +20,8 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RuleChangeAuditModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.rule.LocalRuleCompiler
-import org.ezbook.server.settings.CaptureConfigMirror
+import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.preferences.SettingsProvider
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.After
 import org.junit.Assert.*
@@ -32,7 +33,21 @@ class CaptureAgentTest : CoreTestBase() {
     private val tools by lazy { AgentToolRegistry(db, validator) }
     private val executor by lazy { RuleChangeExecutor(db, validator) }
 
-    @After fun resetMirror() = CaptureConfigMirror.install(null)
+    @After fun resetProvider() = CoreRuntime.setSettingsProvider(null)
+
+    private class CapturePrefs : SettingsProvider {
+        val values = mutableMapOf<String, String>()
+        val writes = mutableListOf<Map<String, String?>>()
+
+        override fun get(key: String) = values[key]
+
+        override fun update(values: Map<String, String?>) {
+            writes.add(values)
+            values.forEach { (key, value) ->
+                if (value == null) this.values.remove(key) else this.values[key] = value
+            }
+        }
+    }
 
     private suspend fun sample(
         value: String, matched: Boolean = false, source: String = pkg, channel: DataType = DataType.NOTICE,
@@ -301,40 +316,42 @@ class CaptureAgentTest : CoreTestBase() {
 
     @Test fun mixedProposalOnlyPublishesSelectedChangesAfterCommitAndRestoresMissingDefaults() = runBlocking<Unit> {
         db.seedDirectory()
-        val settings = db.settingDao()
-        settings.set(Setting.DATA_FILTER, "甲,乙")
-        val published = mutableListOf<Map<String, String>>()
-        CaptureConfigMirror.install { published.add(it) }
+        val prefs = CapturePrefs()
+        prefs.values[Setting.DATA_FILTER] = "甲,乙"
+        CoreRuntime.setSettingsProvider(prefs)
+        val published = prefs.writes
         val draft = plan(
             config("dataFilterWhitelist", "丙").apply { add("remove", json.toJsonTree(listOf("甲"))) },
             record(), mapOp(), config("dataFilterBlacklist", "促销"), config("listenerApps", "com.example.app"),
         )
         assertNull(draft.changes[1].impact.recognition!!.targetMatched)
-        assertEquals("甲,乙", settings.query(Setting.DATA_FILTER)!!.value)
+        assertEquals("甲,乙", prefs.get(Setting.DATA_FILTER))
         assertTrue(published.isEmpty())
         assertTrue(db.ruleDao().queryApps().isEmpty())
         assertTrue(db.ruleRows().isEmpty())
         val saved = executor.apply(draft, setOf(1, 2, 3, 4))
         assertEquals(mapOf(Setting.DATA_FILTER to "乙,丙", Setting.DATA_FILTER_BLACKLIST to "促销"), published.single())
-        assertNull(settings.query(Setting.LISTENER_APP_LIST))
-        assertEquals("促销", settings.query(Setting.DATA_FILTER_BLACKLIST)!!.value)
+        assertNull(prefs.get(Setting.LISTENER_APP_LIST))
+        assertEquals("促销", prefs.get(Setting.DATA_FILTER_BLACKLIST))
         assertEquals(1, db.ruleRows().size)
         assertEquals(listOf(pkg), db.ruleDao().queryApps())
         executor.rollback(saved.auditId)
         executor.rollback(saved.auditId)
         assertEquals(2, published.size)
         assertEquals(mapOf(Setting.DATA_FILTER to "甲,乙",
-            Setting.DATA_FILTER_BLACKLIST to DefaultData.DATA_FILTER_BLACKLIST), published.last())
-        assertEquals("甲,乙", settings.query(Setting.DATA_FILTER)!!.value)
-        assertNull(settings.query(Setting.DATA_FILTER_BLACKLIST))
+            Setting.DATA_FILTER_BLACKLIST to null), published.last())
+        assertNull(db.settingDao().query(Setting.DATA_FILTER))
+        assertEquals("甲,乙", prefs.get(Setting.DATA_FILTER))
+        assertNull(prefs.get(Setting.DATA_FILTER_BLACKLIST))
         assertTrue(db.ruleRows().isEmpty())
         assertTrue(db.ruleDao().queryApps().isEmpty())
         assertTrue(executor.history().single().undone)
     }
 
     @Test fun failedOrStaleTransactionsNeverPublishAndRollbackPreservesLaterManualEdit() = runBlocking<Unit> {
-        val values = mutableListOf<Map<String, String>>()
-        CaptureConfigMirror.install { values.add(it) }
+        val prefs = CapturePrefs()
+        CoreRuntime.setSettingsProvider(prefs)
+        val values = prefs.writes
         val note = obj("type" to "UPDATE_CAPTURE_CONFIG", "key" to "noteFormat", "value" to "【金额】")
         val draft = plan(record(), note)
         val sql = db.openHelper.writableDatabase
@@ -347,15 +364,16 @@ class CaptureAgentTest : CoreTestBase() {
         assertTrue(db.ruleDao().queryApps().isEmpty())
         assertNull(db.settingDao().query(Setting.NOTE_FORMAT))
         assertTrue(values.isEmpty())
-        db.settingDao().set(Setting.NOTE_FORMAT, "手动")
+        prefs.values[Setting.NOTE_FORMAT] = "手动"
         assertTrue(runCatching { executor.apply(draft, setOf(1, 2)) }.exceptionOrNull() is RuleValidationError)
         assertTrue(values.isEmpty())
         val saved = executor.apply(plan(record(), note), setOf(1, 2))
         assertEquals(mapOf(Setting.NOTE_FORMAT to "【金额】"), values.single())
-        db.settingDao().set(Setting.NOTE_FORMAT, "再次更新")
+        prefs.values[Setting.NOTE_FORMAT] = "再次更新"
         assertTrue(runCatching { executor.rollback(saved.auditId) }.exceptionOrNull() is RuleValidationError)
         assertEquals(listOf(pkg), db.ruleDao().queryApps())
-        assertEquals("再次更新", db.settingDao().query(Setting.NOTE_FORMAT)!!.value)
+        assertEquals("再次更新", prefs.get(Setting.NOTE_FORMAT))
+        assertNull(db.settingDao().query(Setting.NOTE_FORMAT))
         assertFalse(executor.history().single().undone)
         assertEquals(1, values.size)
     }

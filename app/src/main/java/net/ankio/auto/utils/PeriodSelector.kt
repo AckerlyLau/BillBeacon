@@ -20,7 +20,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.dialog.DateTimePickerDialog
 import net.ankio.auto.ui.utils.ToastUtils
-import java.text.SimpleDateFormat
+import org.ezbook.server.tools.LedgerTime
 import java.util.*
 
 /**
@@ -158,7 +158,6 @@ object PeriodSelector {
      * 格式化区间标题
      */
     fun formatRangeLabel(start: Long, end: Long): String {
-        val format = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        return "${format.format(Date(start))} ~ ${format.format(Date(end))}"
+        return "${LedgerTime.DATE.format(start)} ~ ${LedgerTime.DATE.format(end)}"
     }
 }

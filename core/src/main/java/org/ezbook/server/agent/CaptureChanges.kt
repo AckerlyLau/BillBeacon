@@ -14,6 +14,7 @@ import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.rule.LocalRuleSpec
 import java.util.UUID
+import org.ezbook.server.settings.SettingsStore
 
 /** 稳定的逻辑 ID 用于审计及冲突检测，绝不拿模型输入直接查询设置表。 */
 internal enum class CaptureKey(val id: Long, val field: String, val setting: String, val fallback: String) {
@@ -23,8 +24,8 @@ internal enum class CaptureKey(val id: Long, val field: String, val setting: Str
     NOTE(4, "noteFormat", Setting.NOTE_FORMAT, DefaultData.NOTE_FORMAT);
 
     suspend fun row(db: AppDatabase): RuleRow {
-        val stored = db.settingDao().query(setting)
-        return RuleRow(RuleTable.CAPTURE_CONFIG, id, field, stored?.value ?: fallback, missing = stored == null)
+        val stored = SettingsStore.read(setting, db)
+        return RuleRow(RuleTable.CAPTURE_CONFIG, id, field, stored ?: fallback, missing = stored == null)
     }
 
     companion object {

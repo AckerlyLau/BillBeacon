@@ -16,19 +16,17 @@
 package org.ezbook.server.ledger.yiyu
 
 import org.ezbook.server.ledger.ExternalLedger
-import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.UriLauncher
+import org.ezbook.server.tools.LedgerTime
 
 import android.net.Uri
 
 import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.constant.BillType
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class YiYuAdapter : ExternalLedger {
     override val capabilities = LedgerCapabilities(supportsUriFallback = true)
@@ -158,9 +156,7 @@ class YiYuAdapter : ExternalLedger {
      * 将毫秒时间戳格式化为一羽可识别的时间字符串（yyyy-MM-dd HH:mm:ss）。
      */
     private fun formatTime(timeMillis: Long): String {
-        val date = Date(timeMillis)
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        return sdf.format(date)
+        return LedgerTime.SECOND.format(timeMillis)
     }
 
     override val sleepMs = 0L

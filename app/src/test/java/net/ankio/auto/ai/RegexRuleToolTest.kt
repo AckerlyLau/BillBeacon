@@ -1,10 +1,8 @@
 package net.ankio.auto.ai
 
-import kotlinx.coroutines.runBlocking
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import okhttp3.mockwebserver.MockResponse
-import org.ezbook.server.constant.Setting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -20,15 +18,13 @@ class RegexRuleToolTest : AppServerTestBase() {
     private fun ai(content: String) = license.enqueue(MockResponse().setHeader("Content-Type", "application/json")
         .setBody("""{"choices":[{"message":{"role":"assistant","content":${com.google.gson.Gson().toJson(content)}}}]}"""))
 
-    private fun configure() = runBlocking {
-        db.settingDao().set(Setting.API_PROVIDER, "ChatGPT")
-        db.settingDao().set(Setting.API_URI, license.url("/").toString().trimEnd('/'))
+    private fun configure() {
         with(net.ankio.auto.utils.PrefManager) {
             apiProvider = "ChatGPT"
             apiUri = license.url("/").toString().trimEnd('/')
             apiKey = "k"
+            apiModel = "m"
         }
-        db.settingDao().set(Setting.API_MODEL, "m")
     }
 
     @Test fun generatesRuleAndStripsMarkdownFence() {

@@ -9,8 +9,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
 import net.ankio.auto.R
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
@@ -28,6 +26,7 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.agent.systemPrompt
 import org.ezbook.server.analysis.PromptExamples
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -303,12 +302,11 @@ class PromptEditorTest : AppServerTestBase() {
         assertEquals("", store.str(entry.key))
     }
 
-    @Test fun canonicalValuesReachPreferencesAndRoomWithoutManualFullSync() {
+    @Test fun canonicalValuesReachCoreImmediatelyWithoutRoomMirrors() {
         val prefs = app.getSharedPreferences("it", 0)
-        fun awaitRoom(key: String, expected: String) = drive {
-            withTimeout(3000) {
-                while (db.settingDao().query(key)?.value != expected) delay(10)
-            }
+        fun checkCore(key: String, expected: String) = drive {
+            assertEquals(expected, SettingUtils.getRawOrNull(key))
+            assertEquals(null, db.settingDao().query(key))
         }
         for (entry in PromptEntry.entries) {
             val type = entry.type
@@ -318,10 +316,10 @@ class PromptEditorTest : AppServerTestBase() {
                 val custom = "  按原文保留空格\n${entry.key}  "
                 store.setStr(entry.key, custom)
                 assertEquals(custom, store.str(entry.key))
-                awaitRoom(type.key, custom)
+                checkCore(type.key, custom)
                 store.setStr(entry.key, reset)
                 assertEquals("", prefs.getString(type.key, null))
-                awaitRoom(type.key, "")
+                checkCore(type.key, "")
             }
         }
     }

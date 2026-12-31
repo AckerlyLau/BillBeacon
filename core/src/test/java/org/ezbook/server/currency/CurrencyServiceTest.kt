@@ -5,6 +5,11 @@
 package org.ezbook.server.currency
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.SocketPolicy
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -19,6 +24,17 @@ import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 class CurrencyServiceTest : CoreTestBase() {
+    @Test fun cancellingInFlightStopsTheCallAndDoesNotTryOtherSources() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val provider = CurrencyRateProvider(listOf(server.url("/first").toString(), server.url("/fallback").toString()))
+            val job = launch(Dispatchers.Default) { provider.load("CNY") { true } }
+            assertEquals("/first", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            withTimeout(3_000) { job.cancelAndJoin() }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun fourthSourceHandlesUppercaseRatesAndOnlyRunsWhenEnabled() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.start(InetAddress.getByName("127.0.0.1"), 0)

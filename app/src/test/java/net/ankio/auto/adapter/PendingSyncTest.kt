@@ -62,7 +62,7 @@ class PendingSyncTest : AppServerTestBase() {
         ToastUtils.init(app)
         PrefManager.bookApp = "com.wangc.bill"
         PrefManager.autoCheckRuleUpdate = false
-        runBlocking { db.settingDao().set(org.ezbook.server.constant.Setting.AUTO_GROUP, "false") }
+        PrefManager.autoGroup = false
         val pm = shadowOf(app.packageManager)
         for (scheme in listOf("qianji", "yimu", "yyjz", "xxjz")) {
             val component = ComponentName(ledgerPackages.getValue(scheme), "pkg.$scheme.Main")
@@ -680,7 +680,7 @@ class PendingSyncTest : AppServerTestBase() {
     @Test fun duplicateBeforeMcpWritePostsReviewOnlyAndDoesNotResend() {
         val ledger = writableLedger()
         app.registerBillNotifications()
-        drive { db.settingDao().set(org.ezbook.server.constant.Setting.AUTO_GROUP, "true") }
+        PrefManager.autoGroup = true
         val now = System.currentTimeMillis()
         ledger.rows = """[{"bill_id":"R10","time":$now,"amount":18,"type":"expense","category":"其他"}]"""
         val bill = BillInfoModel(type = BillType.Expend, money = 18.0, time = now)

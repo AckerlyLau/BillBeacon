@@ -57,7 +57,6 @@ class CurrencySyncWorker(context: Context, params: WorkerParameters) : Coroutine
         }
 
         internal suspend fun refresh(force: Boolean = false): Boolean =
-            PrefManager.featureMultiCurrency && PrefManager.syncCurrencySettings() &&
-                PrefManager.featureMultiCurrency && CurrencyService.refresh(PrefManager.baseCurrency, force)
+            PrefManager.featureMultiCurrency && CurrencyService.refresh(PrefManager.baseCurrency, force)
     }
 }

@@ -14,6 +14,7 @@ import org.ezbook.server.ledger.yimu.localDate
 import org.ezbook.server.ledger.yimu.path
 import org.ezbook.server.ledger.yimu.tags
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.DayOfWeek
@@ -34,8 +35,8 @@ private suspend fun AppDatabase.directory(q: StatsQuery): ReadStats? = when (q.m
         val rows = catalog.categories[book].orEmpty().flatMap { (type, paths) ->
             val direction = if (type == BillType.Income.name) "income" else "expense"
             if (q.direction != null && direction != q.direction) emptyList() else paths.map { path ->
-                val parent = path.substringBefore(" - ").takeIf { " - " in path }
-                categoryEntry(book, direction, path.substringAfter(" - "), parent)
+                val (parent, child) = CategoryPath.split(path, direction == "income")
+                categoryEntry(book, direction, child.ifBlank { parent }, parent.takeIf { child.isNotBlank() })
             }
         }
         statRows(rows, obj("book" to book))

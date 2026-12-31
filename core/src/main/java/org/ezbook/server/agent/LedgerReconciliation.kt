@@ -13,6 +13,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.ledger.mcp.invalidResponse
+import org.ezbook.server.ledger.yimu.ReviewState
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
@@ -22,6 +23,7 @@ import org.ezbook.server.ledger.yimu.minute
 import org.ezbook.server.ledger.yimu.originRefunds
 import org.ezbook.server.ledger.yimu.path
 import org.ezbook.server.ledger.yimu.remoteContexts
+import org.ezbook.server.ledger.yimu.reviewStatus
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.roundAmount
 
@@ -57,7 +59,7 @@ private suspend fun AppDatabase.snapshot(window: Window, online: List<ExternalBi
             .filter { it.source == YIMU && (book == null || it.bookName == book) }
         else ids.flatMap { externalBillDao().findRemote(it) }
         val reviews = mirrors.filter {
-            it.belongsToEndpoint(endpointChangedAt) && (it.reviewState == "pending" || it.reviewState == "duplicate_suspected")
+            it.belongsToEndpoint(endpointChangedAt) && it.reviewStatus?.awaitingReview == true
         }
             .associateBy { it.remoteId }
         val refunds = if (online == null) emptyMap() else originRefunds(endpointChangedAt)
@@ -112,8 +114,8 @@ internal suspend fun AppDatabase.reconcile(
         }
     }
     val reviews = snapshot.reviews
-    summary.addProperty("pending", reviews.values.count { it.reviewState == "pending" })
-    summary.addProperty("duplicate_suspected", reviews.values.count { it.reviewState == "duplicate_suspected" })
+    summary.addProperty("pending", reviews.values.count { it.reviewStatus == ReviewState.PENDING })
+    summary.addProperty("duplicate_suspected", reviews.values.count { it.reviewStatus == ReviewState.DUPLICATE })
     report("pendingReviews", reviews.values.toList()) { row ->
         (remote[row.remoteId] ?: row).example().apply { addProperty("reviewState", row.reviewState) }
     }

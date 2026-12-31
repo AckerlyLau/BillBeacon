@@ -20,7 +20,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillSummaryModel
 import org.ezbook.server.db.model.CategoryStatsModel
 import org.ezbook.server.db.model.ShopStatsModel
-import java.text.SimpleDateFormat
+import org.ezbook.server.tools.LedgerTime
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -119,7 +119,6 @@ object SummaryService {
         last: PeriodData
     ): String {
         val periodDays = SummaryPeriod(startTime, endTime).days
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
         // 构建分类历史对比
         val categoryHistory = current.expenseCategories.map { curr ->
@@ -193,7 +192,7 @@ object SummaryService {
                         "merchant" to bill.shopName,
                         "item" to bill.shopItem,
                         "time" to bill.time,
-                        "date" to dateFormat.format(Date(bill.time)),
+                        "date" to LedgerTime.DATE.format(bill.time),
                         "hour" to calendar.get(Calendar.HOUR_OF_DAY)
                     )
                 }

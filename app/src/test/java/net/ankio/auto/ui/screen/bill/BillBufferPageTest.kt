@@ -19,7 +19,6 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.google.gson.Gson
-import kotlinx.coroutines.runBlocking
 import net.ankio.auto.BuildConfig
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AssetsMapAPI
@@ -48,7 +47,6 @@ import org.ezbook.server.analysis.SimilarBill
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AppDataModel
@@ -96,7 +94,7 @@ class BillBufferPageTest : AppServerTestBase() {
         }
         PrefManager.yimuMcpSilentWrite = true
         PrefManager.yimuMcpFallbackUri = false
-        runBlocking { db.settingDao().set(Setting.AUTO_GROUP, "false") }
+        PrefManager.autoGroup = false
     }
 
     private fun bill(state: BillState, error: String = "", source: Long = 0, time: Long = now) = drive {
@@ -1061,7 +1059,6 @@ class BillBufferPageTest : AppServerTestBase() {
         vm.toggleMulti()
         vm.toggleAll()
         val rows = vm.entries
-        drive { PrefManager.drainForTest() }
         val unavailable = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) = error("unavailable")
@@ -1087,7 +1084,6 @@ class BillBufferPageTest : AppServerTestBase() {
         val category = review()
         BillNotification.showReview(app, duplicate = false)
         postSyncNotices()
-        drive { PrefManager.drainForTest() }
         // 临时打开失败后恢复原库，通过页面重试核对两个队列仍在。
         val unavailable = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
             .addCallback(object : RoomDatabase.Callback() {
@@ -1112,7 +1108,7 @@ class BillBufferPageTest : AppServerTestBase() {
     @Test @Config(qualifiers = "zh-rCN-w390dp-h840dp-xxhdpi")
     fun duplicateBeforeInsertOpensPendingRouteAndBlocksRepeatSubmission() {
         PrefManager.yimuAutoMergeLevel = "off"
-        runBlocking { db.settingDao().set(Setting.AUTO_GROUP, "true") }
+        PrefManager.autoGroup = true
         val pending = bill(BillState.Wait2Edit)
         server.rows = """[{"bill_id":"R1","time":$now,"amount":20,"type":"expense","category":"Other"}]"""
         val page = BillPage()

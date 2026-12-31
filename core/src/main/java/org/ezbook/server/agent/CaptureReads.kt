@@ -8,7 +8,7 @@ import com.google.gson.JsonObject
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.ledger.yimu.reviewData
+import org.ezbook.server.ledger.yimu.reviewPayload
 import org.ezbook.server.ledger.yimu.tags
 import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.tools.DataConvert
@@ -99,34 +99,24 @@ internal class CaptureReads(private val db: AppDatabase, private val privacy: Ag
         val bills = db.billInfoDao()
         val waiting = bills.loadBuffer(Long.MAX_VALUE).associateBy { it.id }.toMutableMap()
         val reviews = db.externalBillDao().pending().map { row ->
-            val patch = row.reviewData()
-            fun primitive(key: String) = patch[key]?.takeIf { it.isJsonPrimitive }?.asString
-            // 已合并但分类尚待确认时，本地识别行可能已过期；与缓冲区一样从留存的本地侧提取摘要。
-            val audit = patch["mergeAudit"]?.takeIf { it.isJsonObject }?.asJsonObject
-            val linked = audit?.get("localBillId")?.takeIf { it.isJsonPrimitive }?.asString
-            val id = (primitive("localBillId") ?: linked)?.toLongOrNull()?.takeIf { it > 0 }
+            val patch = row.reviewPayload()
+            val audit = patch.mergeAudit
+            val id = (patch.localBillId ?: audit?.localBillId)?.takeIf { it > 0 }
             val local = id?.let { waiting.remove(it) ?: bills.queryId(it) }
-            val original = if (audit != null && linked != null) {
-                val localWon = audit["winnerSide"]?.takeIf { it.isJsonPrimitive }?.asString == "local"
-                audit[if (localWon) "winnerSnapshot" else "loserSnapshot"]
-            } else patch["originalLocal"]
-            val localSummary = local?.summary() ?: original?.takeIf { it.isJsonObject }?.let {
-                runCatching { json.fromJson(it, BillInfoModel::class.java).summary() }.getOrNull()
+            val original = when (audit?.winnerSide) {
+                "local" -> audit.winnerSnapshot
+                "remote" -> audit.loserSnapshot
+                else -> patch.originalLocal
             }
-            val suggested = JsonObject()
-            for (key in listOf("type", "category", "sub_category", "book", "account")) {
-                primitive(key)?.let { suggested.addProperty(key, it) }
-            }
-            patch["tags"]?.takeIf { it.isJsonArray }?.asJsonArray?.let { tags ->
-                val labels = tags.mapNotNull { it.takeIf { t -> t.isJsonPrimitive }?.asString }
-                suggested.add("tags", json.toJsonTree(privacy.tags(labels).take(20)))
-            }
+            val localSummary = (local ?: original)?.summary()
+            val suggested = patch.fields.json()
+            if (patch.tags.isNotEmpty()) suggested.add("tags", json.toJsonTree(privacy.tags(patch.tags).take(20)))
             val remote = obj("remoteId" to privacy.reference(row.remoteId), "type" to row.type, "amount" to row.money,
                 "currency" to row.currency, "time" to row.time, "book" to row.bookName,
                 "category" to row.category, "sub_category" to row.subCategory, "account" to row.account,
                 "toAccount" to row.toAccount, "remark" to row.remark, "tags" to privacy.tags(row.tags()).take(20))
             obj("externalBillId" to row.id, "reviewState" to row.reviewState, "localBillId" to id,
-                "appDataId" to primitive("appDataId")?.toLongOrNull(), "recommended" to primitive("recommended"),
+                "appDataId" to patch.appDataId, "recommended" to patch.recommended,
                 "suggestedPatch" to suggested, "remote" to remote, "local" to localSummary)
         }
         return reviews + waiting.values.map { it.summary() }

@@ -9,20 +9,20 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.atomic.AtomicLong
 import net.ankio.auto.BuildConfig
-import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.http.api.LogAPI
 import net.ankio.auto.utils.DateUtils
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.LogLevel
 import org.ezbook.server.db.model.LogModel
 import org.ezbook.server.log.BaseLogger
+import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.tools.LedgerTime
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileWriter
-import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 日志工具类，支持写入核心日志库和按需导出到本地文件。
@@ -146,7 +146,7 @@ object Logger : BaseLogger() {
      * @return 系统信息字符串
      */
     private fun generateSystemInfo(drops: Long, truncated: Int): String {
-        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        val timestamp = LedgerTime.SECOND.format()
         val appVersion = "${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
         val androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         val deviceInfo = "${Build.BRAND} ${Build.MODEL}"
@@ -197,7 +197,7 @@ object Logger : BaseLogger() {
         cleanLogDir(context)
         val dir = File(context.cacheDir, LOG_DIR)
         if (!dir.exists()) dir.mkdirs()
-        val date = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault()).format(Date())
+        val date = LedgerTime.FILE.format()
         val file = File(dir, "BillBeacon_$date.log")
 
         BufferedWriter(FileWriter(file, false)).use { writer ->

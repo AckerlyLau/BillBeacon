@@ -16,10 +16,11 @@
 package org.ezbook.server.ledger.xiaoxin
 
 import org.ezbook.server.ledger.ExternalLedger
-import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.UriLauncher
+import org.ezbook.server.tools.LedgerTime
 
 import android.net.Uri
 
@@ -28,9 +29,6 @@ import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.db.model.BillInfoModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 小星记账适配器
@@ -214,9 +212,7 @@ class XiaoXinAdapter : ExternalLedger {
      * 格式化时间为小星记账要求的格式
      */
     private fun formatTime(timeMillis: Long): String {
-        val date = Date(timeMillis)
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        return sdf.format(date)
+        return LedgerTime.SECOND.format(timeMillis)
     }
 
     override val sleepMs = 0L

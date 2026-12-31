@@ -19,9 +19,10 @@ import androidx.room.withTransaction
 import org.ezbook.server.analysis.resolveBookByNameOrDefault
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
-import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BookNameModel
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.settings.SettingsStore
 
 object BookNameAPI {
     suspend fun list(ensureDefault: Boolean = true): List<BookNameModel> = coreCall(emptyList()) {
@@ -68,7 +69,7 @@ object BookNameAPI {
         }
     }
 
-    /** 返回修改前的账本名，供宿主同步当前默认账本偏好。 */
+    /** 返回修改前的账本名，并在重命名成功后更新默认账本偏好。 */
     suspend fun update(book: BookNameModel): String {
         val db = Db.get()
         return db.withTransaction {
@@ -82,7 +83,7 @@ object BookNameAPI {
             current.icon = book.icon
             check(dao.update(current) == 1)
             if (previous != title && SettingUtils.bookName() == previous) {
-                db.settingDao().set(Setting.DEFAULT_BOOK_NAME, title)
+                SettingsStore.write(Setting.DEFAULT_BOOK_NAME, title, db)
             }
             previous
         }

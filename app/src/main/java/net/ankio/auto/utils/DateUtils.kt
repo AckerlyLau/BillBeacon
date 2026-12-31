@@ -15,13 +15,15 @@
 
 package net.ankio.auto.utils
 
+import org.ezbook.server.tools.LedgerTime
 import android.content.Context
 import net.ankio.auto.R
-import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 
 /**
  * 格式化时间工具类
@@ -31,10 +33,10 @@ object DateUtils {
 
     fun dateToStamp(dateString: String, format: String): Long {
         return try {
-            val simpleDateFormat = SimpleDateFormat(format, Locale.getDefault())
-            simpleDateFormat.timeZone = TimeZone.getDefault()
-            val date = simpleDateFormat.parse(dateString)
-            date?.time ?: System.currentTimeMillis()
+            val parsed = DateTimeFormatter.ofPattern(format, Locale.getDefault()).parse(dateString)
+            val time = parsed.query(java.time.temporal.TemporalQueries.localTime()) ?: LocalTime.MIDNIGHT
+            val zone = parsed.query(java.time.temporal.TemporalQueries.zone()) ?: ZoneId.systemDefault()
+            LocalDate.from(parsed).atTime(time).atZone(zone).toInstant().toEpochMilli()
         } catch (e: Exception) {
             System.currentTimeMillis()
         }
@@ -45,13 +47,12 @@ object DateUtils {
         time: Long,
         format: String,
     ): String {
-        val simpleDateFormat = SimpleDateFormat(format, Locale.getDefault())
-        val date = Date(time)
-        return simpleDateFormat.format(date)
+        return DateTimeFormatter.ofPattern(format, Locale.getDefault())
+            .format(java.time.Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
     }
 
     fun stampToDate(time: Long): String {
-        return stampToDate(time, "yyyy-MM-dd HH:mm:ss")
+        return LedgerTime.SECOND.format(time)
     }
 
     fun twoMonthsLater(): Long {

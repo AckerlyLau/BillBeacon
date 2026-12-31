@@ -19,6 +19,15 @@ interface ExternalBillDao {
     @Query("SELECT * FROM external_bill WHERE source='yimu_mcp' AND remoteId IN (:ids)")
     suspend fun findRemote(ids: List<String>): List<ExternalBillModel>
 
+    @Insert
+    suspend fun insertAll(rows: List<ExternalBillModel>)
+
+    @Update
+    suspend fun updateAll(rows: List<ExternalBillModel>)
+
+    @Query("DELETE FROM external_bill WHERE source='yimu_mcp' AND id IN (:ids)")
+    suspend fun deleteMirrors(ids: List<Long>)
+
     @Transaction
     suspend fun upsert(row: ExternalBillModel): Long {
         val old = find(row.source, row.remoteId) ?: return insert(row)

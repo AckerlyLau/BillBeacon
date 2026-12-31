@@ -7,12 +7,12 @@ package org.ezbook.server.agent
 import androidx.room.withTransaction
 import com.google.gson.JsonObject
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.mcp.McpException
+import org.ezbook.server.ledger.yimu.YiMuBillLocks
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
@@ -21,7 +21,6 @@ import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.fingerprint
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.ledger.yimu.removeRemote
-import org.ezbook.server.ledger.yimu.reviewGate
 
 class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter {
     override val ledgerName = "一木记账"
@@ -76,8 +75,8 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
     }
 
     private suspend fun <T> checked(
-        confirmed: LedgerConfirmation, action: suspend (YiMuMcpClient) -> T,
-    ): T = reviewGate.withLock {
+        confirmed: LedgerConfirmation, ids: List<String>, action: suspend (YiMuMcpClient) -> T,
+    ): T = YiMuBillLocks.run(remoteIds = ids) {
         try {
             action(YiMuConnection.client(config).forSync {
                 confirmed.ensureCurrent()
@@ -101,7 +100,9 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
         }
     }
 
-    override suspend fun execute(confirmed: LedgerConfirmation, preview: WritePreview): WriteReceipt = checked(confirmed) { client ->
+    override suspend fun execute(
+        confirmed: LedgerConfirmation, preview: WritePreview,
+    ): WriteReceipt = checked(confirmed, preview.operation.ids) { client ->
         val db = confirmed.db
         val op = preview.operation
         val rows = try {
@@ -130,7 +131,9 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
             is LedgerOperation.Undo -> {
                 // 独立日志提案没有本机快照，只按明确返回的账单号回读。日志号绝不当作账单号。
                 val ids = client.undoWrite(op.logId).remoteIds
-                val refreshed = ids.count { refreshAfterUndo(db, client, it) }
+                val refreshed = YiMuBillLocks.run(remoteIds = ids) {
+                    ids.count { refreshAfterUndo(db, client, it) }
+                }
                 return@checked WriteReceipt(message = if (refreshed > 0 && refreshed == ids.size) {
                     "已撤销写入"
                 } else "已撤销写入，离线缓存待刷新")
@@ -158,33 +161,35 @@ class YiMuMcpLedgerAdapter(private val config: YiMuMcpConfig) : McpLedgerAdapter
         return true
     }
 
-    override suspend fun undo(confirmed: LedgerConfirmation, token: UndoToken) = checked(confirmed) { client ->
-        val db = confirmed.db
+    override suspend fun undo(confirmed: LedgerConfirmation, token: UndoToken) {
         val receipt = token as Receipt
         val ids = receipt.created + receipt.before.map { it.remoteId }
-        if (ids.any { db.refundMatchDao().hasActiveLink(0, it, config.endpointChangedAt) }) changed()
-        val result = client.undoWrite(receipt.logId)
-        if (receipt.deleted) {
-            // 一木恢复删单会重新分配编号。没有明确新号时等待下次拉取，绝不复活旧号。
-            val id = result.remoteIds.filterNot { it in ids }.singleOrNull() ?: return@checked
-            val restored = receipt.before.single().copy(id = 0, remoteId = id, syncedAt = System.currentTimeMillis())
+        checked(confirmed, ids) { client ->
+            val db = confirmed.db
+            if (ids.any { db.refundMatchDao().hasActiveLink(0, it, config.endpointChangedAt) }) changed()
+            val result = client.undoWrite(receipt.logId)
+            if (receipt.deleted) {
+                // 一木恢复删单会重新分配编号。没有明确新号时等待下次拉取，绝不复活旧号。
+                val id = result.remoteIds.filterNot { it in ids }.singleOrNull() ?: return@checked
+                val restored = receipt.before.single().copy(id = 0, remoteId = id, syncedAt = System.currentTimeMillis())
+                withContext(NonCancellable) {
+                    db.withTransaction {
+                        db.externalBillDao().upsert(restored)
+                        receipt.links.forEach {
+                            db.mcpWriteAuditDao().insert(it.copy(id = 0, remoteBillId = id))
+                        }
+                        YiMuSyncBatch.mirrorChanged(id)
+                    }
+                }
+                return@checked
+            }
             withContext(NonCancellable) {
                 db.withTransaction {
-                    db.externalBillDao().upsert(restored)
-                    receipt.links.forEach {
-                        db.mcpWriteAuditDao().insert(it.copy(id = 0, remoteBillId = id))
+                    receipt.created.forEach { removeRemote(it, config.endpointChangedAt) }
+                    receipt.before.forEach {
+                        db.externalBillDao().upsert(it.copy(id = 0, syncedAt = System.currentTimeMillis()))
+                        YiMuSyncBatch.mirrorChanged(it.remoteId)
                     }
-                    YiMuSyncBatch.mirrorChanged(id)
-                }
-            }
-            return@checked
-        }
-        withContext(NonCancellable) {
-            db.withTransaction {
-                receipt.created.forEach { removeRemote(it, config.endpointChangedAt) }
-                receipt.before.forEach {
-                    db.externalBillDao().upsert(it.copy(id = 0, syncedAt = System.currentTimeMillis()))
-                    YiMuSyncBatch.mirrorChanged(it.remoteId)
                 }
             }
         }

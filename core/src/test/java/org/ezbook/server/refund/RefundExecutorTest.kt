@@ -1,6 +1,10 @@
 package org.ezbook.server.refund
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -8,13 +12,15 @@ import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-
+import org.ezbook.server.ledger.yimu.YiMuLedgerReader
 import org.ezbook.server.ledger.yimu.args
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.ledger.yimu.str
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class RefundExecutorTest : CoreTestBase() {
     private val origin = ExternalBillModel(source = "yimu_mcp", remoteId = "O1", money = 60.0, time = 1700000000000,
@@ -23,6 +29,40 @@ class RefundExecutorTest : CoreTestBase() {
         accountNameFrom = "钱包", extendData = origin.remoteId)
 
     private suspend fun balance() = db.externalBillDao().find(origin.source, origin.remoteId)!!.refundedAmount
+
+    @Test fun refundReservesOriginThroughConfirmationAndInvalidatesMonthlyReport() = runBlocking<Unit> {
+        db.externalBillDao().insert(origin)
+        FakeYiMuMcpServer().use { fake ->
+            val config = fake.config().copy(refundStrategy = "strategy_a")
+            val reader = YiMuLedgerReader(config)
+            assertNotNull(reader.monthlyStatsOrNull(2023, 11))
+            fake.refundOrigin = origin
+            val entered = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            fake.respond = { name, _ ->
+                if (name == "update_bill") {
+                    entered.complete(Unit)
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                null
+            }
+            val first = async { YiMuMcpAPI.executeRefund(refund, config) }
+            val deletion = try {
+                withTimeout(5_000) { entered.await() }
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    YiMuMcpAPI.deleteRemoteBill(config, origin.remoteId)
+                }
+            } finally {
+                release.countDown()
+            }
+            assertTrue(first.await().success)
+            assertFalse(deletion.await().success)
+            assertEquals(refund.money, balance(), 0.0)
+            assertEquals(listOf("get_time_stats", "query_bills", "update_bill", "set_bill_tags"), fake.calls.map { it.first })
+            fake.redirect = true
+            assertNull(reader.monthlyStatsOrNull(2023, 11))
+        }
+    }
 
     @Test fun unlinkedForeignRefundUsesRecordedRateOnceAndRejectsMissingRate() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { fake ->

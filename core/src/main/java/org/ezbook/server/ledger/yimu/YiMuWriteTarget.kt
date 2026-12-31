@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpJsonRpc
+import org.ezbook.server.ledger.mcp.McpToolResponse
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.ledger.mcp.jsonBool
 import org.ezbook.server.ledger.mcp.jsonInt
@@ -14,7 +15,7 @@ internal class YiMuWriteTarget(
     private val action: String,
 ) {
     companion object {
-        fun verifier(params: JsonObject, action: String = "update_bill"): (JsonObject) -> Unit =
+        fun verifier(params: JsonObject, action: String = "update_bill"): (McpToolResponse) -> Unit =
             { YiMuWriteTarget(params, action).check(it) }
 
         private val billKeys = setOf("billid", "remoteid", "remotebillid", "targetbillid", "targetid", "updatedid", "deletedid")
@@ -43,17 +44,21 @@ internal class YiMuWriteTarget(
         private set
 
     fun check(root: JsonObject) {
-        val parts = McpJsonRpc.envelopes(root)
+        McpJsonRpc.unpack(root, ::check)
+    }
+
+    fun check(response: McpToolResponse) {
+        val parts = response.envelopes
         val groups = parts.flatMap { listOfNotNull(it["results"], it["data"], it["bills"], it[operation]) }
             .filter { it.isJsonArray }.map { it.asJsonArray }
-        val rows = groups.flatten().filter { it.isJsonObject }.flatMap { McpJsonRpc.envelopes(it.asJsonObject) }
+        val rows = groups.flatten().filter { it.isJsonObject }.flatMap { McpJsonRpc.envelopeParts(it.asJsonObject, writing = true) }
         // 先核对目标，避免把针对别的账单的 NOT_FOUND 用来解除当前关联。
         if (targets.isNotEmpty()) for (obj in parts + rows) {
             obj.billId()?.let { if (it !in targets) mismatch() }
             for (ids in obj.idLists()) if (ids.size != targets.size || ids.toSet() != targets) mismatch()
             if (action == "set_bill_tags" || params.has("tags")) checkTags(obj.field("after"))
         }
-        val confirmed = checkOutcome(root, parts, rows)
+        val confirmed = checkOutcome(parts, rows)
         // 没有唯一的可撤销日志号时，只确认原写入，不提供撤销凭证。
         val receipts = parts.flatMap { obj ->
             listOfNotNull(obj["write_log_id"], obj["writeLogId"]).filterNot { it.isJsonNull }
@@ -103,7 +108,7 @@ internal class YiMuWriteTarget(
         }.distinct()
     }
 
-    private fun checkOutcome(root: JsonObject, parts: List<JsonObject>, rows: List<JsonObject>): Boolean {
+    private fun checkOutcome(parts: List<JsonObject>, rows: List<JsonObject>): Boolean {
         val all = parts + rows
         var rejected = all.any(McpJsonRpc::isRejected)
         var success = false
@@ -134,7 +139,7 @@ internal class YiMuWriteTarget(
             if (operation != "added" && !success && !receipt && parts.any { it.has("status") }) unclear()
             return success
         }
-        McpJsonRpc.toolFailure(root, writing = true, parts = all, conflict = success || receipt, targets = targets)
+        McpJsonRpc.toolFailure(parts.first(), writing = true, parts = all, conflict = success || receipt, targets = targets)
     }
 
     // update_bill 也会返回实际改动的字段名，此数组既非目标编号，也不表示修改笔数。

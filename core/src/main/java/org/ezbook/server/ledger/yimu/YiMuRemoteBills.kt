@@ -251,12 +251,11 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
             val row = mirrors.byId(id) ?: changedBill()
             val localId = row.duplicateLocalId()
             if (options.isCurrent?.invoke() == false || !row.belongsToEndpoint(config.endpointChangedAt) ||
-                row.source != "yimu_mcp" || row.reviewState != "duplicate_suspected" ||
+                row.source != "yimu_mcp" || row.reviewStatus != ReviewState.DUPLICATE ||
                 !row.sameDecision(snapshot.remote) || localId?.let { db.billInfoDao().queryId(it) } != snapshot.local
             ) changedBill()
-            val data = row.reviewData().evidence()
-            data.addProperty("ignoredLocalBillId", localId)
-            mirrors.update(row.withReviewData(data, "ignored"))
+            val data = row.reviewPayload().evidence().copy(ignoredLocalBillId = localId)
+            mirrors.update(row.withReviewData(data, ReviewState.IGNORED))
             YiMuSyncBatch.mirrorChanged(row.remoteId)
             success(row.remoteId)
         }
@@ -268,7 +267,7 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
     ) = attempt {
         val row = mirrors.byId(id)?.takeIf {
             it.belongsToEndpoint(config.endpointChangedAt) && it.source == "yimu_mcp" &&
-                it.reviewState == "duplicate_suspected" && it.remoteId.isNotBlank()
+                it.reviewStatus == ReviewState.DUPLICATE && it.remoteId.isNotBlank()
         } ?: return@attempt failed("该复核项已处理或不存在")
         val localId = row.duplicateLocalId()
         val local = localId?.let { db.billInfoDao().queryId(it) }
@@ -276,22 +275,45 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
         val shown = snapshot?.remote ?: row
         if (snapshot != null && (!shown.belongsToEndpoint(config.endpointChangedAt) ||
                 !row.sameDecision(shown) || local != snapshot.local)) changedBill()
-        val correction = if (resolution == DuplicateResolution.KEEP_REMOTE)
-            shown.correction(editedBill, options.featureAssetManage) else null
         if (!row.sameReview(shown)) changedBill()
-        val remote = row.remoteId
-        val commit = local != null && local.state != BillState.Synced
-        // 先修复待提交父单，再创建编辑副本。写回的汇率属于本次版本，不能误判为并发修改。
+
+        // 写回的汇率属于本次版本，先修复待提交父单，再创建编辑副本。
         val usesLocal = resolution == DuplicateResolution.KEEP_BOTH || resolution == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
-        if (commit && usesLocal && !CurrencyService.ensureRate(local, SettingUtils.baseCurrency())) {
-            return@attempt failed(CurrencyService.MISSING_RATE)
+        if (usesLocal && local != null && local.state != BillState.Synced &&
+            !CurrencyService.ensureRate(local, SettingUtils.baseCurrency())
+        ) return@attempt failed(CurrencyService.MISSING_RATE)
+        val decision = Resolution(row, localId, local, options, editedBill, resolution)
+        when (resolution) {
+            DuplicateResolution.KEEP_REMOTE -> decision.keepRemote()
+            DuplicateResolution.KEEP_BOTH -> decision.keepBoth(prepareForSync, launcher)
+            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> decision.updateWithLocal()
+            DuplicateResolution.DISCARD_BOTH -> discardBoth(row, local, options, snapshot)
         }
-        val selected = if (usesLocal) local?.withEdits(editedBill) else local
-        suspend fun current() = options.isCurrent?.invoke() != false &&
-            mirrors.byId(id)?.let { it.sameDecision(row) && it.belongsToEndpoint(config.endpointChangedAt) &&
+    }
+
+    /** 一次决议只持有本次展示的快照和副本。各分支共用写前核验和同一套归档事务。 */
+    private inner class Resolution(
+        val row: ExternalBillModel,
+        val localId: Long?,
+        val local: BillInfoModel?,
+        val options: LedgerSyncOptions,
+        val editedBill: BillInfoModel?,
+        val resolution: DuplicateResolution,
+    ) {
+        private val commit = local != null && local.state != BillState.Synced
+        private val remote = row.remoteId
+        private val selected = when (resolution) {
+            DuplicateResolution.KEEP_BOTH, DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> local?.withEdits(editedBill)
+            else -> local
+        }
+        private val correction = if (resolution == DuplicateResolution.KEEP_REMOTE)
+            row.correction(editedBill, options.featureAssetManage) else null
+
+        private suspend fun current() = options.isCurrent?.invoke() != false &&
+            mirrors.byId(row.id)?.let { it.sameDecision(row) && it.belongsToEndpoint(config.endpointChangedAt) &&
                 (correction == null || it.sameReview(row)) } == true &&
             localId?.let { db.billInfoDao().queryId(it) } == local
-        suspend fun correct(
+        private suspend fun correct(
             target: ExternalBillModel, input: BillInput? = target.correction(editedBill, options.featureAssetManage),
         ) {
             if (input == null) return
@@ -300,106 +322,110 @@ internal class YiMuRemoteBills(private val config: YiMuMcpConfig) {
                 checked.updateLinkedBill(target.remoteId, 0, input, options.featureAssetManage, target)
             }
         }
-        val result = when (resolution) {
-            DuplicateResolution.DISCARD_BOTH -> return@attempt discardBoth(row, local, options, snapshot)
-            DuplicateResolution.KEEP_REMOTE -> {
-                val confirmed = verified(YiMuConnection.client(config), row)
-                if (!current()) changedBill()
-                correct(confirmed, correction)
-                success(remote)
-            }
-            DuplicateResolution.KEEP_BOTH -> {
-                if (!commit) {
-                    val own = local?.let { links.activeForBill(it.id, config.endpointChangedAt).firstOrNull()?.remoteBillId }
-                    if (selected != local && own != null) correct(YiMuConnection.client(config).originalForUpdate(own))
-                    success(own ?: remote)
-                }
-                // 用户明确确认了新增。与手动远端编辑相同，只用 MCP，不把调起 URI 当作复核成功。
-                else {
-                    val source = requireNotNull(selected)
-                    val send = prepareForSync?.invoke(source) ?: source.copy().apply {
-                        if (!options.featureFee) fee = 0.0
-                        if (!options.featureAssetManage) {
-                            accountNameFrom = ""
-                            accountNameTo = ""
-                            if (type == BillType.Transfer) type = BillType.Expend
-                        }
-                    }
-                    YiMuAdapter { config.copy(silentWrite = true, fallbackUri = false) }.syncBill(
-                        send, options.copy(skipDuplicateCheck = true, isCurrent = ::current,
-                            receiptIdFilter = ReceiptIdFilter(source)), launcher,
-                    )
-                }
-            }
-            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL -> {
-                if (local == null) return@attempt failed("本地账单不存在，无法更新一木")
-                requireNotNull(selected)
-                val client = YiMuConnection.client(config).forSync(::current, ReceiptIdFilter(local))
-                val existing = links.activeForBill(local.id, config.endpointChangedAt).firstOrNull()?.remoteBillId
-                if (existing != null && existing != remote) {
-                    // 哨兵撞上两笔已分别存在的一木账单。先确定要保留的原单仍在，再仅移除冗余单。
-                    if (commit || links.wasAdded(remote, config.endpointChangedAt)) changedBill()
-                    val previous = mirrors.find("yimu_mcp", existing)?.takeIf { it.belongsToEndpoint(config.endpointChangedAt) }
-                    val retained = if (previous != null) verified(client, previous)
-                        else client.readOne(existing).mergeRemote(null, endpointChangedAt = config.endpointChangedAt) ?: changedBill()
-                    if (!retained.matchesLinkedBill(local) || retained.refundedAmount > 0 ||
-                        db.refundMatchDao().hasActiveLink(0, existing, config.endpointChangedAt)
-                    ) changedBill()
-                    // 有修正时先核实待删单，再改保留单。删除前最后一次回读不能被其他请求隔开。
-                    if (selected != local) {
-                        verified(client, row)
-                        correct(retained)
-                    }
-                    val target = verified(client, row)
-                    if (target.refundedAmount > 0 || db.refundMatchDao().hasActiveLink(0, remote, config.endpointChangedAt) ||
-                        links.wasAdded(remote, config.endpointChangedAt) ||
-                        links.activeForBill(local.id, config.endpointChangedAt).none { it.remoteBillId == existing }
-                    ) changedBill()
-                    client.forSync { current() && mirrors.byId(id)?.sameReview(row) == true }.deleteBill(remote)
-                    withContext(NonCancellable) {
-                        db.withTransaction {
-                            val winner = if (selected == local) retained else mirrors.find("yimu_mcp", existing) ?: retained
-                            mirrors.upsert(winner.archiveResolution(row, local, selected, resolution))
-                            YiMuSyncBatch.mirrorChanged(existing)
-                        }
-                    }
-                    return@attempt success(existing)
-                }
-                val confirmed = verified(client, row)
-                val input = selected.editInput().forTarget(selected, confirmed, SettingUtils.baseCurrency())
-                val desired = input.copy(tags = (confirmed.tagNames() + input.tags).distinct())
-                client.reviewWrite(remote) {
-                    client.updateLinkedBill(remote, local.id, desired, options.featureAssetManage, confirmed)
-                }
-                success(remote)
-            }
+
+        suspend fun keepRemote(): LedgerSyncResult {
+            val confirmed = verified(YiMuConnection.client(config), row)
+            if (!current()) changedBill()
+            correct(confirmed, correction)
+            return archive(success(remote))
         }
-        if (!result.success) return@attempt result
-        val applied = resolution == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
-        val archived = withContext(NonCancellable) {
-            db.withTransaction {
-                if (options.isCurrent?.invoke() == false) return@withTransaction false
-                YiMuEndpoint.checkCurrent(config.endpointChangedAt)
-                val latest = mirrors.byId(id) ?: return@withTransaction false
-                if (!latest.sameDecision(row) || !latest.belongsToEndpoint(config.endpointChangedAt) ||
-                    localId?.let { db.billInfoDao().queryId(it) } != local
-                ) return@withTransaction false
-                if (local != null && (commit || applied) && resolution != DuplicateResolution.KEEP_BOTH) {
-                    // 保留或更新已有原单只建立关联，不能在下一次拉取时被误判为本机新增。
-                    linkBill(local.id, remote, "link", config.endpointChangedAt)
-                }
-                if (commit) {
-                    val final = if (resolution == DuplicateResolution.KEEP_REMOTE) local else requireNotNull(selected)
-                    if (final != local) db.billInfoDao().update(final)
-                    db.billInfoDao().updateStatus(local.id, BillState.Synced)
-                }
-                mirrors.update(latest.archiveResolution(row, local, selected, resolution))
-                YiMuSyncBatch.mirrorChanged(remote)
-                true
+
+        suspend fun keepBoth(prepareForSync: ((BillInfoModel) -> BillInfoModel)?, launcher: UriLauncher): LedgerSyncResult {
+            if (!commit) {
+                val own = local?.let { links.activeForBill(it.id, config.endpointChangedAt).firstOrNull()?.remoteBillId }
+                if (selected != local && own != null) correct(YiMuConnection.client(config).originalForUpdate(own))
+                return archive(success(own ?: remote))
             }
+            // 用户明确确认了新增。只用 MCP，不把调起 URI 当作复核成功。
+            val source = requireNotNull(selected)
+            val send = prepareForSync?.invoke(source) ?: source.copy().apply {
+                if (!options.featureFee) fee = 0.0
+                if (!options.featureAssetManage) {
+                    accountNameFrom = ""
+                    accountNameTo = ""
+                    if (type == BillType.Transfer) type = BillType.Expend
+                }
+            }
+            val result = YiMuAdapter { config.copy(silentWrite = true, fallbackUri = false) }.syncBill(
+                send, options.copy(skipDuplicateCheck = true, isCurrent = ::current,
+                    receiptIdFilter = ReceiptIdFilter(source)), launcher,
+            )
+            return if (result.success) archive(result) else result
         }
-        if (!archived) return@attempt failed("账单已变更，请刷新后核对")
-        if (commit) BillExportSignal.notifyCommitted()
-        result
+
+        suspend fun updateWithLocal(): LedgerSyncResult {
+            if (local == null || selected == null) return failed("本地账单不存在，无法更新一木")
+            val client = YiMuConnection.client(config).forSync(::current, ReceiptIdFilter(local))
+            val existing = links.activeForBill(local.id, config.endpointChangedAt).firstOrNull()?.remoteBillId
+            if (existing != null && existing != remote) return removeDuplicate(client, existing, local)
+            val confirmed = verified(client, row)
+            val input = selected.editInput().forTarget(selected, confirmed, SettingUtils.baseCurrency())
+            val desired = input.copy(tags = (confirmed.tagNames() + input.tags).distinct())
+            client.reviewWrite(remote) {
+                client.updateLinkedBill(remote, local.id, desired, options.featureAssetManage, confirmed)
+            }
+            return archive(success(remote))
+        }
+
+        private suspend fun removeDuplicate(
+            client: YiMuMcpClient, existing: String, local: BillInfoModel,
+        ): LedgerSyncResult {
+            // 哨兵撞上两笔已分别存在的一木账单。先确定要保留的原单仍在，再仅移除冗余单。
+            if (commit || links.wasAdded(remote, config.endpointChangedAt)) changedBill()
+            val previous = mirrors.find("yimu_mcp", existing)?.takeIf { it.belongsToEndpoint(config.endpointChangedAt) }
+            val retained = if (previous != null) verified(client, previous)
+                else client.readOne(existing).mergeRemote(null, endpointChangedAt = config.endpointChangedAt) ?: changedBill()
+            if (!retained.matchesLinkedBill(local) || retained.refundedAmount > 0 ||
+                db.refundMatchDao().hasActiveLink(0, existing, config.endpointChangedAt)
+            ) changedBill()
+            // 有修正时先核实待删单，再改保留单。删除前最后一次回读不能被其他请求隔开。
+            if (selected != local) {
+                verified(client, row)
+                correct(retained)
+            }
+            val target = verified(client, row)
+            if (target.refundedAmount > 0 || db.refundMatchDao().hasActiveLink(0, remote, config.endpointChangedAt) ||
+                links.wasAdded(remote, config.endpointChangedAt) ||
+                links.activeForBill(local.id, config.endpointChangedAt).none { it.remoteBillId == existing }
+            ) changedBill()
+            client.forSync { current() && mirrors.byId(row.id)?.sameReview(row) == true }.deleteBill(remote)
+            withContext(NonCancellable) {
+                db.withTransaction {
+                    val winner = if (selected == local) retained else mirrors.find("yimu_mcp", existing) ?: retained
+                    mirrors.upsert(winner.archiveResolution(row, local, selected, resolution))
+                    YiMuSyncBatch.mirrorChanged(existing)
+                }
+            }
+            return success(existing)
+        }
+
+        private suspend fun archive(result: LedgerSyncResult): LedgerSyncResult {
+            val applied = resolution == DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL
+            val archived = withContext(NonCancellable) {
+                db.withTransaction {
+                    if (options.isCurrent?.invoke() == false) return@withTransaction false
+                    YiMuEndpoint.checkCurrent(config.endpointChangedAt)
+                    val latest = mirrors.byId(row.id) ?: return@withTransaction false
+                    if (!latest.sameDecision(row) || !latest.belongsToEndpoint(config.endpointChangedAt) ||
+                        localId?.let { db.billInfoDao().queryId(it) } != local
+                    ) return@withTransaction false
+                    if (local != null && (commit || applied) && resolution != DuplicateResolution.KEEP_BOTH) {
+                        // 保留或更新已有原单只建立关联，不能在下一次拉取时被误判为本机新增。
+                        linkBill(local.id, remote, "link", config.endpointChangedAt)
+                    }
+                    if (local != null && commit) {
+                        val final = if (resolution == DuplicateResolution.KEEP_REMOTE) local else requireNotNull(selected)
+                        if (final != local) db.billInfoDao().update(final)
+                        db.billInfoDao().updateStatus(local.id, BillState.Synced)
+                    }
+                    mirrors.update(latest.archiveResolution(row, local, selected, resolution))
+                    YiMuSyncBatch.mirrorChanged(remote)
+                    true
+                }
+            }
+            if (!archived) return failed("账单已变更，请刷新后核对")
+            if (commit) BillExportSignal.notifyCommitted()
+            return result
+        }
     }
 }

@@ -164,7 +164,6 @@ object RuleUpdateHelper {
                     applyPack(distDir, updateModel.version)
 
                     stage = R.string.rule_version_failed
-                    PrefManager.ruleVersion = updateModel.version
                     PrefManager.ruleUpdate = updateModel.date
                     withMain { ToastUtils.info(R.string.update_success) }
                 }.onFailure {

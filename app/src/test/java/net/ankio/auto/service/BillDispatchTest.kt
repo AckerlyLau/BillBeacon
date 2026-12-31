@@ -21,7 +21,6 @@ import org.ezbook.server.analysis.BillMerger
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
-import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.intent.BillInfoIntent
 import org.junit.After
@@ -83,7 +82,7 @@ class BillDispatchTest : AppServerTestBase() {
     @Test fun backgroundAutoBillPostsResultAfterMcpReceiptWithPopupsOff() {
         PrefManager.manualSync = false
         PrefManager.yimuMcpSilentWrite = true
-        drive { db.settingDao().set(Setting.AUTO_GROUP, "false") }
+        PrefManager.autoGroup = false
         val server = LedgerTestServer(license)
         server.reply = """{"success":true,"bill_id":"R80"}"""
         val manager = app.getSystemService(NotificationManager::class.java)

@@ -116,7 +116,6 @@ class YiMuMcpPage : PrefsPage() {
 
     private fun sync() = perform("catalog") {
         val result = YiMuMcpAPI.syncCatalog(PrefManager.yimuConfig())
-        PrefManager.defaultBook = result.defaultBook
         ToastUtils.info(getString(R.string.yimu_sync_ok, result.books, result.categories, result.accounts, result.tags))
     }
 

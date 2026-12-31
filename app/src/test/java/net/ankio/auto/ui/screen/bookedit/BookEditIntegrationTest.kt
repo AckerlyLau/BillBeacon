@@ -26,7 +26,7 @@ import java.nio.ByteBuffer
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class BookEditIntegrationTest : AppServerTestBase() {
-    @Test fun defaultRenameUpdatesBothStoresAndOtherRenamesDoNotSwitchBooks() = drive {
+    @Test fun defaultRenameUpdatesLivePreferenceAndOtherRenamesDoNotSwitchBooks() = drive {
         val repository = BookEditRepository.Default
         PrefManager.defaultBook = "公用"
         repository.add(BookNameModel().apply { name = "公用" })
@@ -35,7 +35,8 @@ class BookEditIntegrationTest : AppServerTestBase() {
         repository.update(book.apply { name = "家庭" })
         repository.update(BookNameAPI.getBook("旅行").apply { name = "差旅" })
         assertEquals("家庭", PrefManager.defaultBook)
-        assertEquals("家庭", db.settingDao().query(Setting.DEFAULT_BOOK_NAME)?.value)
+        assertEquals("家庭", org.ezbook.server.settings.SettingUtils.bookName())
+        assertEquals(null, db.settingDao().query(Setting.DEFAULT_BOOK_NAME))
         assertEquals(book.id, BookNameAPI.getDefaultBook().id)
     }
 

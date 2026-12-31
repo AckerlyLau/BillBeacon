@@ -5,7 +5,7 @@ import kotlinx.coroutines.withContext
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.db.Db
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.dao.CategorySample
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryModel
@@ -90,7 +90,7 @@ object SimilarBillMatcher {
 
 /** 同一份脱敏样本既用于模型请求，也用于详情页。历史不包含账户字段和原始通知。 */
 internal suspend fun classifyWithHistory(
-    tool: CategoryTool, processor: CategoryProcessor, bill: BillInfoModel, dataType: DataType,
+    db: AppDatabase, tool: CategoryTool, processor: CategoryProcessor, bill: BillInfoModel, dataType: DataType,
     categories: List<CategoryModel>, original: ExternalBillModel? = null,
     localId: Long = bill.id, remoteId: String = original?.remoteId.orEmpty(),
     localCategory: String = "", yimuCategory: String = "", extra: List<String> = emptyList(),
@@ -104,7 +104,7 @@ internal suspend fun classifyWithHistory(
         bill.shopItem, bill.remark, original?.location.orEmpty(),
         bill.channel.ifBlank { if (original != null) "MCP" else bill.app })
     val endpoint = SimilarBillMatcher.historyEndpoint()
-    val rows = if (categories.isEmpty()) emptyList() else Db.get().categoryDao().samples(
+    val rows = if (categories.isEmpty()) emptyList() else db.categoryDao().samples(
         if (direction == BillType.Income) "income" else "expense", direction.name, bill.time, remoteId, localId,
         includeYiMu = endpoint != null, endpointChangedAt = endpoint ?: 0L,
     )

@@ -15,7 +15,7 @@ import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
-import org.ezbook.server.settings.CaptureConfigMirror
+import org.ezbook.server.settings.SettingsStore
 
 /** 只由确认按钮调用。工具注册表没有对该执行器的引用。 */
 class RuleChangeExecutor(
@@ -100,16 +100,18 @@ class RuleChangeExecutor(
         }
     }
 
-    /** Room 成功后再同步实际变更的采集键。只串行提交与发布，不在持锁时试跑或联网。 */
-    private suspend fun <T> commit(write: suspend () -> Pair<T, List<RuleRow>>): T = CaptureConfigMirror.serialized {
+    /** 由 Room 的提交顺序串行化应用与撤销。所有规则和审计语句成功后才一次写入采集偏好。 */
+    private suspend fun <T> commit(write: suspend () -> Pair<T, List<RuleRow>>): T {
         currentCoroutineContext().ensureActive()
-        withContext(NonCancellable) {
-            val (result, changed) = db.withTransaction { write() }
-            val values = changed.filter { it.table == RuleTable.CAPTURE_CONFIG }.associate {
-                CaptureKey.parse(it.name).setting to it.mapName
+        return withContext(NonCancellable) {
+            db.withTransaction {
+                val (result, changed) = write()
+                val values = changed.filter { it.table == RuleTable.CAPTURE_CONFIG }.associate { row ->
+                    CaptureKey.parse(row.name).setting to if (row.missing) null else row.mapName
+                }
+                SettingsStore.write(values, db)
+                result
             }
-            if (values.isNotEmpty()) CaptureConfigMirror.publish(values)
-            result
         }
     }
 

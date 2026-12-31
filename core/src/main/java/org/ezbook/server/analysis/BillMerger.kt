@@ -15,6 +15,7 @@
 
 package org.ezbook.server.analysis
 
+import org.ezbook.server.tools.LedgerTime
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.*
 
@@ -25,9 +26,6 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.log.ServerLog
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 账单合并器
@@ -419,9 +417,7 @@ object BillMerger {
      */
     private fun formatTime(timeMillis: Long): String {
         return try {
-            val date = Date(timeMillis)
-            val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-            sdf.format(date)
+            LedgerTime.SECOND.format(timeMillis)
         } catch (e: Exception) {
             ServerLog.e("格式化时间失败")
             ""

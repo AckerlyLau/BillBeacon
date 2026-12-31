@@ -49,8 +49,10 @@ import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import okhttp3.mockwebserver.MockResponse
+import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -451,7 +453,6 @@ class SettingsLifecycleTest : AppServerTestBase() {
         PrefManager.saveAiProfile(AiModelProfile("base", "Test", AiProtocol.OPENAI_CHAT,
             license.url("/stable/v1").toString(), "active"), "saved")
         PrefManager.featureAiAvailable = true
-        drive { PrefManager.syncAllToBackend() }
         val vm = AiViewModel()
         drive { withTimeout(5000) { while (vm.isLoading) delay(10) } }
         assertEquals(AiProtocol.OPENAI_CHAT.id, vm.provider)
@@ -468,11 +469,11 @@ class SettingsLifecycleTest : AppServerTestBase() {
         assertEquals("saved", PrefManager.apiKey)
     }
 
-    @Test fun clearRestartsRuleDiscoveryAndResynchronizesAnEmptyVersion() {
+    @Test fun clearRestartsRuleDiscoveryWithAnEmptyVersion() {
         PrefManager.ruleVersion = "v1.2.3"
         PrefManager.ruleUpdate = "date"
-        drive { PrefManager.syncAllToBackend() }
-        assertEquals("v1.2.3", drive { db.settingDao().query(Setting.RULE_VERSION)?.value })
+        assertEquals("v1.2.3", drive { SettingUtils.ruleVersion() })
+        assertNull(drive { db.settingDao().query(Setting.RULE_VERSION) })
         val keys = listOf("throttle:pref_sync", "rule_version")
         keys.forEach { CacheManager.putStringForever(it, "cached") }
         val page = SystemPreferencePage()
@@ -480,8 +481,10 @@ class SettingsLifecycleTest : AppServerTestBase() {
         keys.forEach { assertNull(CacheManager.getString(it)) }
         assertEquals("", PrefManager.ruleVersion)
         assertEquals("", PrefManager.ruleUpdate)
-        drive { PrefManager.syncAllToBackend() }
-        assertEquals("", drive { Db.get().settingDao().query(Setting.RULE_VERSION)?.value })
+        assertEquals("", drive { SettingUtils.getRawOrNull(Setting.RULE_VERSION) })
+        assertEquals(DefaultData.RULE_VERSION,
+            drive { SettingUtils.ruleVersion() })
+        assertNull(drive { Db.get().settingDao().query(Setting.RULE_VERSION) })
     }
 
     @Test fun languageFollowsSystemAfterExplicitSelection() {

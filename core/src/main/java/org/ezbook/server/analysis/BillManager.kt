@@ -15,67 +15,84 @@
 
 package org.ezbook.server.analysis
 
-import org.ezbook.server.tools.*
-
-import android.content.Context
+import androidx.room.withTransaction
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.constant.BillState
+import org.ezbook.server.db.AppDatabase
+import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.log.ServerLog
+import org.ezbook.server.models.BillResultModel
+import org.ezbook.server.tools.roundAmount
 
-/**
- * 账单管理器
- *
- * 职责：协调转账识别、去重识别和账单管理三个模块
- *
- * 处理流程：
- * 1. 优先检查转账识别（如果启用）
- * 2. 然后检查重复账单（如果启用）
- * 3. 提供备注生成功能
- */
-object BillManager {
+/** 识别与落库之间的本地去重边界。一个父单只有最终提交时才会看到新渠道。 */
+internal class BillManager(private val db: AppDatabase) {
+    private data class Match(val original: BillInfoModel, val transfer: Boolean)
 
-    /**
-     * 账单去重和转账识别的主入口
-     *
-     * 处理流程：
-     * 1. 优先检查转账识别（如果启用）
-     * 2. 然后检查重复账单（如果启用）
-     *
-     * @param billInfoModel 当前账单
-     * @return 返回匹配到的父账单，如果没有匹配则返回null
-     *         注意：返回的父账单分类信息已被清空，需要调用方重新分类
-     */
-    suspend fun groupBillInfo(billInfoModel: BillInfoModel): BillInfoModel? {
-        ServerLog.d("账单处理：开始，id=${billInfoModel.id}, type=${billInfoModel.type}")
+    private suspend fun find(bill: BillInfoModel): Match? =
+        TransferRecognizer.recognize(bill, db)?.let { Match(it, transfer = true) }
+            ?: DuplicateDetector.find(bill, db)?.let { Match(it, transfer = false) }
 
-        var current = billInfoModel
-        // 优先检查转账识别
-        val transferBill = TransferRecognizer.recognize(current)
-        if (transferBill != null) {
-            ServerLog.d("账单处理：识别到转账账单，parentId=${transferBill.id}, currentId=${current.id}")
-            TransferRecognizer.process(current, transferBill)
-            current = transferBill
-            return current
+    suspend fun save(
+        bill: BillInfoModel,
+        source: AppDataModel,
+        categorizeParent: suspend (BillInfoModel) -> Unit,
+    ): BillResultModel {
+        bill.money = bill.money.roundAmount()
+        bill.fee = bill.fee.roundAmount()
+
+        // 首次无匹配时，在同一短事务直接保存独立单。并发到达的第二个渠道必然能看到它。
+        val match = deduplicationMutex.withLock {
+            db.withTransaction {
+                val candidate = find(bill)
+                if (candidate == null) insert(bill, source)
+                candidate
+            }
+        } ?: return BillResultModel(bill)
+
+        val child = bill.copy()
+        val parent = match.original.copy()
+        val assets = db.assetsDao().load()
+        if (match.transfer) TransferRecognizer.merge(child, parent, assets)
+        else BillMerger.mergeBillData(child, parent, assets)
+        if (needsRecategorize(parent, child)) categorizeParent(parent)
+        parent.ruleName = "由多个账单合并生成"
+        parent.money = parent.money.roundAmount()
+        parent.fee = parent.fee.roundAmount()
+
+        return deduplicationMutex.withLock {
+            db.withTransaction {
+                val dao = db.billInfoDao()
+                if (dao.queryId(parent.id) != match.original) {
+                    // 分类期间父单被编辑、删除、同步或再次合并。保留原始单侧信息，交给用户确认。
+                    bill.auto = false
+                    insert(bill, source)
+                    BillResultModel(bill)
+                } else {
+                    check(dao.update(parent) == 1)
+                    insert(child, source, parent)
+                    BillResultModel(child, parent)
+                }
+            }
         }
-
-        // 检查重复账单
-        val duplicateBill = DuplicateDetector.detect(current)
-        if (duplicateBill != null) {
-            ServerLog.d("账单处理：识别到重复账单，parentId=${duplicateBill.id}, currentId=${current.id}")
-            return duplicateBill
-        }
-
-        ServerLog.d("账单处理：未匹配到重复或转账账单")
-        return null
     }
 
-    /**
-     * 获取备注
-     * 
-     * @param billInfoModel 账单信息
-     * @param context 上下文
-     * @return 格式化后的备注字符串
-     */
-    suspend fun getRemark(billInfoModel: BillInfoModel, context: Context): String {
-        return BillMerger.getRemark(billInfoModel, context)
+    private suspend fun insert(bill: BillInfoModel, source: AppDataModel, parent: BillInfoModel? = null) {
+        bill.groupId = parent?.id ?: -1L
+        bill.state = when (parent?.state) {
+            null -> BillState.Wait2Edit
+            BillState.Synced -> BillState.Synced
+            else -> BillState.Edited
+        }
+        bill.id = db.billInfoDao().insert(bill)
+        db.dataDao().update(source)
+    }
+
+    private companion object {
+        val deduplicationMutex = Mutex()
     }
 }
+
+/** 独立单已完成分类；已同步或手动确认的父单保留原值。 */
+internal fun needsRecategorize(finalBill: BillInfoModel, categorized: BillInfoModel): Boolean =
+    finalBill !== categorized && !BillMerger.isUserLocked(finalBill)

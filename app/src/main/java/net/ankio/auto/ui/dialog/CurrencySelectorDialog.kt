@@ -22,7 +22,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.ankio.auto.ui.api.ComposeSheetDialog
 import net.ankio.auto.ui.screen.currencyselect.CurrencySelector
 import net.ankio.auto.ui.screen.currencyselect.CurrencySelectorState
-import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.constant.Currency
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.analysis.CurrencyService
@@ -54,7 +53,7 @@ class CurrencySelectorDialog internal constructor(context: Context) : ComposeShe
     }
 }
 
-/** 同步的是设置镜像，汇率表仍由 CurrencyService 决定是否需要更新。 */
+/** CurrencyService 直接读取当前开关，按需刷新汇率。 */
 internal suspend fun loadCurrencyChoices(base: String) = withTimeoutOrNull(30_000L) {
-    if (PrefManager.syncCurrencySettings()) CurrencyService.getModels(base) else null
+    CurrencyService.getModels(base)
 }

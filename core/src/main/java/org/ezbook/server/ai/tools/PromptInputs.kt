@@ -15,6 +15,7 @@
 
 package org.ezbook.server.ai.tools
 
+import org.ezbook.server.tools.LedgerTime
 import com.google.gson.Gson
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
@@ -42,7 +43,7 @@ $rawDataBlock
     }
 
     private fun formatReferenceTime(t: Long): String =
-        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).format(java.util.Date(t))
+        LedgerTime.SECOND.format(t)
 
     fun asset(app: String, billType: BillType, asset1: String, asset2: String, assetsNames: String): String {
         val data = Gson().toJson(hashMapOf("asset1" to asset1, "asset2" to asset2))
@@ -99,5 +100,5 @@ Input:
         """.trimIndent()
 
     private fun fmtDay(t: Long): String =
-        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).format(java.util.Date(t))
+        LedgerTime.DATE.format(t)
 }

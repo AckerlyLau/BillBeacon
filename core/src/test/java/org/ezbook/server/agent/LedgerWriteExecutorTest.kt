@@ -63,6 +63,14 @@ class LedgerWriteExecutorTest : CoreTestBase() {
         }
     }
 
+    @Test fun categoryOnlyPatchKeepsHyphenatedIncomeName() {
+        val update = obj("action" to "update_bill", "id" to 12, "category" to "兼职-日结")
+        val operation = obj("operations" to listOf(update)).operations().single()
+        val edited = operation.edited(ExternalBillModel(type = "income", category = "其他"))
+        assertEquals("兼职-日结", edited.category)
+        assertEquals("", edited.subCategory)
+    }
+
     @Test fun newLocalBillsAndTransfersUseTheConfiguredBaseCurrency() = runBlocking {
         db.settingDao().set(Setting.SETTING_BASE_CURRENCY, "EUR")
         val plan = plan(batch, transfer)

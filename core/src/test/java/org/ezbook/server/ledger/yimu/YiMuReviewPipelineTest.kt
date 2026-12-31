@@ -52,8 +52,8 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             // 先证明规则确实命中，防止分类脚本未执行也被当成无差异。
             val control = rows.first().copy(category = "其他", subCategory = "")
             val patch = reviewRules(control).changes(control)
-            assertEquals("食品餐饮", patch.str("category"))
-            assertEquals("午餐", patch.str("sub_category"))
+            assertEquals("食品餐饮", patch.fields.category)
+            assertEquals("午餐", patch.fields.subCategory)
             for (bill in rows) {
                 val saved = pipe.process(bill)!!
                 assertEquals("reviewed", saved.reviewState)
@@ -132,7 +132,7 @@ class YiMuReviewPipelineTest : CoreTestBase() {
             assertTrue(source > 0L)
             val trace = patch.remove("categoryTrace").asJsonObject
             assertEquals("交通", trace.str("result"))
-            assertEquals(remote.reviewBaseline(), patch.remove("baseline"))
+            assertEquals(remote.reviewFields().json(), patch.remove("baseline"))
             assertEquals("""{"category":"交通","tags":["新"]}""", patch.toString())
             fake.refundOrigin = remote
             YiMuMcpAPI.applyReview(fake.config(), row.id)

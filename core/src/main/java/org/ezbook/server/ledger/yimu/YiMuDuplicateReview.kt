@@ -1,7 +1,5 @@
 package org.ezbook.server.ledger.yimu
 
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.DedupCandidate
 import org.ezbook.server.analysis.DuplicateDetector
@@ -16,21 +14,16 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.mcp.McpException
-import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 import kotlin.math.abs
 
-internal fun ExternalBillModel.duplicateLocalId(): Long? = runCatching {
-    JsonParser.parseString(suggestedPatchJson).asJsonObject["localBillId"].asLong.takeIf { it > 0 }
-}.getOrNull()
+internal fun ExternalBillModel.duplicateLocalId() = reviewPayload().localBillId?.takeIf { it > 0 }
 
-internal fun ExternalBillModel.reviewSourceId(): Long? = runCatching {
-    JsonParser.parseString(suggestedPatchJson).asJsonObject["appDataId"]?.asLong
-}.getOrNull()
+internal fun ExternalBillModel.reviewSourceId() = reviewPayload().appDataId
 
 internal suspend fun pendingDuplicate(localId: Long, endpointChangedAt: Long) = Db.get().externalBillDao().pending().any {
-    it.belongsToEndpoint(endpointChangedAt) && it.reviewState == "duplicate_suspected" && it.duplicateLocalId() == localId
+    it.belongsToEndpoint(endpointChangedAt) && it.reviewStatus == ReviewState.DUPLICATE && it.duplicateLocalId() == localId
 }
 
 internal suspend fun duplicateWindow() = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
@@ -74,14 +67,14 @@ internal suspend fun findDuplicateLocal(
     val db = Db.get()
     val sources = if (linked.isEmpty()) emptyList() else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId), endpointChangedAt)
     // 已有关联能确定交易身份。方向发生变化时优先核对这对，避免再认领一笔同额反向交易。
-    if (remote.reviewState !in setOf("applied", "ignored")) {
+    if (remote.reviewStatus?.closed != true) {
         for ((_, prior) in sources) {
             val known = prior.toDedupCandidate(base) ?: continue
             if (!known.direction.sameYiMuDirection(candidate.direction)) return prior
         }
     }
     val bills = db.billInfoDao().getBillsByTimeRange(remote.time - search, remote.time + search)
-    val ignored = remote.reviewData()["ignoredLocalBillId"]?.takeUnless { it.isJsonNull }?.asLong
+    val ignored = remote.reviewPayload().ignoredLocalBillId
     var conflict: BillInfoModel? = null
     for (bill in bills.sortedBy { abs(it.time - remote.time) }) {
         if (bill.id == ignored || bill.id in linked || (bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank())) continue
@@ -146,14 +139,14 @@ internal suspend fun checkBeforeInsert(
     }
     val row = matched ?: return null
     if (YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().activeForBill(bill.id, config.endpointChangedAt).isNotEmpty()) changedBill()
-    if (row.reviewState == "duplicate_suspected") {
+    if (row.reviewStatus == ReviewState.DUPLICATE) {
         if (row.duplicateLocalId() == bill.id) return duplicateResult()
         throw McpException(McpException.Kind.TOOL, "一木账单已有其他待复核项，请先在账单缓冲区处理")
     }
     if (source == null || source.groupId != -1L || source != db.billInfoDao().queryId(bill.id)) changedBill()
     val saved = reconcilePair(client, row, source, "pre_insert", config.mergeLevel,
         allowWrite = config.silentWrite, mode = config.reviewMode).row
-    return if (saved.reviewState == "duplicate_suspected") duplicateResult()
+    return if (saved.reviewStatus == ReviewState.DUPLICATE) duplicateResult()
         else LedgerSyncResult(true, LedgerChannel.MCP, saved.remoteId)
 }
 
@@ -163,19 +156,21 @@ internal suspend fun saveDuplicate(
     val base = SettingUtils.baseCurrency()
     val local = requireNotNull(bill.toDedupCandidate(base))
     val recommended = DuplicateDetector.recommendSide(requireNotNull(remote.toDedupCandidate(base)), local)
-    val patch = args(
-        "localBillId" to bill.id, "origin" to origin, "recommended" to recommended,
-        "originalLocal" to bill.localSnapshot(),
-        "time" to minute(bill.time), "amount" to local.baseAmount, "type" to bill.type.name,
-        "category" to bill.cateName, "book" to bill.bookName, "tags" to bill.getTagList(),
-        "account" to bill.accountNameFrom.ifBlank { bill.accountNameTo }, "toAccount" to bill.accountNameTo,
-        "remark" to bill.remark, "shopName" to bill.shopName, "shopItem" to bill.shopItem,
+    val patch = ExternalReviewPayload(
+        localBillId = bill.id, matchingSource = origin, recommended = recommended,
+        originalLocal = bill.localSnapshot(), time = minute(bill.time), amount = local.baseAmount,
+        fields = ReviewFields(
+            type = bill.type.name, category = bill.cateName, book = bill.bookName,
+            account = bill.accountNameFrom.ifBlank { bill.accountNameTo },
+        ),
+        tags = bill.getTagList(), toAccount = bill.accountNameTo,
+        remark = bill.remark, shopName = bill.shopName, shopItem = bill.shopItem,
     )
-    return saveReview(remote, "duplicate_suspected", patch, trace)
+    return saveReview(remote, ReviewState.DUPLICATE, patch, trace)
 }
 
 /** 只能由调用者的 Room 事务调用。远端来源与本地识别来源分别保留，防止覆盖。 */
-internal suspend fun reviewSource(row: ExternalBillModel, state: String): Long {
+internal suspend fun reviewSource(row: ExternalBillModel, state: ReviewState): Long {
     val db = Db.get()
     // 复核升级到疑重、自动合并或用户确认时，沿用首次采集的一木原文。
     val prior = row.reviewSourceId()?.let { db.dataDao().byId(it) }?.takeIf { it.app == "com.wangc.bill" }
@@ -189,30 +184,32 @@ internal suspend fun reviewSource(row: ExternalBillModel, state: String): Long {
             "location" to row.location, "time" to row.time, "currency" to row.currency).toString()
         match = true
     }
-    source.rule = if (state == "duplicate_suspected") "一木·疑似重复" else "一木·分类复核"
+    source.rule = if (state == ReviewState.DUPLICATE) "一木·疑似重复" else "一木·分类复核"
     if (prior == null) return db.dataDao().insert(source)
     db.dataDao().update(source)
     return prior.id
 }
 
 internal suspend fun saveReview(
-    row: ExternalBillModel, state: String, patch: JsonObject, decision: CategoryTrace? = null,
+    row: ExternalBillModel, state: ReviewState, patch: ExternalReviewPayload, decision: CategoryTrace? = null,
 ): ExternalBillModel {
     val sourceId = reviewSource(row, state)
-    if (state == "pending") patch.add("baseline", row.reviewBaseline())
-    patch.addProperty("appDataId", sourceId)
-    if (state == "duplicate_suspected") {
-        // 人工更新原单和更新标签可能分两次成功，后续重试也必须能解释被覆盖前的原单。
-        val trace = row.reviewTrace() ?: CategoryTrace(originalCategory = row.path(), result = row.path())
-        patch.add("categoryTrace", McpJsonRpc.gson.toJsonTree(decision ?: trace))
-        patch.add("originalRemote", McpJsonRpc.gson.toJsonTree(row.remoteSnapshot(trace, sourceId)))
+    val payload = when (state) {
+        ReviewState.PENDING -> patch.copy(baseline = row.reviewFields())
+        ReviewState.DUPLICATE -> {
+            // 更新原单和标签可能分两次成功，保留首次复核时的原始账单。
+            val trace = row.reviewTrace() ?: CategoryTrace(originalCategory = row.path(), result = row.path())
+            patch.copy(categoryTrace = decision ?: trace, originalRemote = row.remoteSnapshot(trace, sourceId))
+        }
+        else -> patch
     }
-    val review = row.copy(origin = "external_auto", reviewState = state, suggestedPatchJson = patch.toString())
+    val review = row.copy(origin = ExternalBillOrigin.EXTERNAL_AUTO.value, reviewState = state.value,
+        suggestedPatchJson = payload.copy(appDataId = sourceId).encode())
     return review.copy(id = Db.get().externalBillDao().upsert(review))
 }
 
 internal suspend fun notifyReview(row: ExternalBillModel) {
-    if (row.reviewState == "pending" || row.reviewState == "duplicate_suspected") {
+    if (row.reviewStatus?.awaitingReview == true) {
         runCatchingExceptCancel { YiMuReviewPipeline.onPending?.invoke(row) }
     }
 }

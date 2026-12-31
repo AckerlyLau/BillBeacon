@@ -30,7 +30,6 @@ import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.BookIconResolver
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
-import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.ai.tools.BookIconTool
 import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.db.model.BookNameModel
@@ -45,13 +44,7 @@ interface BookEditRepository {
         override suspend fun add(book: BookNameModel) = BookNameAPI.add(book)
         override suspend fun suggestIcons(name: String) = BookIconTool.suggest(name)
         override suspend fun update(book: BookNameModel) {
-            // 数据库提交后即使页面退出，也应完成宿主的默认账本名称同步。
-            withContext(NonCancellable) {
-                val previous = BookNameAPI.update(book)
-                if (previous != book.name && previous == PrefManager.defaultBook) {
-                    PrefManager.defaultBook = book.name
-                }
-            }
+            withContext(NonCancellable) { BookNameAPI.update(book) }
         }
     }
 }

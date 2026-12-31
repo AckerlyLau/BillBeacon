@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,9 +28,9 @@ import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.autoApp
-import net.ankio.auto.service.BillNotification
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
+import net.ankio.auto.service.BillNotification
 import net.ankio.auto.ui.models.OrderGroup
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
@@ -41,8 +40,11 @@ import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.yimu.LedgerBillView
 import org.ezbook.server.ledger.yimu.RemoteBillRef
+import org.ezbook.server.ledger.yimu.ReviewState
 import org.ezbook.server.ledger.yimu.YiMuLedgerReader
+import org.ezbook.server.ledger.yimu.reviewStatus
 import org.ezbook.server.tools.runCatchingExceptCancel
+import java.util.Calendar
 
 data class PendingBill(val bill: BillInfoModel, val duplicate: Boolean)
 
@@ -80,7 +82,7 @@ interface BillRepository {
         override suspend fun uncommitted(): List<PendingBill> {
             val bills = BillAPI.uncommitted()
             if (bills.isEmpty()) return emptyList()
-            val duplicates = YiMuMcpAPI.pendingReviews(PrefManager.yimuConfig().endpointChangedAt).filter { it.reviewState == "duplicate_suspected" }
+            val duplicates = YiMuMcpAPI.pendingReviews(PrefManager.yimuConfig().endpointChangedAt).filter { it.reviewStatus == ReviewState.DUPLICATE }
                 .mapNotNull { it.reviewPatch()?.localBillId }.toSet()
             return bills.map { PendingBill(it, it.id in duplicates) }
         }

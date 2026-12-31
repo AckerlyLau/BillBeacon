@@ -9,6 +9,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.ExternalLedger
@@ -19,13 +20,14 @@ import org.ezbook.server.ledger.yimu.path
 import org.ezbook.server.ledger.yimu.tags
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.BillExportSignal
+import org.ezbook.server.tools.CategoryPath
 
 private fun LedgerOperation.newBills(base: String): List<BillInfoModel> = when (this) {
     is LedgerOperation.Add -> bills.map { input ->
         BillInfoModel(
-            type = if (input.type == "expense") BillType.Expend else BillType.Income,
+            type = requireNotNull(YiMuBillType.from(input.type)).local,
             money = input.amount, currency = base, time = input.time, accountNameFrom = input.account,
-            cateName = listOf(input.category, input.subCategory).filter(String::isNotBlank).joinToString(" - "),
+            cateName = CategoryPath.join(input.category, input.subCategory),
             remark = input.remark, state = BillState.Synced,
         ).apply {
             if (input.book.isNotBlank()) bookName = input.book

@@ -42,16 +42,19 @@ class CurrencySyncWorkerTest : AppServerTestBase() {
         assertFalse(drive { CurrencySyncWorker.refresh(force = true) })
     }
 
-    @Test fun selectorSynchronizesDeviceSwitchAndBaseBeforeReadingCachedRates() = drive {
+    @Test fun selectorReadsSwitchAndBaseImmediatelyWithoutRoomCopies() = drive {
         app.getSharedPreferences("it", 0).edit().putBoolean(Setting.SETTING_CURRENCY_MANAGER, true)
             .putString(Setting.SETTING_BASE_CURRENCY, "USD").commit()
         val json = """{"baseCurrency":"USD","day":"${LocalDate.now()}","updatedAt":${System.currentTimeMillis()},"rates":{"EUR":1.15}}"""
         db.settingDao().set("currency_rates_USD", json)
-        assertFalse(SettingUtils.featureMultiCurrency())
-        val rates = requireNotNull(loadCurrencyChoices("USD"))
-        assertEquals(1.15, rates.getValue("EUR").rate, 0.0)
         assertTrue(SettingUtils.featureMultiCurrency())
         assertEquals("USD", SettingUtils.baseCurrency())
+        assertNull(db.settingDao().query(Setting.SETTING_CURRENCY_MANAGER))
+        val rates = requireNotNull(loadCurrencyChoices("USD"))
+        assertEquals(1.15, rates.getValue("EUR").rate, 0.0)
+        assertNull(db.settingDao().query(Setting.SETTING_BASE_CURRENCY))
+        PrefManager.baseCurrency = "EUR"
+        assertEquals("EUR", SettingUtils.baseCurrency())
     }
 
     @Test fun freshDailyTableDoesNotNeedAnUpdateOnResume() = drive {

@@ -7,6 +7,7 @@ import android.provider.Telephony
 import android.text.SpannableString
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.runBlocking
+import net.ankio.auto.http.api.SettingAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.service.overlay.OverlayHostContext
 import net.ankio.auto.service.overlay.OverlayLifecycleOwner
@@ -16,6 +17,7 @@ import net.ankio.auto.ui.screen.intro.IntroViewModel
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.SystemUtils.findLifecycleOwner
 import org.ezbook.server.constant.Setting
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,11 +53,15 @@ class CustomKeepAliveTest : AppServerTestBase() {
     }
 
     @Test
-    fun fullSyncUsesOneBatchAndIgnoresLegacyModeKeys() = runBlocking {
+    fun runtimeUsesPreferencesDirectlyAndIgnoresLegacyModeKeys() = runBlocking {
         app.getSharedPreferences("it", Context.MODE_PRIVATE).edit()
             .putString("key_framework", "legacy").putString("framework", "obsolete").commit()
-        assertTrue(PrefManager.syncAllToBackend())
-        val body = net.ankio.auto.http.api.SettingAPI.list().associate { it.key to it.value }
+        PrefManager.autoGroup = false
+        assertFalse(SettingUtils.autoGroup())
+        PrefManager.autoGroup = true
+        assertTrue(SettingUtils.autoGroup())
+        assertEquals("absent", SettingAPI.get("key_framework", "absent"))
+        val body = SettingAPI.list().associate { it.key to it.value }
         val expected = setOf(
             Setting.RULE_VERSION, Setting.LANDSCAPE_DND, Setting.AUTO_GROUP, Setting.AUTO_GROUP_TIME_THRESHOLD,
             Setting.AUTO_TRANSFER_RECOGNITION, Setting.AUTO_TRANSFER_TIME_THRESHOLD, Setting.AI_BILL_RECOGNITION,
@@ -69,8 +75,8 @@ class CustomKeepAliveTest : AppServerTestBase() {
             Setting.AI_AGENT_EXTRA_PROMPT,
             Setting.AI_MONTHLY_SUMMARY, Setting.RULE_MATCH_INCLUDE_DISABLED, Setting.DEBUG_MODE,
         )
-        assertEquals(expected, body.keys)
-        assertTrue(body.isNotEmpty() && Setting.DEBUG_MODE in body)
+        assertTrue(expected.none { it in body })
+        assertTrue(db.settingDao().keys().none { it in expected })
         assertFalse("framework" in body)
         assertFalse("key_framework" in body)
         assertFalse(Setting.BOOK_APP_ID in body || Setting.API_KEY in body || Setting.AI_PROFILE_KEYS in body)

@@ -31,13 +31,11 @@ import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.analysis.StatisticsService
 import org.ezbook.server.analysis.PeriodFigures
 import org.ezbook.server.tools.roundAmount
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import org.ezbook.server.ledger.LocalBillReader
+import org.ezbook.server.ledger.totals
 
 object BillAPI {
     private val dao get() = Db.get().billInfoDao()
-    private val defaultStates = listOf(BillState.Edited.name, BillState.Synced.name, BillState.Wait2Edit.name)
 
     /** 失败不能伪装成空列表，框架异常也不能带入导出或同步日志。 */
     private suspend fun readBills(block: suspend () -> List<BillInfoModel>): Result<List<BillInfoModel>> =
@@ -137,41 +135,10 @@ object BillAPI {
 
     suspend fun setSyncError(id: Long, error: String) = coreCall(Unit) { dao.updateSyncError(id, error) }
 
-    private fun monthBounds(year: Int, month: Int): Pair<Long, Long> {
-        val calendar = Calendar.getInstance().apply {
-            set(year, month - 1, 1, 0, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val start = calendar.timeInMillis
-        calendar.add(Calendar.MONTH, 1)
-        return start to calendar.timeInMillis
-    }
-
     suspend fun listGrouped(
         type: MutableList<String>, year: Int? = null, month: Int? = null, keyword: String = ""
     ): List<OrderGroup> = coreCall(emptyList()) {
-        val states = type.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { defaultStates }
-        // 区间 DAO 包含结束毫秒。按月查询只取到次月零点前一毫秒。
-        val (start, end) = if (year != null && month != null) {
-            val (first, next) = monthBounds(year, month)
-            first to next - 1L
-        } else 0L to Long.MAX_VALUE
-        val format = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        dao.getBillsByTimeRange(start, end).asSequence()
-            .filter { it.groupId == -1L && it.state.name in states }
-            .filter {
-                keyword.isEmpty() ||
-                    it.shopName.contains(keyword, ignoreCase = true) ||
-                    it.shopItem.contains(keyword, ignoreCase = true) ||
-                    it.remark.contains(keyword, ignoreCase = true) ||
-                    it.cateName.contains(keyword, ignoreCase = true) ||
-                    it.tags.contains(keyword, ignoreCase = true) ||
-                    it.accountNameFrom.contains(keyword, ignoreCase = true) ||
-                    it.accountNameTo.contains(keyword, ignoreCase = true)
-            }
-            .sortedByDescending { it.time }
-            .groupBy { format.format(it.time) }
-            .map { (date, bills) -> OrderGroup(date, bills) }
+        LocalBillReader.listGrouped(type, year, month, keyword)
     }
 
     suspend fun syncResult(): Result<List<BillInfoModel>> = readBills { dao.queryNoSync(RefundExecutor.UNVERIFIED_INCOME) }
@@ -216,19 +183,13 @@ object BillAPI {
         coreCall(emptyList()) { dao.getBillsByTimeRange(startTime, endTime) }
 
     suspend fun getMonthlyStats(year: Int, month: Int): Map<String, Double>? = coreCall(null) {
-        val (start, end) = monthBounds(year, month)
-        periodTotals(start, end - 1, config = null)
+        LocalBillReader.monthlyStats(year, month)
     }
 
     suspend fun periodTotals(
         start: Long, end: Long, config: AnalysisLedger? = AnalysisLedger.provider(), base: String? = null,
     ): Map<String, Double>? = coreCall(null) {
-        val totals = PeriodFigures.load(start, end, base, config)
-        buildMap {
-            put("income", totals.income)
-            put("expense", totals.expense)
-            if (totals.missingRateCount > 0) put("missingRateCount", totals.missingRateCount.toDouble())
-        }
+        PeriodFigures.load(start, end, base, config).totals()
     }
 
     suspend fun summary(

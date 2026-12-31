@@ -20,9 +20,7 @@ import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import org.ezbook.server.tools.LedgerTime
 
 object BackupStatusTags {
     const val CARD = "backup_status"
@@ -41,7 +39,7 @@ fun BackupStatusCard(lastBackup: Long, webdav: Boolean, onLocal: () -> Unit, onW
                 Spacer(Modifier.width(10.dp))
                 Column {
                     val title = if (lastBackup > 0) stringResource(R.string.backup_status_last,
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastBackup)))
+                        LedgerTime.MINUTE.format(lastBackup))
                     else stringResource(R.string.backup_status_never)
                     ThemeText(title, d.type.rowTitle, d.colors.text)
                     val target = if (webdav) R.string.pref_backup_webdav_target else R.string.pref_backup_local_target

@@ -15,6 +15,8 @@
 
 package org.ezbook.server.db.model
 
+import org.ezbook.server.tools.CategoryPath
+
 /**
  * 分类统计数据模型
  * 用于承载分类统计查询的结果
@@ -42,12 +44,7 @@ data class CategoryStatsModel(
  * - 否则返回原字符串（去除首尾空格）
  */
 fun String.removeParent(): String {
-    val trimmed = trim()
-    val idx = trimmed.indexOf('-')
-    return if (idx in 1 until trimmed.lastIndex) {
-        trimmed.substring(idx + 1).trim()
-    } else {
-        trimmed
-    }
+    val (parent, child) = CategoryPath.split(this)
+    return child.ifEmpty { parent }
 }
 

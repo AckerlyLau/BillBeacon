@@ -1,31 +1,27 @@
 package org.ezbook.server.ledger.yimu
 
 import androidx.room.withTransaction
-import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.tools.projectAmount
-import org.ezbook.server.tools.roundAmount
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.dao.LedgerLink
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.db.model.metadata
 import org.ezbook.server.ledger.mcp.McpJsonRpc
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
+import org.ezbook.server.tools.projectAmount
+import org.ezbook.server.tools.roundAmount
 
 internal const val ADJUST_ORIGIN = "strategy_a_adjust_origin"
 
 internal fun BillInfoModel.localRow(): ExternalBillModel {
-    val (category, child) = if (type == BillType.Income) cateName.trim() to "" else categoryPair()
+    val (category, child) = CategoryPath.split(cateName, type == BillType.Income)
     return ExternalBillModel(
-        type = when (type) {
-            BillType.Expend -> "expense"
-            BillType.Income -> "income"
-            BillType.Transfer -> "transfer"
-            BillType.IncomeRefund -> "refund"
-            BillType.ExpendRepayment -> "repayment"
-            else -> type.name
-        },
+        type = YiMuBillType.from(type)?.code ?: type.name,
         time = time, money = money, fee = fee, bookName = bookName, category = category, subCategory = child,
         account = accountNameFrom, toAccount = accountNameTo, remark = remark, tagsJson = McpJsonRpc.gson.toJson(getTagList()),
         isExcluded = hasFlag(BillInfoModel.FLAG_NOT_COUNT),
@@ -34,8 +30,7 @@ internal fun BillInfoModel.localRow(): ExternalBillModel {
     )
 }
 
-internal fun ExternalBillModel.path() = listOf(category, subCategory)
-    .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" - ")
+internal fun ExternalBillModel.path() = CategoryPath.join(category, subCategory)
 
 internal fun ExternalBillModel.tags() = runCatching { tagNames() }.getOrDefault(emptyList())
 
@@ -175,21 +170,14 @@ private fun ExternalBillModel.identity(): List<Any> {
 internal fun ExternalBillModel.consumptionDigest() = fingerprint(identity())
 
 // 只有已经执行过的退款才能留下原消费身份。后续分次退款沿用首次摘要，显示时剥离内部元数据。
-private const val ORIGIN = "origin-v1:"
-internal val RefundMatchModel.originDigest: String?
-    get() = reason.takeIf { it.startsWith(ORIGIN) }?.substringBefore('|')?.removePrefix(ORIGIN)
-        ?.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+internal val RefundMatchModel.originDigest get() = metadata.origin
 
-// 原镜像缺失时仅用摘要验证重算的总额和已退额，不保留任何写入回执或账单正文。
-private const val BALANCE = "balance-v1:"
 internal fun RefundMatchModel.withOrigin(digest: String, gross: Double, refunded: Double) = copy(
-    reason = "$ORIGIN$digest|$BALANCE${fingerprint(gross, refunded)}|$reason",
+    reason = metadata.copy(origin = digest, balance = fingerprint(gross, refunded)).encode(),
 )
 
 internal fun RefundMatchModel.matchesBalance(gross: Double, refunded: Double) =
-    selectionReason.startsWith("$BALANCE${fingerprint(gross, refunded)}|")
-
-internal val RefundMatchModel.selectionReason get() = if (originDigest == null) reason else reason.substringAfter('|', "")
+    metadata.balance == fingerprint(gross, refunded)
 
 /** 只在求和时折算。镜像可能只有原币代码，缺少汇率也要保留明细、检索和去重所需的原值。 */
 internal class CacheTotals(rows: List<CachedBill>, base: String) {

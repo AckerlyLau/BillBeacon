@@ -25,6 +25,12 @@ import org.ezbook.server.tools.runCatchingExceptCancel
 private val placeholders = setOf("", "其他", "其它", "未分类", "other", "uncategorized")
 internal fun String.isUnclassified() = substringBefore('-').trim().lowercase() in placeholders
 
+/** 正式识账、复核与试跑共用。仅接受当前目录中明确且唯一的非兜底分类。 */
+internal fun validCategoryPath(target: String, categories: List<CategoryModel>): String? {
+    if (target.isUnclassified()) return null
+    return CategoryTool.resolveCategoryPath(target, categories)?.takeUnless { it.isUnclassified() }
+}
+
 /** 各分类来源只做一次精确映射，再在本账本、当前收支方向下解析唯一的完整路径。 */
 class CategoryProcessor(
     private val loadMappings: suspend () -> List<CategoryMapModel> = {
@@ -38,9 +44,7 @@ class CategoryProcessor(
         if (raw.isEmpty() || categories.isEmpty()) return null
         val mappings = runCatchingExceptCancel { loadMappings() }.getOrNull().orEmpty()
         val target = mappings.firstOrNull { it.name == raw && it.mapName.isNotBlank() }?.mapName?.trim() ?: raw
-        if (target.isUnclassified()) return null
-        val path = CategoryTool.resolveCategoryPath(target, categories)?.takeUnless { it.isUnclassified() }
-            ?: return null
+        val path = validCategoryPath(target, categories) ?: return null
         return if (raw == target) trace.copy(result = path)
             else trace.copy(mappedFrom = raw, mappedTo = path, result = path)
     }
@@ -52,3 +56,9 @@ class CategoryProcessor(
         return trace.result
     }
 }
+
+internal suspend fun resolveMappedCategory(
+    bill: BillInfoModel,
+    categories: List<CategoryModel>,
+    processor: CategoryProcessor = CategoryProcessor()
+): String? = processor.setCategoryMap(bill, categories)

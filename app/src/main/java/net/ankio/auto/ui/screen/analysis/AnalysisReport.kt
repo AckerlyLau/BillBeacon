@@ -1,9 +1,9 @@
 package net.ankio.auto.ui.screen.analysis
 
+import org.ezbook.server.tools.LedgerTime
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
@@ -88,10 +88,9 @@ fun fillDaily(labels: List<String>, amounts: List<Double>, start: Long, end: Lon
     val byDay = labels.zip(amounts).toMap()
     val days = ((end - start) / 86_400_000L + 1).toInt()
     if (start <= 0 || end <= start || days > 62) return labels.zip(amounts).map { (l, a) -> ReportDay(l, a) }
-    val f = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val c = Calendar.getInstance().apply { timeInMillis = start }
     return List(days) {
-        val key = f.format(c.time); c.add(Calendar.DAY_OF_MONTH, 1)
+        val key = LedgerTime.DATE.format(c.timeInMillis); c.add(Calendar.DAY_OF_MONTH, 1)
         ReportDay(key, byDay[key] ?: 0.0)
     }
 }

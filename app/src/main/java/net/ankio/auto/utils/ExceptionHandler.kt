@@ -1,16 +1,14 @@
 package net.ankio.auto.utils
 
-import net.ankio.auto.storage.LogPrivacy
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import net.ankio.auto.BuildConfig
+import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.ui.activity.ErrorActivity
+import org.ezbook.server.tools.LedgerTime
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.system.exitProcess
 
 class ExceptionHandler private constructor(private val context: Context) :
@@ -42,14 +40,7 @@ class ExceptionHandler private constructor(private val context: Context) :
             sb.append("设备型号: ${Build.MODEL}\n")
             sb.append("系统版本: ${Build.VERSION.RELEASE}\n")
             sb.append("品牌: ${Build.BRAND}\n")
-            sb.append(
-                "异常时间: ${
-                    SimpleDateFormat(
-                        "yyyy-MM-dd HH:mm:ss",
-                        Locale.getDefault()
-                    ).format(Date())
-                }\n\n"
-            )
+            sb.append("异常时间: ${LedgerTime.SECOND.format()}\n\n")
             sb.append(LogPrivacy.trace(e))
             return sb.toString()
         }

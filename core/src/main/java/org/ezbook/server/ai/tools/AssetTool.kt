@@ -19,6 +19,7 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonObject
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.constant.AssetsType
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
@@ -26,7 +27,7 @@ import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.tools.extractJsonObject
 import org.ezbook.server.tools.runCatchingExceptCancel
 
-class AssetTool {
+class AssetTool(private val db: AppDatabase = Db.get()) {
     companion object {
         internal fun usableNames(assets: List<AssetsModel>) = assets.asSequence()
             .filter { it.type != AssetsType.BORROWER && it.type != AssetsType.CREDITOR }
@@ -44,12 +45,12 @@ class AssetTool {
         asset1: String,
         asset2: String,
         app: String,
-        billType: org.ezbook.server.constant.BillType
+        billType: org.ezbook.server.constant.BillType,
     ): JsonObject? {
         val prompt = SettingUtils.aiAssetMappingPrompt()
         // 记录输入参数，便于问题复现与排查
         ServerLog.d("资产匹配请求: type=$billType")
-        val assets = Db.get().assetsDao().load()
+        val assets = db.assetsDao().load()
         val names = usableNames(assets)
         if (names.isEmpty()) return null
         ServerLog.d("资产候选统计：total=${assets.size}, usable=${names.size}")

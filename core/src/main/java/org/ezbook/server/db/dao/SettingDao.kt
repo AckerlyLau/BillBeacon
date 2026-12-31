@@ -22,14 +22,13 @@ import androidx.room.Query
 import androidx.room.Update
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.SettingModel
+import org.ezbook.server.preferences.SettingsProvider
 
 @Dao
 abstract class SettingDao {
     private fun checkSetting(row: SettingModel) {
-        require(row.key !in Setting.credentialKeys)
-        if (row.key == Setting.API_URI || row.key == Setting.AGENT_API_URI || row.key == Setting.AI_PROFILES) {
-            require(org.ezbook.server.log.redactSensitiveFields(row.value, diagnostics = false) == row.value)
-        }
+        Setting.checkValue(row.key, row.value)
+        require(SettingsProvider.current == null || Setting.isCoreState(row.key))
     }
 
     suspend fun insert(setting: SettingModel) {
@@ -61,6 +60,9 @@ abstract class SettingDao {
 
     @Query("SELECT * FROM SettingModel WHERE `key` = :key limit 1")
     abstract suspend fun query(key: String): SettingModel?
+
+    @Query("SELECT `key` FROM SettingModel")
+    abstract suspend fun keys(): List<String>
 
     @Query("SELECT * FROM SettingModel")
     abstract suspend fun load(): List<SettingModel>

@@ -1,6 +1,5 @@
 package org.ezbook.server.refund
 
-import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -12,6 +11,7 @@ import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.db.model.metadata
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.ReceiptIdFilter
@@ -20,10 +20,12 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.yimu.BillInput
 import org.ezbook.server.ledger.yimu.BillPatch
 import org.ezbook.server.ledger.yimu.WriteResult
+import org.ezbook.server.ledger.yimu.YiMuBillLocks
 import org.ezbook.server.ledger.yimu.YiMuConnection
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.consumptionDigest
 import org.ezbook.server.ledger.yimu.originDigest
 import org.ezbook.server.ledger.yimu.sameVersion
@@ -58,6 +60,12 @@ class RefundExecutor(
     suspend fun execute(
         bill: BillInfoModel,
         fallback: suspend () -> LedgerSyncResult = { LedgerSyncResult.failed("一木退款待同步") },
+    ): LedgerSyncResult = YiMuBillLocks.run(bill.id, listOf(bill.extendData)) {
+        executeLocked(bill, fallback)
+    }
+
+    private suspend fun executeLocked(
+        bill: BillInfoModel, fallback: suspend () -> LedgerSyncResult,
     ): LedgerSyncResult {
         if (YiMuSyncBatch.detached(bill.id)) return failed("关联已变更，请核对后重新保存")
         val previous = if (bill.id > 0) matches.byLocalBill(bill.id) else emptyList()
@@ -103,7 +111,7 @@ class RefundExecutor(
             strategy = ongoing?.strategy ?: strategy(config), matchType = if (partial) "partial" else "full", updatedAt = now,
         )
         if (match.strategy == A && !partial && applied.any { it.strategy == B }) {
-            match = match.copy(strategy = B, reason = "${match.reason} $PREVIOUS_INCOME".trim())
+            match = match.copy(strategy = B, reason = match.metadata.withNote(PREVIOUS_INCOME).encode())
         }
 
         suspend fun stillCurrent() = isCurrent?.invoke() != false && SettingUtils.baseCurrency() == base &&
@@ -147,7 +155,7 @@ class RefundExecutor(
                     client.deleteBill(target.remoteId, bill.id)
                 } catch (e: McpException) {
                     if (e.kind != McpException.Kind.TOOL || e.toolFailure != McpException.ToolFailure.OTHER) throw e
-                    match = match.copy(strategy = B, reason = "${match.reason} $DELETE_REFUSED".trim())
+                    match = match.copy(strategy = B, reason = match.metadata.withNote(DELETE_REFUSED).encode())
                 }
             }
             val removed = match.strategy == A && !partial

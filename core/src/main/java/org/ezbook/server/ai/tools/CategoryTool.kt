@@ -17,14 +17,16 @@ package org.ezbook.server.ai.tools
 
 import org.ezbook.server.ai.AiFailure
 import org.ezbook.server.ai.AiManager
-import org.ezbook.server.log.LONG_NUMBER
-import org.ezbook.server.log.redactSensitiveFields
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.CategoryModel
+import org.ezbook.server.log.LONG_NUMBER
 import org.ezbook.server.log.ServerLog
+import org.ezbook.server.log.redactSensitiveFields
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.removeMarkdown
 import org.ezbook.server.tools.runCatchingExceptCancel
 
@@ -36,7 +38,7 @@ internal fun safeCategoryField(value: String, key: String): String =
     cardNumber.replace(redactSensitiveFields(value, diagnostics = false, registered = listOf(key)), "***")
         .replace(newline, " ").trim()
 
-class CategoryTool {
+class CategoryTool(private val db: AppDatabase = Db.get()) {
 
     /**
      * 执行分类识别
@@ -94,7 +96,8 @@ class CategoryTool {
 
     suspend fun loadCategories(bookRemoteId: String, billType: BillType): List<CategoryModel> {
         val categoryType = categoryType(billType) ?: return emptyList()
-        return Db.get().categoryDao().loadByBookAndType(bookRemoteId, categoryType.name)
+        return db.categoryDao().loadByBookAndType(bookRemoteId, categoryType.name)
+            .filterNot { it.isAddBtn() || it.isPanel() }
     }
 
     internal companion object {
@@ -114,7 +117,7 @@ class CategoryTool {
             return categories.mapNotNull { category ->
                 val name = category.name?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
                 val parentName = namesByRemoteId[category.remoteParentId].orEmpty()
-                if (parentName.isNotEmpty()) "$parentName - $name" else name
+                CategoryPath.join(parentName, name)
             }.distinct()
         }
 
@@ -129,11 +132,9 @@ class CategoryTool {
             val paths = categoryPaths(categories)
             paths.firstOrNull { it == name }?.let { return it }
             // 本地历史账单也会以“父类-子类”存储。优先精确名称，再核实完整父子路径。
-            val divider = name.indexOf('-')
-            if (divider in 1 until name.lastIndex) {
-                val path = name.take(divider).trim() + " - " + name.drop(divider + 1).trim()
-                if (path in paths) return path
-            }
+            val (parent, child) = CategoryPath.split(name)
+            val normalized = CategoryPath.join(parent, child)
+            if (normalized in paths) return normalized
 
             val namesByRemoteId = categories
                 .filter { it.remoteId.isNotBlank() }
@@ -142,7 +143,7 @@ class CategoryTool {
                 val childName = category.name?.trim()?.takeIf(String::isNotEmpty)
                     ?: return@mapNotNull null
                 val parentName = namesByRemoteId[category.remoteParentId].orEmpty()
-                if (childName == name && parentName.isNotEmpty()) "$parentName - $childName" else null
+                if (childName == name && parentName.isNotEmpty()) CategoryPath.join(parentName, childName) else null
             }.distinct().singleOrNull()
         }
 

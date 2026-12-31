@@ -5,15 +5,14 @@ import com.google.gson.JsonObject
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.mcp.invalidResponse
+import org.ezbook.server.tools.CategoryPath
+import org.ezbook.server.tools.LedgerTime
 import java.math.BigDecimal
 import java.security.MessageDigest
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 data class YiMuBook(val id: String, val name: String, val isDefault: Boolean, val icon: String)
 data class YiMuCategory(val id: String, val name: String, val type: String, val parentId: String, val icon: String)
@@ -174,9 +173,7 @@ data class CategoryComparison(
 )
 data class Upcoming(val name: String, val time: Long, val amount: Double?, val type: String)
 
-private val minuteFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-internal fun minute(time: Long): String =
-    Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).format(minuteFormat)
+internal fun minute(time: Long): String = LedgerTime.MINUTE.format(time)
 
 internal fun parseTime(value: String): Long? {
     value.toLongOrNull()?.let { return if (it in 1_000_000_000..9_999_999_999) it * 1000 else it }
@@ -329,17 +326,10 @@ private class BillFields(private val row: JsonElement, private val exact: Boolea
             protectTags(joined).split(',')
         }
         val type = if (exact) row.agreed("type", parse = ::text)?.ifBlank { null } ?: invalidResponse() else row.str("type")
-        var category = label("category")
-        var child = label("sub_category", "subCategory")
-        // 部分一木版本把路径合并成一个字段。收入分类名和显式提供的父子名称按原样保留。
-        if (type != "income" && child.isBlank() && '-' in category) {
-            val parent = category.substringBefore('-').trim()
-            val sub = category.substringAfter('-').trim()
-            if (parent.isNotEmpty() && sub.isNotEmpty()) {
-                category = parent
-                child = sub
-            }
-        }
+        val name = label("category")
+        val explicit = label("sub_category", "subCategory")
+        // 显式父子名称或收入名称中的连字符是名称的一部分。
+        val (category, child) = if (explicit.isNotBlank()) name to explicit else CategoryPath.split(name, type == "income")
         val notBudget = flag("not_into_budget", "is_not_budget", "isNotBudget", "notIntoBudget")
         val location = optionalLabel("location", "address", "place")
         val currency = optionalLabel("currency")

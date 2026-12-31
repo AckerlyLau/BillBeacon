@@ -7,21 +7,18 @@ package org.ezbook.server.ledger.yimu
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.toDedupCandidate
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.dao.LedgerLink
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.BillExportSignal
-
-/** 写前查重、哨兵认领、用户复核使用同一入口。只在落地时开 Room 事务。 */
-internal val reviewGate = Mutex()
 
 internal fun changedBill(): Nothing =
     throw McpException(McpException.Kind.TOOL, "账单已变更，请刷新后重试")
@@ -49,52 +46,113 @@ private suspend fun sourcesFor(remoteId: String, local: BillInfoModel, endpointC
     return parents + children
 }
 
-/** 调用者持有 reviewGate。自动合并只做差量补全，不删除、不新增、不切换到 URI。 */
+private data class FusionSnapshot(
+    val mirror: ExternalBillModel?,
+    val sources: List<BillInfoModel>,
+    val links: Set<LedgerLink>,
+    val protected: Boolean,
+)
+
+/** 融合只能补资料和追加标签。远端分步确认，镜像与来源关联留给同一次本地提交。 */
+private suspend fun YiMuMcpClient.enrich(
+    row: ExternalBillModel, input: BillInput, confirmed: (ExternalBillModel) -> Unit,
+) {
+    val patch = BillPatch(
+        category = input.category.takeIf { it.isNotBlank() && it != row.category },
+        subCategory = input.subCategory.takeIf { input.category.isNotBlank() && it != row.subCategory },
+        remark = input.remark.takeIf { it != row.remark },
+        book = input.book.takeIf { it.isNotBlank() && it != row.bookName },
+        account = input.account.takeIf { it.isNotBlank() && it != row.account },
+    )
+    var current = row
+    if (patch != BillPatch()) {
+        updateBill(row.remoteId, patch)
+        current = row.copy(
+            category = patch.category ?: row.category, subCategory = patch.subCategory ?: row.subCategory,
+            remark = patch.remark ?: row.remark, bookName = patch.book ?: row.bookName,
+            account = patch.account ?: row.account, syncedAt = System.currentTimeMillis(),
+        ).withFingerprint()
+        confirmed(current)
+    }
+    val additions = input.tags.cleanTags() - row.tagNames().toSet()
+    if (additions.isNotEmpty()) {
+        setBillTags(listOf(row.remoteId), add = additions)
+        confirmed(current.copy(
+            tagsJson = McpJsonRpc.gson.toJson(row.tagNames() + additions), syncedAt = System.currentTimeMillis(),
+        ).withFingerprint())
+    }
+}
+
+/** 先固定来源，规则和 AI 不占事务；仅同笔写回互斥，落库前再核对完整来源与镜像。 */
 internal suspend fun reconcilePair(
     client: YiMuMcpClient?, remote: ExternalBillModel, local: BillInfoModel, origin: String,
     mergeLevel: String, allowWrite: Boolean,
     analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)? = null,
     mode: String = "suggest", endpointChangedAt: Long = client?.endpointChangedAt ?: 0L,
-): FusionResult {
+): FusionResult = YiMuSyncBatch.run {
     val db = Db.get()
     val bills = db.billInfoDao()
     val dao = db.externalBillDao()
-    val expected = dao.find(remote.source, remote.remoteId)
-    if (local.isChild() || bills.queryId(local.id) != local || remote.remoteId.isBlank()) changedBill()
-    val prior = expected?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
-    if (!remote.belongsToEndpoint(endpointChangedAt) || prior != null && prior.reviewState != remote.reviewState) changedBill()
-    val closed = remote.reviewState in setOf("applied", "ignored")
-    val pending = remote.reviewState == "duplicate_suspected"
-    if (pending && remote.duplicateLocalId() != local.id) changedBill()
-    val base = SettingUtils.baseCurrency()
+    val id = remote.remoteId
+    val closed = remote.reviewStatus?.closed == true
+    val pending = remote.reviewStatus == ReviewState.DUPLICATE
+    if (local.isChild() || id.isBlank() || !remote.belongsToEndpoint(endpointChangedAt) ||
+        pending && remote.duplicateLocalId() != local.id) changedBill()
 
-    suspend fun queue(trace: CategoryTrace? = null, failed: Boolean = false): FusionResult {
-        // 人工已处理的远端单不能翻案；不相容的新来源也不能被标作已提交。
+    suspend fun snapshot(): FusionSnapshot {
+        if (db !== Db.get() || bills.queryId(local.id) != local || YiMuSyncBatch.detached(local.id)) changedBill()
+        val mirror = dao.find(remote.source, id)
+        val prior = mirror?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
+        if (prior != null && prior.reviewState != remote.reviewState) changedBill()
+        val sources = sourcesFor(id, local, endpointChangedAt)
+        val links = db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, listOf(id), endpointChangedAt).toSet()
+        val protected = remote.refundedAmount > 0 || (prior?.refundedAmount ?: 0.0) > 0 ||
+            db.refundMatchDao().hasActiveLink(local.id, id, endpointChangedAt) ||
+            links.any { it.remoteBillId != id }
+        return FusionSnapshot(mirror, sources, links, protected)
+    }
+
+    val before = db.withTransaction { snapshot() }
+    val base = SettingUtils.baseCurrency()
+    val policy = YiMuFusionPolicy(remote, before.sources, YiMuMergeLevel.parse(mergeLevel), SettingUtils.bookName())
+    val plan = when {
+        before.protected || !policy.isCandidate(base, duplicateWindow()) || closed && !policy.compatibleSources() -> null
+        !closed -> policy.plan(db.assetsDao().load(), analyze, mode)
+        // 已修正分类的自动合并单仍可用迟到的短信补全账户，不能重做分类或翻案。
+        remote.reviewStatus == ReviewState.APPLIED && remote.reviewPayload().mergeAudit?.mergeMode == "auto" ->
+            policy.plan(db.assetsDao().load(), {
+                ReviewSuggestion(remote.category, remote.subCategory, trace = remote.reviewTrace())
+            }, mode)
+        else -> FusionPlan()
+    }
+
+    var confirmed: ExternalBillModel? = null
+    suspend fun verify(): Boolean {
+        YiMuEndpoint.checkCurrent(endpointChangedAt, written = confirmed != null)
+        val current = snapshot()
+        if ((confirmed == null && YiMuSyncBatch.stale(id)) || current.mirror != before.mirror ||
+            current.sources != before.sources || current.links != before.links || SettingUtils.baseCurrency() != base) changedBill()
+        return !current.protected
+    }
+
+    suspend fun queue(trace: CategoryTrace?, failed: Boolean): FusionResult {
         if (closed) {
-            // 哨兵跳过即可，写前查重则必须明确中止，不能向提交方返回成功。
             if (origin == "pre_insert") changedBill()
             return FusionResult(remote)
         }
         val review = db.withTransaction {
-            YiMuEndpoint.checkCurrent(endpointChangedAt)
-            if (bills.queryId(local.id) != local) changedBill()
-            // update_bill 已经成功而标签失败时，以获确认的镜像为准。
-            val latest = dao.find(remote.source, remote.remoteId)
-            if (latest != expected && latest?.reviewState != remote.reviewState) changedBill()
-            val row = if (latest == expected) remote else requireNotNull(latest)
+            verify()
+            // update_bill 已成功而标签失败，不能退回原镜像。
+            val row = confirmed ?: remote
             when {
                 pending -> {
-                    // 再次分析只更新分类证据，不能覆盖人工确认依赖的两份原始快照。
                     val updated = if (trace == null || trace == row.reviewTrace()) row else {
-                        val data = row.reviewData()
-                        data.add("categoryTrace", McpJsonRpc.gson.toJsonTree(trace))
-                        row.copy(suggestedPatchJson = data.toString())
+                        row.copy(suggestedPatchJson = row.reviewPayload().copy(categoryTrace = trace).encode())
                     }
                     updated.copy(id = dao.upsert(updated))
                 }
-                // 已挂靠的来源后来缺少汇率或方向变化时，不为推荐算法虚构本币金额。
                 local.toDedupCandidate(base) == null || row.toDedupCandidate(base) == null ->
-                    saveReview(row, "duplicate_suspected", args("localBillId" to local.id, "origin" to origin))
+                    saveReview(row, ReviewState.DUPLICATE, ExternalReviewPayload(localBillId = local.id, matchingSource = origin))
                 else -> saveDuplicate(row, local, origin, trace)
             }
         }
@@ -102,63 +160,38 @@ internal suspend fun reconcilePair(
         return FusionResult(review, failed)
     }
 
-    val sources = sourcesFor(remote.remoteId, local, endpointChangedAt)
-    val policy = YiMuFusionPolicy(remote, sources, YiMuMergeLevel.parse(mergeLevel), SettingUtils.bookName())
-    suspend fun isProtected() = remote.refundedAmount > 0 || (prior?.refundedAmount ?: 0.0) > 0 ||
-        db.refundMatchDao().hasActiveLink(local.id, remote.remoteId, endpointChangedAt) ||
-        db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, emptyList(), endpointChangedAt).any { it.remoteBillId != remote.remoteId }
-
-    if (isProtected() || !policy.isCandidate(base, duplicateWindow()) ||
-        closed && !policy.compatibleSources()) return queue()
-    val plan = when {
-        !closed -> policy.plan(db.assetsDao().load(), analyze, mode) ?: return queue()
-        // 已修正分类的自动合并单仍可用迟到的短信补全账户，不能重做分类或翻案。
-        remote.reviewState == "applied" && remote.reviewData()["mergeAudit"]?.asJsonObject?.str("mergeMode") == "auto" ->
-            policy.plan(db.assetsDao().load(), {
-                ReviewSuggestion(remote.category, remote.subCategory, trace = remote.reviewTrace())
-            }, mode) ?: return queue()
-        else -> FusionPlan()
-    }
-
-    // 规则和 AI 分析期间允许编辑、退款或切换账本。仅挂靠来源时也要复核端点。
-    YiMuEndpoint.checkCurrent(endpointChangedAt)
-    if (bills.queryId(local.id) != local || dao.find(remote.source, remote.remoteId) != expected ||
-        sourcesFor(remote.remoteId, local, endpointChangedAt) != sources) changedBill()
-    val trace = plan.classification.trace
-    if (isProtected() || plan.reviewOnly) return queue(trace)
-    val update = plan.update.takeIf { allowWrite }
-    var written = false
-    if (client != null && update != null) {
-        try {
-            client.updateLinkedBill(remote.remoteId, 0, update, true, remote)
-            written = true
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) { runCatching { queue(trace) } }
-            throw e
-        } catch (e: McpException) {
-            // 仅分类写回被拒时，来源仍可挂靠。原单缺失、目标不符及其他补全失败仍保留人工核对。
-            if (e.toolFailure != McpException.ToolFailure.OTHER ||
-                !(plan.classification.fromRule || plan.classification.fromAi) ||
-                update.copy(category = remote.category, subCategory = remote.subCategory) != remote.asInput()
-            ) return queue(trace, failed = true)
+    YiMuBillLocks.run(local.id, listOf(id)) commit@{
+        if (plan == null || plan.reviewOnly) return@commit queue(plan?.classification?.trace, false)
+        val trace = plan.classification.trace
+        val update = plan.update.takeIf { allowWrite }
+        if (!db.withTransaction { verify() }) return@commit queue(trace, false)
+        if (client != null && update != null) {
+            try {
+                client.enrich(remote, update) { confirmed = it }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) { runCatching { queue(trace, true) } }
+                throw e
+            } catch (e: McpException) {
+                // 仅分类写回被拒时仍可挂靠来源；其他补全失败保留人工核对。
+                if (e.toolFailure != McpException.ToolFailure.OTHER ||
+                    !(plan.classification.fromRule || plan.classification.fromAi) ||
+                    update.copy(category = remote.category, subCategory = remote.subCategory) != remote.asInput()
+                ) return@commit queue(trace, true)
+            }
         }
-    }
-    val result = withContext(NonCancellable) {
-        db.withTransaction {
-            YiMuEndpoint.checkCurrent(endpointChangedAt, written)
-            if (bills.queryId(local.id) != local) changedBill()
-            val latest = dao.find(remote.source, remote.remoteId)
-            if (!written && expected != latest) changedBill()
-            val row = if (written) requireNotNull(latest) else remote
-            val saved = row.recordFusion(remote, local, plan.classification)
-            val id = dao.upsert(saved)
-            linkBill(local.id, remote.remoteId, "link", endpointChangedAt)
-            bills.updateStatus(local.id, BillState.Synced)
-            YiMuSyncBatch.mirrorChanged(remote.remoteId)
-            saved.copy(id = id)
+        val result = withContext(NonCancellable) {
+            db.withTransaction {
+                if (!verify()) changedBill()
+                val saved = (confirmed ?: remote).recordFusion(remote, local, plan.classification)
+                val key = dao.upsert(saved)
+                linkBill(local.id, id, "link", endpointChangedAt)
+                bills.updateStatus(local.id, BillState.Synced)
+                YiMuSyncBatch.mirrorChanged(id)
+                saved.copy(id = key)
+            }
         }
+        BillExportSignal.notifyCommitted()
+        if (remote.reviewStatus != ReviewState.PENDING) notifyReview(result)
+        FusionResult(result)
     }
-    BillExportSignal.notifyCommitted()
-    if (remote.reviewState != "pending") notifyReview(result)
-    return FusionResult(result)
 }

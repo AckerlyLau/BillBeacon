@@ -23,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.ankio.auto.http.consumeResponse
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.ezbook.server.db.Db
@@ -125,12 +126,12 @@ internal class CurrencyRateProvider(
             emptyMap()
         }
 
-    private fun fetch(url: String, base: String): Map<String, CurrencyModel> {
+    private suspend fun fetch(url: String, base: String): Map<String, CurrencyModel> {
         val request = Request.Builder().url(url).build()
-        val root = client.newCall(request).execute().use {
-            if (!it.isSuccessful) return emptyMap()
-            JsonParser.parseString(it.body?.string() ?: return emptyMap()).asJsonObject
-        }
+        val root = client.newCall(request).consumeResponse { response ->
+            if (!response.isSuccessful) return@consumeResponse null
+            response.body?.string()?.let { JsonParser.parseString(it).asJsonObject }
+        } ?: return emptyMap()
         if (root.has("base_code") && !root["base_code"].asString.equals(base, true)) return emptyMap()
         val rates = (root[base.lowercase()] ?: root["rates"] ?: return emptyMap()).asJsonObject
         val now = System.currentTimeMillis()

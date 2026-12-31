@@ -15,6 +15,7 @@
 
 package net.ankio.auto.ui.page
 
+import org.ezbook.server.tools.LedgerTime
 import org.ezbook.server.ledger.yimu.analysisLedger
 import androidx.compose.runtime.DisposableEffect
 
@@ -53,9 +54,6 @@ import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** AI 分析详情 —— nav_graph 宿主；截图分享依赖 WebView，留在宿主 */
 class AnalysisDetailPage : ComposePage() {
@@ -78,7 +76,7 @@ class AnalysisDetailPage : ComposePage() {
                     BillAPI.summary(st, en, p, config, PrefManager.baseCurrency)?.let { com.google.gson.Gson().toJsonTree(it).asJsonObject }
                 }) {
                     ReportBranding(appLogoBase64(), autoApp.getString(R.string.app_name),
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date()))
+                        LedgerTime.MINUTE.format())
                 }.also { it.load() }
             }
         })

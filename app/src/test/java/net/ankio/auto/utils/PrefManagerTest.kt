@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import net.ankio.auto.http.api.SettingAPI
+import org.ezbook.server.settings.SettingUtils
 import net.ankio.auto.R
 import net.ankio.auto.ui.screen.prefs.ChoicePref
 import net.ankio.auto.ui.screen.prefs.InteractionPrefs
@@ -87,6 +90,36 @@ class PrefManagerTest {
         assertEquals(prefs.all, PrefManager.settingsForBackup())
         val reused = keyOwners.keys.filter { it.startsWith("<reused") }
         assertEquals("与其他设置项共用存储键的设置项", emptyList<String>(), reused)
+    }
+
+    @Test fun installedPreferencesAreAvailableToCoreBeforeRoomAndAcceptTypedUpdates() = runBlocking<Unit> {
+        prefs.edit().putString(Setting.NOTE_FORMAT, "").putBoolean(Setting.AUTO_GROUP, false)
+            .putInt(Setting.AUTO_GROUP_TIME_THRESHOLD, 75).commit()
+        PrefManager.useForTest(prefs)
+        assertEquals("", SettingUtils.noteFormat())
+        assertFalse(SettingUtils.autoGroup())
+        assertEquals(75, SettingUtils.autoGroupTimeThreshold())
+        assertFalse(SettingAPI.setBatch(mapOf(Setting.AUTO_GROUP to "true", Setting.AUTO_GROUP_TIME_THRESHOLD to "bad")))
+        assertFalse(PrefManager.autoGroup)
+        assertTrue(SettingAPI.setBatch(mapOf(Setting.AUTO_GROUP to "true", Setting.AUTO_GROUP_TIME_THRESHOLD to "90",
+            Setting.LAST_BACKUP_TIME to "4294967297", Setting.NOTE_FORMAT to "【金额】")))
+        assertTrue(PrefManager.autoGroup)
+        assertEquals(90, PrefManager.autoGroupTimeThreshold)
+        assertEquals(4294967297L, PrefManager.lastBackupTime)
+        assertEquals("【金额】", PrefManager.noteFormat)
+        PrefManager.noteFormat = ""
+        assertEquals("", SettingUtils.noteFormat())
+        assertEquals(prefs.all, PrefManager.settingsForBackup())
+    }
+
+    @Test fun retiredBooleanKeysRemainPortableAndSecretKeysAreExcluded() {
+        val legacy = listOf(Setting.IGNORE_ASSET, Setting.HIDE_ICON, Setting.CHECK_APP_UPDATE)
+        val values = prefs.edit()
+        legacy.forEach { values.putBoolean(it, true) }
+        Setting.credentialKeys.forEach { values.putString(it, "fixture") }
+        values.commit()
+        assertEquals(legacy.associateWith { true }, PrefManager.settingsForBackup())
+        Setting.credentialKeys.forEach { assertEquals(null, PrefStoreBackend.get(it)) }
     }
 
     @Test fun mergeLevelPersistsIndependentlyAndRestoresUnknownValuesAsStandard() {

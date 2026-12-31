@@ -32,6 +32,7 @@ import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
+import org.ezbook.server.settings.SettingsStore
 
 /** 阶段与规则标识供宿主展示。异常消息不包含 JS、原始数据库错误或用户数据。 */
 class RulePackFailure(val stage: Stage, val rule: String? = null) : IllegalStateException(stage.name) {
@@ -124,8 +125,8 @@ object RuleManageAPI {
                 db.settingDao().apply {
                     set(Setting.JS_COMMON, commonJs)
                     set(Setting.JS_CATEGORY, categoryJs)
-                    set(Setting.RULE_VERSION, version.trim())
                 }
+                SettingsStore.write(Setting.RULE_VERSION, version.trim(), db)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -15,7 +15,7 @@
 
 ## 一套档案库，两个模型用途
 
-[设置常量](constant/Setting.kt) 中的 `AI_PROFILES` 保存档案元数据。宿主 [PrefManager](../../../../../../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将密钥另存到设备凭据区。核心读取配对的档案与密钥，不能从 Room 设置表取密钥。
+应用通过 [SettingsProvider](preferences/SettingsProvider.kt) 读取当前用户偏好，Room 保留核心内部状态和缓存。[设置常量](constant/Setting.kt) 中的 `AI_PROFILES` 保存档案元数据。宿主 [PrefManager](../../../../../../../app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 将密钥另存到设备凭据区。核心读取配对的档案与密钥，不能从 Room 设置表取密钥。
 
 - **识别模型**由 `AI_ACTIVE_PROFILE_ID` 指定。[AiManager.getInstance()](ai/AiManager.kt) 负责自动任务，涵盖文本和视觉识别、分类复核、资产映射与退款匹配。
 - **AI 助手模型**由 `AI_AGENT_PROFILE_ID` 指定，空值跟随识别模型。宿主 [AgentSettings.client()](../../../../../../../app/src/main/java/net/ankio/auto/ui/page/settings/AiConfigPage.kt) 获取生效档案。[AgentProfileResolver.resolve(options, selected)](agent/AgentProfileResolver.kt) 将档案、密钥和助手选项组装为一次调用使用的配置。没有档案时保留旧配置回退。

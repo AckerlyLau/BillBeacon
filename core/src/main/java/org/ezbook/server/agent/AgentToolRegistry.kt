@@ -1,5 +1,6 @@
 package org.ezbook.server.agent
 
+import org.ezbook.server.tools.LedgerTime
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.db.model.baseAmountOrNull
 
@@ -11,8 +12,6 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 data class AgentToolResult(
     val content: String, val plan: RuleChangePlan? = null, val writePlan: LedgerWritePlan? = null,
@@ -161,7 +160,6 @@ class AgentToolRegistry(
                 val account = args.string("account").orEmpty()
                 val category = args.string("category").orEmpty()
                 val days = args.integer("days")?.coerceIn(1, 90)?.toInt() ?: 30
-                val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
                 val base = SettingUtils.baseCurrency()
                 db.samples(days, System.currentTimeMillis()).mapNotNull { (b, remote) ->
                     val remark = remote?.remark ?: b.remark
@@ -170,7 +168,7 @@ class AgentToolRegistry(
                         !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName, remark)
                     ) return@mapNotNull null
                     val amount = remote?.money ?: b.baseAmountOrNull(base)
-                    mapOf("time" to fmt.format(b.time), "amount" to amount, "missingRate" to (amount == null),
+                    mapOf("time" to LedgerTime.MINUTE.format(b.time), "amount" to amount, "missingRate" to (amount == null),
                         "type" to b.type.name,
                         "shopName" to b.shopName, "shopItem" to b.shopItem,
                         "account" to b.accountNameFrom, "toAccount" to b.accountNameTo, "remark" to remark,

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.7-50559E?style=flat-square" alt="BillBeacon v1.3.7"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.8-50559E?style=flat-square" alt="BillBeacon v1.3.8"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.3.7**　退款前核对原单币种与可退余额，[冲突复核](#多源自动合并与去重)写回前重新核对一木原单。「恢复默认分类」只重置当前账本，其余账本的分类和图标保持不变。
+**v1.3.8**　等待 AI 分类或一木同步时，其他账单可继续处理。分类试跑与实际记账共用判断逻辑。设置和备份恢复后直接生效，继续兼容旧版备份。
 
 ## 核心功能
 
@@ -71,7 +71,7 @@
   <sub>外币账单编辑　·　双栏分类选择　·　97 枚分类图标</sub>
 </p>
 
-Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。配图使用演示数据，点击可查看原图。首页、缓冲区、冲突对比、账本与资产配图、助手查账、技能库、模型配置展示 v1.3.5 的界面。分类详情和双卡确认取自 v1.3.6，账单页和关于页取自 v1.3.7。分类编辑取自 v1.3.3，通知设置取自 v1.3.0，其余取自 v1.2.9。
+Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。配图使用演示数据，点击可查看原图。首页、缓冲区、冲突对比、账本与资产配图、助手查账、技能库、模型配置展示 v1.3.5 的界面。分类详情和双卡确认取自 v1.3.6，账单页取自 v1.3.7，关于页取自 v1.3.8。分类编辑取自 v1.3.3，通知设置取自 v1.3.0，其余取自 v1.2.9。
 
 ## 快速开始
 
@@ -388,11 +388,12 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.3.7**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.6 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.7 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.3.8**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.7 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.8 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **v1.3.7** | 修复跨年日期、跨账本分类重置与异币退款问题。加强一木写前核对、OCR 窗口校验与助手回执保存。 |
+| **v1.3.8** | 统一设置读取与分类试跑逻辑，缩短多笔记账相互等待的时间，优化一木月度拉取与并发合并。 |
+| v1.3.7 | 修复跨年日期、跨账本分类重置与异币退款问题。加强一木写前核对、OCR 窗口校验与助手回执保存。 |
 | **v1.3.6** | 本地与一木统一分类顺序，支持双边分类仲裁和详情溯源。助手能在同一轮给出两张独立确认卡，恢复会话时校验待办并保留执行回执。 |
 | v1.3.5 | 新增 28 枚账本与 26 枚资产图标，支持 AI 推荐、批量确认和撤销。一木同步保留图标，防止重名覆盖，移除旧资产图标外链库。账单以分类为标题，模型分配与档案测试分开，助手改进了进度提示和表格阅读体验。Release 说明从[更新日志](CHANGELOG.md)自动生成。 |
 | v1.3.4 | 全新「记一笔」火焰对勾应用图标（桌面、自适应、单色与状态栏统一）。修复首页、选择弹层和引导页记账应用图标为空，补齐 Coil 3 全局 HTTP(S) 图片抓取与缓存，显式声明四个外部记账应用包可见性。 |
@@ -417,7 +418,7 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 <p align="center">
   <a href="assets/backup.png"><img src="assets/backup.png" alt="数据管理页，加密新备份已开启，备份中包含服务凭据已关闭" width="42%"></a>
-  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.7、新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
+  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.8、新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
   <br>
   <sub>本地备份与加密选项　·　版本、源码与上游致谢</sub>
 </p>

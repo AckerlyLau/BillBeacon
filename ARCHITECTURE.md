@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.7。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.3.8。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -14,11 +14,21 @@
 | [:tap](tap/) | 背部双击检测，包含传感器处理和 LiteRT 推理。 |
 | [:test](test/) | JVM 场景与回放支持。样本不随正式应用打包。 |
 
-[App.onCreate](app/src/main/java/net/ankio/auto/App.kt) 初始化 MMKV，处理恢复交接，绑定模型、汇率开关和分析数据源，再调用 [CoreRuntime.init](core/src/main/java/org/ezbook/server/runtime/CoreRuntime.kt)。运行时复用已初始化的 Room 实例，启动 QuickJS 加载任务，并在后台恢复分析任务。`isReady()` 表示核心已就绪，执行 JS 时仍需等待原生库加载。宿主另行同步设置、注册账单通知和分发回调，并配置导出、汇率和一木同步任务。
+[App.onCreate](app/src/main/java/net/ankio/auto/App.kt) 初始化 MMKV，处理恢复交接，绑定模型、汇率开关和分析数据源，再调用 [CoreRuntime.init](core/src/main/java/org/ezbook/server/runtime/CoreRuntime.kt)。运行时复用已初始化的 Room 实例，启动 QuickJS 加载任务，并在后台恢复分析任务。`isReady()` 表示核心已就绪，执行 JS 时仍需等待原生库加载。宿主注册账单通知和分发回调，并配置导出、汇率和一木同步任务。
 
 ## 页面与主题
 
 [HomeActivity](app/src/main/java/net/ankio/auto/ui/activity/HomeActivity.kt) 承载 [HomeScreen](app/src/main/java/net/ankio/auto/ui/screen/home/HomeScreen.kt)。底栏依次为首页、账单、AI、设置。子页由 [NavRegistry](app/src/main/java/net/ankio/auto/ui/nav/NavRegistry.kt) 注册，入栈从右侧滑入，返回时向右滑出。
+
+## 用户设置与核心缓存
+
+宿主在启动时通过 `PrefManager.bindSettings()` 注入 [SettingsProvider](core/src/main/java/org/ezbook/server/preferences/SettingsProvider.kt)。核心每次读取普通设置都以宿主当前值为准，未设置时由调用方使用默认值，空串则保留各键定义的含义。核心发起的设置写入也走同一入口。无需在启动、恢复或后台任务中复制一份用户偏好到 Room。独立运行 `:core` 时可注入测试实现，未注入时兼容原设置表。
+
+- [PrefStoreBackend](app/src/main/java/net/ankio/auto/utils/PrefStoreBackend.kt) 用 `PrefKey<T>` 关联键名、类型、缺省值和备份读写。保留历史键名与 v203 备份的类型。
+- [DeviceSecretVault](app/src/main/java/net/ankio/auto/utils/DeviceSecretVault.kt) 隔离本机凭据与服务端点。[AiProfileStore](app/src/main/java/net/ankio/auto/utils/AiProfileStore.kt) 管理模型档案、两个用途的选择与旧配置迁移。业务调用仍经 `PrefManager`。
+- Room 的 `SettingModel` 供脚本、摘要哈希、汇率缓存和托管分类等核心状态使用。[数据层说明](core/src/main/java/org/ezbook/server/db/README.md) 列出旧库与备份边界。
+
+## 通知与后台任务
 
 [BillNotification](app/src/main/java/net/ankio/auto/service/BillNotification.kt) 发送的普通记账结果通知和结果胶囊共用 `ACTION_RESULT`。冷启动和 `onNewIntent` 都由 `HomeActivity` 先撤下结果通知，再读取 `PrefManager.billResultClickAction`。默认的 `book_app` 复用[账单页的外部启动逻辑](app/src/main/java/net/ankio/auto/ui/page/BillPage.kt)，本地账本或启动失败时回退到已提交记录。`bills` 回到 `NavRegistry.TABS` 并选中 `HomeTabs.ORDER`，`buffer` 直接打开 `BufferFilter.COMMITTED`。应用内导航用递增序号区分对同一目标的多次点击。待复核、同步失败与待前台同步各自按原动作处理。
 
@@ -46,12 +56,14 @@ flowchart TD
 ```
 
 1. [BillService](core/src/main/java/org/ezbook/server/analysis/BillService.kt) 处理新输入和历史样本重放。新输入可关联 `AppDataModel`。重放在提取、映射和分类后返回预览，跳过新账单入库。识别、分类和资产映射分别判断是否需要模型。详见[规则引擎](docs/rule-engine-design.md)。
-2. 宿主通过 `BillService.inProcessIntentHandler` 分发账单。前台浮窗服务不可用或用户关闭前台服务时，由 [InProcessBillOverlayHost](app/src/main/java/net/ankio/auto/service/overlay/InProcessBillOverlayHost.kt) 接收。浮窗编排集中在 [BillWindowManager](app/src/main/java/net/ankio/auto/service/overlay/BillWindowManager.kt)。
+2. [BillPanelDispatcher](core/src/main/java/org/ezbook/server/analysis/BillPanelDispatcher.kt) 通过宿主安装的 `BillService.inProcessIntentHandler` 分发账单。前台浮窗服务不可用或用户关闭前台服务时，由 [InProcessBillOverlayHost](app/src/main/java/net/ankio/auto/service/overlay/InProcessBillOverlayHost.kt) 接收。浮窗编排集中在 [BillWindowManager](app/src/main/java/net/ankio/auto/service/overlay/BillWindowManager.kt)。
 3. [AppAdapterManager](app/src/main/java/net/ankio/auto/adapter/AppAdapterManager.kt) 负责读取所选应用、组装同步选项和注入 URI 调起能力。[ExternalLedger](core/src/main/java/org/ezbook/server/ledger/ExternalLedger.kt) 声明能力并返回 `LedgerSyncResult`。同一版本的并发提交共享结果，回执只能确认对应版本。URI 调起成功只表示系统接受跳转。
+
+[BillManager](core/src/main/java/org/ezbook/server/analysis/BillManager.kt) 在短事务里查找同一交易。没有候选时直接入库，有候选时复制父单，在锁外合并字段并运行分类。提交时重新读取父单，比对通过才在同一事务内更新父单、插入子单并关联来源。如果用户已经编辑、删除或同步该父单，新输入单独存为 `Wait2Edit`，留给用户核对。
 
 ### 分类与双边仲裁
 
-[CategoryEngine](core/src/main/java/org/ezbook/server/analysis/CategoryEngine.kt) 依次检查自定义规则、云端分类脚本和可选的 AI 兜底。每次输出均经分类映射和当前账本、收支方向的目录校验。[YiMuReviewRules](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewRules.kt) 将一木备注分别填入商户与商品字段。原分类与地点不参与一木单边规则匹配。
+[CategoryEngine](core/src/main/java/org/ezbook/server/analysis/CategoryEngine.kt) 依次检查自定义规则、云端分类脚本和可选的 AI 兜底。[CategoryRuleEvaluator](core/src/main/java/org/ezbook/server/analysis/CategoryRuleEvaluator.kt) 负责规则评估。分类结果经映射和当前账本、收支方向的目录校验。试跑共用输入规整和目录校验逻辑，跳过转账。[YiMuReviewRules](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewRules.kt) 将一木备注分别填入商户与商品字段。原分类与地点不参与一木单边规则匹配。
 
 合并时先独立计算两侧分类，一木侧没有有效结果则参考原分类。两侧一致可省去仲裁请求。有实质分歧且允许 AI 分类时，再将合并详情、双方分类与最多 10 笔相似历史交给模型。分类判断不能越过合并安全检查。疑似重复保留原单快照，详情另读 `CategoryTrace` 中的分类来源、映射、两侧候选和参考记录，旧 JSON 缺失的新字段默认为空。
 
@@ -66,20 +78,24 @@ flowchart TD
 | [增量拉取](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuBillPuller.kt) | 首次自动拉取回看 7 天并建立历史基线。增量从上次水位回退 5 分钟，按本地日期分页后按毫秒筛选，窗口完整才推进水位。设置页手动拉取可回溯近 7 天。 |
 | [写前查重](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuDuplicateReview.kt) | 普通本地新单提交前实时查重。查询失败不继续盲写或仅凭旧镜像确认。只有异常允许安全降级且用户启用降级时，才可因该异常转用 URI。 |
 | [URI 回执](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuSelfWrites.kt) | 在内存保留 3 分钟。首次、增量与手动拉取都先对整批合格候选匹配交易指纹，再按时间差由小到大匹配剩余同方向、同额候选。一条回执只标记一笔 `self_written`，其余候选继续正常复核。 |
-| [来源融合](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuFusion.kt) | 通过 `reviewGate` 串行裁决。检查方向、金额、时间、币种、卡尾号、既有关联和退款。合并保留远端金额，记录关联及双侧快照。已合并的交易仍可有分类建议。 |
+| [来源融合](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuFusion.kt) | 锁外评估分类与仲裁，同一笔写回按账单编号互斥，事务内复验来源和镜像。检查方向、金额、时间、币种、卡尾号、既有关联和退款。合并保留远端金额，记录关联及双侧快照。已合并的交易仍可有分类建议。 |
 | [复核](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuReviewPipeline.kt) | 没有差异可记作 `reviewed`，有建议为 `pending`，疑似重复为 `duplicate_suspected`。单边新单和多来源融合的自动应用条件不同，见[用户指南](docs/user-guide/accounting-app-selection.md#多渠道合并与分类复核)。 |
 | [远端编辑与删除](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuRemoteBills.kt) | 用远端 ID 操作原单。直接编辑外币原单沿用原币金额。账单页删除成功清理对应镜像和关联，保留本地识别历史。冲突对比页的「两笔都不保留」另有清理流程。 |
 | [退款](core/src/main/java/org/ezbook/server/refund/) | 候选优先读一木，查询失败可用镜像补充。执行前重新核对原单和可退余额。按策略冲减原消费，或标记原消费并记退款收入。 |
 
+[YiMuRpcClient](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuRpcClient.kt) 负责工具调用和协议解析，不访问数据库。[McpJsonRpc](core/src/main/java/org/ezbook/server/ledger/mcp/McpJsonRpc.kt) 将工具结果一次解包为 `McpToolResponse`，保留外层分页信息与业务数据，解析时不改动原始报文。[YiMuMirrorUpdater](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuMirrorUpdater.kt) 负责已确认写入的镜像与关联更新。通用下载和汇率查询支持取消网络请求，下载先写同目录临时文件，成功后原子替换。
+
+[YiMuBillLocks](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuBillLocks.kt) 协调同笔复核、写入、删除和退款，独立交易可以继续处理。`YiMuSyncBatch` 跟踪写入期间变化的镜像，阻止较早的拉取结果覆盖新状态。月度拉取批量读取镜像主键和退款保护信息，写后使月度缓存失效。
+
 [BillBufferViewModel](app/src/main/java/net/ankio/auto/ui/screen/bill/BillBufferViewModel.kt) 把本地父单和外部复核项整理为列表。合并卡保留两侧详情。自动合并条只在「全部」或「待复核」有候选且未进入多选时出现，作用范围为全部疑似重复候选。缓存保留和数据库恢复详见[数据层](core/src/main/java/org/ezbook/server/db/README.md)。
 
-对疑似重复项，多选忽略和未改字段的 `KEEP_REMOTE` 在本地结束复核。提交前核对当前连接、待复核项和本地快照。修改了原单字段才需要在线回读并校验。
+疑似重复的「忽略」只在本地关闭提示，不确认关联。`KEEP_REMOTE` 即使没有改字段也会在线核对原单，归并前重新检查当前连接、待复核项和本地快照。
 
 加载对比卡时批量读取当前连接的活跃关联。已同步的账单再次编辑后也可能关联另一笔一木账单。选择 `DISCARD_BOTH` 后，先核对待删编号集合与展示时一致，再检查所有目标的退款关联，最后逐笔请求删除。只有全部目标确认删除或明确不存在，才清理本地识别账单及其合并子单。此路径不涉及金额换算或 URI 新增。
 
 ## 模型档案与路由
 
-[PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 维护一份档案库。`Setting.AI_PROFILES` 保存 `id / name / protocol / baseUrl / model` 和可选的 `budget`。[AiProfiles](app/src/main/java/net/ankio/auto/utils/AiProfiles.kt) 显式读写字段与周期 ID，旧档案缺少计费设置时沿用原有行为。档案密钥由 `deviceSecret(Setting.AI_PROFILE_KEYS)` 按 ID 取用。`syncAiSettings()` 向 Room 同步档案元数据、用途 ID 和识别端兼容字段 `API_PROVIDER`、`API_URI`、`API_MODEL`，不写密钥。
+[PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 维护一份档案库。`Setting.AI_PROFILES` 保存 `id / name / protocol / baseUrl / model` 和可选的 `budget`。[AiProfiles](app/src/main/java/net/ankio/auto/utils/AiProfiles.kt) 显式读写字段与周期 ID，旧档案缺少计费设置时沿用原有行为。档案密钥由 `deviceSecret(Setting.AI_PROFILE_KEYS)` 按 ID 取用。识别端兼容字段 `API_PROVIDER`、`API_URI`、`API_MODEL` 与档案选择一同由宿主管理。
 
 | 用途 | 持久化与取值 | 请求路径 |
 | --- | --- | --- |

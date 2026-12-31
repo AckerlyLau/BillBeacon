@@ -60,13 +60,14 @@ class RuleChangeExecutorTest : CoreTestBase() {
 
     @Before fun seed() = runBlocking {
         db.seedDirectory()
+        db.settingDao().set(Setting.SETTING_ASSET_MANAGER, "true")
         validator = RuleChangeValidator(db, DryRunEvaluator(hostJs))
         executor = RuleChangeExecutor(db, validator)
     }
 
     private suspend fun seedBill(
-        merchant: String = "咖啡店", direction: BillType = BillType.Expend, at: Long = time,
-    ) = db.billInfoDao().insert(BillInfoModel(money = 10.0, type = direction, time = at, bookName = "日常",
+        merchant: String = "咖啡店", direction: BillType = BillType.Expend, at: Long = time, book: String = "日常",
+    ) = db.billInfoDao().insert(BillInfoModel(money = 10.0, type = direction, time = at, bookName = book,
         shopName = merchant, cateName = "原分类", rawAccountNameFrom = "尾号", accountNameFrom = "卡"))
 
     private suspend fun validated(vararg ops: JsonObject) = validator.propose("批量调整", ops.toList())
@@ -227,7 +228,8 @@ class RuleChangeExecutorTest : CoreTestBase() {
 
     private suspend fun legacyIncomeBook(label: String) {
         db.settingDao().set(Setting.DEFAULT_BOOK_NAME, "日常")
-        seedBill(direction = BillType.Income)
+        // 这组样本测试动态默认指针；有真实账本名的历史单另测保留其原账本。
+        seedBill(direction = BillType.Income, book = CategoryRuleSpec.DEFAULT_BOOK)
         val (script, fields) = CategoryRuleSpec(listOf(
             CategoryRuleCompiler.text("shopName", false, "咖啡", "商家包含咖啡"),
             CategoryRuleCompiler.billType(true, "收入"),

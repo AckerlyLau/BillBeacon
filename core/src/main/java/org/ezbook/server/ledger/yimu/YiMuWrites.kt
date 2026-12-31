@@ -1,221 +1,120 @@
+/*
+ * Copyright (C) 2027 BillBeacon Contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 package org.ezbook.server.ledger.yimu
 
-import androidx.room.withTransaction
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
-import org.ezbook.server.db.model.McpWriteAuditModel
-import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.mcp.McpException
-import org.ezbook.server.ledger.mcp.McpHttpClient
+import org.ezbook.server.ledger.mcp.McpJsonRpc
+import org.ezbook.server.tools.roundAmount
 
-abstract class YiMuWrites internal constructor(
-    private val transport: McpHttpClient,
-    private val isCurrent: (suspend () -> Boolean)?,
-    private val filter: ReceiptIdFilter?,
-) {
-    internal abstract val endpointChangedAt: Long
-
-    private companion object {
-        private val receiptFormat = Regex("[A-Za-z0-9_.-]{1,128}")
-        private val textFields = listOf("remark", "account", "from_account", "to_account",
-            "book", "category", "sub_category")
+internal suspend fun YiMuMcpClient.originalForUpdate(id: String): ExternalBillModel {
+    mirrors.current(id)?.let { return it }
+    // 只读查询失败不能代替 update_bill 对明确目标的缺单回执。
+    val live = try {
+        readOne(id)
+    } catch (e: McpException) {
+        if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) conflict() else throw e
     }
+    return live.mergeRemote(null, endpointChangedAt = endpointChangedAt)?.copy(origin = ExternalBillOrigin.EXTERNAL_AUTO.value) ?: conflict()
+}
 
-    suspend fun addBill(bill: BillInput, localBillId: Long = 0) =
-        write("add_bill", bill.params(), localBillId)
-
-    suspend fun addBills(bills: List<BillInput>, localBillId: Long = 0): WriteResult {
-        require(bills.size in 1..50)
-        return write("add_bills", args("bills" to bills.map { it.params() }, "create_tags" to true), localBillId)
+/** 只将草稿与打开时不同的字段合入最新一木版本。同一字段已被改成另一值时交回用户。 */
+internal suspend fun YiMuMcpClient.editorInput(
+    initial: BillInput, draft: BillInput, current: ExternalBillModel, assetEnabled: Boolean,
+): BillInput {
+    val live = current.asInput().copy(amount = (current.money - current.appliedReduction(endpointChangedAt)).roundAmount())
+    fun <T> merge(before: T, edit: T, now: T): T = when {
+        edit == before -> now
+        now == before || edit == now -> edit
+        else -> conflict()
     }
+    if (draft.amount != initial.amount && !initial.currency.equals(live.currency, ignoreCase = true)) conflict()
+    val (type, parent, child) = merge(
+        Triple(initial.type, initial.category, initial.subCategory),
+        Triple(draft.type, draft.category, draft.subCategory),
+        Triple(live.type, live.category, live.subCategory),
+    )
+    val editedMinute = merge(minute(initial.time), minute(draft.time), minute(live.time))
+    return live.copy(
+        type = type, category = parent, subCategory = child,
+        amount = merge(initial.amount, draft.amount, live.amount),
+        time = if (editedMinute == minute(live.time)) live.time else draft.time,
+        account = if (assetEnabled) merge(initial.account, draft.account, live.account) else live.account,
+        book = merge(initial.book, draft.book, live.book),
+        remark = merge(initial.remark, draft.remark, live.remark),
+        tags = merge(initial.tags.cleanTags().toSet(), draft.tags.cleanTags().toSet(), live.tags.toSet()).toList(),
+    )
+}
 
-    @Suppress("UNUSED_PARAMETER") // 保留调用签名，协议不支持账本、还款和预算标志。
-    suspend fun addTransfer(
-        fromAccount: String, toAccount: String, amount: Double, fee: Double, time: Long, remark: String,
-        localBillId: Long = 0, bookName: String = "", repayment: Boolean = false, notBudget: Boolean = false,
-    ) = write("add_transfer", args(
-        "from_account" to fromAccount, "to_account" to toAccount, "amount" to amount, "fee" to fee,
-        "time" to minute(time), "remark" to remark,
-    ), localBillId)
-
-    suspend fun updateBill(id: String, patch: BillPatch, localBillId: Long = 0) =
-        updateBill(id, patch, localBillId, null)
-
-    internal suspend fun updateBill(
-        id: String, patch: BillPatch, localBillId: Long, mirror: ExternalBillModel?,
-    ): WriteResult {
-        val params = with(patch) {
-            args(
-                "id" to mcpId(id), "type" to type, "amount" to amount, "time" to time?.let(::minute),
-                "category" to category?.ifBlank { null }, "sub_category" to subCategory,
-                "account" to account?.ifBlank { null }, "book" to book?.ifBlank { null },
-                "remark" to remark,
-                "tags" to tags?.cleanTags(), "create_tags" to createTags,
-            )
-        }
-        require(id.isNotBlank() && params.keySet().any { it != "id" && it != "create_tags" })
-        // 通用补丁可携带本地标记。一木没有写这些标记，不能让调用方的预览覆盖镜像。
-        val saved = if (mirror != null && (patch.excluded != null || patch.reimburse != null)) {
-            Db.get().externalBillDao().find("yimu_mcp", id)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }?.let { old ->
-                mirror.copy(isExcluded = old.isExcluded, isReimburse = old.isReimburse)
-            }
-        } else mirror
-        return write("update_bill", params, localBillId, mirror = saved)
+/** 只发送本次变化的字段。未知标签需在线读取，不能把丢失快照理解为没有标签。 */
+internal suspend fun YiMuMcpClient.updateLinkedBill(
+    remoteId: String, localId: Long, input: BillInput, assetEnabled: Boolean,
+    original: ExternalBillModel? = null, amountIsNet: Boolean = false,
+): WriteResult {
+    val old = original ?: originalForUpdate(remoteId)
+    // 账单页编辑一木净额，缓冲区重试和疑重决议传本地原额。两种写回共用原额镜像。
+    val reduction = old.appliedReduction(endpointChangedAt)
+    val oldNet = (old.money - reduction).roundAmount()
+    val net = if (amountIsNet) input.amount else (input.amount - reduction).roundAmount()
+    if (reduction > 0 && net <= 0) conflict()
+    val previousTags = old.tagNames()
+    val tags = input.tags.cleanTags().toSet()
+    val add = tags - previousTags.toSet()
+    val remove = previousTags.toSet() - tags
+    val type = input.type.takeIf { it != old.type && input.category.isNotBlank() }
+    val patch = BillPatch(
+        type = type, category = input.category.takeIf { it.isNotBlank() && (type != null || it != old.category) },
+        subCategory = input.subCategory.takeIf { input.category.isNotBlank() && it != old.subCategory },
+        amount = net.takeIf { it != oldNet },
+        time = input.time.takeIf { minute(it) != minute(old.time) },
+        remark = input.remark.takeIf { it != old.remark },
+        book = input.book.takeIf { it.isNotBlank() && it != old.bookName },
+        account = input.account.takeIf { assetEnabled && it.isNotBlank() && it != old.account },
+    )
+    // 只应用实际写出的差量。收支、预算、报销标记及地点和币种沿用原单，不能被编辑器缺省值覆盖。
+    // 未改动的原消费字段（含秒级时间、已退额）参与后续退款核对。
+    val mirror = old.copy(
+        type = patch.type ?: old.type, category = patch.category ?: old.category,
+        subCategory = patch.subCategory ?: old.subCategory,
+        money = patch.amount?.let { (it + reduction).roundAmount() } ?: old.money,
+        time = patch.time?.let { parseTime(minute(it)) } ?: old.time,
+        remark = patch.remark ?: old.remark, bookName = patch.book ?: old.bookName,
+        account = patch.account ?: old.account,
+        origin = if (localId > 0) ExternalBillOrigin.SELF_WRITTEN.value else old.origin, syncedAt = System.currentTimeMillis(),
+    ).withFingerprint()
+    val update = if (patch != BillPatch()) updateBill(remoteId, patch, localId, mirror) else null
+    if (add.isEmpty() && remove.isEmpty()) {
+        return update ?: WriteResult(listOf(remoteId))
     }
-
-    suspend fun setBillTags(
-        ids: List<String>, add: List<String> = emptyList(), remove: List<String> = emptyList(),
-        createTags: Boolean = true, localBillId: Long = 0,
-    ) = setBillTags(ids, add, remove, createTags, localBillId, null)
-
-    internal suspend fun setBillTags(
-        ids: List<String>, add: List<String>, remove: List<String>, createTags: Boolean,
-        localBillId: Long, mirror: ExternalBillModel?,
-    ): WriteResult {
-        require(ids.size in 1..100 && ids.none(String::isBlank))
-        val additions = add.cleanTags()
-        val removals = remove.cleanTags()
-        require(additions.isNotEmpty() || removals.isNotEmpty())
-        return write("set_bill_tags", args(
-            "ids" to ids.map(::mcpId), "add" to additions, "remove" to removals, "create_tags" to createTags,
-        ), localBillId, mirror = mirror)
+    // 标签或权限不存在不意味着原账单已删除，只有 update_bill 本身的 NOT_FOUND 才可解绑。
+    return try {
+        setBillTags(listOf(remoteId), add.toList(), remove.toList(), true, localId,
+            mirror.copy(tagsJson = McpJsonRpc.gson.toJson(tags)).withFingerprint())
+    } catch (e: McpException) {
+        if (e.toolFailure != McpException.ToolFailure.NOT_FOUND) throw e
+        throw McpException(McpException.Kind.TOOL, "标签修改失败，请核对后重试")
     }
+}
 
-    suspend fun deleteBill(id: String, localBillId: Long = 0): WriteResult {
-        require(id.isNotBlank())
-        return write("delete_bill", args("id" to mcpId(id)), localBillId)
-    }
+/** 与退款选择凭据一致。备注、账户、分类及标签等以写前重读值为准。 */
+internal fun ExternalBillModel.sameVersion(other: ExternalBillModel, base: String = ""): Boolean =
+    remoteId == other.remoteId && type == other.type && time == other.time &&
+        money == other.money && refundedAmount == other.refundedAmount &&
+        currency.trim().ifBlank { base }.equals(other.currency.trim().ifBlank { base }, true)
 
-    suspend fun undoWrite(writeLogId: String): WriteResult {
-        require(trustedId(writeLogId, emptyList()))
-        return write("undo_write", args("id" to mcpId(writeLogId)), 0)
-    }
-
-    /** 关联和撤销只接受可信编号，排除服务端回显的凭据与账单正文。 */
-    internal fun trustedId(value: String, inputs: List<JsonElement>): Boolean {
-        if (!receiptFormat.matches(value) || value.none(Char::isLetterOrDigit) ||
-            value.lowercase() in setOf("null", "undefined", "true", "false", "nan", "infinity") ||
-            value.contains("authorization", true) ||
-            value.contains("bearer", true) || transport.redact(value) != value || filter?.echoesText(value) == true) {
-            return false
-        }
-        return inputs.none { bill ->
-            textFields.any { ReceiptIdFilter.echoes(value, bill.str(it)) } ||
-                listOf("tags", "add", "remove").any { key ->
-                    bill.field(key)?.takeIf { it.isJsonArray }?.asJsonArray
-                        ?.any { it.isJsonPrimitive && ReceiptIdFilter.echoes(value, it.asString) } == true
-                }
-        }
-    }
-
-    private fun ExternalBillModel.withReportedDetails(
-        confirmed: JsonElement?, result: JsonElement?, data: JsonElement,
-    ): ExternalBillModel {
-        // 默认账本/账户有时只出现在快照外层或批量回执中。已指定的值仍以发送参数为准。
-        val details = confirmed?.takeIf { it.isJsonObject }?.bill()
-        fun defaultName(value: String?, vararg keys: String) = transport.redact(
-            value.orEmpty().ifBlank { result?.str(*keys).orEmpty() }.ifBlank { data.str(*keys) },
-        )
-        val saved = copy(
-            bookName = bookName.ifBlank { defaultName(details?.bookName, "book_name", "book") },
-            account = account.ifBlank { defaultName(details?.account, "account") },
-        )
-        if (details == null) return saved
-        return saved.copy(
-            isExcluded = details.isExcluded, isNotBudget = details.isNotBudget, isReimburse = details.isReimburse,
-            location = transport.redact(details.location), refundedAmount = details.refundedAmount,
-            currency = transport.redact(details.currency),
-        )
-    }
-
-    private suspend fun write(
-        action: String, params: JsonObject, localBillId: Long, mirror: ExternalBillModel? = null,
-    ): WriteResult {
-        val proof = YiMuWriteTarget(params, action)
-        val data = transport.callChecked(action, params, beforeSend = {
-            if (isCurrent?.invoke() == false) {
-                throw McpException(McpException.Kind.TOOL, "账单已变更，请刷新后重试")
-            }
+/** 只接受指向目标账单的明确缺单回执，查询失败或权限错误不会清理镜像。 */
+internal suspend fun YiMuMcpClient.reviewWrite(remoteId: String, write: suspend () -> Unit) {
+    try {
+        write()
+    } catch (e: McpException) {
+        if (e.toolFailure == McpException.ToolFailure.NOT_FOUND) withContext(NonCancellable) {
             YiMuEndpoint.checkCurrent(endpointChangedAt)
-            currentCoroutineContext().ensureActive()
-        }, verifyTarget = proof::check)
-        YiMuEndpoint.checkCurrent(endpointChangedAt, written = true)
-        // 只有上层持有撤销前快照。这里不删除或改写任何本地记录。
-        if (action == "undo_write") {
-            return WriteResult(proof.remoteIds.filter { trustedId(it, emptyList()) })
+            removeRemote(remoteId, endpointChangedAt)
         }
-        val inputs = when (action) {
-            "add_bills" -> params.items("bills")
-            "add_bill", "add_transfer" -> listOf(params)
-            else -> emptyList()
-        }
-        val ids = proof.remoteIds
-        if (inputs.isNotEmpty() && (ids.size != inputs.size || ids.any { !trustedId(it, inputs) })) {
-            throw McpException(McpException.Kind.PROTOCOL, "一木未返回有效账单编号，请确认后重试")
-        }
-
-        // 只在收到确认后短事务写镜像和关联。更新退款原单和打标签不建立退款单到原消费的关联。
-        val db = Db.get()
-        withContext(NonCancellable) {
-            db.withTransaction {
-                val dao = db.externalBillDao()
-                if (mirror != null) dao.upsert(mirror)
-                for ((index, id) in ids.withIndex()) {
-                    val input = inputs.getOrNull(index)
-                    if (input != null) {
-                        // 以实际发送的参数创建镜像。只读信息仅能来自一木返回的对应账单。
-                        val result = if (action == "add_bills") {
-                            data.field("bills", "results", "added")?.takeIf { it.isJsonArray }?.asJsonArray?.elementAtOrNull(index)
-                        } else data
-                        val confirmed = result?.field("after", "bill", "transfer")
-                            ?: result?.field("added")?.takeIf { it.isJsonObject } ?: result
-                        val row = input.bill().withReportedDetails(confirmed, result, data)
-                        val transfer = action == "add_transfer"
-                        val type = if (!transfer) row.type else if (confirmed?.str("type") == "repayment") "repayment" else "transfer"
-                        dao.upsert(row.copy(remoteId = id, origin = "self_written", type = type).withFingerprint())
-                        linkBill(localBillId, id, action, endpointChangedAt)
-                    } else if (action == "delete_bill") {
-                        removeRemote(id, endpointChangedAt)
-                    }
-                    YiMuSyncBatch.mirrorChanged(id)
-                }
-            }
-        }
-        val receipt = proof.writeLogId.takeIf { trustedId(it, inputs.ifEmpty { listOf(params) }) }
-        return WriteResult(ids, receipt.orEmpty())
-    }
-}
-
-/** 兼容旧表结构，只记录真实的本地与远端账单关联。调用方在短事务内执行。 */
-internal suspend fun linkBill(
-    localId: Long, remoteId: String, action: String = "add_bill", endpointChangedAt: Long = 0L,
-) {
-    if (localId <= 0 || remoteId.isBlank()) return
-    val dao = Db.get().mcpWriteAuditDao()
-    if (dao.activeForBill(localId, endpointChangedAt).any { it.remoteBillId == remoteId }) return
-    dao.insert(McpWriteAuditModel(
-        localBillId = localId, remoteBillId = remoteId, action = action, createdAt = System.currentTimeMillis(),
-    ))
-}
-
-internal suspend fun removeRemote(remoteId: String, endpointChangedAt: Long = 0L) {
-    val db = Db.get()
-    db.withTransaction {
-        val links = db.mcpWriteAuditDao()
-        val active = links.activeForRemote(remoteId, endpointChangedAt)
-        active.forEach { YiMuSyncBatch.invalidate(it.localBillId) }
-        // 不同端点可能分配同一编号，旧关联仍要阻止原账单在新端点被当作新增。
-        links.deleteForRemote(remoteId, endpointChangedAt)
-        val mirrors = db.externalBillDao()
-        if (endpointChangedAt == 0L || mirrors.find("yimu_mcp", remoteId)?.belongsToEndpoint(endpointChangedAt) == true) {
-            mirrors.delete("yimu_mcp", remoteId)
-        }
-        YiMuSyncBatch.mirrorChanged(remoteId)
+        throw e
     }
 }

@@ -20,8 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.gson.Gson
-import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,9 +48,13 @@ import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.DuplicateSnapshot
+import org.ezbook.server.ledger.yimu.ExternalReviewPayload
 import org.ezbook.server.ledger.yimu.MergeAudit
+import org.ezbook.server.ledger.yimu.ReviewState
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.ledger.yimu.reviewStatus
 import org.ezbook.server.ledger.yimu.toDisplayBill
+import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.util.concurrent.TimeUnit
 
@@ -85,41 +87,29 @@ class ReviewEdits(
     val fieldsChanged: Boolean = true,
 )
 
-private val reviewGson = Gson()
-
-/** 溯源字段独立解析，旧记录或缺失快照不影响原有复核操作。 */
-internal fun ExternalBillModel.reviewPatch(): ReviewPatch? = runCatching {
-    val patch = JsonParser.parseString(suggestedPatchJson).asJsonObject
-    fun id(name: String) = patch[name]?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull() ?: 0L
-    val audit = patch["mergeAudit"]?.takeIf { it.isJsonObject }?.asJsonObject?.takeIf {
-        it["winnerSnapshot"]?.isJsonObject == true && it["loserSnapshot"]?.isJsonObject == true
-    }?.let { runCatching { reviewGson.fromJson(it, MergeAudit::class.java) }.getOrNull() }
-    ReviewPatch(
-        id("localBillId"), id("appDataId"), patch["recommended"]?.asString.orEmpty(),
+internal fun ExternalBillModel.reviewPatch(): ReviewPatch? {
+    val patch = ExternalReviewPayload.decode(suggestedPatchJson) ?: return null
+    val fields = patch.fields
+    return ReviewPatch(
+        patch.localBillId ?: 0L, patch.appDataId ?: 0L, patch.recommended.orEmpty(),
         buildList {
             fun change(before: String, after: String?) {
                 if (!after.isNullOrBlank() && before != after) add(if (before.isBlank()) after else "$before → $after")
             }
-            fun categoryPath(parent: String, child: String) =
-                listOf(parent, child).filter(String::isNotBlank).joinToString(" - ")
-            change(bookName, patch["book"]?.asString)
-            change(categoryPath(category, subCategory),
-                categoryPath(patch["category"]?.asString ?: category, patch["sub_category"]?.asString ?: subCategory))
-            change(account, patch["account"]?.asString)
-            change(type, patch["type"]?.asString)
-            patch["tags"]?.asJsonArray?.forEach { add("+ ${it.asString}") }
+            change(bookName, fields.book)
+            change(CategoryPath.join(category, subCategory), CategoryPath.join(fields.category ?: category, fields.subCategory ?: subCategory))
+            change(account, fields.account)
+            change(type, fields.type)
+            patch.tags.forEach { add("+ $it") }
         },
-        suggestedBill = if (reviewState == "pending") copy(
-            category = patch["category"]?.asString ?: category,
-            subCategory = patch["sub_category"]?.asString ?: subCategory,
-            bookName = patch["book"]?.asString ?: bookName,
-            type = patch["type"]?.asString ?: type,
-            account = patch["account"]?.asString ?: account,
+        suggestedBill = if (reviewStatus == ReviewState.PENDING) copy(
+            category = fields.category ?: category, subCategory = fields.subCategory ?: subCategory,
+            bookName = fields.book ?: bookName, type = fields.type ?: type, account = fields.account ?: account,
         ).toDisplayBill() else null,
-        categoryTrace = runCatching { reviewGson.fromJson(patch["categoryTrace"], CategoryTrace::class.java) }.getOrNull(),
-        mergeAudit = audit,
+        categoryTrace = patch.categoryTrace,
+        mergeAudit = patch.mergeAudit,
     )
-}.getOrNull()
+}
 
 sealed class BufferEntry(
     val key: String, val displayBill: BillInfoModel, val appDataId: Long, val status: BufferStatus,
@@ -150,10 +140,10 @@ sealed class BufferEntry(
     })
 
     open class CategoryReview(val external: ExternalBillModel, val suggestedPatch: ReviewPatch) :
-        BufferEntry("review:${external.id}", external.toDisplayBill(), suggestedPatch.appDataId, when (external.reviewState) {
-            "ignored" -> BufferStatus.IGNORED
-            "applied" -> BufferStatus.APPLIED
-            "reviewed" -> BufferStatus.REVIEWED
+        BufferEntry("review:${external.id}", external.toDisplayBill(), suggestedPatch.appDataId, when (external.reviewStatus) {
+            ReviewState.IGNORED -> BufferStatus.IGNORED
+            ReviewState.APPLIED -> BufferStatus.APPLIED
+            ReviewState.REVIEWED -> BufferStatus.REVIEWED
             else -> BufferStatus.CATEGORY
         })
 
@@ -182,7 +172,7 @@ internal suspend fun loadBuffer(
     val links = YiMuMcpAPI.duplicateLinks(reviews, endpoint)
     for (row in reviews) {
         val patch = row.reviewPatch() ?: ReviewPatch()
-        if (row.reviewState == "duplicate_suspected") {
+        if (row.reviewStatus == ReviewState.DUPLICATE) {
             val id = patch.localBillId
             val local = locals[id] ?: if (id > 0) BillAPI.bufferSource(id) else null
             if (local != null) folded += id

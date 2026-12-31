@@ -29,7 +29,11 @@ import org.w3c.dom.Element
 import org.w3c.dom.NodeList
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
@@ -106,19 +110,17 @@ class RequestsUtils {
      * - 成功: 返回 body（空则返回空字符串）
      * - 失败: 抛出只包含 HTTP 状态码的异常
      */
-    private fun executeAndGetBody(request: Request): String {
-        // 本地地址直连，避免被代理劫持导致 502
+    private suspend fun <T> execute(request: Request, read: (okhttp3.Response) -> T): T {
         val host = request.url.host
-        val actualClient =
-            if (host.startsWith("127.") || host == "localhost") noProxyClient else client
-        actualClient.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val errorMsg = "HTTP ${resp.code}"
-                throw HttpException(resp.code, errorMsg)
-            }
-            return resp.body?.string().orEmpty()
+        val actualClient = if (host.startsWith("127.") || host == "localhost") noProxyClient else client
+        return actualClient.newCall(request).consumeResponse { response ->
+            if (!response.isSuccessful) throw HttpException(response.code, "HTTP " + response.code)
+            read(response)
         }
     }
+
+    private suspend fun executeAndGetBody(request: Request) =
+        execute(request) { it.body?.string().orEmpty() }
 
     /**
      * HTTP 异常类 - 携带状态码和错误信息
@@ -202,27 +204,25 @@ class RequestsUtils {
             executeAndGetBody(request)
         }
 
-    suspend fun download(url: String, file: File): Result<Unit> = runCatchingExceptCancel {
+    suspend fun download(url: String, file: File): Result<Unit> = runCatchingExceptCancel<Unit> {
         val request = Request.Builder()
             .url(url)
             .addHeaders()
             .build()
 
-        // 本地地址直连，避免被代理劫持导致 502
-
-        val host = request.url.host
-        val actualClient =
-            if (host.startsWith("127.") || host == "localhost") noProxyClient else client
-        actualClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                val errorMsg = "HTTP ${response.code}"
-                throw HttpException(response.code, errorMsg)
-            }
-
-            response.body?.byteStream().use { inputStream ->
-                FileOutputStream(file).use { outputStream ->
-                    inputStream?.copyTo(outputStream)
+        withContext(Dispatchers.IO) {
+            // 同目录写完并关闭后再替换。断网、缺少响应体或取消时旧备份仍然可用。
+            val target = file.absoluteFile
+            val temp = File.createTempFile(".download-", ".part", target.parentFile)
+            try {
+                execute(request) { response ->
+                    val body = response.body ?: error("Missing download body")
+                    body.byteStream().use { input -> temp.outputStream().use { input.copyTo(it) } }
                 }
+                ensureActive()
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temp.delete()
             }
         }
     }

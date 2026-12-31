@@ -1,19 +1,32 @@
 package org.ezbook.server.ledger.yimu
 
-import org.ezbook.server.db.model.RefundMatchModel
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.AppDatabase
+import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class YiMuLedgerReaderTest : CoreTestBase() {
     private val time = parseTime("2024-02-29 12:00")!!
@@ -32,6 +45,86 @@ class YiMuLedgerReaderTest : CoreTestBase() {
     }
     private val LedgerBillView.rows get() = groups.flatMap { it.bills }
     private suspend fun YiMuLedgerReader.feb(key: String = "") = listGrouped(year = 2024, month = 2, keyword = key)
+
+    @Test fun monthPrefetchesMirrorsAndRefundsByChunkAndKeepsOriginalKeys() = scenario { reader ->
+        val refundReads = AtomicInteger()
+        val mirrorReads = AtomicInteger()
+        db.close()
+        db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries()
+            .setQueryCallback(RoomDatabase.QueryCallback { sql, _ ->
+                val query = sql.trimStart()
+                if (query.startsWith("SELECT * FROM refund_match")) refundReads.incrementAndGet()
+                if (query.startsWith("SELECT * FROM external_bill")) mirrorReads.incrementAndGet()
+            }, Executor { it.run() }).build()
+        Db.useForTest(db)
+        val dao = db.externalBillDao()
+        val key = dao.insert(remote("1", 14.0).bill().copy(refundedAmount = 2.0, reviewState = "ignored"))
+        dao.insert(remote("2", 20.0).bill())
+        dao.insert(remote("waiting").bill())
+        dao.insert(remote("deleted").bill())
+        db.refundMatchDao().insert(RefundMatchModel(targetRemoteId = "1", status = "applied",
+            strategy = "strategy_a_adjust_origin", refundAmount = 2.0, matchType = "partial"))
+        for (id in listOf("2", "waiting")) {
+            db.refundMatchDao().insert(RefundMatchModel(targetRemoteId = id, status = "confirmed"))
+        }
+        val rows = (1..405).map { remote(it.toString(), 12.0) }
+        respond = { name, params ->
+            if (name != "query_bills") null else {
+                val page = rows.drop(params["offset"].asInt).take(params["limit"].asInt)
+                args("matched_count" to rows.size, "bills" to page).toString()
+            }
+        }
+        val view = reader.feb()
+        assertTrue(view.fromRemote)
+        assertEquals(405, view.rows.size)
+        assertTrue(view.rows.all { it.money == 12.0 })
+        assertEquals(2, refundReads.get())
+        assertEquals(3, mirrorReads.get())
+        val original = dao.find("yimu_mcp", "1")!!
+        assertEquals(key, original.id)
+        assertEquals("ignored", original.reviewState)
+        assertEquals(14.0, original.money, 0.0)
+        assertEquals(20.0, dao.find("yimu_mcp", "2")!!.money, 0.0)
+        assertNotNull(dao.find("yimu_mcp", "waiting"))
+        assertNull(dao.find("yimu_mcp", "deleted"))
+    }
+
+    @Test fun concurrentDeletesWaitOnlyForTheSameTargetAndInvalidateReports() = scenario { reader ->
+        assertNotNull(reader.monthlyStatsOrNull(2024, 2))
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        respond = { name, params ->
+            if (name == "delete_bill" && params.str("id") == "one") {
+                entered.complete(Unit)
+                release.await(10, TimeUnit.SECONDS)
+            }
+            null
+        }
+        coroutineScope {
+            val first = async { YiMuMcpAPI.deleteRemoteBill(config(), "one") }
+            val queued = try {
+                withTimeout(5_000) { entered.await() }
+                val deletion = async(start = CoroutineStart.UNDISPATCHED) {
+                    YiMuMcpAPI.deleteRemoteBill(config(), "one")
+                }
+                val edit = async(start = CoroutineStart.UNDISPATCHED) {
+                    YiMuMcpAPI.updateRemoteBill(config(), "one", local, emptyList())
+                }
+                assertTrue(withTimeout(5_000) { YiMuMcpAPI.deleteRemoteBill(config(), "two") }.success)
+                assertFalse(deletion.isCompleted)
+                assertFalse(edit.isCompleted)
+                listOf(deletion, edit)
+            } finally {
+                release.countDown()
+            }
+            assertTrue(first.await().success)
+            queued.forEach { assertFalse(it.await().success) }
+        }
+        assertEquals(listOf("one", "two"), calls.filter { it.first == "delete_bill" }.map { it.second.str("id") })
+        assertTrue(calls.none { it.first == "update_bill" })
+        redirect = true
+        assertNull(reader.monthlyStatsOrNull(2024, 2))
+    }
 
     @Test fun changingTotalKeepsUniqueLiveRowsWithoutPruningOrAdvancingTheSentinel() = scenario { reader ->
         val dao = db.externalBillDao()

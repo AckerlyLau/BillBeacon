@@ -67,9 +67,9 @@ class BackupPageTest : AppServerTestBase() {
         val folder = app.cacheDir.resolve("repack")
         val code = "x".repeat(32)
         drive {
-            db.settingDao().set("sample", "backup")
+            db.settingDao().set(org.ezbook.server.constant.Setting.HASH_BILL, "backup")
             BackupFileManager(app).packData(file.path)
-            db.settingDao().set("sample", "device")
+            db.settingDao().set(org.ezbook.server.constant.Setting.HASH_BILL, "device")
         }
         ZipUtils.unzip(file.path, folder.path)
         ZipUtils.zipAll(folder, file.path, code, excludeRootDir = true)
@@ -110,7 +110,7 @@ class BackupPageTest : AppServerTestBase() {
         assertEquals("PROPFIND", license.takeRequest().method)
         assertEquals("PROPFIND", license.takeRequest().method)
         assertEquals("/dav/AutoAccounting/renamed.pk", license.takeRequest().path)
-        assertEquals("backup", drive { Db.get().settingDao().query("sample")?.value })
+        assertEquals("backup", drive { Db.get().settingDao().query(org.ezbook.server.constant.Setting.HASH_BILL)?.value })
     }
 
     @Test fun unreadableRecoveryCodeShowsAnErrorWithoutReplacingTheKey() {

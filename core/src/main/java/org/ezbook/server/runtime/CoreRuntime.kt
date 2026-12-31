@@ -8,13 +8,15 @@ import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiRuntime
 import org.ezbook.server.ai.AiUsageLedger
 import org.ezbook.server.analysis.AnalysisTaskService
+import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.BillCacheCleaner
 import org.ezbook.server.log.ServerLog
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.preferences.SettingsProvider
 import org.ezbook.server.tools.runCatchingExceptCancel
 import org.ezbook.server.engine.JsNativeLoader
 import org.ezbook.server.platform.CoreProcess
-import org.ezbook.server.settings.SettingUtils
 
 /** 进程启动入口。Room 可用后即可接收请求，只有 JS 执行需要等待原生库。 */
 object CoreRuntime {
@@ -25,6 +27,15 @@ object CoreRuntime {
     val debugPackage get() = CoreProcess.debugPackage
 
     @Volatile private var ready = false
+
+    /** 在 init 和待执行任务恢复前安装。独立核心不绑定宿主。 */
+    fun setSettingsProvider(provider: SettingsProvider?) {
+        SettingsProvider.current = provider
+    }
+
+    fun setDebugMode(enabled: Boolean) {
+        ServerLog.debugMode = enabled
+    }
 
     fun setAiSecretProvider(provider: (() -> Collection<String>)?) {
         AiRuntime.secrets = provider
@@ -76,11 +87,12 @@ object CoreRuntime {
         CoreProcess.attach(application, load)
         AiUsageLedger.attach(application.noBackupFilesDir)
         load.start()
-        ServerLog.debugMode = CoreProcess.debugPackage
+        ServerLog.debugMode = SettingsProvider.current?.get(Setting.DEBUG_MODE)
+            ?.toBooleanStrictOrNull() ?: CoreProcess.debugPackage
         if (resumePending) {
             val db = Db.get()
             withIO {
-                SettingUtils.refreshDebugMode()
+                if (SettingsProvider.current == null) SettingUtils.refreshDebugMode()
                 AnalysisTaskService.resumePendingTasks(db)
             }
         }

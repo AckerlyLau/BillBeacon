@@ -171,7 +171,7 @@ class AppAdaptersTest : AppServerTestBase() {
         assertEquals(0, license.requestCount)
     }
 
-    @Test fun mcpPreferencesSyncOnlyNonSecrets() = drive {
+    @Test fun mcpPreferencesStayOutOfRoomAndTokenStaysPrivate() = drive {
         val defaults = PrefManager.yimuConfig()
         assertEquals("http://127.0.0.1:8067/mcp", defaults.endpoint)
         assertTrue(defaults.loopbackOnly && !defaults.enabled && defaults.fallbackUri && defaults.silentWrite)
@@ -179,9 +179,10 @@ class AppAdaptersTest : AppServerTestBase() {
         PrefManager.yimuMcpToken = "private-token"
         PrefManager.yimuMcpEnabled = true
         PrefManager.localBillCacheDays = 7
-        PrefManager.syncAllToBackend()
         assertEquals(null, db.settingDao().query(Setting.LOCAL_BILL_CACHE_DAYS))
         assertEquals(7, PrefManager.localBillCacheDays)
+        assertEquals("true", org.ezbook.server.settings.SettingUtils.getRawOrNull(Setting.YIMU_MCP_ENABLED))
+        assertEquals(null, org.ezbook.server.settings.SettingUtils.getRawOrNull(Setting.YIMU_MCP_TOKEN))
         assertEquals(null, db.settingDao().query(Setting.YIMU_MCP_TOKEN))
         assertEquals(null, db.settingDao().query(Setting.YIMU_MCP_ENABLED))
         assertTrue(PrefManager.yimuMcpEnabled)

@@ -4,25 +4,27 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.analysis.AssetsMap
-import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.analysis.categoryRuleInput
 import org.ezbook.server.analysis.formatRuleName
+import org.ezbook.server.analysis.isUnclassified
 import org.ezbook.server.analysis.pickRuleCategory
-import org.ezbook.server.analysis.sanitizeCategoryMetaForRule
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
+import org.ezbook.server.ledger.yimu.ruleInput
 import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.DataConvert
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 internal const val DAY = 86_400_000L
 internal data class Sample(val bill: BillInfoModel, val external: ExternalBillModel? = null)
@@ -46,14 +48,10 @@ internal suspend fun AppDatabase.samples(days: Int, now: Long): List<Sample> {
 
 internal fun ExternalBillModel.sample(info: BillInfoModel = BillInfoModel()): Sample =
     Sample(info.copy(
-        type = when (this.type) {
-            "expense" -> BillType.Expend
-            "income" -> BillType.Income
-            else -> BillType.Transfer
-        },
+        type = YiMuBillType.from(this.type)?.local ?: BillType.Transfer,
         money = this.money, time = this.time,
         bookName = this.bookName, accountNameFrom = this.account, accountNameTo = this.toAccount,
-        cateName = listOf(this.category, this.subCategory).filter(String::isNotBlank).joinToString(" - "),
+        cateName = CategoryPath.join(this.category, this.subCategory),
     ), this)
 
 internal data class Preview(val impacts: List<ChangeImpact>, val corrections: List<HistoryCorrection>)
@@ -96,29 +94,39 @@ class DryRunEvaluator(
         invalid("syntax")
     }
 
+    private data class MappingUse(val row: RuleRow, val book: String)
+
     private data class Outcome(
         val book: String, val category: String, val from: String, val to: String,
         val winners: Set<Pair<RuleTable, Long>>,
-        val mapping: RuleRow?,
+        val mappings: Set<MappingUse>,
     )
 
     private data class Destination(val book: String?, val category: String?)
 
-    /** 旧数据中的脚本可能与编辑器元数据不一致。试跑使用脚本实际返回值，不能仅用它判断是否命中。 */
-    private suspend fun matches(rules: List<RuleRow>, samples: List<Sample>, shared: String): Map<RuleRow, Map<Int, Destination>> {
-        if (rules.isEmpty() || samples.isEmpty()) return emptyMap()
-        val fmt = SimpleDateFormat("HH:mm", Locale.ROOT)
-        val inputs = samples.map { (b, mirror) ->
-            fun clean(value: String): String {
-                val raw = value.ifBlank { mirror?.remark.orEmpty() }
-                return sanitizeCategoryMetaForRule(raw).ifBlank { raw }.take(512)
-            }
-            listOf(b.money, b.type.name, clean(b.shopName), clean(b.shopItem), fmt.format(b.time), b.ruleName)
+    private data class Matches(
+        val custom: Map<RuleRow, Map<Int, Destination>>,
+        val cloud: Map<Int, Destination>,
+    )
+
+    /** 按规则和样本分块执行。云规则与本地规则分开保留，实际优先级由各阶段的目录和映射决定。 */
+    private suspend fun matches(
+        rules: List<RuleRow>, samples: List<Sample>, shared: String, cloud: String,
+    ): Matches {
+        if (samples.none { it.bill.type != BillType.Transfer } || rules.isEmpty() && cloud.isBlank()) {
+            return Matches(emptyMap(), emptyMap())
         }
-        val common = org.ezbook.server.engine.RuleGenerator.categoryCommon(shared)
-        val result = mutableMapOf<RuleRow, Map<Int, Destination>>()
-        for (chunk in rules.chunked(64)) {
-            val scripts = json.toJson(chunk.map { it.js })
+        val inputs = samples.map { (bill, mirror) ->
+            if (bill.type == BillType.Transfer) return@map null
+            val input = if (mirror != null && bill.id == 0L) mirror.ruleInput() else bill
+            categoryRuleInput(input, verbatim = mirror != null)
+        }
+        val common = RuleGenerator.categoryCommon(shared)
+        val programs = rules.map { RuleGenerator.categoryBody("", listOf(it.js)) }.toMutableList()
+        if (cloud.isNotBlank()) programs += RuleGenerator.categoryBody(cloud, emptyList())
+        val hits = programs.map { mutableMapOf<Int, Destination>() }
+        for (chunk in programs.indices.chunked(64)) {
+            val scripts = json.toJson(chunk.map { programs[it] })
             val code = """
                 (function(){
                     $common
@@ -126,11 +134,12 @@ class DryRunEvaluator(
                     return JSON.stringify($scripts.map(function(script){
                         var hit=[], f;
                         try {
-                            f = new Function("common","money","type","shopName","shopItem","time","ruleName",script);
+                            f = new Function("common","window",script+"\nreturn categoryInfo;");
                         } catch (_) { return hit; }
-                        samples.forEach(function(args,i){
+                        samples.forEach(function(input,i){
+                            if (input == null) return;
                             try {
-                                var dest = f.apply(null,[typeof common === 'undefined' ? {} : common].concat(args));
+                                var dest = f(common,input);
                                 if (dest) hit.push([i, dest.book, dest.category]);
                             } catch (_) { /* 存量规则报错只影响本次命中。新提案另行强制检查。 */ }
                         });
@@ -138,57 +147,76 @@ class DryRunEvaluator(
                     }));
                 })()
             """.trimIndent()
-            val hits = chunk.map { mutableMapOf<Int, Destination>() }
             inputs.chunked(200).forEachIndexed { batch, input ->
                 val response = JsonParser.parseString(evaluate(code, json.toJson(input))).asJsonArray
                 if (response.size() != chunk.size) invalid("syntax")
                 response.forEachIndexed { i, list ->
                     for (match in list.asJsonArray) {
                         val row = match.asJsonArray
-                        fun field(n: Int) = row[n].takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
-                        hits[i][batch * 200 + row[0].asInt] = Destination(field(1), field(2))
+                        fun field(n: Int) = row[n].takeIf { it.isJsonPrimitive }?.asString?.trim()?.ifEmpty { null }
+                        hits[chunk[i]][batch * 200 + row[0].asInt] = Destination(field(1), field(2))
                     }
                 }
             }
-            chunk.forEachIndexed { i, row -> result[row] = hits[i] }
         }
-        return result
+        return Matches(rules.zip(hits).toMap(), hits.getOrNull(rules.size).orEmpty())
     }
 
-    private data class Decision(val book: String, val category: String, val mapping: RuleRow?, val matched: Boolean)
+    private data class Decision(
+        val book: String, val category: String, val mappings: Set<MappingUse> = emptySet(), val matched: Boolean = false,
+    )
 
     private fun resolve(
-        b: BillInfoModel, i: Int, rules: List<RuleRow>, categories: List<RuleRow>,
-        matches: Map<RuleRow, Map<Int, Destination>>, winners: MutableSet<Pair<RuleTable, Long>>, catalog: Catalog,
+        sample: Sample, i: Int, rules: List<RuleRow>, categories: List<RuleRow>,
+        matches: Matches, winners: MutableSet<Pair<RuleTable, Long>>, catalog: Catalog,
     ): Decision {
-        val rule = rules.firstNotNullOfOrNull { row ->
-            matches[row]?.get(i)?.also { winners += row.key }
+        val b = sample.bill
+        if (b.type == BillType.Transfer) return Decision(b.bookName, "")
+        val custom = rules.firstNotNullOfOrNull { row ->
+            matches.custom[row]?.get(i)?.also { winners += row.key }
         }
-        // 与 BillService.categorize 一致，先合并再查精确映射。“其他/其它”不能覆盖已有的有效分类。
-        // 没有命中规则时，原样使用历史分类，不能凭空生成“其他”来匹配一笔无分类的历史单。
-        val category = if (rule == null) b.cateName else pickRuleCategory(rule.category.orEmpty(), b.cateName)
-        val mapping = categories.firstOrNull { it.name == category }
-        if (mapping != null) winners += mapping.key
-        // 分类映射是全局的，某账本中的合法目标仍可能不适用于实际命中的另一个账本或方向。
-        // 旧规则可以返回“默认账本”、旧名称或空值。用本次目录快照解析，避免跳过收支校验。
-        val book = catalog.effectiveBook(if (rule == null) b.bookName else rule.book.orEmpty())
-        val destination = if (rule == null && mapping == null) category else
-            catalog.resolve(book, b.type, mapping?.mapName ?: category)
-        return Decision(book, destination, mapping, rule != null)
+        var requested = ""
+        fun book() = catalog.ruleBooks.target(b.bookName, requested, remote = sample.external != null)
+        // 即使非法映射被云规则兜底，也必须校验它在实际命中账本及方向下的目标。
+        val mappings = mutableSetOf<MappingUse>()
+        fun mapping(raw: String) = categories.firstOrNull { it.name == raw && it.mapName.isNotBlank() }?.also {
+            winners += it.key
+            mappings += MappingUse(it, book())
+        }
+
+        // 与正式分类一样，首条命中的自建规则可只指定账本。其分类无效时仍允许云规则补齐。
+        for (rule in listOfNotNull(custom, matches.cloud[i])) {
+            if (requested.isEmpty()) requested = catalog.ruleBooks.requested(rule.book.orEmpty(), b.bookName)
+            val raw = rule.category ?: continue
+            // 兜底结果不能把已分类的历史单纳入“其他”映射，也不能挡住后续云规则。
+            if (raw.isUnclassified() && !b.cateName.isUnclassified()) continue
+            val map = mapping(raw)
+            val path = catalog.resolve(book(), b.type, map?.mapName ?: raw) ?: continue
+            return Decision(book(), path, mappings, matched = true)
+        }
+
+        // 试跑不调用 AI。保留历史分类及其映射证据，不能凭空把无分类的历史单当作“其他”。
+        val source = if (custom == null) b.cateName else pickRuleCategory(custom.category.orEmpty(), b.cateName)
+        val map = mapping(source)
+        val path = if (map != null) catalog.resolve(book(), b.type, map.mapName) else null
+        val category = path ?: if (map == null && custom == null) source
+            else catalog.resolve(book(), b.type, source) ?: b.cateName.ifBlank { "其他" }
+        return Decision(book(), category, mappings)
     }
 
-    /** 对账只执行已启用的分类脚本和既有映射。没有规则命中时，不将目录兜底当作规则建议。 */
+    /** 对账只报告通过目录校验的规则建议。历史单自身的分类及目录兜底不是新建议。 */
     internal suspend fun predictions(db: AppDatabase, samples: List<Sample>): List<String?> = withContext(Dispatchers.Default) {
         val rules = db.categoryRuleDao().loadEnabled().map {
             RuleRow(RuleTable.RULE, it.id, sort = it.sort, js = it.js, element = it.element)
         }
-        if (rules.isEmpty() || samples.isEmpty()) return@withContext List(samples.size) { null }
-        val categories = db.categoryMapDao().loadWithoutLimit().filter { it.mapName.isNotEmpty() }
-            .sortedByDescending { it.id }.map { RuleRow(RuleTable.CATEGORY, it.id, it.name, it.mapName) }
+        val cloud = SettingUtils.jsCategory()
+        if (samples.isEmpty() || rules.isEmpty() && cloud.isBlank()) return@withContext List(samples.size) { null }
+        val categories = db.categoryMapDao().loadWithoutLimit().filter { it.mapName.isNotBlank() }
+            .map { RuleRow(RuleTable.CATEGORY, it.id, it.name, it.mapName) }
         val catalog = db.catalog()
-        val matches = matches(rules, samples, SettingUtils.jsCommon())
-        samples.mapIndexed { i, (bill) ->
-            val result = resolve(bill, i, rules, categories, matches, mutableSetOf(), catalog)
+        val matches = matches(rules, samples, SettingUtils.jsCommon(), cloud)
+        samples.mapIndexed { i, sample ->
+            val result = resolve(sample, i, rules, categories, matches, mutableSetOf(), catalog)
             result.category.takeIf { result.matched }
         }
     }
@@ -277,15 +305,18 @@ class DryRunEvaluator(
     private suspend fun compareBills(
         db: AppDatabase, stateAtApproval: RuleState, changes: List<Mutation>,
     ): Preview {
-        val (rows, catalog, common) = stateAtApproval
+        val (rows, catalog, common, cloud, assetsEnabled) = stateAtApproval
         val time = now()
         val samples = db.samples(days.coerceIn(30, 90), time)
         val candidates = (rows + changes.mapNotNull { it.after }).distinct()
-        val matches = matches(candidates.filter { it.table == RuleTable.RULE && it.enabled }, samples, common)
+        val compareCategories = changes.any { it.type.table != RuleTable.ASSET }
+        val matches = if (compareCategories) {
+            matches(candidates.filter { it.table == RuleTable.RULE && it.enabled }, samples, common, cloud)
+        } else Matches(emptyMap(), emptyMap())
         // 新提案由 RuleChangeValidator 严格校验。对既有手动映射按记账引擎的语义计算，
         // 包括合法的内联标志和前瞻。没有资产变更时无需在历史账户上执行正则。
-        val compareAssets = changes.any { it.type.table == RuleTable.ASSET }
-        val assetsMap = AssetsMap()
+        val compareAssets = assetsEnabled && changes.any { it.type.table == RuleTable.ASSET }
+        val assetsMap = AssetsMap(db)
         val fallbackAssets = mutableMapOf<String, String>()
         val state = rows.associateBy { it.key }.toMutableMap()
         fun outcomes(): List<Outcome> {
@@ -297,9 +328,11 @@ class DryRunEvaluator(
             val categories = sorted.filter { it.table == RuleTable.CATEGORY && it.mapName.isNotEmpty() }
             val assets = if (compareAssets) sorted.filter { it.table == RuleTable.ASSET }.map { it.assetMapping() }
                 else emptyList()
-            return samples.mapIndexed { i, (b) ->
+            return samples.mapIndexed { i, sample ->
+                val b = sample.bill
                 val winners = mutableSetOf<Pair<RuleTable, Long>>()
-                val decision = resolve(b, i, rules, categories, matches, winners, catalog)
+                val decision = if (compareCategories) resolve(sample, i, rules, categories, matches, winners, catalog)
+                    else Decision(b.bookName, b.cateName)
                 fun asset(raw: String, original: String, isTo: Boolean): String {
                     if (!compareAssets) return original
                     val source = raw.ifBlank { original }
@@ -313,7 +346,7 @@ class DryRunEvaluator(
                     }
                 }
                 Outcome(decision.book, decision.category, asset(b.rawAccountNameFrom, b.accountNameFrom, isTo = false),
-                    asset(b.rawAccountNameTo, b.accountNameTo, isTo = true), winners, decision.mapping)
+                    asset(b.rawAccountNameTo, b.accountNameTo, isTo = true), winners, decision.mappings)
             }
         }
         val initial = outcomes()
@@ -355,11 +388,11 @@ class DryRunEvaluator(
                 val target = CategoryRuleSpec.parse(state.getValue(newWinner).element).category
                 if (target !in catalog.paths(result.book, type.name)) invalid("rule_requires_update")
             }
-            val mapping = result.mapping ?: return@forEachIndexed
-            val changed = mapping.key in proposed
-            val previous = initial[i]
-            if (changed || previous.mapping != mapping || previous.book != result.book) {
-                catalog.checkMapping(result.book, samples[i].bill.type, mapping.mapName, legacy = !changed)
+            for (mapping in result.mappings) {
+                val changed = mapping.row.key in proposed
+                if (changed || mapping !in initial[i].mappings) {
+                    catalog.checkMapping(mapping.book, type, mapping.row.mapName, legacy = !changed)
+                }
             }
         }
         val corrections = samples.mapIndexedNotNull { i, (b, remote) ->

@@ -1,7 +1,7 @@
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.constant.YiMuBillType
 import android.os.SystemClock
-import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import kotlin.math.abs
@@ -28,7 +28,7 @@ object YiMuSelfWrites {
     @Synchronized
     internal fun remember(bill: BillInfoModel, transferType: String?, now: Long = SystemClock.elapsedRealtime()) {
         recent.removeAll { it.until <= now }
-        val type = transferType ?: if (bill.type == BillType.Income) "income" else "expense"
+        val type = transferType ?: YiMuBillType.direction(bill.type)?.code ?: return
         val account = if (transferType != null) bill.accountNameFrom else bill.accountNameFrom.ifBlank { bill.accountNameTo }
         val to = if (transferType != null) bill.accountNameTo else ""
         val key = fingerprint(bill.bookName, type, bill.money, bill.time / 60_000, account, to, bill.remark)

@@ -72,8 +72,7 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(PromptEntry.entries.toSet(), expected.keys)
         assertFalse(Setting.AI_AGENT_EXTRA_PROMPT in Setting.credentialKeys)
         expected.forEach { (entry, text) -> store.setStr(entry.key, text) }
-        drive { PrefManager.syncAllToBackend() }
-        // 模拟升级后还没再次同步就备份，打包本身也要规范化旧值。
+        // 模拟升级后立即备份，打包本身也要规范化旧值。
         prefs.edit().putString(PromptEntry.ASSET.type.key, "   ")
             .putString(PromptEntry.SUMMARY.type.key, PromptEntry.SUMMARY.type.defaultText).apply()
         val archive = File(app.cacheDir, "prompts.pk")
@@ -84,12 +83,13 @@ class BackupRoundTripTest : AppServerTestBase() {
         expected.forEach { (entry, text) ->
             assertEquals(text, restored.getString(entry.type.key, null))
             assertEquals(text, store.str(entry.key))
-            assertEquals(text, setting(entry.type.key))
+            assertNull(setting(entry.type.key))
+            assertEquals(text, drive { SettingUtils.getRawOrNull(entry.type.key) })
         }
         assertEquals(expected.getValue(PromptEntry.AGENT), drive { SettingUtils.aiAgentExtraPrompt() })
     }
 
-    @Test fun legacyV203RestoresRawPromptsAndNormalizesOnlyDefaultsOnSync() {
+    @Test fun legacyV203RestoresPromptsAndNormalizesOnlyDefaultsOnStartup() {
         val custom = "  分类说明\n\n    保留 <原文> & 缩进  \n"
         // 固定旧键名，直接生成旧版 XML，绕过新版 packData 的提示词规范化。
         val legacy = mapOf(
@@ -104,10 +104,15 @@ class BackupRoundTripTest : AppServerTestBase() {
         )
         PreferencesSnapshot.backup(app.dataDir, source, legacy)
         drive {
-            // 旧库已固化总结全文，其余三项由恢复后的首次全量同步补齐。
-            db.settingDao().set("ai_summary_prompt", DefaultData.AI_SUMMARY_PROMPT)
-            DatabaseAPI.exportSnapshot(source.resolve("auto.db"))
-            db.settingDao().set("ai_summary_prompt", "恢复前的值")
+            val snapshot = source.resolve("auto.db")
+            DatabaseAPI.exportSnapshot(snapshot)
+            // 旧库中残留的设置与 XML 冲突，必须以用户实际备份的偏好为准。
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                snapshot.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+            ).use { copy ->
+                copy.execSQL("INSERT INTO SettingModel (`key`, value) VALUES (?, ?)",
+                    arrayOf("ai_summary_prompt", "旧库中过期的副本"))
+            }
         }
         val archive = app.cacheDir.resolve("v127-prompts.pk")
         ZipUtils.zipAll(source, archive.path, excludeRootDir = true)
@@ -117,17 +122,16 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(legacy.keys, PromptEntry.entries.filterNot { it.type.appendOnly }.map { it.type.key }.toSet())
         assertFalse(restored.contains(Setting.AI_AGENT_EXTRA_PROMPT))
         assertEquals("", PrefManager.aiAgentExtraPrompt)
-        legacy.forEach { (key, raw) -> assertEquals(key, raw, restored.getString(key, null)) }
-        assertEquals(DefaultData.AI_SUMMARY_PROMPT, setting("ai_summary_prompt"))
+        assertNull(setting("ai_summary_prompt"))
 
-        drive { PrefManager.syncAllToBackend() }
         val store = AiAssistantPrefs.store()
         for (entry in PromptEntry.entries) {
             val expected = if (entry == PromptEntry.CATEGORY) custom else ""
             if (entry == PromptEntry.AGENT) assertFalse(restored.contains(entry.type.key))
             else assertEquals(expected, restored.getString(entry.type.key, null))
             assertEquals(expected, store.str(entry.key))
-            assertEquals(expected, setting(entry.type.key))
+            assertNull(setting(entry.type.key))
+            assertEquals(expected, drive { SettingUtils.getRawOrNull(entry.type.key) }.orEmpty())
         }
         drive {
             assertEquals(DefaultData.AI_BILL_RECOGNITION_PROMPT, SettingUtils.aiBillRecognitionPrompt())
@@ -143,7 +147,6 @@ class BackupRoundTripTest : AppServerTestBase() {
         val manager = BackupFileManager(app)
         val archive = app.cacheDir.resolve("notification.pk")
         PrefManager.billResultClickAction = BillResultClickAction.BUFFER
-        drive { PrefManager.syncAllToBackend() }
         assertNull(setting(key))
         drive { manager.packData(archive.path) }
         PrefManager.billResultClickAction = BillResultClickAction.BILLS
@@ -151,7 +154,6 @@ class BackupRoundTripTest : AppServerTestBase() {
         val restored = reloadPreferences()
         assertEquals("buffer", restored.getString(key, null))
         assertEquals(BillResultClickAction.BUFFER, PrefManager.billResultClickAction)
-        drive { PrefManager.syncAllToBackend() }
         assertNull(setting(key))
     }
 
@@ -178,7 +180,6 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     @Test fun liveUpdatePreferenceRoundTripsWithoutMirroringIntoRoom() {
         PrefManager.billLiveUpdate = true
-        drive { PrefManager.syncAllToBackend() }
         assertNull(setting(Setting.BILL_LIVE_UPDATE))
         val archive = File(app.cacheDir, "live.pk")
         drive { BackupFileManager(app).packData(archive.path) }
@@ -192,21 +193,21 @@ class BackupRoundTripTest : AppServerTestBase() {
     @Test fun recognitionRetentionParticipatesInSettingsBackup() = runBlocking<Unit> {
         PrefManager.localBillCacheDays = 7
         check(app.getSharedPreferences("it", 0).edit().commit())
-        PrefManager.syncAllToBackend()
         val out = File(app.cacheDir, "retention.pk")
         drive { BackupFileManager(app).packData(out.absolutePath) }
         val extracted = app.cacheDir.resolve("retention-check")
         ZipUtils.unzip(out.path, extracted.path)
         val stored = extracted.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).resolve("settings.xml")
         assertTrue(stored.readText().contains(Setting.LOCAL_BILL_CACHE_DAYS))
-        db.settingDao().set(Setting.LOCAL_BILL_CACHE_DAYS, "30")
+        PrefManager.localBillCacheDays = 30
         drive { BackupFileManager(app).unpackData(out) }
+        reloadPreferences()
         assertNull(setting(Setting.LOCAL_BILL_CACHE_DAYS))
         assertEquals(7, PrefManager.localBillCacheDays)
     }
 
     @Test fun packThenRestoreBringsDatabaseBack() = runBlocking {
-        db.settingDao().set("marker", "before-backup")
+        db.settingDao().set(Setting.HASH_BILL, "before-backup")
         val out = File(app.cacheDir, "b.pk").apply { delete() }
         drive { BackupFileManager(app).packData(out.absolutePath) }
 
@@ -219,9 +220,9 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(BuildConfig.VERSION_NAME, manifest["versionName"].asString)
         assertTrue(unz.resolve("auto.db").length() > 0)
 
-        db.settingDao().set("marker", "after-backup")
+        db.settingDao().set(Setting.HASH_BILL, "after-backup")
         drive { BackupFileManager(app).unpackData(out) }
-        assertEquals("before-backup", setting("marker"))
+        assertEquals("before-backup", setting(Setting.HASH_BILL))
         assertTrue("source archive consumed", !out.exists())
     }
 
@@ -250,7 +251,11 @@ class BackupRoundTripTest : AppServerTestBase() {
         index.writeText(manifest.toString())
         val settings = source.resolve(PreferencesSnapshot.SNAPSHOT_PREFS_PATH).apply { mkdirs() }
         settings.resolve("settings.xml").writeText(
-            """<map><string name="${Setting.BOOK_APP_ID}">$selected</string></map>"""
+            """<map><string name="${Setting.BOOK_APP_ID}">$selected</string>
+                <boolean name="${Setting.AUTO_GROUP}" value="false"/>
+                <int name="${Setting.AUTO_GROUP_TIME_THRESHOLD}" value="123"/>
+                <long name="${Setting.LAST_BACKUP_TIME}" value="4294967297"/>
+            </map>"""
         )
         val recovery = if (encrypted) "x".repeat(32) else null
         ZipUtils.zipAll(source, archive.path, recovery, excludeRootDir = true,
@@ -264,6 +269,12 @@ class BackupRoundTripTest : AppServerTestBase() {
         assertEquals(12.5, drive { BillAPI.get(id) }!!.money, 0.0)
         val restored = reloadPreferences()
         assertEquals(selected, restored.getString(Setting.BOOK_APP_ID, null))
+        assertFalse(PrefManager.autoGroup)
+        assertFalse(drive { SettingUtils.autoGroup() })
+        assertEquals(123, drive { SettingUtils.autoGroupTimeThreshold() })
+        assertEquals(4294967297L, PrefManager.lastBackupTime)
+        assertNull(setting(Setting.AUTO_GROUP))
+        assertNull(setting(Setting.AUTO_GROUP_TIME_THRESHOLD))
         assertFalse(restored.contains(Setting.BILL_RESULT_CLICK_ACTION))
         assertEquals("book_app", PrefManager.billResultClickAction)
         val expected = if (selected == "net.ankio.auto") BuildConfig.APPLICATION_ID else selected
@@ -344,10 +355,10 @@ class BackupRoundTripTest : AppServerTestBase() {
         }
         val old = File(app.cacheDir, "old-v203.pk")
         ZipUtils.zipAll(temp, old.absolutePath, excludeRootDir = true)
-        db.settingDao().set("marker", "live")
+        db.settingDao().set(Setting.HASH_BILL, "live")
         db.externalBillDao().delete(oldMirror.source, oldMirror.remoteId)
         drive { manager.unpackData(old) }
-        assertEquals(null, setting("marker"))
+        assertEquals(null, setting(Setting.HASH_BILL))
         assertEquals(108.75, BillAPI.get(id)!!.money, 0.0)
         assertEquals("旧版账单", BillAPI.get(id)!!.remark)
         assertEquals(0L, BillAPI.get(id)!!.appDataId)
@@ -359,7 +370,7 @@ class BackupRoundTripTest : AppServerTestBase() {
 
     @Test fun v203WithMissingBillTableCannotReplaceLiveLedger() = runBlocking<Unit> {
         val manager = BackupFileManager(app)
-        db.settingDao().set("marker", "archive")
+        db.settingDao().set(Setting.HASH_BILL, "archive")
         val out = File(app.cacheDir, "archive.pk")
         drive { manager.packData(out.absolutePath) }
         val temp = File(app.cacheDir, "broken").apply { mkdirs() }
@@ -369,12 +380,12 @@ class BackupRoundTripTest : AppServerTestBase() {
         }
         val damaged = File(app.cacheDir, "damaged.pk")
         ZipUtils.zipAll(temp, damaged.absolutePath, excludeRootDir = true)
-        db.settingDao().set("marker", "live")
+        db.settingDao().set(Setting.HASH_BILL, "live")
         val id = BillAPI.put(BillInfoModel(money = 88.0))
         val error = runCatching { drive { manager.unpackData(damaged) } }.exceptionOrNull()
         assertTrue(error.toString(), error is RestoreBackupException)
         assertTrue(damaged.isFile)
-        assertEquals("live", setting("marker"))
+        assertEquals("live", setting(Setting.HASH_BILL))
         assertEquals(88.0, BillAPI.get(id)!!.money, 0.0)
     }
 
@@ -439,7 +450,6 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.webdavPassword = "private-dav"
         PrefManager.apiKey = "private-api"
         PrefManager.agentApiKey = "private-agent"
-        drive { PrefManager.syncAllToBackend() }
         val out = File(app.cacheDir, "secure.pk")
         drive { BackupFileManager(app).packData(out.absolutePath) }
         assertNull(setting(Setting.API_KEY))
@@ -460,19 +470,19 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.backupEncrypt = true
         val key = BackupKey.current()
         drive {
-            db.settingDao().set("marker", "old")
+            db.settingDao().set(Setting.HASH_BILL, "old")
             manager.packData(out.path)
-            db.settingDao().set("marker", "live")
+            db.settingDao().set(Setting.HASH_BILL, "live")
         }
         net.lingala.zip4j.ZipFile(out).use { zip ->
             assertTrue(zip.fileHeaders.filterNot { it.isDirectory }.all { it.isEncrypted })
         }
         val failure = runCatching { drive { manager.unpackData(out, "a".repeat(32)) } }.exceptionOrNull()
         assertEquals(app.getString(net.ankio.auto.R.string.restore_password_error), failure?.message)
-        assertEquals("live", setting("marker"))
+        assertEquals("live", setting(Setting.HASH_BILL))
         assertEquals(key, BackupKey.current())
         drive { manager.unpackData(out, key) }
-        assertEquals("old", setting("marker"))
+        assertEquals("old", setting(Setting.HASH_BILL))
     }
 
     @Test fun backupGateSerializesOwnersAndRemovesEveryPrivateWorkspace() {
@@ -556,7 +566,6 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.saveAiProfile(other, keys[1])
         PrefManager.activateAiProfile("b")
         PrefManager.selectAgentAiProfile("a")
-        drive { PrefManager.syncAllToBackend() }
         val localTokens = 917_346_521L
         AiUsageLedger.record(chat, TokenUsage(cachedInput = localTokens))
         assertEquals(localTokens, AiUsageLedger.snapshot(chat).tokens.cachedInput)
@@ -623,8 +632,8 @@ class BackupRoundTripTest : AppServerTestBase() {
         PrefManager.migrateAiProfiles(emptyMap(), listOf(profile))
         assertEquals("", prefs.getString(Setting.AI_AGENT_PROFILE_ID, null))
         assertEquals(profile, PrefManager.effectiveAgentAiProfile()?.first)
-        drive { PrefManager.syncAiSettings() }
-        assertEquals("", setting(Setting.AI_AGENT_PROFILE_ID))
+        assertEquals("", drive { SettingUtils.getRawOrNull(Setting.AI_AGENT_PROFILE_ID) })
+        assertNull(setting(Setting.AI_AGENT_PROFILE_ID))
     }
 
     @Test fun encryptedLegacyArchiveImportsSharedAndFormerAssistantExactlyOnce() {

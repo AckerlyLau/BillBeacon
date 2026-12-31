@@ -16,18 +16,16 @@
 package org.ezbook.server.ledger.qianji
 
 import org.ezbook.server.ledger.ExternalLedger
-import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.ledger.LedgerSyncResult
 import org.ezbook.server.ledger.UriLauncher
+import org.ezbook.server.tools.LedgerTime
 
 import android.net.Uri
 import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 import org.ezbook.server.constant.DefaultData
 
@@ -199,9 +197,7 @@ class QianJiAdapter : ExternalLedger {
      * 将毫秒时间戳格式化为钱迹要求的时间格式：yyyy-MM-dd HH:mm:ss。
      */
     private fun formatTime(timeMillis: Long): String {
-        val date = Date(timeMillis)
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        return sdf.format(date)
+        return LedgerTime.SECOND.format(timeMillis)
     }
     override val sleepMs = 3000L
 

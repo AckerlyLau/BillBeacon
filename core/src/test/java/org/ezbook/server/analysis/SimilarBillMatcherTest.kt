@@ -13,6 +13,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.ledger.yimu.reviewRules
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -145,14 +146,15 @@ class SimilarBillMatcherTest : CoreTestBase() {
         assertEquals(listOf(dayId, nightId, general), rules.map { it.id })
         assertEquals(listOf(-4,-3,-1), rules.map { it.sort })
         val bill = BillInfoModel(time = noon, type = BillType.Expend, shopName = "微信支付-示例食堂")
-        BillService().use { service ->
-            assertEquals("午餐", service.categoryRule(bill).second?.get("category")?.asString)
+        JsExecutor().use { js ->
+            val evaluator = CategoryRuleEvaluator(db, js)
+            assertEquals("午餐", evaluator.evaluate(bill)?.get("category")?.asString)
             assertTrue("10:30–13:30" in bill.decisionTrace().rule)
             bill.time = noon + day / 2
-            assertEquals("夜宵", service.categoryRule(bill).second?.get("category")?.asString)
+            assertEquals("夜宵", evaluator.evaluate(bill)?.get("category")?.asString)
             assertTrue("22:30–01:30" in bill.decisionTrace().rule)
             bill.time = noon + 4 * 3_600_000L
-            assertEquals("餐饮", service.categoryRule(bill).second?.get("category")?.asString)
+            assertEquals("餐饮", evaluator.evaluate(bill)?.get("category")?.asString)
         }
     }
 }

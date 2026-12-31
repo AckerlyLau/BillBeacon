@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.roundAmount
@@ -24,12 +25,17 @@ internal suspend fun ExternalBillModel.appliedReduction(endpointChangedAt: Long 
 internal suspend fun ExternalBillModel.mergeRemote(
     old: ExternalBillModel?, queryStarted: Long = Long.MAX_VALUE, endpointChangedAt: Long = 0L,
 ): ExternalBillModel? {
-    val refunds = Db.get().refundMatchDao()
+    val refunds = Db.get().refundMatchDao().activeForTargets(listOf(remoteId), endpointChangedAt)
+    return mergeSnapshot(old, queryStarted, endpointChangedAt, refunds)
+}
+
+/** 单笔与月度批量读共享还原逻辑。refunds 已按远端 ID、端点和有效状态过滤。 */
+internal fun ExternalBillModel.mergeSnapshot(
+    old: ExternalBillModel?, queryStarted: Long, endpointChangedAt: Long, refunds: List<RefundMatchModel>,
+): ExternalBillModel? {
     if (old == null || !old.belongsToEndpoint(endpointChangedAt)) {
         // 完成退款后意外丢失了镜像。只有新返回的净额、累计已退额能相互印证才恢复。
-        val applied = refunds.byTarget(remoteId).filter {
-            it.status == "applied" && (endpointChangedAt == 0L || it.createdAt > endpointChangedAt)
-        }
+        val applied = refunds.filter { it.status == "applied" }
         val latest = applied.maxByOrNull { it.updatedAt } ?: return this
         if (applied.any { it.matchType == "full" }) return null
         val gross = (money + applied.filter { it.strategy == ADJUST_ORIGIN }.sumOf { it.refundAmount }).roundAmount()
@@ -39,9 +45,10 @@ internal suspend fun ExternalBillModel.mergeRemote(
         return copy(money = gross, refundedAmount = balance).withFingerprint()
     }
     // 查询与写回可以并发。跨过写入或删除的旧快照，以及未完成的冲减，不能覆盖原始总额。
-    if (refunds.hasUnfinishedRefund(remoteId, endpointChangedAt) ||
-        refunds.preserveSnapshot(remoteId, queryStarted, endpointChangedAt)) return old
-    val adjusted = old.appliedReduction(endpointChangedAt)
+    if (refunds.any { it.status != "applied" || it.updatedAt >= queryStarted }) return old
+    val adjusted = if (old.refundedAmount > 0) refunds.filter {
+        it.strategy == ADJUST_ORIGIN && it.matchType == "partial"
+    }.sumOf { it.refundAmount }.roundAmount() else 0.0
     // 已排除跨写入的旧查询。远端手工上调、下调净额时均以最新净额还原原额。
     val gross = if (adjusted > 0) (money + adjusted).roundAmount() else money
     // 真实一木在 false/空值/本位币时省略字段，故以远端 query_bills 最新值为准。
@@ -52,7 +59,7 @@ internal suspend fun ExternalBillModel.mergeRemote(
 }
 
 data class PullResult(val newBills: List<ExternalBillModel>, val processed: Int) {
-    val pending get() = newBills.count { it.reviewState in setOf("pending", "duplicate_suspected") }
+    val pending get() = newBills.count { it.reviewStatus?.awaitingReview == true }
 }
 
 class YiMuBillPuller(

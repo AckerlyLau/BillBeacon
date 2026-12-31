@@ -453,7 +453,6 @@ class AgentChatPageTest : AppServerTestBase() {
         sentMessages()
         sentMessages()
         PrefManager.deleteAiProfile("chat")
-        drive { PrefManager.syncAllToBackend() }
         compose.onNodeWithTag("agent:compact").performClick()
         val failure = app.getString(R.string.agent_compact_failed)
         waitUntil { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
@@ -766,7 +765,8 @@ class AgentChatPageTest : AppServerTestBase() {
         click("agent:apply")
         waitUntil { enabled("agent:undo") }
         assertEquals(updated, PrefManager.noteFormat)
-        assertEquals(updated, drive { db.settingDao().query(Setting.NOTE_FORMAT)?.value })
+        assertEquals(updated, drive { org.ezbook.server.settings.SettingUtils.noteFormat() })
+        assertNull(drive { db.settingDao().query(Setting.NOTE_FORMAT) })
         click("agent:undo")
         waitUntil { exists("agent:undone") }
         assertEquals(old, PrefManager.noteFormat)
@@ -1344,7 +1344,6 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals("custom-m", PrefManager.aiProfiles.single { it.id == "chat" }.model)
         assertTrue(PrefManager.aiProfileKey("chat") == independentKey)
         val active = drive {
-            PrefManager.syncAllToBackend()
             AgentSettings.client().profile
         }
         assertFalse(active.custom)
@@ -1379,7 +1378,6 @@ class AgentChatPageTest : AppServerTestBase() {
         assertTrue(PrefManager.agentToolsCapabilityCache.contains("true"))
         assertFalse(PrefManager.agentToolsCapabilityCache.contains("127.0.0.1"))
         assertFalse(PrefManager.agentToolsCapabilityCache.contains("test-agent"))
-        drive { PrefManager.syncAllToBackend() }
         assertNull(runBlocking { db.settingDao().query(Setting.AGENT_API_KEY) })
         assertNull(runBlocking { db.settingDao().query(Setting.AI_PROFILE_KEYS) })
         assertFalse(runBlocking { db.settingDao().load().any { "test-agent-" in it.value } })

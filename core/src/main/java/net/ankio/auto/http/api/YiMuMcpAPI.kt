@@ -1,7 +1,6 @@
 package net.ankio.auto.http.api
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -14,7 +13,9 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.AutoMergeSummary
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.DuplicateSnapshot
+import org.ezbook.server.ledger.yimu.ReviewState
 import org.ezbook.server.ledger.yimu.YiMuAdapter
+import org.ezbook.server.ledger.yimu.YiMuBillLocks
 import org.ezbook.server.ledger.yimu.YiMuBillPuller
 import org.ezbook.server.ledger.yimu.YiMuCatalogSyncer
 import org.ezbook.server.ledger.yimu.YiMuConnection
@@ -28,8 +29,8 @@ import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.duplicateLocalId
 import org.ezbook.server.ledger.yimu.mergePendingDuplicates
-import org.ezbook.server.ledger.yimu.reviewGate
 import org.ezbook.server.ledger.yimu.reviewMergedSources
+import org.ezbook.server.ledger.yimu.reviewStatus
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.refund.RefundCandidateFinder
 import org.ezbook.server.refund.RefundExecutor
@@ -71,7 +72,7 @@ object YiMuMcpAPI {
 
     /** 本地已入账的记录再次编辑后仍可能保留远端关联。批量取出对比页需要确认的范围。 */
     suspend fun duplicateLinks(reviews: List<ExternalBillModel>, endpointChangedAt: Long): Map<Long, List<String>> {
-        val ids = reviews.filter { it.reviewState == "duplicate_suspected" }.mapNotNull { it.duplicateLocalId() }
+        val ids = reviews.filter { it.reviewStatus == ReviewState.DUPLICATE }.mapNotNull { it.duplicateLocalId() }
         return ids.distinct().chunked(400).flatMap {
             Db.get().mcpWriteAuditDao().ledgerLinks(it, emptyList(), endpointChangedAt)
         }.groupBy({ it.localBillId }, { it.remoteBillId })
@@ -80,11 +81,33 @@ object YiMuMcpAPI {
     suspend fun linkedLocalBills(remoteId: String, endpointChangedAt: Long = 0L): List<BillInfoModel> =
         Db.get().mcpWriteAuditDao().contexts(listOf(remoteId), endpointChangedAt).map { it.local }
 
+    /** 用户确认可能同时涉及一木原单与本地已同步的另一笔。先固定父单，再一次认领所有目标。 */
+    private suspend fun withDuplicate(
+        config: YiMuMcpConfig, id: Long, snapshot: DuplicateSnapshot?, action: suspend () -> LedgerSyncResult,
+    ): LedgerSyncResult = YiMuSyncBatch.run {
+        val db = Db.get()
+        val row = db.externalBillDao().byId(id) ?: return@run LedgerSyncResult.failed("复核已变更，请刷新")
+        val localId = row.duplicateLocalId() ?: 0L
+        YiMuBillLocks.run(localId) {
+            val ids = buildSet {
+                add(row.remoteId)
+                snapshot?.let { addAll(it.deleteTargets) }
+                if (localId > 0) db.mcpWriteAuditDao().activeForBill(localId, config.endpointChangedAt).forEach {
+                    add(it.remoteBillId)
+                }
+            }
+            YiMuBillLocks.run(remoteIds = ids) {
+                if (db.externalBillDao().byId(id) != row) LedgerSyncResult.failed("复核已变更，请刷新")
+                else action()
+            }
+        }
+    }
+
     /** 仅忽略提示，离线可用，不据此确认一木关联。 */
     suspend fun ignoreDuplicate(
         config: YiMuMcpConfig, externalBillId: Long, snapshot: DuplicateSnapshot,
         options: LedgerSyncOptions = LedgerSyncOptions(),
-    ): LedgerSyncResult = reviewGate.withLock {
+    ): LedgerSyncResult = withDuplicate(config, externalBillId, snapshot) {
         YiMuRemoteBills(config).ignore(externalBillId, snapshot, options)
     }
 
@@ -93,21 +116,31 @@ object YiMuMcpAPI {
         options: LedgerSyncOptions = LedgerSyncOptions(), editedBill: BillInfoModel? = null,
         snapshot: DuplicateSnapshot? = null, prepareForSync: ((BillInfoModel) -> BillInfoModel)? = null,
         launcher: UriLauncher = UriLauncher { false },
-    ): LedgerSyncResult = reviewGate.withLock {
+    ): LedgerSyncResult = withDuplicate(config, externalBillId, snapshot) {
         YiMuRemoteBills(config).resolve(externalBillId, resolution, options, editedBill, snapshot, prepareForSync, launcher)
+    }
+
+    private suspend fun withRemote(
+        remoteId: String, localBillId: Long, action: suspend () -> LedgerSyncResult,
+    ): LedgerSyncResult = YiMuBillLocks.run(localBillId, listOf(remoteId)) {
+        if (YiMuSyncBatch.stale(remoteId) || YiMuSyncBatch.detached(localBillId)) {
+            LedgerSyncResult.failed("账单已变更，请刷新后重试")
+        } else action()
     }
 
     suspend fun updateRemoteBill(
         config: YiMuMcpConfig, remoteId: String, editedBill: BillInfoModel, initialTags: List<String>, localBillId: Long = 0L,
         initialBill: BillInfoModel? = null, assetEnabled: Boolean = true,
-    ): LedgerSyncResult = reviewGate.withLock {
+    ): LedgerSyncResult = withRemote(remoteId, localBillId) {
         YiMuRemoteBills(config).update(remoteId, BillAPI.snapshot(editedBill), initialTags, localBillId,
             initialBill?.let(BillAPI::snapshot), assetEnabled)
     }
 
     suspend fun deleteRemoteBill(
         config: YiMuMcpConfig, remoteId: String, localBillId: Long = 0L,
-    ): LedgerSyncResult = YiMuRemoteBills(config).delete(remoteId, localBillId)
+    ): LedgerSyncResult = withRemote(remoteId, localBillId) {
+        YiMuRemoteBills(config).delete(remoteId, localBillId)
+    }
 
     suspend fun refundCandidates(bill: BillInfoModel, config: YiMuMcpConfig, manual: Boolean = true): List<ExternalBillModel> {
         val client = if (config.enabled) runCatchingExceptCancel { YiMuConnection.client(config) }.getOrNull() else null

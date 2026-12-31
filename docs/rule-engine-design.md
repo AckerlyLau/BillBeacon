@@ -61,7 +61,9 @@ tags: [开发者, 规则引擎, OCR]
 ## 通过助手调整规则
 
 - 模型可检索原始样本、识别规则、缓冲区待办和有限的采集配置。通过 `propose_rule_changes` 提交结构化提案。新建、编辑、删除识别规则只针对本地用户规则。云端识别规则可提议切换启用或自动记账状态。
-- [RuleChangeValidator](../core/src/main/java/org/ezbook/server/agent/RuleChangeValidator.kt) 检查提案。[CategoryRuleCompiler](../core/src/main/java/org/ezbook/server/rule/CategoryRuleCompiler.kt) 负责分类表达式。修改采集配置只涉及 [CaptureConfigMirror](../core/src/main/java/org/ezbook/server/settings/CaptureConfigMirror.kt) 中的白名单关键词、黑名单关键词、监听应用和备注模板。
+- [RuleChangeValidator](../core/src/main/java/org/ezbook/server/agent/RuleChangeValidator.kt) 检查提案。[CategoryRuleCompiler](../core/src/main/java/org/ezbook/server/rule/CategoryRuleCompiler.kt) 负责分类表达式。修改采集配置只涉及 [CaptureChanges](../core/src/main/java/org/ezbook/server/agent/CaptureChanges.kt) 中的白名单关键词、黑名单关键词、监听应用和备注模板。
+分类规则试跑与真实识别共用 [CategoryRuleEvaluator](../core/src/main/java/org/ezbook/server/analysis/CategoryRuleEvaluator.kt) 的输入规整和分类目录校验。转账不参与分类。普通样本保留空商品字段，一木镜像则沿用一木单边规则输入，按原样使用备注。试跑沿用实际账本和资产开关，且不会调用 AI 生成新分类。
+
 - [DryRunEvaluator](../core/src/main/java/org/ezbook/server/agent/DryRunEvaluator.kt) 可在目标样本和同应用同来源至多 50 条其他近期样本上试跑本地识别规则，显示提取、命中和误伤风险。对分类规则则比较变更前后的预测。零命中只说明这批样本没有命中。
 - 用户勾选并确认后，[RuleChangeExecutor](../core/src/main/java/org/ezbook/server/agent/RuleChangeExecutor.kt) 复核目标，记录前后快照。撤销前核对当前状态，避免覆盖后续修改。修改历史一木账单需要另外确认，撤销本地规则不会把已改的远端账单一起还原。
 

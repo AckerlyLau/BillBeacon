@@ -7,13 +7,12 @@ package org.ezbook.server.analysis
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
-import org.ezbook.server.constant.DefaultData
-import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.safeGetString
 
 /** 分类必须通过目标目录校验。即使没有有效分类，记忆规则也可能指定了账本、备注或标签。 */
@@ -30,27 +29,29 @@ internal data class CategoryChoice(
 
 /** 一次识账或双侧复核共用同一套目录、映射与 AI 开关。 */
 internal class CategoryEngine private constructor(
-    private val service: BillService,
+    private val evaluator: CategoryRuleEvaluator,
     private val books: Map<String, BookNameModel>,
-    private val defaultBook: String,
+    private val directory: CategoryBooks,
     private val processor: CategoryProcessor,
     val aiEnabled: Boolean,
 ) {
     companion object {
-        suspend fun load(service: BillService, allowAi: Boolean = true): CategoryEngine {
-            val db = Db.get()
+        suspend fun load(evaluator: CategoryRuleEvaluator, allowAi: Boolean = true): CategoryEngine {
+            val db = evaluator.db
             val mappings = db.categoryMapDao().loadWithoutLimit()
-            return CategoryEngine(service, db.bookNameDao().load().associateBy { it.name }, SettingUtils.bookName(),
+            val books = db.bookNameDao().load().associateBy { it.name }
+            return CategoryEngine(evaluator, books, CategoryBooks(books.keys, SettingUtils.bookName()),
                 CategoryProcessor { mappings }, allowAi && SettingUtils.featureAiAvailable() && SettingUtils.aiCategoryRecognition())
         }
     }
 
-    private val tool = CategoryTool()
+    private val tool = CategoryTool(evaluator.db)
     private val catalogs = mutableMapOf<Pair<String, BillType>, List<CategoryModel>>()
 
     suspend fun catalog(book: String, bill: BillInfoModel): List<CategoryModel> {
         val id = books[book]?.remoteId ?: return emptyList()
-        return catalogs.getOrPut(id to bill.type) { tool.loadCategories(id, bill.type) }
+        val type = CategoryTool.categoryType(bill.type) ?: return emptyList()
+        return catalogs.getOrPut(id to type) { tool.loadCategories(id, type) }
     }
 
     suspend fun classify(
@@ -62,17 +63,12 @@ internal class CategoryEngine private constructor(
         var ruleBook = ""
         var remark = ""
         val tags = mutableSetOf<String>()
-        fun target(): String {
-            val name = fixedBook.ifBlank { ruleBook }.ifBlank { bill.bookName }
-            // 未同步的一木账本不能套用其它账本的目录。
-            if ((original != null || fixedBook.isNotBlank()) && name.isNotBlank() && name != DefaultData.DEFAULT_BOOK_NAME) return name
-            return resolveBookName(name, books.keys, defaultBook)
-        }
+        fun target() = directory.target(bill.bookName, ruleBook, fixedBook, remote = original != null)
         fun choice(trace: CategoryTrace) = CategoryChoice(trace, target(), ruleBook, remark, tags.toList())
 
         for (cloud in listOf(false, true)) {
-            val rule = service.categoryRule(trial, cloudOnly = cloud, verbatim = original != null).second ?: continue
-            if (ruleBook.isBlank()) ruleBook = rule.safeGetString("book").trim().takeIf { it in books }.orEmpty()
+            val rule = evaluator.evaluate(trial, cloudOnly = cloud, verbatim = original != null) ?: continue
+            if (ruleBook.isBlank()) ruleBook = directory.requested(rule.safeGetString("book"), bill.bookName)
             if (remark.isBlank()) remark = rule.safeGetString("remark")
             val rawTags = rule["tags"] ?: rule["tag"]
             val names = if (rawTags != null && rawTags.isJsonArray) {
@@ -103,15 +99,14 @@ internal class CategoryEngine private constructor(
         ) return choice(CategoryTrace(result = localCategory))
         if (!aiEnabled) return choice(CategoryTrace())
 
-        return choice(classifyWithHistory(tool, processor, bill.copy(bookName = target()), dataType, categories,
+        return choice(classifyWithHistory(evaluator.db, tool, processor, bill.copy(bookName = target()), dataType, categories,
             original, localId, remoteId))
     }
 
     suspend fun arbitrate(
         merged: BillInfoModel, row: ExternalBillModel, localCategory: String, yimuCategory: String, extra: List<String>,
-    ) = classifyWithHistory(tool, processor, merged, DataType.DATA, catalog(merged.bookName, merged), row,
+    ) = classifyWithHistory(evaluator.db, tool, processor, merged, DataType.DATA, catalog(merged.bookName, merged), row,
         localCategory = localCategory, yimuCategory = yimuCategory, extra = extra)
 }
 
-private fun ExternalBillModel.categoryPath() = listOf(category, subCategory)
-    .map(String::trim).filter(String::isNotEmpty).joinToString(" - ")
+private fun ExternalBillModel.categoryPath() = CategoryPath.join(category, subCategory)

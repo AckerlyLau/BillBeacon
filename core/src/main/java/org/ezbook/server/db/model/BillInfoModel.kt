@@ -20,6 +20,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.MD5HashTable
 
 @Entity
@@ -225,13 +226,7 @@ data class BillInfoModel(
      * - 正常："父-子" -> Pair(父, 子)
      * - 其它（无 '-'、在首位、在末位）：返回 Pair(原字符串, "")，默认放在前面
      */
-    fun categoryPair(): Pair<String, String> {
-        val name = cateName.trim()
-        val i = name.indexOf('-')
-        val parent = if (i <= 0) name else name.substring(0, i).trim()
-        val child = if (i in 1 until name.lastIndex) name.substring(i + 1).trim() else ""
-        return parent to child
-    }
+    fun categoryPair(): Pair<String, String> = CategoryPath.split(cateName)
 
     /**
      * 获取标签列表

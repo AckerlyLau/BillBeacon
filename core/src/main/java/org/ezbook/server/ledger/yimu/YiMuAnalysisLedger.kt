@@ -4,8 +4,8 @@
  */
 package org.ezbook.server.ledger.yimu
 
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.analysis.AnalysisLedger
-import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.dao.AmountRow
 import org.ezbook.server.ledger.mcp.McpException
@@ -27,11 +27,7 @@ private data class YiMuAnalysisLedger(private val config: YiMuMcpConfig) : Analy
             .distinctBy { it.remoteBillId }.associate { it.remoteBillId to it.local }
         included.map { row ->
             val local = context[row.remoteId]
-            val type = when (row.type) {
-                "income" -> BillType.Income
-                "refund" -> BillType.IncomeRefund
-                else -> BillType.Expend
-            }
+            val type = requireNotNull(YiMuBillType.from(row.type)).local
             AmountRow(row.time, type, row.money, row.currency, 0, row.path(),
                 local?.shopName.orEmpty(), local?.shopItem.orEmpty())
         }

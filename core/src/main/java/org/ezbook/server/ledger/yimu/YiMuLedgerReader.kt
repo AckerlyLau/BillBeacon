@@ -3,17 +3,19 @@ package org.ezbook.server.ledger.yimu
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.ui.models.OrderGroup
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.ledger.LocalBillReader
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.runCatchingExceptCancel
 import java.time.LocalDate
 import java.time.YearMonth
@@ -94,7 +96,8 @@ class YiMuLedgerReader private constructor(
         val filter = states.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { BillState.entries.map { it.name } }
         if (!enabled) {
-            val groups = BillAPI.listGrouped(filter.toMutableList(), year, month)
+            val groups = runCatchingExceptCancel { LocalBillReader.listGrouped(filter, year, month) }
+                .getOrElse { warn("local_list", it); emptyList() }
             return@withContext LedgerBillView(groups.mapNotNull { group ->
                 val bills = group.bills.filter { it.matches(keyword) }
                 if (bills.isEmpty()) null else group.copy(bills = bills)
@@ -114,7 +117,7 @@ class YiMuLedgerReader private constructor(
             YiMuSyncBatch.run {
                 val started = System.currentTimeMillis()
                 val reportStart = beginReport()
-                val window = if (recent) YiMuMcpClient.BillWindow(connection().queryBills(query).bills, false)
+                val window = if (recent) BillWindow(connection().queryBills(query).bills, false)
                     else connection().queryWindow(query)
                 val incoming = window.bills
                 if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
@@ -142,23 +145,32 @@ class YiMuLedgerReader private constructor(
         val db = Db.get()
         return db.withTransaction {
             val dao = db.externalBillDao()
-            val ids = rows.mapTo(hashSetOf()) { it.remoteId }
+            val ids = rows.mapTo(mutableSetOf()) { it.remoteId }
             val old = ids.chunked(400).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
-            val display = rows.map { row ->
+            val absent = if (!complete) emptyList() else dao.ledgerRange(start, end).filter {
+                it.belongsToEndpoint(endpointChangedAt) && it.remoteId !in ids &&
+                    it.reviewStatus?.awaitingReview == false && it.syncedAt <= started
+            }
+            val refunds = (ids + absent.map { it.remoteId }).chunked(400)
+                .flatMap { db.refundMatchDao().activeForTargets(it, endpointChangedAt) }
+                .groupBy { it.targetRemoteId }
+
+            // 已有主键直接批量更新。切换端点后同号只保留主键，不能继承旧端点的复核/退款。
+            val (added, changed) = rows.mapNotNull { row ->
                 if (YiMuSyncBatch.stale(row.remoteId)) invalidResponse()
-                val cached = old[row.remoteId]
-                row.mergeRemote(cached, started, endpointChangedAt)?.let { dao.upsert(it) }
-                // 展示沿用远端净额与最新远端属性，不直接展示镜像的退款前原额。
-                row
-            }
-            if (!complete) return@withTransaction display
-            for (cached in dao.ledgerRange(start, end)) {
-                if (!cached.belongsToEndpoint(endpointChangedAt) || cached.remoteId in ids || cached.reviewState in setOf("pending", "duplicate_suspected") ||
-                    cached.syncedAt > started || YiMuSyncBatch.stale(cached.remoteId) ||
-                    db.refundMatchDao().hasUnfinishedRefund(cached.remoteId, endpointChangedAt)) continue
-                dao.delete(cached.source, cached.remoteId)
-            }
-            display
+                val previous = old[row.remoteId]
+                val merged = row.mergeSnapshot(previous, started, endpointChangedAt, refunds[row.remoteId].orEmpty())
+                    ?: return@mapNotNull null
+                if (merged === previous) return@mapNotNull null
+                merged.copy(id = previous?.id ?: 0L)
+            }.partition { it.id == 0L }
+            if (added.isNotEmpty()) dao.insertAll(added)
+            if (changed.isNotEmpty()) dao.updateAll(changed)
+            absent.filterNot { cached ->
+                YiMuSyncBatch.stale(cached.remoteId) || refunds[cached.remoteId].orEmpty().any { it.status != "applied" }
+            }.map { it.id }.chunked(400).forEach { dao.deleteMirrors(it) }
+            // 展示沿用远端净额，不能直接展示镜像的退款前原额。
+            rows
         }
     }
 
@@ -192,7 +204,8 @@ class YiMuLedgerReader private constructor(
 
     /** 明确区分真实零收支、完整月报与局部镜像。最近五笔和增量拉取都不构成月报。 */
     suspend fun monthlyStatsOrNull(year: Int, month: Int, base: String? = null): Map<String, Double>? = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext BillAPI.getMonthlyStats(year, month)
+        if (!enabled) return@withContext runCatchingExceptCancel { LocalBillReader.monthlyStats(year, month) }
+            .getOrElse { warn("local_month", it); null }
         val period = YearMonth.of(year, month)
         val key = Key(source, period, base ?: SettingUtils.baseCurrency())
         val started = beginReport()
@@ -229,15 +242,10 @@ fun ExternalBillModel.toDisplayBill(
 ): BillInfoModel = BillInfoModel(
     // String.hashCode 容易让 Aa 和 BB 等不同编号共用展示 ID。
     id = -1L - fingerprint(remoteId).take(15).toLong(16),
-    type = when (type) {
-        "expense" -> BillType.Expend
-        "income" -> BillType.Income
-        "repayment" -> BillType.ExpendRepayment
-        else -> BillType.Transfer
-    },
+    type = YiMuBillType.from(type)?.local ?: BillType.Transfer,
     state = BillState.Synced, money = money, currency = currency, time = time, bookName = bookName,
     fee = if ((type == "transfer" || type == "repayment") && fee > 0) -fee else fee,
-    cateName = listOf(category, subCategory).filter(String::isNotBlank).joinToString(" - "),
+    cateName = CategoryPath.join(category, subCategory),
     accountNameFrom = account, accountNameTo = toAccount, remark = remark,
     flag = (if (isExcluded) BillInfoModel.FLAG_NOT_COUNT else 0) or
         (if (isNotBudget) BillInfoModel.FLAG_NOT_BUDGET else 0),

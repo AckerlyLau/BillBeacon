@@ -14,6 +14,7 @@ import org.ezbook.server.ledger.yimu.parseTime
 import org.ezbook.server.ledger.yimu.path
 import org.ezbook.server.ledger.yimu.tags
 import org.ezbook.server.ledger.yimu.withFingerprint
+import org.ezbook.server.tools.CategoryPath
 
 internal val ledgerActions = listOf("add_bill", "add_bills", "add_transfer", "update_bill",
     "set_bill_tags", "delete_bill", "undo_write")
@@ -72,11 +73,12 @@ private fun JsonObject.timeMillis() = get("time")?.let {
 private fun JsonObject.patch(): BillPatch {
     val type = text("type")?.also { if (it !in directions) invalid("type") }
     val path = text("category")?.ifBlank { null }?.let {
-        if (type == "income") listOf(it) else it.split(" - ", limit = 2)
+        // 部分更新可省略方向。此时只认显式分隔符，保留收入名中的普通连字符。
+        if (type == null && " - " !in it) it to "" else CategoryPath.split(it, type == "income")
     }
-    val parent = path?.first()?.trim()
+    val parent = path?.first
     if (parent?.isEmpty() == true || type != null && parent == null) invalid("category")
-    val child = text("sub_category") ?: path?.getOrNull(1)?.trim() ?: parent?.let { "" }
+    val child = text("sub_category") ?: path?.second
     if (type == "income" && !child.isNullOrEmpty()) invalid("sub_category")
     if (has("create_tags") && !has("tags")) invalid("tags")
     return BillPatch(type, decimal("amount"), timeMillis(), parent, child,

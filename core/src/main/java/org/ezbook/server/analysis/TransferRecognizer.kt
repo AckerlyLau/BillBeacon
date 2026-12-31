@@ -19,7 +19,9 @@ import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.*
 
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.log.ServerLog
 
@@ -46,7 +48,7 @@ object TransferRecognizer {
      * @param billInfoModel 当前账单
      * @return 匹配到的转账账单（父账单），如果没有匹配则返回null
      */
-    suspend fun recognize(billInfoModel: BillInfoModel): BillInfoModel? {
+    suspend fun recognize(billInfoModel: BillInfoModel, db: AppDatabase = Db.get()): BillInfoModel? {
         // 只处理收入、支出和转账类型
         if (billInfoModel.type != BillType.Income &&
             billInfoModel.type != BillType.Expend &&
@@ -70,7 +72,7 @@ object TransferRecognizer {
 
         ServerLog.d("转账识别：查询 id=${billInfoModel.id}, 类型=${billInfoModel.type}, 时间窗口=${timeThresholdSeconds}秒")
 
-        val dao = Db.get().billInfoDao()
+        val dao = db.billInfoDao()
         // 原币金额可以不同，只在时间窗口内取候选，交给同一套双币种比较。
         val candidates = dao.getBillsByTimeRange(startTime, endTime)
         val base = SettingUtils.baseCurrency()
@@ -128,23 +130,24 @@ object TransferRecognizer {
         // Expend 的 accountNameFrom 实际是转出账户，保持不变
         val dedupWindow = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
         if (!canPair(currentBill, transferBill, SettingUtils.baseCurrency(), dedupWindow)) return
+        merge(currentBill, transferBill, Db.get().assetsDao().load())
+        BillMerger.saveBillGroup(currentBill, transferBill)
+    }
+
+    /** 仅修改传入的工作副本，确认原账单未变后再提交。 */
+    internal fun merge(currentBill: BillInfoModel, transferBill: BillInfoModel, assets: List<AssetsModel>) {
         normalizeAccountPosition(currentBill)
         normalizeAccountPosition(transferBill)
 
         // 转换为转账类型
         transferBill.type = BillType.Transfer
 
-        BillMerger.mergeBillData(currentBill, transferBill)
+        BillMerger.mergeBillData(currentBill, transferBill, assets)
 
         // 设置去重关系并清空分类
         currentBill.groupId = transferBill.id
         currentBill.cateName = ""
         transferBill.cateName = ""
-
-        // 更新数据库
-        BillMerger.saveBillGroup(currentBill, transferBill)
-
-        ServerLog.d("转账处理：合并完成，父账单类型=${transferBill.type}")
     }
 
     /**

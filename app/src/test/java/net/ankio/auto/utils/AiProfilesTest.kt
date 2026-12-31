@@ -36,6 +36,7 @@ import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.runtime.CoreRuntime
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +48,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class AiProfilesTest : AppServerTestBase() {
+    private fun liveProfileSettings() = drive {
+        val keys = listOf(Setting.AI_PROFILES, Setting.AI_ACTIVE_PROFILE_ID, Setting.AI_AGENT_PROFILE_ID,
+            Setting.API_PROVIDER, Setting.API_URI, Setting.API_MODEL)
+        assertTrue(db.settingDao().load().none { it.key in keys || it.key in Setting.credentialKeys })
+        (keys + Setting.credentialKeys).mapNotNull { key ->
+            SettingUtils.getRawOrNull(key)?.let { key to it }
+        }.toMap()
+    }
+
     private val prefs get() = app.getSharedPreferences("it", 0)
 
     @Test fun iconRequestsUseTheEffectiveAssistantProfileAndMeterTheCorrectSlot() {
@@ -192,8 +202,8 @@ class AiProfilesTest : AppServerTestBase() {
         assertEquals("local-key-fixture", PrefManager.aiProfileKey(saved.id))
         val metadata = AiProfiles.encode(listOf(saved))
         assertEquals(metadata, PrefManager.settingsForBackup()[Setting.AI_PROFILES])
-        drive { PrefManager.syncAiSettings() }
-        assertEquals(metadata, drive { db.settingDao().query(Setting.AI_PROFILES)?.value })
+        assertEquals(metadata, drive { SettingUtils.getRawOrNull(Setting.AI_PROFILES) })
+        assertEquals(null, drive { db.settingDao().query(Setting.AI_PROFILES) })
         PrefManager.deleteAiProfile(saved.id)
         assertEquals(0L, AiUsageLedger.snapshot(saved).requests)
         assertTrue(PrefManager.aiProfileKey(saved.id).isEmpty())
@@ -242,8 +252,7 @@ class AiProfilesTest : AppServerTestBase() {
         assertEquals(AiProtocol.ANTHROPIC.id, PrefManager.apiProvider)
         assertEquals("", PrefManager.boundApiKey(AiProtocol.GEMINI.id, original.first().baseUrl))
         assertEquals("*** ***", LogPrivacy.clean("old-accounting old-assistant"))
-        drive { PrefManager.syncAllToBackend() }
-        val rows = drive { db.settingDao().load().associate { it.key to it.value } }
+        val rows = liveProfileSettings()
         assertEquals(original, AiProfiles.decode(rows.getValue(Setting.AI_PROFILES)))
         assertEquals("anthropic", JsonParser.parseString(rows.getValue(Setting.AI_PROFILES)).asJsonArray[1]
             .asJsonObject["protocol"].asString)
@@ -291,7 +300,6 @@ class AiProfilesTest : AppServerTestBase() {
         assertEquals(clean, PrefManager.aiProfiles.single())
         assertFalse(PrefManager.settingsForBackup().values.any { "legacy-query-value" in it.toString() })
         drive {
-            PrefManager.syncAllToBackend()
             assertTrue(runCatching { db.settingDao().set(Setting.AI_PROFILE_KEYS, "{}") }.isFailure)
             assertTrue(runCatching { db.settingDao().set(Setting.API_URI, unsafe) }.isFailure)
             assertFalse(db.settingDao().load().any { "legacy-query-value" in it.value })
@@ -315,8 +323,7 @@ class AiProfilesTest : AppServerTestBase() {
         PrefManager.deleteAiProfile("b")
         assertEquals(a, PrefManager.activeAiProfile()?.first)
         assertEquals(c, PrefManager.agentAiProfile()?.first)
-        drive { PrefManager.syncAiSettings() }
-        val rows = drive { db.settingDao().load().associate { it.key to it.value } }
+        val rows = liveProfileSettings()
         assertEquals("a", rows[Setting.AI_ACTIVE_PROFILE_ID])
         assertEquals("c", rows[Setting.AI_AGENT_PROFILE_ID])
         assertFalse(rows.values.any { "fixture-key-" in it })

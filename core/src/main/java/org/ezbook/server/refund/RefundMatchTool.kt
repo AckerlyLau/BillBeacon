@@ -1,16 +1,17 @@
 package org.ezbook.server.refund
 
-import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
 import org.ezbook.server.ai.AiManager
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.RefundMatchMetadata
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.args
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.minute
 import org.ezbook.server.ledger.yimu.sameVersion
 import org.ezbook.server.settings.SettingUtils
@@ -71,11 +72,11 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
                 } != true) {
                 error("原单已变化，请重新选择")
             }
-            val proof = selectionProof(target.selectionFingerprint())
+            val proof = RefundMatchMetadata.Selection(target.selectionFingerprint())
             val now = System.currentTimeMillis()
             val id = db.refundMatchDao().insert(RefundMatchModel(
                 targetRemoteId = target.remoteId, matchType = decision.matchType,
-                confidence = decision.confidence, reason = proof + decision.reason,
+                confidence = decision.confidence, reason = RefundMatchMetadata(decision.reason, proof).encode(),
                 strategy = RefundExecutor.strategy(config), status = "suggested", refundAmount = bill.money,
                 createdAt = now, updatedAt = now,
             ))

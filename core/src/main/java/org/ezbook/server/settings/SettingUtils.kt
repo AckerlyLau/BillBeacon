@@ -18,53 +18,20 @@ package org.ezbook.server.settings
 import org.ezbook.server.platform.CoreProcess
 import org.ezbook.server.constant.DefaultData
 import org.ezbook.server.constant.Setting
-import org.ezbook.server.db.Db
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.runCatchingExceptCancel
 
-/**
- * 服务器端设置访问工具
- *
- * 设计目标：
- * - 使用数据库持久化配置（Room，参见 SettingDao）
- * - 提供类型安全、可容错的 suspend 读写接口（避免阻塞线程）
- * - 风格靠近客户端的 PrefManager，但避免 runBlocking
- *
- * 用法示例：
- * ```kotlin
- * val enabled = SettingUtils.aiBillRecognition()             // 读取布尔配置
- * SettingUtils.setAiBillRecognition(true)                    // 写入布尔配置
- * val apiKey = SettingUtils.apiKey()                         // 读取字符串配置
- * ```
- */
+/** 用户设置直读宿主，脚本等内部状态从当前数据库读取。 */
 object SettingUtils {
+    private suspend fun getRaw(key: String): String? =
+        runCatchingExceptCancel { SettingsStore.read(key) }.getOrNull()
 
-    // ===================== 底层原始访问（字符串） =====================
-
-    /**
-     * 从数据库查询配置的原始字符串值。
-     *
-     * - 失败（异常/空）时返回 null，不抛异常
-     */
-    private suspend fun getRaw(key: String): String? {
-        if (key in Setting.reservedKeys) return null
-        return runCatchingExceptCancel { Db.get().settingDao().query(key)?.value }.getOrNull()
-    }
-
-    /**
-     * 暴露只读的原始值获取。
-     */
     suspend fun getRawOrNull(key: String): String? = getRaw(key)
 
-    /**
-     * 将字符串值写入数据库。
-     *
-     * - 失败时吞掉异常，保证调用方简单可靠
-     */
     private suspend fun setRaw(key: String, value: String) {
         require(key !in Setting.reservedKeys)
         runCatchingExceptCancel {
-            Db.get().settingDao().set(key, value)
+            SettingsStore.write(key, value)
             if (key == Setting.DEBUG_MODE) refreshDebugMode()
         }
     }
@@ -268,7 +235,7 @@ object SettingUtils {
      * 备注格式模板
      *
      * 允许设置为空字符串以关闭备注生成。
-     * - 返回逻辑：数据库为 null 时返回默认值；否则如实返回（包括空串）
+     * - 返回逻辑：未设置时返回默认值；否则如实返回（包括空串）
      */
     suspend fun noteFormat(): String {
         val raw = getRawOrNull(Setting.NOTE_FORMAT)

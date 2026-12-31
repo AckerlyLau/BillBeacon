@@ -152,7 +152,7 @@ class WriteReceiptTest : CoreTestBase() {
             val proof = YiMuWriteTarget(input.params(), "add_bill")
             val rpc = args("jsonrpc" to "2.0", "id" to 1, "result" to result)
             val selected = McpJsonRpc.result(rpc, 1, proof::check)
-            assertEquals(status, McpJsonRpc.toolData(selected).str("status"))
+            assertEquals(status, selected.data.str("status"))
             assertEquals(listOf("7"), proof.remoteIds)
         }
     }

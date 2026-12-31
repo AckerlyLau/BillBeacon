@@ -160,9 +160,7 @@ object AppAdapterManager {
         override fun features() = ledger.features
         override fun supportSyncAssets() = ledger.capabilities.supportsCatalogSync
 
-        override suspend fun syncAssets() = ledger.syncCatalog().also { result ->
-            if (result.success && result.defaultBook.isNotBlank()) PrefManager.defaultBook = result.defaultBook
-        }
+        override suspend fun syncAssets() = ledger.syncCatalog()
 
         override suspend fun syncWaitBills(billAction: BillAction, bookName: String) =
             ledger.queryPendingBills(billAction, bookName)
@@ -282,7 +280,6 @@ object AppAdapterManager {
             if (source.id < 0 || source.currency.isBlank()) return true
             // 已选原消费的退款必须沿用原有的本币金额与选择核验，不能改写原单。
             if (ledger is YiMuAdapter && source.type == BillType.IncomeRefund && source.extendData.isNotBlank()) return true
-            if (!PrefManager.syncCurrencySettings()) return false
             val base = PrefManager.baseCurrency
             if (source.baseAmountOrNull(base) != null) return true
             return PrefManager.featureMultiCurrency && CurrencyService.ensureRate(source, base) &&

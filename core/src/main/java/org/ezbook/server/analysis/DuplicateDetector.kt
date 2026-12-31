@@ -18,12 +18,15 @@ package org.ezbook.server.analysis
 import com.google.gson.JsonParser
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DefaultData
+import org.ezbook.server.constant.YiMuBillType
+import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.baseAmountOrNull
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
 import java.math.BigDecimal
 
 data class DedupCandidate(
@@ -47,13 +50,7 @@ data class DedupCandidate(
 )
 
 fun BillInfoModel.toDedupCandidate(baseCurrency: String): DedupCandidate? {
-    val direction = when (type) {
-        BillType.Expend -> "expense"
-        BillType.Income, BillType.IncomeRefund -> "income"
-        BillType.Transfer -> "transfer"
-        BillType.ExpendRepayment -> "repayment"
-        else -> return null
-    }
+    val direction = YiMuBillType.direction(type)?.code ?: return null
     val projected = baseAmountOrNull(baseCurrency) ?: return null
     val foreign = currency.takeIf { it.isNotBlank() }?.let { currencyCode().trim().uppercase() }
         ?.takeUnless { it.equals(baseCurrency, true) }
@@ -73,7 +70,7 @@ fun ExternalBillModel.toDedupCandidate(baseCurrency: String = DefaultData.SETTIN
     return DedupCandidate(
         direction, money, time, currencyCode = currency.trim().ifBlank { baseCurrency }.uppercase(),
         bookName = bookName, accountFrom = account, accountTo = toAccount,
-        remark = remark, cateName = listOf(category, subCategory).filter { it.isNotBlank() }.joinToString(" - "),
+        remark = remark, cateName = CategoryPath.join(category, subCategory),
         tags = runCatching { JsonParser.parseString(tagsJson).asJsonArray.map { it.asString } }.getOrDefault(emptyList()),
     )
 }
@@ -164,19 +161,23 @@ object DuplicateDetector {
 
     internal const val SMS_WINDOW = 10 * 60_000L
 
-    suspend fun detect(billInfoModel: BillInfoModel): BillInfoModel? {
+    /** 已入库账单的显式归组。新采集只用 [find] 取快照，提交前不改父子单。 */
+    suspend fun detect(billInfoModel: BillInfoModel): BillInfoModel? =
+        find(billInfoModel, Db.get())?.also { process(it, billInfoModel) }
+
+    internal suspend fun find(billInfoModel: BillInfoModel, db: AppDatabase): BillInfoModel? {
         if (!SettingUtils.autoGroup()) return null
         val window = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
         val base = SettingUtils.baseCurrency()
         val time = billInfoModel.time
         // 仅在 SQL 中限时。不同币种快照的原始金额及收入/退款枚举不能用作前置等值筛选。
         val search = maxOf(window, SMS_WINDOW)
-        return Db.get().billInfoDao().getBillsByTimeRange(time - search, time + search)
+        return db.billInfoDao().getBillsByTimeRange(time - search, time + search)
             .firstOrNull { bill ->
                 bill.id != billInfoModel.id &&
                     (bill.type != BillType.Transfer || !BillMerger.isUserLocked(bill)) &&
                     isDuplicate(billInfoModel, bill, base, matchWindow(matchWindow(window, billInfoModel), bill))
-            }?.also { process(it, billInfoModel) }
+            }
     }
 
     internal fun isDuplicate(

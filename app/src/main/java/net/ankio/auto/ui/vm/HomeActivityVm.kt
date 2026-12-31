@@ -19,28 +19,20 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
-import net.ankio.auto.App
 import net.ankio.auto.autoApp
 import net.ankio.auto.storage.backup.BackupManager
 import net.ankio.auto.update.AppUpdateHelper
 import net.ankio.auto.update.RuleUpdateHelper
 import net.ankio.auto.update.UpdateModel
-import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.Throttle
 
 /**
- * 首页 Activity 的 ViewModel，负责规则更新检查、配置同步和备份。
+ * 首页 Activity 的 ViewModel，负责规则更新检查和备份。
  */
 class HomeActivityVm : ViewModel() {
 
     /** 规则更新信息，非 null 时表示有新版本可展示 */
     val ruleUpdateModel = MutableLiveData<UpdateModel?>()
-
-    /** Pref 全量同步节流：5 分钟，持久化以支持进程重启后节流 */
-    private val prefSyncThrottle = Throttle.asFunction(
-        intervalMs = 5 * 60 * 1000L,
-        persistKey = "pref_sync"
-    ) { App.launch { PrefManager.syncAllToBackend() } }
 
     /** 自动检查更新节流：30 分钟，持久化以支持进程重启后节流 */
     private val updateCheckThrottle = Throttle.asFunction(
@@ -52,7 +44,6 @@ class HomeActivityVm : ViewModel() {
 
     /** 页面 onResume 时调用，触发节流任务 */
     fun startSyncUpdateTask() {
-        prefSyncThrottle()
         updateCheckThrottle()
     }
 

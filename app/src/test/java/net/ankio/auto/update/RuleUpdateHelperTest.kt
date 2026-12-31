@@ -15,6 +15,7 @@ import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.settings.SettingUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -92,7 +93,8 @@ class RuleUpdateHelperTest : AppServerTestBase() {
             index.writeText(index.readText().replace("./wx.js", "../src-dist/wx.js"))
             val error = runCatching { RuleUpdateHelper.applyPack(link.toFile(), "v2") }.exceptionOrNull()
             assertEquals("wx_pay", (error as net.ankio.auto.http.api.RulePackFailure).rule)
-            assertEquals("v1", db.settingDao().query(Setting.RULE_VERSION)?.value)
+            assertEquals("v1", SettingUtils.ruleVersion())
+            assertNull(db.settingDao().query(Setting.RULE_VERSION))
         } finally {
             java.nio.file.Files.delete(link)
         }
@@ -189,8 +191,8 @@ class RuleUpdateHelperTest : AppServerTestBase() {
             assertEquals(version, PrefManager.ruleVersion)
             assertEquals(if (expected) "2026-10-17" else "2026-10-16", PrefManager.ruleUpdate)
             drive {
-                PrefManager.drainForTest()
-                assertEquals(version, db.settingDao().query(Setting.RULE_VERSION)?.value)
+                assertEquals(version, SettingUtils.ruleVersion())
+                assertNull(db.settingDao().query(Setting.RULE_VERSION))
                 assertEquals("var common=$value; // no trailing newline", db.settingDao().query(Setting.JS_COMMON)?.value)
                 assertEquals("var category={get:function(){return {category:'food'};}};",
                     db.settingDao().query(Setting.JS_CATEGORY)?.value)

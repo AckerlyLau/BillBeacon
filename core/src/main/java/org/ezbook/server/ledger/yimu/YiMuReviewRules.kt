@@ -1,19 +1,21 @@
 package org.ezbook.server.ledger.yimu
 
-import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.ezbook.server.analysis.AssetsMap
-import org.ezbook.server.analysis.BillService
 import org.ezbook.server.analysis.CategoryChoice
 import org.ezbook.server.analysis.CategoryEngine
+import org.ezbook.server.analysis.CategoryRuleEvaluator
 import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.decisionTrace
 import org.ezbook.server.analysis.isUnclassified
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.DefaultData
+import org.ezbook.server.constant.YiMuBillType
+import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.settings.SettingUtils
 
 data class ReviewSuggestion(
@@ -30,17 +32,19 @@ data class ReviewSuggestion(
     internal fun autoCategory(level: YiMuMergeLevel, mode: String) = mode == "auto_apply" ||
         fromRule && (level == YiMuMergeLevel.STANDARD || level == YiMuMergeLevel.AGGRESSIVE)
 
-    internal fun changes(row: ExternalBillModel): JsonObject {
+    internal fun changes(row: ExternalBillModel): ExternalReviewPayload {
         val direction = type.takeIf { it in listOf("expense", "income") && it != row.type && category.isNotBlank() }
         val parent = category.takeIf { it.isNotBlank() && (it != row.category || direction != null) }
         val child = subCategory.takeIf {
             it != row.subCategory && (it.isNotBlank() || parent != null || category.isNotBlank() && category == row.category)
         }
-        return args(
-            "type" to direction, "category" to parent, "sub_category" to child,
-            "book" to book.takeIf { it.isNotBlank() && it != row.bookName },
-            "account" to account.takeIf { it.isNotBlank() && it != row.account },
-            "tags" to (tags.cleanTags() - row.tagNames().toSet()).ifEmpty { null },
+        return ExternalReviewPayload(
+            fields = ReviewFields(
+                type = direction, category = parent, subCategory = child,
+                book = book.takeIf { it.isNotBlank() && it != row.bookName },
+                account = account.takeIf { it.isNotBlank() && it != row.account },
+            ),
+            tags = tags.cleanTags() - row.tagNames().toSet(),
         )
     }
 }
@@ -55,6 +59,17 @@ internal fun BillInfoModel.hasAiCategory() =
 internal fun String.explicitBook(defaultBook: String = DefaultData.DEFAULT_BOOK_NAME) =
     trim().takeUnless { it == DefaultData.DEFAULT_BOOK_NAME || it == defaultBook.trim() }.orEmpty()
 
+/** 一木只有备注。独立一木侧沿用双字段约定，不能把备注补进已有识别上下文的空字段。 */
+internal fun ExternalBillModel.ruleInput(): BillInfoModel {
+    val note = remark.trim()
+    return BillInfoModel(
+        type = YiMuBillType.from(this.type)?.local ?: BillType.Transfer,
+        money = money, time = time, bookName = bookName, fee = fee,
+        accountNameFrom = account, accountNameTo = toAccount,
+        shopName = note, shopItem = note, remark = note, app = "com.wangc.bill",
+    )
+}
+
 /** 双侧规则相互隔离。一木没有商户/商品字段，只把同一份备注分别代入。 */
 internal suspend fun reviewRules(
     row: ExternalBillModel, local: BillInfoModel? = null, allowAi: Boolean = true,
@@ -63,17 +78,13 @@ internal suspend fun reviewRules(
 ): ReviewSuggestion {
     if (row.type !in listOf("expense", "income")) return ReviewSuggestion()
     val original = row.path()
-    val note = row.remark.trim()
-    val remote = BillInfoModel(
-        type = if (row.type == "expense") BillType.Expend else BillType.Income, money = row.money,
-        time = row.time, bookName = row.bookName, fee = row.fee, accountNameFrom = row.account,
-        shopName = note, shopItem = note, remark = note, app = "com.wangc.bill",
-    )
+    val db = Db.get()
+    val remote = row.ruleInput()
     // 融合时以最终保留的账本为准；规则指定的不同账本仍交给合并强度判断。
     val fixedBook = if (local == null) "" else row.bookName.explicitBook().ifBlank { local.bookName.explicitBook() }
     val ai = allowAi && SettingUtils.featureAiAvailable()
-    val (left, right, trace) = BillService().use { service ->
-        val engine = CategoryEngine.load(service, ai)
+    val (left, right, trace) = JsExecutor().use { js ->
+        val engine = CategoryEngine.load(CategoryRuleEvaluator(db, js), ai)
         val left = local?.let {
             engine.classify(it, DataType.DATA, fixedBook = fixedBook, remoteId = row.remoteId,
                 localAi = localAi, localCategory = it.cateName)
@@ -95,9 +106,10 @@ internal suspend fun reviewRules(
     }
     val fromAi = trace.method == "ai"
     var inferred = fromAi
-    AssetsMap().setAssetsMap(bill, useAi = false, createPlaceholders = false)
+    val assets = AssetsMap(db)
+    assets.setAssetsMap(bill, useAi = false, createPlaceholders = false)
     if (local == null && bill.accountNameFrom == row.account && ai && SettingUtils.aiAssetMapping()) {
-        AssetsMap().setAssetsMap(bill, useAi = true)
+        assets.setAssetsMap(bill, useAi = true)
         inferred = inferred || bill.accountNameFrom != row.account
     }
     return ReviewSuggestion(parent, child, bill.accountNameFrom,

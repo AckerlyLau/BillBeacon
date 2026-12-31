@@ -128,7 +128,6 @@ class IntakeBoundariesTest : AppServerTestBase() {
             assertEquals("billing-origin-marker", boundApiKey(apiProvider, "https://first.invalid/v1"))
             assertEquals("billing-origin-marker", boundApiKey("provider-b", apiUri))
             assertEquals("billing-origin-marker", boundApiKey(apiProvider, "https://first.invalid:444/v2"))
-            syncAllToBackend()
             assertNull(db.settingDao().query(Setting.API_KEY))
             apiProvider = "provider-b"
             assertEquals("billing-origin-marker", apiKey)

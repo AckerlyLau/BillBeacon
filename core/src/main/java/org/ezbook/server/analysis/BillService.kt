@@ -15,18 +15,11 @@
 
 package org.ezbook.server.analysis
 
-import org.ezbook.server.settings.SettingUtils
-import org.ezbook.server.tools.*
-
 import android.content.Context
-import android.content.res.Configuration
-import android.widget.Toast
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.ezbook.server.platform.CoreProcess
-import androidx.room.withTransaction
 import org.ezbook.server.ai.tools.BillTool
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillState
@@ -36,31 +29,16 @@ import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
 import org.ezbook.server.intent.BillInfoIntent
+import org.ezbook.server.log.ServerLog
 import org.ezbook.server.models.BillResultModel
 import org.ezbook.server.models.ResultModel
+import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.*
 import java.io.Closeable
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import org.ezbook.server.log.ServerLog
-
-internal suspend fun resolveMappedCategory(
-    bill: BillInfoModel,
-    categories: List<CategoryModel>,
-    processor: CategoryProcessor = CategoryProcessor()
-): String? = processor.setCategoryMap(bill, categories)
 
 /**
  * 账单核心业务服务类
@@ -84,52 +62,8 @@ class BillService(
     private val jsExecutor: JsExecutor = JsExecutor()
 ) : Closeable {
 
-    /**
-     * 启动自动记账面板
-     * @param billInfoModel 账单信息模型
-     * @param parent 父账单信息
-     */
-    private suspend fun startAutoPanel(
-        billInfoModel: BillInfoModel,
-        parent: BillInfoModel?,
-    ) {
-        val dnd = SettingUtils.landscapeDnd()
-        val isLandscape = isLandscapeMode()
-        // 检查横屏状态并处理
-        if (isLandscape && dnd) {
-            withContext(Dispatchers.Main) {
-                Toast.makeText(
-                    CoreProcess.application,
-                    "账单金额：${billInfoModel.money}，横屏状态下为您自动暂存。",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            ServerLog.d("Landscape DND: auto-stashed")
-            return
-        }
-
-        // 创建并启动悬浮窗（改为入队串行处理）
-        launchFloatingWindow(billInfoModel, parent)
-    }
-
-    /**
-     * 检查当前设备是否处于横屏模式
-     * @return Boolean 如果是横屏返回true，否则返回false
-     */
-    private fun isLandscapeMode(): Boolean =
-        CoreProcess.application.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-
-
-    /**
-     * 启动悬浮窗口来显示账单信息
-     * @param billInfoModel 要显示的账单信息模型
-     * @param parent 父账单信息，可能为null，用于关联相关账单
-     */
-    private suspend fun launchFloatingWindow(billInfoModel: BillInfoModel, parent: BillInfoModel?) {
-        val intent = BillInfoIntent(billInfoModel, "JsAPI", parent)
-        // 入队，由全局主线程消费者串行拉起，确保队列式显示
-        floatingIntentChannel.send(intent)
-    }
+    private val categoryRules = CategoryRuleEvaluator(db, jsExecutor, ruleGenerator)
+    private val manager = BillManager(db)
 
     /**
      * 分析账单数据的主要入口方法
@@ -161,11 +95,16 @@ class BillService(
             val skipDedup = analysisParams.fromAppData || dataType == DataType.OCR
             if (!skipDedup) {
                 val key = MD5HashTable.md5(analysisParams.data)
-                if (hash.contains(key)) {
+                val repeated = synchronized(hash) {
+                    if (hash.contains(key)) true else {
+                        hash.put(key)
+                        false
+                    }
+                }
+                if (repeated) {
                     ServerLog.d("Duplicate analysis skipped")
                     return@withContext ResultModel<BillResultModel>(400, "检测到重复触发分析", null)
                 }
-                hash.put(key)
             }
             // 3) 如有需要，先持久化原始数据
             val appDataModel: AppDataModel? = if (!analysisParams.fromAppData) {
@@ -222,83 +161,29 @@ class BillService(
             billInfo.rawAccountNameFrom = billInfo.accountNameFrom
             billInfo.rawAccountNameTo = billInfo.accountNameTo
             // 设置资产映射
-            AssetsMap().setAssetsMap(billInfo, createPlaceholders = !analysisParams.fromAppData)
+            AssetsMap(db).setAssetsMap(billInfo, createPlaceholders = !analysisParams.fromAppData)
             // 先根据已有的信息进行分类
             categorize(billInfo, dataType)
             if (billInfo.remark.isEmpty()) {
-                billInfo.remark = BillManager.getRemark(billInfo, context)
+                billInfo.remark = BillMerger.getRemark(billInfo, context)
             }
             if (analysisParams.fromAppData) {
                 return@withContext ResultModel.ok(BillResultModel(billInfo, null))
             }
 
-            // 🔒 关键区间：账单入库+去重+分类+保存+拉起悬浮窗全流程串行执行
-            // 防止并发竞态：确保账单处理的完整生命周期严格按序执行，避免悬浮窗乱序
-            val parent = deduplicationMutex.withLock {
-                billInfo.money = billInfo.money.roundAmount()
-                billInfo.fee = billInfo.fee.roundAmount()
-                billInfo.id = db.billInfoDao().insert(billInfo)
-                val parentBill = db.withTransaction { BillManager.groupBillInfo(billInfo) }
-
-                // 分类可能触发网络请求。最后落库时再核对一次，避免覆盖期间的编辑、同步或删除。
-                val merged = parentBill?.copy()
-                val finalBill = if (parentBill != null) {
-                    ServerLog.d("Dedup: merged to parent id=${parentBill.id}")
-                    parentBill
-                } else {
-                    billInfo
-                }
-                // 未合并到父账单时，账单已在入库前分类过，避免重复调用（含 AI 分类请求）
-                // 自动提交仍在队列时允许迟到的渠道补齐商户和重新命中规则，保留人工确认值。
-                if (needsRecategorize(finalBill, billInfo)) {
-                    if (!BillMerger.isUserLocked(finalBill)) {
-                        val explicitRemark = categorize(finalBill, dataType)
-                        if (!explicitRemark) finalBill.remark = BillManager.getRemark(finalBill, context)
-                    }
-                    // 分类规则需要看到实际命中的来源规则名，展示名最后再设。
-                    finalBill.ruleName = formatParentBillRuleName()
-                }
-
-                // 保存最终账单（包含分类、备注等完整信息，保存前统一金额 2 位小数）
-                finalBill.money = finalBill.money.roundAmount()
-                finalBill.fee = finalBill.fee.roundAmount()
-                if (merged != null) {
-                    val saved = db.withTransaction {
-                        val dao = db.billInfoDao()
-                        if (dao.queryId(merged.id) != merged) return@withTransaction false
-                        dao.update(finalBill)
-                        billInfo.groupId = merged.id
-                        billInfo.state = if (merged.state == BillState.Synced) BillState.Synced else BillState.Edited
-                        billInfo.money = billInfo.money.roundAmount()
-                        billInfo.fee = billInfo.fee.roundAmount()
-                        dao.update(billInfo)
-                        true
-                    }
-                    if (!saved) return@withLock db.billInfoDao().queryId(merged.id)
-                } else {
-                    billInfo.state = BillState.Wait2Edit
-                    db.billInfoDao().update(finalBill)
-                }
-                // 拉起悬浮窗（仅外部数据）
-                startAutoPanel(billInfo, parentBill)
-
-                BillExportSignal.notifyCommitted()
-
-                // 返回父账单供后续使用
-                parentBill
+            val source = requireNotNull(appDataModel).apply {
+                match = true
+                rule = billInfo.ruleName
+                version = if (ruleMatchResult.billInfo != null) SettingUtils.ruleVersion() else ""
             }
-
-            val cost = System.currentTimeMillis() - start
-            ServerLog.d("Analysis done: ${cost}ms")
-
-            appDataModel?.let {
-                it.match = true
-                it.rule = billInfo.ruleName
-                it.version = if (ruleMatchResult.billInfo != null) SettingUtils.ruleVersion() else ""
-                db.dataDao().update(it)
+            val result = manager.save(billInfo, source) { parent ->
+                // 合并后的商户、渠道和识别规则名均可能改变分类。展示名在分类之后才替换。
+                if (!categorize(parent, dataType)) parent.remark = BillMerger.getRemark(parent, context)
             }
-            // 10) 返回
-            ResultModel.ok(BillResultModel(billInfo, parent))
+            BillPanelDispatcher.enqueue(result)
+            BillExportSignal.notifyCommitted()
+            ServerLog.d("Analysis done: ${System.currentTimeMillis() - start}ms")
+            ResultModel.ok(result)
         }
 
     /**
@@ -319,7 +204,7 @@ class BillService(
             else listOf(RuleGenerator.RuleScope.Enabled)
         for (scope in scopes) {
             for (creator in listOf("user", "system")) {
-                for (js in ruleGenerator.recognitionScripts(app, dataType, creator, scope)) {
+                for (js in ruleGenerator.recognitionScripts(app, dataType, creator, scope, db)) {
                     if (js.isBlank()) continue
                     val json = runRule(js, data)
                         ?: (if (creator == "user" && converted != data) runRule(js, converted) else null)
@@ -471,64 +356,21 @@ class BillService(
             cateName = json.safeGetString("cateName")
             // 这个地方不要带上bookName，因为这里的数据来源是JS生成的，Js里面不会输出bookName和cateName，但是AI会携带cateName
             if (!this.generateByAi()) {
-                val rule = Db.get().ruleDao().query(dataType.name, app, rawRuleName, creator)
+                val rule = db.ruleDao().query(dataType.name, app, rawRuleName, creator)
                 auto = rule?.autoRecord ?: false
                 ServerLog.d("Rule matched: auto=$auto")
             }
         }
     }
 
-    /** 自定义规则与云脚本分开执行，调用方可在两步之间校验目录。 */
-    internal suspend fun categoryRule(
-        bill: BillInfoModel, cloudOnly: Boolean = false, verbatim: Boolean = false,
-    ): Pair<JsonObject, JsonObject?> {
-        // 本地商户字段的清洗与“记住分类”一致；一木只用原单去除首尾空白后的备注。
-        val sanitizedShopName = if (verbatim) bill.shopName else sanitizeCategoryMetaForRule(bill.shopName)
-        val sanitizedShopItem = if (verbatim) bill.shopItem else sanitizeCategoryMetaForRule(bill.shopItem)
-
-        val win = JsonObject().apply {
-            addProperty("type", bill.type.name)
-            addProperty("money", bill.money)
-            addProperty("shopName", bill.shopName)
-            addProperty("shopItem", bill.shopItem)
-            addProperty("traceCategory", true)
-            addProperty("shopNameSanitized", sanitizedShopName)
-            addProperty("shopItemSanitized", sanitizedShopItem)
-            // 注入格式化后的实际账单时间（24小时制：HH:mm），供分类规则使用
-            val timeStr = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(bill.time))
-            addProperty("time", timeStr)
-            addProperty("ruleName", bill.ruleName)
-            addProperty("channel", bill.channel)
-        }
-
-        val rules = if (cloudOnly) emptyList() else db.categoryRuleDao().loadEnabled()
-        val js = if (cloudOnly) {
-            val script = SettingUtils.jsCategory()
-            if (script.isBlank()) return win to null
-            ruleGenerator.buildCategoryJs(SettingUtils.jsCommon(), script, emptyList())
-        } else ruleGenerator.category(rules, includeCloud = false)
-        val categoryJson = runCatchingExceptCancel {
-            Gson().fromJson(
-                executeJs(js, win.toString()),
-                JsonObject::class.java
-            )
-        }.getOrNull()
-        val matched = categoryJson?.remove("__ruleIndex")?.asInt?.let(rules::getOrNull)
-        val result = categoryJson.safeGetStringNonBlank("category", "")
-        bill.recordDecision(CategoryTrace(if (cloudOnly) "cloud_rule" else "rule",
-            rule = matched?.conditionSummary().orEmpty(), result = result))
-        ServerLog.d("Category rule evaluated")
-        return win to categoryJson
-    }
-
     /** 返回分类规则是否明确提供了备注，合并时据此决定是否重新套用备注模板。 */
     private suspend fun categorize(bill: BillInfoModel, dataType: DataType): Boolean {
         if (bill.type == BillType.Transfer) {
             bill.cateName = ""
-            bill.bookName = resolveBookByNameOrDefault(bill.bookName).name
+            bill.bookName = resolveBookByNameOrDefault(bill.bookName, db).name
             return false
         }
-        val engine = CategoryEngine.load(this)
+        val engine = CategoryEngine.load(categoryRules)
         val choice = engine.classify(bill, dataType)
         bill.bookName = choice.book
         bill.cateName = choice.category.ifBlank {
@@ -539,12 +381,6 @@ class BillService(
         bill.recordDecision(choice.trace.copy(result = bill.cateName))
         return choice.remark.isNotBlank()
     }
-
-    /**
-     * 格式化父账单规则名称
-     * @return 父账单专用的规则名称
-     */
-    private fun formatParentBillRuleName(): String = "由多个账单合并生成"
 
     /**
      * 关闭服务，释放资源
@@ -564,52 +400,12 @@ class BillService(
 
         private val hash = MD5HashTable(300_000)
 
-        /**
-         * 去重锁：确保账单入库和去重查询串行执行，避免并发竞态
-         *
-         * 并发场景下的问题：
-         * - 账单A入库 → 查询重复 → 没找到
-         * - 账单B入库 → 查询重复 → 找到A
-         * - 结果：A和B应该去重但A先入库时还找不到B
-         *
-         * 解决方案：用锁保护"入库+去重查询"这个关键区间
-         */
-        private val deduplicationMutex = Mutex()
-
-        /**
-         * 悬浮窗启动全局队列：确保多次触发时严格按序执行，避免并发拉起
-         */
-        private val floatingIntentChannel = Channel<BillInfoIntent>(Channel.UNLIMITED)
-        private val floatingIntentScope =
-            CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-
-        /** 所有模式均由宿主在进程内分发账单，后台不启动中转 Activity。 */
-        @Volatile
-        var inProcessIntentHandler: ((BillInfoIntent) -> Boolean)? = null
-
-        private var lastStart = 0L
-        init {
-            // 在主线程上顺序消费队列，保证顺序与 UI 线程安全
-            floatingIntentScope.launch {
-                for (intent in floatingIntentChannel) {
-                    runCatchingExceptCancel {
-                        check(inProcessIntentHandler?.invoke(intent) == true) { "No bill overlay host" }
-                    }.onFailure { throwable ->
-                        ServerLog.e("In-process bill dispatch failed (${throwable.javaClass.simpleName})")
-                    }
-                    if (System.currentTimeMillis() - lastStart <= 300) {
-                        delay(300)
-                    }
-                    lastStart = System.currentTimeMillis()
-                }
-            }
-        }
+        /** 宿主入口保留在门面上，队列生命周期独立于单次识账。 */
+        var inProcessIntentHandler: ((BillInfoIntent) -> Boolean)?
+            get() = BillPanelDispatcher.handler
+            set(value) { BillPanelDispatcher.handler = value }
     }
 }
-
-/** 仅当最终账单不是已分类过的原账单（即合并到了父账单）时才需要再次分类 */
-internal fun needsRecategorize(finalBill: BillInfoModel, categorized: BillInfoModel): Boolean =
-    finalBill !== categorized
 
 /** 采集记录写入和规则试跑归属判定共用同一种来源名称。 */
 internal fun formatRuleName(rawRuleName: String, dataType: DataType): String {
@@ -626,36 +422,3 @@ internal fun formatRuleName(rawRuleName: String, dataType: DataType): String {
 
 /** AI 识别账单的规则名：优先显示模型名（本地/兼容服务下提供商名不具辨识度），格式保持 "{名称} 生成" */
 internal fun aiRuleName(provider: String, model: String): String = "${model.ifBlank { provider }} 生成"
-
-/** 规则助手试跑已分类的历史单时保留既有分类。新单由 CategoryEngine 独立判定。 */
-internal fun pickRuleCategory(ruleCategory: String, existing: String): String {
-    fun valid(c: String) = c.isNotBlank() && c != "其他" && c != "其它"
-    return when {
-        valid(ruleCategory) -> ruleCategory.trim()
-        valid(existing) -> existing.trim()
-        else -> "其他"
-    }
-}
-
-
-/**
- * 清洗用于“自定义分类规则匹配”的商户元数据。
- *
- * 设计目标：
- * 1) 移除金额噪声（货币符号、金额单位）以提高规则稳定性
- * 2) 保留业务数字特征（如 12306、iPhone15），避免过度清洗导致误伤
- * 3) 与客户端自动记住分类的清洗逻辑保持一致
- */
-fun sanitizeCategoryMetaForRule(inputRaw: String): String {
-    if (inputRaw.isEmpty()) return inputRaw
-    return inputRaw
-        // 清理金额格式：¥100.00 / $5.5
-        .replace(Regex("[¥$€£￥]\\s*\\d+(?:\\.\\d+)?"), "")
-        // 清理带金额单位的片段：100元 / 88.8块 / 30円
-        .replace(Regex("\\d+(?:\\.\\d+)?\\s*[元円块]"), "")
-        // 清理纯字母长串（订单号残余）
-        .replace(Regex("[A-Za-z]{6,}"), "")
-        // 清理多余空白和标点残留
-        .replace(Regex("[\\s\\-_/]+"), " ")
-        .trim()
-}

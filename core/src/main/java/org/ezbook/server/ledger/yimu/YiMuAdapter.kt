@@ -19,11 +19,11 @@ import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
-import org.ezbook.server.constant.BillState
 import net.ankio.auto.constant.BookFeatures
 import org.ezbook.server.constant.BillAction
+import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.currency.CurrencyService
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
@@ -39,10 +39,9 @@ import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
+import org.ezbook.server.tools.CategoryPath
+import org.ezbook.server.tools.LedgerTime
 import org.ezbook.server.tools.projectAmount
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 一木记账适配接口
@@ -119,11 +118,8 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
 
     override suspend fun syncBill(
         billInfoModel: BillInfoModel, options: LedgerSyncOptions, launcher: UriLauncher,
-    ): LedgerSyncResult = YiMuSyncBatch.run {
-        val settings = config()
-        if (settings.enabled && billInfoModel.id > 0 && !options.skipDuplicateCheck) {
-            reviewGate.withLock { sync(billInfoModel, options, launcher, settings) }
-        } else sync(billInfoModel, options, launcher, settings)
+    ): LedgerSyncResult = YiMuBillLocks.run(localId = billInfoModel.id) {
+        sync(billInfoModel, options, launcher, config())
     }
 
     private suspend fun sync(
@@ -164,7 +160,11 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
                 if (!settings.enabled || !settings.silentWrite || normalized.type !in listOf(BillType.Expend, BillType.Income)) {
                     return LedgerSyncResult.failed("已有一木账单，请在一木中修改或启用 MCP 静默更新", LedgerChannel.MCP)
                 }
-                return updateExisting(settings, normalized, link.remoteBillId, options)
+                return YiMuBillLocks.run(remoteIds = listOf(link.remoteBillId)) {
+                    if (YiMuSyncBatch.detached(id) || links.activeForBill(id, settings.endpointChangedAt).firstOrNull() != link) {
+                        LedgerSyncResult.failed("关联已变更，请核对后再保存", LedgerChannel.MCP)
+                    } else updateExisting(settings, normalized, link.remoteBillId, options)
+                }
             }
         }
         if (bill.type !in listOf(BillType.Expend, BillType.Income, BillType.Transfer, BillType.ExpendRepayment)) {
@@ -202,7 +202,10 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
             else -> buildTransferRepaymentUri(bill, options.isCreditAccount)
         }
         val launched = launcher.launch(uri)
-        if (launched) YiMuSelfWrites.remember(bill, uri.getQueryParameter("type"))
+        if (launched) {
+            YiMuSelfWrites.remember(bill, uri.getQueryParameter("type"))
+            YiMuLedgerReader.resetReports()
+        }
         return LedgerSyncResult.uri(launched)
     }
 
@@ -310,17 +313,16 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
      */
     private fun formatTimeOrEmpty(timeMillis: Long): String {
         if (timeMillis <= 0) return ""
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        return sdf.format(Date(timeMillis))
+        return LedgerTime.SECOND.format(timeMillis)
     }
 
     override val sleepMs = 0L
 }
 
 internal fun BillInfoModel.asInput(): BillInput {
-    val (parent, child) = if (type == BillType.Income) cateName to "" else categoryPair()
+    val (parent, child) = CategoryPath.split(cateName, type == BillType.Income)
     return BillInput(
-        if (type == BillType.Expend) "expense" else "income", money, time, parent, child,
+        requireNotNull(YiMuBillType.direction(type)).code, money, time, parent, child,
         accountNameFrom.ifBlank { accountNameTo }, bookName, remark, getTagList().distinct(),
         excluded = hasFlag(BillInfoModel.FLAG_NOT_COUNT),
         notBudget = hasFlag(BillInfoModel.FLAG_NOT_BUDGET),
