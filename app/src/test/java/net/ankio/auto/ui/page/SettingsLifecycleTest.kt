@@ -99,9 +99,7 @@ class SettingsLifecycleTest : AppServerTestBase() {
         item("agentConfig").assertDoesNotExist()
         item("aiConfig").performClick()
         assertEquals(R.id.aiConfigPage, destination)
-        for (id in listOf(destination, R.id.aiAgentConfigPage)) {
-            assertTrue((NavRegistry.destOf(id) as NavDest.Page).create() is AiConfigPage)
-        }
+        assertTrue((NavRegistry.destOf(destination) as NavDest.Page).create() is AiConfigPage)
         item("agentOpen").performClick()
         assertEquals(R.id.aiAssistantChatPage, destination)
     }

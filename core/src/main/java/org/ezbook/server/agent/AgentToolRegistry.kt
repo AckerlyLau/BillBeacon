@@ -17,40 +17,6 @@ data class AgentToolResult(
     val content: String, val plan: RuleChangePlan? = null, val writePlan: LedgerWritePlan? = null,
 )
 
-internal const val PROPOSE_WRITES = "propose_ledger_writes"
-internal const val PROPOSE = "propose_rule_changes"
-internal val toolLabels = linkedMapOf(
-    "list_catalog" to "查询账本、分类、资产和标签",
-    "search_category_rules" to "查询分类规则",
-    "search_category_maps" to "查询分类映射",
-    "search_asset_maps" to "查询资产映射",
-    "search_recent_bills" to "查询近期账单样本",
-    RAW_DATA to "查询采集报文",
-    RECOGNITION_RULES to "查询识别规则",
-    CAPTURE_CONFIG to "查询采集和备注设置",
-    BUFFER_PENDING to "查询缓冲区待办",
-    STATS to "正在查询账本财务统计…",
-    BILLS to "正在检索账单明细…",
-    RECONCILE to "正在对账并巡检账单…",
-    PROPOSE_WRITES to "生成账本写入预览，等待用户确认",
-    PROPOSE to "验证规则变更并试跑",
-)
-
-internal val iconToolLabels = mapOf(
-    BUILTIN_ICONS to "查询可用的内置分类图标",
-    CATEGORY_ICONS to "查询分类及其当前图标",
-)
-
-internal val bookIconToolLabels = mapOf(
-    BUILTIN_BOOK_ICONS to "查询可用的内置账本图标",
-    BOOK_ICONS to "查询账本及其当前图标",
-)
-
-internal val assetIconToolLabels = mapOf(
-    BUILTIN_ASSET_ICONS to "查询可用的内置资产图标",
-    ASSET_ICONS to "查询资产及其当前图标",
-)
-
 class AgentToolRegistry(
     private val db: AppDatabase = Db.get(),
     private val validator: RuleChangeValidator = RuleChangeValidator(db),
@@ -66,20 +32,8 @@ class AgentToolRegistry(
         val privacy = adapter.privacy(key)
         if (privacy.sensitive(args)) return AgentToolResult("""{"error":"invalid_arguments"}""")
         return try {
-            if (name == RAW_DATA || name == RECOGNITION_RULES || name == CAPTURE_CONFIG || name == BUFFER_PENDING) {
-                AgentToolResult(CaptureReads(db, privacy).read(name, args))
-            } else if (name == STATS || name == BILLS || name == RECONCILE) {
-                AgentToolResult(AgentLedger(db, validator.evaluator, adapter, privacy).read(name, args))
-            } else if (name == PROPOSE_WRITES) {
-                val plan = AgentLedger(db, validator.evaluator, adapter, privacy).propose(args)
-                AgentToolResult("""{"preview":true,"applied":false}""", writePlan = plan)
-            } else if (name == PROPOSE) {
-                args.fields("summary", "operations")
-                val operations = args["operations"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid("operations")
-                val plan = validator.propose(args.string("summary") ?: invalid("summary"),
-                    operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") }, privacy)
-                AgentToolResult("""{"preview":true,"applied":false}""", plan)
-            } else AgentToolResult(read(name, args, privacy))
+            val tool = agentTools[name] ?: invalid("unknown_tool")
+            tool.execute(ToolCall(db, validator, adapter, privacy, name, args))
         } catch (e: McpException) {
             ServerLog.w("AgentToolRegistry MCP ${e.diagnostic()}")
             val (error, hint) = when (e.kind) {
@@ -101,88 +55,113 @@ class AgentToolRegistry(
                 "candidates" to e.candidates, "retry" to true)).toString())
         }
     }
+}
 
-    private suspend fun read(name: String, args: JsonObject, privacy: AgentPrivacy): String {
-        when (name) {
-            BUILTIN_ICONS -> return privacy.builtinIcons(args, IconTask.CATEGORY)
-            BUILTIN_BOOK_ICONS -> return privacy.builtinIcons(args, IconTask.BOOK)
-            BUILTIN_ASSET_ICONS -> return privacy.builtinIcons(args, IconTask.ASSET)
-            ASSET_ICONS -> return privacy.assetIcons(db, args)
-            BOOK_ICONS -> return privacy.bookIcons(db, args)
-            CATEGORY_ICONS -> return privacy.categoryIcons(db, args)
-        }
-        val keyword = args.string("keyword").orEmpty()
-        fun match(vararg values: String) = values.any { it.contains(keyword, true) }
-        val list: List<Any> = when (name) {
-            "list_catalog" -> {
-                val catalog = db.catalog()
-                buildList {
-                    add(mapOf("books" to catalog.books.keys))
-                    for ((book, paths) in catalog.categories) {
-                        for ((direction, categories) in paths) {
-                            categories.filter { match(it, book) }.chunked(30).forEach {
-                                add(mapOf("book" to book, "billType" to direction, "categories" to it))
-                            }
-                        }
+private const val PREVIEW = """{"preview":true,"applied":false}"""
+
+/** 每次工具调用只持有本轮的账本和隐私上下文，不持有写执行器。 */
+internal class ToolCall(
+    val db: AppDatabase,
+    private val validator: RuleChangeValidator,
+    private val adapter: McpLedgerAdapter,
+    val privacy: AgentPrivacy,
+    private val name: String,
+    val args: JsonObject,
+) {
+    suspend fun capture() = CaptureReads(db, privacy).read(name, args)
+    suspend fun ledgerRead() = AgentLedger(db, validator.evaluator, adapter, privacy).read(name, args)
+
+    suspend fun writePlan(): AgentToolResult {
+        val plan = AgentLedger(db, validator.evaluator, adapter, privacy).propose(args)
+        return AgentToolResult(PREVIEW, writePlan = plan)
+    }
+
+    suspend fun rulePlan(): AgentToolResult {
+        args.fields("summary", "operations")
+        val operations = args["operations"]?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid("operations")
+        val plan = validator.propose(args.string("summary") ?: invalid("summary"),
+            operations.map { if (it.isJsonObject) it.asJsonObject else invalid("operations") }, privacy)
+        return AgentToolResult(PREVIEW, plan)
+    }
+
+    private val keyword by lazy { args.string("keyword").orEmpty() }
+    private fun match(vararg values: String) = values.any { it.contains(keyword, true) }
+
+    suspend fun catalog(): String {
+        val catalog = db.catalog()
+        return page(buildList {
+            add(mapOf("books" to catalog.books.keys))
+            for ((book, paths) in catalog.categories) {
+                for ((direction, categories) in paths) {
+                    categories.filter { match(it, book) }.chunked(30).forEach {
+                        add(mapOf("book" to book, "billType" to direction, "categories" to it))
                     }
-                    catalog.assets.filter { match(it) }.chunked(30).forEach { add(mapOf("assets" to it)) }
-                    catalog.tags.filter { match(it) }.chunked(30).forEach { add(mapOf("tags" to it)) }
                 }
             }
-            "search_category_rules" -> {
-                val enabledOnly = args.flag("enabledOnly") ?: false
-                val category = args.string("category").orEmpty()
-                val catalog = db.catalog()
-                db.categoryRuleDao().loadAll().mapNotNull { rule ->
-                    val spec = CategoryRuleSpec.parse(rule.element)
-                    if (enabledOnly && !rule.enabled || !spec.category.contains(category, true)) return@mapNotNull null
-                    val conditions = spec.conditions.mapIndexedNotNull { i, condition ->
-                        val fields = runCatching { CategoryRuleCompiler.normalize(condition) }.getOrNull()
-                            ?: return@mapIndexedNotNull null
-                        val details = fields.filterKeys { it !in listOf("js", "text", "select") }.toMutableMap()
-                        if ("select" in fields) details["regex"] = fields["select"] == 1
-                        details["connector"] = if (spec.isAnd(i)) "AND" else "OR"
-                        details
-                    }
-                    if (!match(spec.book, spec.category, spec.remark, conditions.toString())) return@mapNotNull null
-                    mapOf("id" to rule.id, "enabled" to rule.enabled, "sort" to rule.sort, "creator" to rule.creator,
-                        "conditions" to conditions, "book" to spec.book, "category" to spec.category, "remark" to spec.remark,
-                        "effectiveBook" to catalog.effectiveBook(spec.book),
-                        "conditionsComplete" to (conditions.size == spec.conditions.size && conditions.isNotEmpty()))
-                }
+            catalog.assets.filter { match(it) }.chunked(30).forEach { add(mapOf("assets" to it)) }
+            catalog.tags.filter { match(it) }.chunked(30).forEach { add(mapOf("tags" to it)) }
+        })
+    }
+
+    suspend fun categoryRules(): String {
+        val enabledOnly = args.flag("enabledOnly") ?: false
+        val category = args.string("category").orEmpty()
+        val catalog = db.catalog()
+        return page(db.categoryRuleDao().loadAll().mapNotNull { rule ->
+            val spec = CategoryRuleSpec.parse(rule.element)
+            if (enabledOnly && !rule.enabled || !spec.category.contains(category, true)) return@mapNotNull null
+            val conditions = spec.conditions.mapIndexedNotNull { i, condition ->
+                val fields = runCatching { CategoryRuleCompiler.normalize(condition) }.getOrNull()
+                    ?: return@mapIndexedNotNull null
+                val details = fields.filterKeys { it !in listOf("js", "text", "select") }.toMutableMap()
+                if ("select" in fields) details["regex"] = fields["select"] == 1
+                details["connector"] = if (spec.isAnd(i)) "AND" else "OR"
+                details
             }
-            "search_category_maps" -> db.categoryMapDao().loadWithoutLimit().filter { match(it.name, it.mapName) }
-            "search_asset_maps" -> {
-                val empty = args.flag("emptyOnly") ?: false
-                db.assetsMapDao().list().filter { (!empty || it.mapName.isBlank()) && match(it.name, it.mapName) }
-            }
-            "search_recent_bills" -> {
-                val account = args.string("account").orEmpty()
-                val category = args.string("category").orEmpty()
-                val days = args.integer("days")?.coerceIn(1, 90)?.toInt() ?: 30
-                val base = SettingUtils.baseCurrency()
-                db.samples(days, System.currentTimeMillis()).mapNotNull { (b, remote) ->
-                    val remark = remote?.remark ?: b.remark
-                    if (!b.cateName.contains(category, true) ||
-                        !b.accountNameFrom.contains(account, true) && !b.accountNameTo.contains(account, true) ||
-                        !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName, remark)
-                    ) return@mapNotNull null
-                    val amount = remote?.money ?: b.baseAmountOrNull(base)
-                    mapOf("time" to LedgerTime.MINUTE.format(b.time), "amount" to amount, "missingRate" to (amount == null),
-                        "type" to b.type.name,
-                        "shopName" to b.shopName, "shopItem" to b.shopItem,
-                        "account" to b.accountNameFrom, "toAccount" to b.accountNameTo, "remark" to remark,
-                        "category" to b.cateName, "ruleName" to b.ruleName)
-                }
-            }
-            else -> invalid("unknown_tool")
+            if (!match(spec.book, spec.category, spec.remark, conditions.toString())) return@mapNotNull null
+            mapOf("id" to rule.id, "enabled" to rule.enabled, "sort" to rule.sort, "creator" to rule.creator,
+                "conditions" to conditions, "book" to spec.book, "category" to spec.category, "remark" to spec.remark,
+                "effectiveBook" to catalog.effectiveBook(spec.book),
+                "conditionsComplete" to (conditions.size == spec.conditions.size && conditions.isNotEmpty()))
+        })
+    }
+
+    suspend fun categoryMaps(): String {
+        val items = db.categoryMapDao().loadWithoutLimit().filter { match(it.name, it.mapName) }
+        return page(items, if (items.size <= 40) 40 else limit())
+    }
+
+    suspend fun assetMaps(): String {
+        val empty = args.flag("emptyOnly") ?: false
+        return page(db.assetsMapDao().list().filter { (!empty || it.mapName.isBlank()) && match(it.name, it.mapName) })
+    }
+
+    suspend fun recentBills(): String {
+        val account = args.string("account").orEmpty()
+        val category = args.string("category").orEmpty()
+        val days = args.integer("days")?.coerceIn(1, 90)?.toInt() ?: 30
+        val base = SettingUtils.baseCurrency()
+        val items = db.samples(days, System.currentTimeMillis()).mapNotNull { (b, remote) ->
+            val remark = remote?.remark ?: b.remark
+            if (!b.cateName.contains(category, true) ||
+                !b.accountNameFrom.contains(account, true) && !b.accountNameTo.contains(account, true) ||
+                !match(b.shopName, b.shopItem, b.cateName, b.accountNameFrom, b.accountNameTo, b.ruleName, remark)
+            ) return@mapNotNull null
+            val amount = remote?.money ?: b.baseAmountOrNull(base)
+            mapOf("time" to LedgerTime.MINUTE.format(b.time), "amount" to amount, "missingRate" to (amount == null),
+                "type" to b.type.name,
+                "shopName" to b.shopName, "shopItem" to b.shopItem,
+                "account" to b.accountNameFrom, "toAccount" to b.accountNameTo, "remark" to remark,
+                "category" to b.cateName, "ruleName" to b.ruleName)
         }
+        return page(items, limit(30, 50))
+    }
+
+    private fun limit(default: Long = 50, max: Long = 100) =
+        (args.integer("limit") ?: default).coerceIn(1, max).toInt()
+
+    private fun page(list: List<Any>, limit: Int = limit()): String {
         val offset = args.integer("offset")?.coerceIn(0, list.size.toLong())?.toInt() ?: 0
-        val limit = when {
-            name == "search_category_maps" && list.size <= 40 -> 40
-            name == "search_recent_bills" -> (args.integer("limit") ?: 30).coerceIn(1, 50).toInt()
-            else -> (args.integer("limit") ?: 50).coerceIn(1, 100).toInt()
-        }
         val page = mutableListOf<JsonElement>()
         var length = 0
         for (item in list.drop(offset).take(limit)) {

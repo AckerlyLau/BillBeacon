@@ -61,12 +61,10 @@ class AnalysisDetailViewModelTest {
 
     @Test fun pure() {
         assertTrue(isJsonResult("  {\"a\":1}"))
-        val j = buildReportJson("{\"a\":1}", B)!!
-        assertTrue(j.contains("\"a\":1") && j.contains("\"logoBase64\":\"LOGO\"") && j.contains("由 AA 生成"))
-        assertNull(buildReportJson("{bad", B))
-        // 宽松解析：代码块围栏、think 标签、前后说明文字
         assertTrue(isJsonResult("```json\n{\"a\":1}\n```"))
-        assertTrue(buildReportJson("<think>x</think>```json\n{\"a\":1}\n``` done", B)!!.contains("\"a\":1"))
+        assertFalse(isJsonResult("<html><style>body{}</style></html>"))
+        val legacy = wrapLegacyHtml("<b>x</b>", B)
+        assertTrue(legacy.contains("LOGO") && legacy.contains("由 AA 生成"))
         assertTrue(wrapLegacyHtml("<b>x</b>", B).contains("<div class=\"content\"><b>x</b></div>"))
     }
 
@@ -74,7 +72,10 @@ class AnalysisDetailViewModelTest {
     @Test fun states() = runTest {
         fun vm(r: String?) = AnalysisDetailViewModel(1, { task(r) }) { B }.also { it.load() }
         val json = vm("{\"a\":1}"); val legacy = vm("<p>x</p>"); val empty = vm("{}"); val bad = vm("{oops"); val none = vm(null)
+        val wrapped = vm("<think>x</think>```json\n{\"healthScore\":79}\n``` done")
         advanceUntilIdle()
+        assertEquals(79, (wrapped.content as AnalysisContent.Native).report.healthScore)
+        assertTrue(wrapped.footer.contains("由 AA 生成"))
         assertTrue(json.isJson)
         assertTrue(legacy.content is AnalysisContent.Legacy)
         assertEquals(R.string.analysis_result_empty, empty.error)

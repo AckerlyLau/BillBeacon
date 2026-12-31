@@ -4,25 +4,16 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import net.ankio.auto.R
 import org.ezbook.server.constant.BillType
-import org.ezbook.server.constant.CategoryIconCatalog
+import org.ezbook.server.constant.IconDomain
 
 /** 图标键长期保存在分类表中，不能使用构建时生成的资源编号。 */
-object CategoryIconResolver {
+object CategoryIconResolver : BuiltinIconResolver<CategoryIconResolver.Icon>(IconDomain.CATEGORY) {
     const val BUILTIN_PREFIX = "builtin:"
 
-    class Icon internal constructor(
-        val key: String,
-        @DrawableRes val drawable: Int,
-        @StringRes val label: Int,
-    ) {
-        private val entry = requireNotNull(CategoryIconCatalog.byKey(key))
-        val value = entry.value
-        internal val terms = (entry.keywords.split(' ') + listOf(key, entry.zhName, entry.enName))
-            .map { it.lowercase() }.flatMap { listOf(it, it.replace('-', ' ')) }.distinct()
-        fun matches(query: String) = terms.any { it.contains(query, ignoreCase = true) }
-    }
+    class Icon internal constructor(key: String, @DrawableRes drawable: Int, @StringRes label: Int) :
+        PaintedIcon(IconDomain.CATEGORY, key, drawable, label)
 
-    val icons = listOf(
+    override val icons = listOf(
         Icon("dining", R.drawable.cate_icon_dining, R.string.cate_label_dining),
         Icon("meal", R.drawable.cate_icon_meal, R.string.cate_label_meal),
         Icon("breakfast", R.drawable.cate_icon_breakfast, R.string.cate_label_breakfast),
@@ -122,7 +113,6 @@ object CategoryIconResolver {
         Icon("other", R.drawable.cate_icon_other, R.string.cate_label_other),
     )
 
-    private val byValue = icons.associateBy { it.value }
     private val names = buildMap {
         // other 只用于兜底，不作为映射来源或冲突裁决的具体命中。
         for (icon in icons) if (icon.drawable != R.drawable.cate_icon_other) {
@@ -134,8 +124,6 @@ object CategoryIconResolver {
         R.drawable.cate_icon_dining, R.drawable.cate_icon_entertainment)
     private val keywords = names.entries.sortedBy { it.value in general }.sortedByDescending { it.key.length }
 
-    private val wordBreak = Regex("[^a-z]+")
-
     private fun keyword(text: String): Int? {
         // 短英文词仅匹配独立单词，避免 category 被 cat 误分为宠物。
         val words = text.split(wordBreak)
@@ -143,8 +131,6 @@ object CategoryIconResolver {
             if (term.length <= 3 && term.first() in 'a'..'z') term in words else term in text
         }?.value
     }
-
-    fun builtin(value: String?): Icon? = byValue[value?.trim()]
 
     /** 映射源按 API 次序传入。相同图标只算一次，冲突先看目标自身，再取首个有效来源。 */
     @DrawableRes

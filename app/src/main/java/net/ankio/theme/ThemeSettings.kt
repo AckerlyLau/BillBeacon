@@ -34,9 +34,11 @@ private const val MODE_NIGHT_FOLLOW_SYSTEM = -1
 object ThemeSettings {
 
     private const val PREFS_NAME = "theme_prefs"
-    private const val KEY_COLOR_MODE = "color_mode"
+    private const val KEY_MODE = "theme_mode"
+    private const val KEY_AMOLED = "amoled_black"
     private const val KEY_FOLLOW_SYSTEM_ACCENT = "follow_system_accent"
-    private const val KEY_THEME_COLOR = "theme_color"
+    private const val KEY_SEED = "palette_seed"
+    const val BEACON = "BEACON"
     private const val KEY_DISPLAY_PERCENTAGE = "display_percentage"
 
     private const val DEFAULT_THEME_COLOR = "MATERIAL_DEFAULT"
@@ -69,9 +71,45 @@ object ThemeSettings {
     private lateinit var pref: SharedPreferences
 
     /** 在 Application.onCreate 调用，传入 application context。 */
-    fun init(context: Context) {
+    fun init(context: Context, legacySettings: SharedPreferences? = null) {
         appContext = context.applicationContext
         pref = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        // v203 单文件备份恢复时，原设备的独立 theme_prefs 可能仍在。优先接收旧设置表中
+        // 明确提供的值，完成迁移后消费旧键，避免每次重启覆盖用户后续操作。
+        val key = "theme_color_mode"
+        val restored = legacySettings?.takeIf { it.contains(key) }?.let {
+            runCatching { it.getString(key, null)?.toIntOrNull() }.getOrNull()
+                ?: runCatching { it.getInt(key, -1) }.getOrNull()
+        }?.takeIf { it in 0..6 }
+        if (restored != null || !pref.contains(KEY_MODE)) migratePalette(restored)
+        if (restored != null) legacySettings.edit { remove(key) }
+    }
+
+    // 旧版 theme_prefs.xml 用 color_mode，早期 .pk 也有 theme_color_mode。
+    // 0–2 为固定调色板，3–5 和 6 使用壁纸或用户自选种子。仅在初始化时翻译一次。
+    private fun migratePalette(restored: Int?) {
+        val old = pref.all
+        val value = restored ?: (old["color_mode"] ?: old["theme_color_mode"])?.toString()?.toIntOrNull() ?: 0
+        val mode = when (value) {
+            1, 4 -> ThemeMode.LIGHT
+            2, 5, 6 -> ThemeMode.DARK
+            else -> ThemeMode.SYSTEM
+        }
+        val palette = value in 3..6
+        val dynamic = palette && (restored != null || old[KEY_FOLLOW_SYSTEM_ACCENT] != false)
+        val oldSeed = old["theme_color"] as? String
+        val seed = when {
+            !palette || restored != null -> BEACON
+            oldSeed != null -> oldSeed
+            dynamic -> BEACON
+            else -> DEFAULT_THEME_COLOR
+        }
+        pref.edit {
+            putInt(KEY_MODE, mode.id)
+            putBoolean(KEY_FOLLOW_SYSTEM_ACCENT, dynamic)
+            putString(KEY_SEED, seed)
+            putBoolean(KEY_AMOLED, value == 6)
+        }
     }
 
     private fun requirePref(): SharedPreferences {
@@ -81,15 +119,17 @@ object ThemeSettings {
         return pref
     }
 
-    /** 颜色模式 0-6（含 DARK_AMOLED） */
-    var colorMode: Int
-        get() = requirePref().getInt(KEY_COLOR_MODE, 0)
-        set(value) = requirePref().edit { putInt(KEY_COLOR_MODE, value) }
+    var mode: ThemeMode
+        get() = ThemeMode.fromId(requirePref().getInt(KEY_MODE, ThemeMode.SYSTEM.id))
+        set(value) = requirePref().edit { putInt(KEY_MODE, value.id) }
 
-    /** 跟随系统强调色 */
-    var followSystemAccent: Boolean
-        get() = requirePref().getBoolean(KEY_FOLLOW_SYSTEM_ACCENT, true)
+    var dynamicColor: Boolean
+        get() = requirePref().getBoolean(KEY_FOLLOW_SYSTEM_ACCENT, false)
         set(value) = requirePref().edit { putBoolean(KEY_FOLLOW_SYSTEM_ACCENT, value) }
+
+    var amoled: Boolean
+        get() = requirePref().getBoolean(KEY_AMOLED, false)
+        set(value) = requirePref().edit { putBoolean(KEY_AMOLED, value) }
 
     /**
      * 全局显示比例（百分比，范围 [MIN_DISPLAY_PERCENTAGE]..[MAX_DISPLAY_PERCENTAGE]）。
@@ -103,44 +143,26 @@ object ThemeSettings {
             putInt(KEY_DISPLAY_PERCENTAGE, value.coerceIn(MIN_DISPLAY_PERCENTAGE, MAX_DISPLAY_PERCENTAGE))
         }
 
-    /**
-     * 主题色标识（如 MATERIAL_DEFAULT）。
-     * 设置时自动关闭 [followSystemAccent]：用户主动选具体色 = 不再跟随系统强调色。
-     * 消除两个状态的特殊情况，避免"选了不生效"。
-     */
+    /** 选择指定的色板会退出壁纸取色，切换壁纸取色则保留上次的色板选择。 */
     var themeColor: String
-        get() = requirePref().getString(KEY_THEME_COLOR, DEFAULT_THEME_COLOR) ?: DEFAULT_THEME_COLOR
+        get() = requirePref().getString(KEY_SEED, BEACON) ?: BEACON
         set(value) = requirePref().edit {
-            putString(KEY_THEME_COLOR, value)
+            putString(KEY_SEED, value)
             putBoolean(KEY_FOLLOW_SYSTEM_ACCENT, false)
         }
 
-    /** 当前 ColorMode 枚举值 */
-    private val currentColorMode: ColorMode get() = ColorMode.fromValue(colorMode)
-
-    /** 解析后的 keyColor：0=跟随系统动态色，否则为种子色 ARGB */
     val keyColor: Int
-        get() = if (followSystemAccent) 0
-        else seedColorFromThemeKey(themeColor)
+        get() = themeColor.takeUnless { it == BEACON }?.let(::seedColorFromThemeKey) ?: 0
 
-    /** 转 AppCompatDelegate 夜模式（返回值与 MODE_NIGHT_* 一致） */
-    fun colorModeToNightMode(): Int {
-        val mode = currentColorMode
-        return when {
-            mode.isDark -> MODE_NIGHT_YES
-            mode.isSystem -> MODE_NIGHT_FOLLOW_SYSTEM
-            else -> MODE_NIGHT_NO
-        }
+    fun colorModeToNightMode(): Int = when (mode) {
+        ThemeMode.DARK -> MODE_NIGHT_YES
+        ThemeMode.SYSTEM -> MODE_NIGHT_FOLLOW_SYSTEM
+        ThemeMode.LIGHT -> MODE_NIGHT_NO
     }
 
-    private fun isNightModeEnabled(config: Configuration): Boolean {
-        val mode = currentColorMode
-        return mode.isDark ||
-                (mode.isSystem &&
-                        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
-    }
+    private fun isNightModeEnabled(config: Configuration): Boolean =
+        mode.isDark(config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
 
-    /** 根据 colorMode 判断是否启用夜间主题 */
     fun shouldUseDarkTheme(context: Context): Boolean =
         isNightModeEnabled(context.resources.configuration)
 
@@ -170,5 +192,5 @@ object ThemeSettings {
     }
 
     /** 当前 AppSettings，供 AutoTheme 使用 */
-    fun getAppSettings(): AppSettings = AppSettings(currentColorMode, keyColor, displayPercentage)
+    fun getAppSettings(): AppSettings = AppSettings(mode, keyColor, displayPercentage, dynamicColor, amoled)
 }

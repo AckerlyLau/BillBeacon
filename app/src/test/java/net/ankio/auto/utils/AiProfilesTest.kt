@@ -13,7 +13,7 @@ import net.ankio.auto.http.api.AiAPI
 import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
-import net.ankio.auto.ui.page.settings.AgentSettings
+import net.ankio.auto.ai.AgentSettings
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest

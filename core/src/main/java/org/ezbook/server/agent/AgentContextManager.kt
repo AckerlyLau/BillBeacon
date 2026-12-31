@@ -1,6 +1,7 @@
 package org.ezbook.server.agent
 
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.ai.ModelReply
 import org.ezbook.server.ai.Turn
 import org.ezbook.server.log.LONG_NUMBER
@@ -71,7 +72,7 @@ internal class ConversationContext(
     private var pairs = history.mapIndexed { index, pair ->
         val prompt = privacy.conversation(pair.question)
         val answer = privacy.conversation(pair.answer)
-        if (requestedIcons(sequenceOf(prompt, history.getOrNull(index - 1)?.question).filterNotNull()) == IconTask.ASSET) {
+        if (requestedIcons(sequenceOf(prompt, history.getOrNull(index - 1)?.question).filterNotNull()) == IconDomain.ASSET) {
             ConversationPair(prompt.iconDisplayName(), answer.iconDisplayName())
         } else ConversationPair(prompt, answer)
     }
@@ -81,7 +82,7 @@ internal class ConversationContext(
     val icons = current?.let { requestedIcons(sequenceOf(it, pairs.lastOrNull()?.question).filterNotNull()) }
     val steps = mutableListOf<Turn>()
 
-    private fun promptText(text: String) = if (icons == IconTask.ASSET) text.iconDisplayName() else text
+    private fun promptText(text: String) = if (icons == IconDomain.ASSET) text.iconDisplayName() else text
 
     private fun safeSummary(text: String): String {
         val clean = privacy.conversation(text)

@@ -573,13 +573,9 @@
 
     <string name="settings_theme">主题</string>
     <string name="settings_color_mode">颜色模式</string>
-    <string name="color_mode_system_miui">系统</string>
-    <string name="color_mode_light_miui">浅色</string>
-    <string name="color_mode_dark_miui">深色</string>
-    <string name="color_mode_system_monet">系统（Monet）</string>
-    <string name="color_mode_light_monet">浅色（Monet）</string>
-    <string name="color_mode_dark_monet">深色（Monet）</string>
-    <string name="color_mode_dark_amoled">深色（AMOLED）</string>
+    <string name="color_mode_system">跟随系统</string>
+    <string name="color_mode_light">浅色</string>
+    <string name="color_mode_dark">深色</string>
     <string name="settings_system_theme_color">系统主题颜色</string>
     <string name="settings_theme_color">主题颜色</string>
     <string name="dark_theme">深色主题</string>

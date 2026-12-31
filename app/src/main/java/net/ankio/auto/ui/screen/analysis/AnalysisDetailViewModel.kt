@@ -39,33 +39,10 @@ sealed interface AnalysisContent {
     data class Native(val report: AnalysisReport) : AnalysisContent
 }
 
-fun isJsonResult(data: String) = !data.trimStart().startsWith("<") && data.contains('{')
-
-private val REPORT_LABELS = linkedMapOf(
-    "reportTitle" to "财务全景透视报告",
-    "healthScoreLabel" to "AI 财务健康分",
-    "incomeLabel" to "总收入 (含工资/理财)",
-    "expenseLabel" to "本月总支出",
-    "outlierLabel" to "独秀指数 (Outlier)",
-    "consumeTitle" to "🧩 消费结构分析",
-    "radarTitle" to "🚀 结构画像雷达",
-    "riskTitle" to "<span>⚠️</span> 异常风险",
-    "behaviorTitle" to "🔍 消费画像与行为规律",
-    "conclusionTitle" to "<span>⚖️</span> 综合结论与健康等级",
-    "actionTitle" to "<span>✅</span> 行动清单",
-    "executionTitle" to "✅ 执行优先级",
-    "recordQualityTitle" to "🧭 记录质量提升",
-)
-
-/** 给 AI JSON 结果补上固定文案和品牌信息；解析失败返回 null */
-fun buildReportJson(json: String, b: ReportBranding): String? = runCatching {
-    val obj = JsonParser.parseString(org.ezbook.server.tools.extractJsonObject(json) ?: json) as JsonObject
-    REPORT_LABELS.forEach { (k, v) -> obj.addProperty(k, v) }
-    obj.addProperty("logoBase64", b.logo)
-    obj.addProperty("pageHeaderTitle", "${b.appName} • 财务分析")
-    obj.addProperty("pageFooter", "由 ${b.appName} 生成 • ${b.time}")
-    obj.toString()
-}.getOrNull()
+fun isJsonResult(data: String): Boolean {
+    val text = data.trimStart()
+    return (!text.startsWith("<") || text.startsWith("<think>")) && text.contains('{')
+}
 
 /** 旧版 HTML 结果包装成完整页面（含隐私模式脚本） */
 fun wrapLegacyHtml(content: String, b: ReportBranding): String = """

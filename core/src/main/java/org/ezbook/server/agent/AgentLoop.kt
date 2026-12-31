@@ -1,6 +1,7 @@
 package org.ezbook.server.agent
 
 import org.ezbook.server.ai.AiFailure
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.ai.MAX_MODEL_CALLS
 import org.ezbook.server.ai.ModelReply
 import org.ezbook.server.ai.ToolRequest
@@ -155,11 +156,11 @@ class AgentLoop(
             var rulePlan: RuleChangePlan? = null
             var writePlan: LedgerWritePlan? = null
             for (request in requests) {
-                val proposal = request.name == PROPOSE || request.name == PROPOSE_WRITES
+                val tool = agentTools[request.name]?.takeIf { it.visibleTo(context.icons) }
                 // 最后一次模型回复后没有机会再使用查询结果，提案仍可直接生成卡片。
-                if (step == maxSteps && !proposal) continue
+                if (step == maxSteps && tool?.proposal != true) continue
                 if (++used > maxSteps) throw AiFailure("limit")
-                val label = toolLabels[request.name] ?: context.icons?.labels?.get(request.name)
+                val label = tool?.label
                 // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
                 val call = request.copy(id = privacy.redact(request.id), name = if (label == null) "unknown" else request.name,
                     args = "{}", signature = request.signature?.let(privacy::redact))
@@ -177,7 +178,7 @@ class AgentLoop(
                     continue
                 }
                 // 配图校验失败时不把模型误填的图片或账户原文再送回上下文。
-                if (context.icons != IconTask.ASSET || request.name != PROPOSE) {
+                if (context.icons != IconDomain.ASSET || request.name != PROPOSE) {
                     historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
                 }
                 val result = tools.call(request.name, args, adapter, profile.key)

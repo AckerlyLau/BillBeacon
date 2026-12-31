@@ -20,181 +20,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import net.ankio.auto.App
 import net.ankio.auto.R
-import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.autoApp
-import net.ankio.auto.http.api.BillAPI
-import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.BillNotification
-import net.ankio.auto.service.YiMuSentinelCoordinator
-import net.ankio.auto.ui.screen.billeditor.rememberBillSettings
 import net.ankio.auto.ui.utils.ToastUtils
-import net.ankio.auto.utils.BillTool
-import net.ankio.auto.utils.PrefManager
-import org.ezbook.server.analysis.CategoryTrace
-import org.ezbook.server.analysis.DuplicateDetector
-import org.ezbook.server.analysis.toDedupCandidate
-import org.ezbook.server.constant.BillState
-import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.DuplicateResolution
-import org.ezbook.server.ledger.LedgerSyncResult
-import org.ezbook.server.ledger.mcp.McpException
-import org.ezbook.server.ledger.yimu.DuplicateSnapshot
-import org.ezbook.server.ledger.yimu.ExternalReviewPayload
-import org.ezbook.server.ledger.yimu.MergeAudit
-import org.ezbook.server.ledger.yimu.ReviewState
-import org.ezbook.server.ledger.yimu.belongsToEndpoint
-import org.ezbook.server.ledger.yimu.reviewStatus
-import org.ezbook.server.ledger.yimu.toDisplayBill
-import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.runCatchingExceptCancel
-import java.util.concurrent.TimeUnit
-
-enum class BufferFilter(val label: Int) {
-    ALL(R.string.data_filter_all), PENDING_REVIEW(R.string.buffer_reviews),
-    UNCOMMITTED(R.string.buffer_uncommitted), COMMITTED(R.string.buffer_committed),
-}
-
-enum class BufferStatus(val label: Int) {
-    UNCOMMITTED(R.string.buffer_waiting), FAILED(R.string.buffer_retry_pending), COMMITTED(R.string.buffer_committed),
-    CATEGORY(R.string.buffer_category), DUPLICATE(R.string.buffer_duplicate),
-    APPLIED(R.string.buffer_applied), IGNORED(R.string.buffer_ignored), REVIEWED(R.string.buffer_reviewed),
-}
-
-data class ReviewPatch(
-    val localBillId: Long = 0,
-    val appDataId: Long = 0,
-    val recommended: String = "",
-    val changes: List<String> = emptyList(),
-    val suggestedBill: BillInfoModel? = null,
-    val categoryTrace: CategoryTrace? = null,
-    val mergeAudit: MergeAudit? = null,
-)
-
-/** 单条复核的修正与记忆选择。这里只存独立草稿，不改变列表投影或数据库记录。 */
-class ReviewEdits(
-    val bill: BillInfoModel,
-    val rememberCategory: Boolean,
-    val rememberAsset: Boolean = false,
-    val fieldsChanged: Boolean = true,
-)
-
-internal fun ExternalBillModel.reviewPatch(): ReviewPatch? {
-    val patch = ExternalReviewPayload.decode(suggestedPatchJson) ?: return null
-    val fields = patch.fields
-    return ReviewPatch(
-        patch.localBillId ?: 0L, patch.appDataId ?: 0L, patch.recommended.orEmpty(),
-        buildList {
-            fun change(before: String, after: String?) {
-                if (!after.isNullOrBlank() && before != after) add(if (before.isBlank()) after else "$before → $after")
-            }
-            change(bookName, fields.book)
-            change(CategoryPath.join(category, subCategory), CategoryPath.join(fields.category ?: category, fields.subCategory ?: subCategory))
-            change(account, fields.account)
-            change(type, fields.type)
-            patch.tags.forEach { add("+ $it") }
-        },
-        suggestedBill = if (reviewStatus == ReviewState.PENDING) copy(
-            category = fields.category ?: category, subCategory = fields.subCategory ?: subCategory,
-            bookName = fields.book ?: bookName, type = fields.type ?: type, account = fields.account ?: account,
-        ).toDisplayBill() else null,
-        categoryTrace = patch.categoryTrace,
-        mergeAudit = patch.mergeAudit,
-    )
-}
-
-sealed class BufferEntry(
-    val key: String, val displayBill: BillInfoModel, val appDataId: Long, val status: BufferStatus,
-) {
-    val time get() = displayBill.time
-    val filter get() = when (status) {
-        BufferStatus.UNCOMMITTED, BufferStatus.FAILED -> BufferFilter.UNCOMMITTED
-        BufferStatus.DUPLICATE, BufferStatus.CATEGORY -> BufferFilter.PENDING_REVIEW
-        else -> BufferFilter.COMMITTED
-    }
-    val actionable get() = filter != BufferFilter.COMMITTED
-
-    // onResume 会重建投影，只有底层数据发生变化才需要用户重新确认。
-    internal fun matches(current: BufferEntry?): Boolean {
-        if (current == null || key != current.key || status != current.status) return false
-        return when (this) {
-            is Local -> current is Local && bill == current.bill
-            is CategoryReview -> current is CategoryReview && external == current.external
-            is DuplicateReview -> current is DuplicateReview && external == current.external &&
-                local == current.local && linkedTargets == current.linkedTargets
-        }
-    }
-
-    class Local(val bill: BillInfoModel) : BufferEntry("local:${bill.id}", bill, bill.appDataId, when (bill.state) {
-        BillState.Synced -> BufferStatus.COMMITTED
-        BillState.Wait2Edit -> BufferStatus.UNCOMMITTED
-        BillState.Edited -> BufferStatus.FAILED
-    })
-
-    open class CategoryReview(val external: ExternalBillModel, val suggestedPatch: ReviewPatch) :
-        BufferEntry("review:${external.id}", external.toDisplayBill(), suggestedPatch.appDataId, when (external.reviewStatus) {
-            ReviewState.IGNORED -> BufferStatus.IGNORED
-            ReviewState.APPLIED -> BufferStatus.APPLIED
-            ReviewState.REVIEWED -> BufferStatus.REVIEWED
-            else -> BufferStatus.CATEGORY
-        })
-
-    /** 合并解决的是重复问题，仍可能有一条独立的分类建议需要处理。 */
-    class Merged(external: ExternalBillModel, patch: ReviewPatch, val audit: MergeAudit) :
-        CategoryReview(external, patch)
-
-    class DuplicateReview(
-        val external: ExternalBillModel, val local: BillInfoModel?, val recommendedSide: String, sourceId: Long,
-        val categoryTrace: CategoryTrace? = null, linkedRemoteIds: List<String> = emptyList(),
-    ) : BufferEntry("review:${external.id}", external.toDisplayBill(), sourceId, BufferStatus.DUPLICATE) {
-        internal val linkedTargets = linkedRemoteIds.toSet()
-        val snapshot = DuplicateSnapshot(external, local, linkedRemoteIds)
-        val recommendation get() = if (local != null && recommendedSide == "local")
-            DuplicateResolution.UPDATE_REMOTE_WITH_LOCAL else DuplicateResolution.KEEP_REMOTE
-    }
-}
-
-internal suspend fun loadBuffer(
-    since: Long, endpoint: Long = PrefManager.yimuEndpointChangedAt,
-): List<BufferEntry> {
-    val locals = BillAPI.bufferBills(since).getOrThrow().associateBy { it.id }
-    val folded = mutableSetOf<Long>()
-    val entries = mutableListOf<BufferEntry>()
-    val reviews = YiMuMcpAPI.bufferReviews(since, endpoint)
-    val links = YiMuMcpAPI.duplicateLinks(reviews, endpoint)
-    for (row in reviews) {
-        val patch = row.reviewPatch() ?: ReviewPatch()
-        if (row.reviewStatus == ReviewState.DUPLICATE) {
-            val id = patch.localBillId
-            val local = locals[id] ?: if (id > 0) BillAPI.bufferSource(id) else null
-            if (local != null) folded += id
-            val remoteInfo = row.toDedupCandidate(PrefManager.baseCurrency)
-            val localInfo = local?.toDedupCandidate(PrefManager.baseCurrency)
-            val side = when {
-                local == null -> "remote"
-                remoteInfo != null && localInfo != null -> DuplicateDetector.recommendSide(remoteInfo, localInfo)
-                else -> patch.recommended
-            }
-            entries += BufferEntry.DuplicateReview(row, local, side, patch.appDataId, patch.categoryTrace, links[id].orEmpty())
-        } else if (patch.mergeAudit != null) {
-            folded += patch.mergeAudit.localBillId
-            entries += BufferEntry.Merged(row, patch, patch.mergeAudit)
-        } else entries += BufferEntry.CategoryReview(row, patch)
-    }
-    locals.values.filterNot { it.id in folded }.mapTo(entries) { BufferEntry.Local(it) }
-    return entries.sortedByDescending { it.time }
-}
 
 class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : ViewModel() {
-    var days by mutableStateOf(PrefManager.localBillCacheDays); private set
+    var days by mutableStateOf(BufferRepository.retentionDays); private set
     var filter by mutableStateOf(initialFilter); private set
     var entries by mutableStateOf(emptyList<BufferEntry>()); private set
     var multi by mutableStateOf(false); private set
@@ -219,21 +57,23 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     }
 
     private suspend fun refresh() {
-        days = PrefManager.localBillCacheDays
-        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
-        val endpoint = PrefManager.yimuEndpointChangedAt
+        days = BufferRepository.retentionDays
+        val endpoint = BufferRepository.endpoint
         if (loadedEndpoint != endpoint) clearSnapshot()
-        val result = runCatchingExceptCancel { withContext(Dispatchers.IO) { loadBuffer(cutoff, endpoint) } }
+        val result = runCatchingExceptCancel { BufferRepository.load(days, endpoint) }
         currentCoroutineContext().ensureActive()
-        if (endpoint != PrefManager.yimuEndpointChangedAt) {
+        if (endpoint != BufferRepository.endpoint) {
             clearSnapshot()
             failed = true
             return
         }
         failed = result.isFailure
-        entries = result.getOrElse { return }
+        val next = result.getOrElse { return }
+        // 同 ID 的金额、来源或关联变化后必须重新选择，不能把旧勾选转给新内容。
+        val previous = chosen.associateBy { it.key }
+        entries = next
         loadedEndpoint = endpoint
-        selected = selected.intersect(selectable.map { it.key }.toSet())
+        selected = selectable.filter { it.matches(previous[it.key]) }.mapTo(mutableSetOf()) { it.key }
         // 完整查询包含跨保留期的全部待复核项。折叠的本地草稿仍要按真实同步队列核对。
         if (entries.none { it.filter == BufferFilter.PENDING_REVIEW }) BillNotification.cancelReview(autoApp)
         BillNotification.cancelPendingSyncIfEmpty(autoApp)
@@ -247,8 +87,7 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
 
     fun setRetention(value: Int) {
         if (busy || days == value) return
-        PrefManager.localBillCacheDays = value
-        App.pruneBillCache()
+        BufferRepository.setRetention(value)
         reload()
     }
 
@@ -277,14 +116,12 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
 
     fun autoMergeDuplicates() {
         if (busy || multi || duplicateCount == 0) return
-        if (PrefManager.bookApp != YiMuSentinelCoordinator.PACKAGE) {
+        if (!BufferRepository.yiMuSelected) {
             ToastUtils.warn(R.string.buffer_merge_yimu_only)
             return
         }
         processAndRefresh {
-            val result = runCatchingExceptCancel {
-                withContext(Dispatchers.IO) { YiMuMcpAPI.autoMergeDuplicates(PrefManager.yimuConfig()) }
-            }.getOrNull()
+            val result = runCatchingExceptCancel { BufferRepository.merge() }.getOrNull()
             when {
                 result == null -> ToastUtils.warn(R.string.buffer_action_failed)
                 result.failed > 0 -> ToastUtils.warn(autoApp.getString(R.string.buffer_merge_failed,
@@ -305,7 +142,7 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         if (busy) return
         val current = entries.associateBy { it.key }
         val targets = rows.filter { it.actionable }.distinctBy { it.key }
-        if (loadedEndpoint != PrefManager.yimuEndpointChangedAt || targets.any { !it.matches(current[it.key]) }) {
+        if (loadedEndpoint != BufferRepository.endpoint || targets.any { !it.matches(current[it.key]) }) {
             ToastUtils.warn(R.string.sync_changed)
             reload()
             return
@@ -317,13 +154,8 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         processAndRefresh {
             val failures = mutableListOf<String>()
             for (entry in targets) {
-                val result = runCatchingExceptCancel { apply(entry, reject, resolution, changes) }
-                    .getOrElse {
-                        LedgerSyncResult.failed((it as? McpException)?.message ?: autoApp.getString(R.string.buffer_unavailable))
-                    }
+                val result = BufferRepository.process(entry, reject, resolution, changes)
                 if (!result.success) failures += result.reason.ifBlank { autoApp.getString(R.string.buffer_action_failed) }
-                else if (changes != null) rememberBillSettings(changes.bill, changes.rememberCategory,
-                    changes.rememberAsset && PrefManager.featureAssetManage)
             }
             failures.firstOrNull()?.let { reason ->
                 ToastUtils.warn(if (targets.size == 1) reason else
@@ -345,34 +177,6 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
             } finally {
                 busy = false
             }
-        }
-    }
-
-    private suspend fun apply(
-        entry: BufferEntry, reject: Boolean, resolution: DuplicateResolution?, edits: ReviewEdits?,
-    ): LedgerSyncResult {
-        return when (entry) {
-            is BufferEntry.Local -> if (reject) LedgerSyncResult(BillAPI.removeIfCurrent(entry.bill))
-                else BillTool.syncBill(entry.bill.copy())
-            is BufferEntry.CategoryReview -> {
-                val config = PrefManager.yimuConfig()
-                if (!entry.external.belongsToEndpoint(config.endpointChangedAt)) {
-                    return LedgerSyncResult.failed(autoApp.getString(R.string.yimu_edit_changed))
-                }
-                if (reject) YiMuMcpAPI.ignoreReview(entry.external.id)
-                else {
-                    if (!PrefManager.usesYiMuLedger()) return LedgerSyncResult.failed(autoApp.getString(R.string.buffer_unavailable))
-                    YiMuMcpAPI.applyReview(config, entry.external.id,
-                        categoryOverride = edits?.bill?.cateName)
-                }
-                LedgerSyncResult(true)
-            }
-            is BufferEntry.DuplicateReview -> if (reject) {
-                AppAdapterManager.ignoreDuplicate(entry.external.id, entry.snapshot)
-            } else AppAdapterManager.resolveDuplicate(
-                entry.external.id, resolution ?: entry.recommendation,
-                editedBill = edits?.takeIf { it.fieldsChanged }?.bill, snapshot = entry.snapshot,
-            )
         }
     }
 }

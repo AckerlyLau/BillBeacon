@@ -20,17 +20,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.CategoryIconResolver
-import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import net.ankio.auto.ui.screen.common.IconSuggestState
+import net.ankio.auto.ui.screen.common.PageEvents
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.CategoryIconCatalog
 import org.ezbook.server.db.model.CategoryModel
+import org.ezbook.server.tools.runCatchingExceptCancel
 
 interface CategoryEditRepository {
     /** 可选图标库（name + icon） */
@@ -75,14 +73,14 @@ class CategoryEditViewModel(
     private var model = CategoryModel()
 
     var name by mutableStateOf(""); private set
-    var query by mutableStateOf(""); private set
+    internal val picks = IconSuggestState<CategoryModel>(viewModelScope)
+    val query get() = picks.query
     var icons by mutableStateOf<List<CategoryModel>>(emptyList()); private set
     var selected by mutableStateOf<CategoryModel?>(null); private set
     var loaded by mutableStateOf(false); private set
-    var recommending by mutableStateOf(false); private set
-    var suggestions by mutableStateOf<List<CategoryModel>>(emptyList()); private set
-    var issue by mutableStateOf<AiNotice?>(null); private set
-    private var request: Job? = null
+    val recommending get() = picks.loading
+    val suggestions get() = picks.suggestions
+    val issue get() = picks.issue
 
     val visibleIcons get() = filterIcons(icons, query)
 
@@ -109,18 +107,12 @@ class CategoryEditViewModel(
 
     fun updateName(v: String) {
         if (name == v) return
-        cancelRequest()
-        suggestions = emptyList()
-        issue = null
+        picks.cancel(clear = true)
         name = v
     }
-    fun updateQuery(v: String) { query = v }
+    fun updateQuery(v: String) { picks.query = v }
 
-    fun cancelRequest() {
-        request?.cancel()
-        request = null
-        recommending = false
-    }
+    fun cancelRequest() = picks.cancel()
 
     fun recommend() {
         if (recommending || saving || !loaded) return
@@ -129,24 +121,10 @@ class CategoryEditViewModel(
             events.send(CategoryEditEvent.Toast(R.string.category_name_empty, true))
             return
         }
-        recommending = true
-        issue = null
-        request = viewModelScope.launch {
-            val result = runCatchingExceptCancel {
-                repo.suggestIcons(current, args.parentName, if (isEditing) model.type else args.billType)
-            }
-            ensureActive()
-            recommending = false
-            result.onFailure { issue = AiNotice.from(it) }.onSuccess { entries ->
-                val candidates = entries.mapNotNull { entry -> icons.find { it.icon == entry.value } }
-                if (candidates.isEmpty()) {
-                    issue = AiNotice(R.string.category_icon_no_match)
-                } else {
-                    suggestions = candidates
-                    selected = candidates.first()
-                }
-            }
-        }
+        picks.suggest({
+            repo.suggestIcons(current, args.parentName, if (isEditing) model.type else args.billType)
+                .mapNotNull { entry -> icons.find { it.icon == entry.value } }
+        }) { selected = it }
     }
 
     /** 新建时可用图标名填充，编辑已有分类换图时保留原名。 */

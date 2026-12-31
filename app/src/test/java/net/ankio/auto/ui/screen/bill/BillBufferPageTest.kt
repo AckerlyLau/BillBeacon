@@ -1040,7 +1040,9 @@ class BillBufferPageTest : AppServerTestBase() {
         vm.reload()
         await { vm.entries.size == 1 }
         val row = vm.entries.single() as BufferEntry.CategoryReview
-        val edits = ReviewEdits(row.displayBill.copy(cateName = "午餐"), rememberCategory = false)
+        val draft = row.displayBill.copy(cateName = "午餐")
+        val edits = ReviewEdits(draft, rememberCategory = false)
+        draft.cateName = "确认后的另一份草稿"
         vm.reload()
         await { vm.entries.singleOrNull() !== row && vm.entries.size == 1 }
         val editedElsewhere = row.external.copy(remark = "different")
@@ -1049,6 +1051,28 @@ class BillBufferPageTest : AppServerTestBase() {
         await { !vm.busy && vm.entries.singleOrNull()?.status == BufferStatus.APPLIED }
         assertEquals(listOf("query_bills", "update_bill"), server.tools)
         assertEquals("午餐", drive { db.externalBillDao().byId(id)?.category })
+    }
+
+    @Test fun reloadKeepsOnlySelectionsWhoseContentsStillMatch() {
+        val local = bill(BillState.Wait2Edit)
+        val id = review()
+        val vm = BillBufferViewModel()
+        vm.reload()
+        await { vm.entries.size == 2 }
+        vm.toggleMulti()
+        vm.toggleAll()
+        val before = vm.entries
+        assertEquals(2, vm.chosen.size)
+        drive { db.billInfoDao().update(local.copy(money = 29.0)) }
+        vm.reload()
+        await { vm.entries !== before }
+        assertEquals(setOf("review:$id"), vm.selected)
+        assertEquals(29.0, vm.entries.filterIsInstance<BufferEntry.Local>().single().bill.money, 0.0)
+        vm.process(before, reject = true)
+        await { ShadowToast.getTextOfLatestToast() == app.getString(R.string.sync_changed) }
+        assertEquals(29.0, drive { BillAPI.get(local.id)!!.money }, 0.0)
+        assertEquals("pending", drive { db.externalBillDao().byId(id)!!.reviewState })
+        assertTrue(server.tools.isEmpty())
     }
 
     @Test fun failedRefreshRetainsRowsAndSelectionOnlyForTheSameEndpoint() {

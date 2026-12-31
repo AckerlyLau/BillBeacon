@@ -45,21 +45,9 @@ import net.ankio.theme.sheet.ThemeBottomSheet
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.PlannedChange
 
-@Composable
-internal fun CategoryIconAssistant(vm: AgentChatViewModel, close: () -> Unit, expand: () -> Unit) =
-    IconAssistant(vm, AgentSkill.ASSIGN_CATEGORY_ICONS, close, expand)
-
-@Composable
-internal fun BookIconAssistant(vm: AgentChatViewModel, close: () -> Unit, expand: () -> Unit) =
-    IconAssistant(vm, AgentSkill.ASSIGN_BOOK_ICONS, close, expand)
-
-@Composable
-internal fun AssetIconAssistant(vm: AgentChatViewModel, close: () -> Unit, expand: () -> Unit) =
-    IconAssistant(vm, AgentSkill.ASSIGN_ASSET_ICONS, close, expand)
-
 /** 浮层只负责展示。切换为全屏或关闭时，生成、确认和撤销仍由活动级 VM 持有。 */
 @Composable
-private fun IconAssistant(vm: AgentChatViewModel, skill: AgentSkill, close: () -> Unit, expand: () -> Unit) {
+internal fun IconAssistant(vm: AgentChatViewModel, skill: AgentSkill, close: () -> Unit, expand: () -> Unit) {
     val d = AnkioTheme.design
     ThemeBottomSheet(onDismissRequest = close) { dismiss ->
         Box(Modifier.fillMaxWidth().fillMaxHeight(.82f).testTag("agent:icons:sheet")

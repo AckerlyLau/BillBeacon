@@ -33,8 +33,11 @@ import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.tools.runCatchingExceptCancel
 
-internal suspend fun linkedParents(remoteId: String) = runCatchingExceptCancel {
-    YiMuMcpAPI.linkedLocalBills(remoteId, PrefManager.yimuConfig().endpointChangedAt).distinctBy { it.id }
+internal suspend fun linkedParents(
+    remoteId: String,
+    endpointChangedAt: Long = PrefManager.yimuEndpointChangedAt,
+) = runCatchingExceptCancel {
+    YiMuMcpAPI.linkedLocalBills(remoteId, endpointChangedAt).distinctBy { it.id }
 }.getOrDefault(emptyList())
 
 private class Source(val id: Long, val header: String, val rule: String, val text: String)

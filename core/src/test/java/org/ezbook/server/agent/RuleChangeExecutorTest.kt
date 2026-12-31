@@ -650,7 +650,7 @@ class RuleChangeExecutorTest : CoreTestBase() {
         db.categoryMapDao().update(changed)
         assertTrue(runCatching { executor.apply(delete, setOf(1)) }.isFailure)
         assertTrue(runCatching { executor.rollback(saved.auditId) }.isFailure)
-        assertEquals("别的", db.ruleRows().single().mapName)
+        assertEquals("别的", (db.ruleRows().single() as CategoryMapping).mapName)
         assertFalse(executor.history().single().undone)
     }
 

@@ -27,6 +27,10 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.field
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.nav.AppNavigator
+import net.ankio.auto.ui.page.settings.AiConfigPage
+import net.ankio.auto.ui.screen.intro.ai.AgentParamsViewModel
+import net.ankio.auto.ui.screen.prefs.PrefsTags
+import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.ui.screen.category.CategoryTags
 import net.ankio.auto.ui.screen.category.CategoryViewModel
 import net.ankio.auto.ui.screen.common.ConfirmTags
@@ -72,6 +76,26 @@ class PageRecreationTest : AppServerTestBase() {
         compose.waitForIdle()
         assertEquals(Lifecycle.State.RESUMED, compose.activity.lifecycle.currentState)
         return nav
+    }
+
+    @Test fun assistantParameterDraftSurvivesRecreationWithoutPartiallySaving() {
+        open(AiConfigPage())
+        val params = ViewModelProvider(compose.activity)[AgentParamsViewModel::class.java]
+        val prior = PrefManager.agentContextLength
+        compose.runOnIdle {
+            params.toggleAdvanced()
+            params.editBudget(params.budget.copy(context = ""))
+            params.editTemperature("0.")
+        }
+        compose.activityRule.scenario.recreate()
+        open(AiConfigPage())
+        assertSame(params, ViewModelProvider(compose.activity)[AgentParamsViewModel::class.java])
+        assertTrue(params.expanded)
+        assertEquals("", params.budget.context)
+        assertEquals("0.", params.temperature)
+        assertEquals(prior, PrefManager.agentContextLength)
+        compose.onNodeWithTag(PrefsTags.item("agentContextLength")).assertExists()
+        compose.onNodeWithTag(PrefsTags.item("agentAdvanced")).assertTextContains(app.getString(R.string.agent_advanced_invalid))
     }
 
     @Test fun savedDraftReturnsOnlyFromTheRecreatedHost() {

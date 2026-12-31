@@ -68,7 +68,7 @@ class DryRunEvaluator(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     /** 在无宿主绑定的独立 QuickJS 上下文里校验。正则构造器逐一执行，不能被逻辑短路跳过。 */
-    internal suspend fun check(rules: List<RuleRow>) {
+    internal suspend fun check(rules: List<CategoryRule>) {
         if (rules.isEmpty()) return
         val code = buildString {
             rules.forEach { row ->
@@ -94,7 +94,7 @@ class DryRunEvaluator(
         invalid("syntax")
     }
 
-    private data class MappingUse(val row: RuleRow, val book: String)
+    private data class MappingUse(val row: CategoryMapping, val book: String)
 
     private data class Outcome(
         val book: String, val category: String, val from: String, val to: String,
@@ -105,13 +105,13 @@ class DryRunEvaluator(
     private data class Destination(val book: String?, val category: String?)
 
     private data class Matches(
-        val custom: Map<RuleRow, Map<Int, Destination>>,
+        val custom: Map<CategoryRule, Map<Int, Destination>>,
         val cloud: Map<Int, Destination>,
     )
 
     /** 按规则和样本分块执行。云规则与本地规则分开保留，实际优先级由各阶段的目录和映射决定。 */
     private suspend fun matches(
-        rules: List<RuleRow>, samples: List<Sample>, shared: String, cloud: String,
+        rules: List<CategoryRule>, samples: List<Sample>, shared: String, cloud: String,
     ): Matches {
         if (samples.none { it.bill.type != BillType.Transfer } || rules.isEmpty() && cloud.isBlank()) {
             return Matches(emptyMap(), emptyMap())
@@ -167,7 +167,7 @@ class DryRunEvaluator(
     )
 
     private fun resolve(
-        sample: Sample, i: Int, rules: List<RuleRow>, categories: List<RuleRow>,
+        sample: Sample, i: Int, rules: List<CategoryRule>, categories: List<CategoryMapping>,
         matches: Matches, winners: MutableSet<Pair<RuleTable, Long>>, catalog: Catalog,
     ): Decision {
         val b = sample.bill
@@ -207,12 +207,12 @@ class DryRunEvaluator(
     /** 对账只报告通过目录校验的规则建议。历史单自身的分类及目录兜底不是新建议。 */
     internal suspend fun predictions(db: AppDatabase, samples: List<Sample>): List<String?> = withContext(Dispatchers.Default) {
         val rules = db.categoryRuleDao().loadEnabled().map {
-            RuleRow(RuleTable.RULE, it.id, sort = it.sort, js = it.js, element = it.element)
+            CategoryRule(it.id, sort = it.sort, js = it.js, element = it.element)
         }
         val cloud = SettingUtils.jsCategory()
         if (samples.isEmpty() || rules.isEmpty() && cloud.isBlank()) return@withContext List(samples.size) { null }
         val categories = db.categoryMapDao().loadWithoutLimit().filter { it.mapName.isNotBlank() }
-            .map { RuleRow(RuleTable.CATEGORY, it.id, it.name, it.mapName) }
+            .map { CategoryMapping(it.id, it.name, it.mapName) }
         val catalog = db.catalog()
         val matches = matches(rules, samples, SettingUtils.jsCommon(), cloud)
         samples.mapIndexed { i, sample ->
@@ -241,7 +241,7 @@ class DryRunEvaluator(
 
     /** 只执行本次从表单重新编译的规则。样本走 data 入参，绝不嵌入脚本或审计。 */
     private suspend fun recognition(db: AppDatabase, change: Mutation, privacy: AgentPrivacy): ChangeImpact {
-        val rule = requireNotNull(change.after).recognitionModel()
+        val rule = (change.after as RecognitionRule).recognitionModel()
         val spec = LocalRuleCompiler.fromRule(rule)
         val dao = db.dataDao()
         val id = JsonParser.parseString(change.input).asJsonObject.integer("appDataId")
@@ -287,8 +287,8 @@ class DryRunEvaluator(
         val hits = recent.indices.filter { results[it + start].isJsonObject }
         val ignore = spec.action == "ignore"
         // 采集表只有来源名称。限同一应用、同一渠道，按修改前的名称兼容带前缀及旧裸名。
-        val previous = change.before?.takeIf {
-            it.recognition?.app == rule.app && it.recognition.type == rule.type
+        val previous = (change.before as? RecognitionRule)?.takeIf {
+            it.recognition.app == rule.app && it.recognition.type == rule.type
         }?.name
         val ownNames = if (previous == null) emptySet() else
             setOf(previous, formatRuleName(previous, DataType.valueOf(rule.type)))
@@ -311,7 +311,7 @@ class DryRunEvaluator(
         val candidates = (rows + changes.mapNotNull { it.after }).distinct()
         val compareCategories = changes.any { it.type.table != RuleTable.ASSET }
         val matches = if (compareCategories) {
-            matches(candidates.filter { it.table == RuleTable.RULE && it.enabled }, samples, common, cloud)
+            matches(candidates.filterIsInstance<CategoryRule>().filter { it.enabled }, samples, common, cloud)
         } else Matches(emptyMap(), emptyMap())
         // 新提案由 RuleChangeValidator 严格校验。对既有手动映射按记账引擎的语义计算，
         // 包括合法的内联标志和前瞻。没有资产变更时无需在历史账户上执行正则。
@@ -321,12 +321,12 @@ class DryRunEvaluator(
         val state = rows.associateBy { it.key }.toMutableMap()
         fun outcomes(): List<Outcome> {
             // 负 ID 仅用于预演，自增 ID 的新记录在同 sort 下排在旧记录前。
-            val sorted = state.values.filter { it.enabled }.sortedWith(
-                compareBy<RuleRow> { it.sort }.thenByDescending { it.id < 0 }.thenByDescending { kotlin.math.abs(it.id) }
+            val sorted = state.values.filterIsInstance<BillEntity>().filter { it.enabled }.sortedWith(
+                compareBy<BillEntity> { it.sort }.thenByDescending { it.id < 0 }.thenByDescending { kotlin.math.abs(it.id) }
             )
-            val rules = sorted.filter { it.table == RuleTable.RULE }
-            val categories = sorted.filter { it.table == RuleTable.CATEGORY && it.mapName.isNotEmpty() }
-            val assets = if (compareAssets) sorted.filter { it.table == RuleTable.ASSET }.map { it.assetMapping() }
+            val rules = sorted.filterIsInstance<CategoryRule>()
+            val categories = sorted.filterIsInstance<CategoryMapping>().filter { it.mapName.isNotEmpty() }
+            val assets = if (compareAssets) sorted.filterIsInstance<AssetMapping>().map { it.assetMapping() }
                 else emptyList()
             return samples.mapIndexed { i, sample ->
                 val b = sample.bill
@@ -385,7 +385,7 @@ class DryRunEvaluator(
             val type = samples[i].bill.type
             val newWinner = result.winners.firstOrNull { it.first == RuleTable.RULE && it !in initial[i].winners }
             if (newWinner != null && newWinner in reordered && type in setOf(BillType.Expend, BillType.Income)) {
-                val target = CategoryRuleSpec.parse(state.getValue(newWinner).element).category
+                val target = CategoryRuleSpec.parse((state.getValue(newWinner) as CategoryRule).element).category
                 if (target !in catalog.paths(result.book, type.name)) invalid("rule_requires_update")
             }
             for (mapping in result.mappings) {

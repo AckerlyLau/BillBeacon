@@ -6,26 +6,17 @@
 package org.ezbook.server.agent
 
 import com.google.gson.JsonObject
-import org.ezbook.server.constant.AssetIconCatalog
-import org.ezbook.server.constant.BookIconCatalog
-import org.ezbook.server.constant.CategoryIconCatalog
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.dao.CategoryIconRow
 
-internal const val BUILTIN_ICONS = "list_builtin_icons"
-internal const val CATEGORY_ICONS = "list_category_icons"
-
-internal fun AgentPrivacy.builtinIcons(args: JsonObject, task: IconTask): String {
+internal fun AgentPrivacy.builtinIcons(args: JsonObject, domain: IconDomain): String {
     args.fields("keyword")
     val keyword = args.string("keyword").orEmpty().trim()
-    fun match(key: String, name: String, english: String, keywords: String): JsonObject? {
-        if (listOf(key, name, english, keywords).none { it.contains(keyword, ignoreCase = true) }) return null
-        return obj("key" to key, "name" to name, "keywords" to keywords)
-    }
-    val items = when (task) {
-        IconTask.BOOK -> BookIconCatalog.entries.mapNotNull { match(it.key, it.zhName, it.enName, it.keywords) }
-        IconTask.ASSET -> AssetIconCatalog.entries.mapNotNull { match(it.key, it.zhName, it.enName, it.keywords) }
-        IconTask.CATEGORY -> CategoryIconCatalog.entries.mapNotNull { match(it.key, it.zhName, it.enName, it.keywords) }
+    val items = domain.entriesList.mapNotNull { icon ->
+        val terms = listOf(icon.key, icon.zhName, icon.enName, icon.keywords)
+        if (terms.none { it.contains(keyword, ignoreCase = true) }) return@mapNotNull null
+        obj("key" to icon.key, "name" to icon.zhName, "keywords" to icon.keywords)
     }
     return result(obj("total" to items.size), mapOf("items" to items))
 }
@@ -34,15 +25,18 @@ private val CategoryIconRow.path: String
     get() = if (parent.isBlank()) name.trim() else "${parent.trim()} - ${name.trim()}"
 
 // 工具只输出经过目录核对的内置标识或第三方占位，不把地址、图片数据带入模型和历史摘要。
-internal fun IconTask.publicValue(raw: String?): String {
-    val value = raw.orEmpty().trim()
-    if (value.isEmpty()) return ""
-    val builtin = when (this) {
-        IconTask.BOOK -> BookIconCatalog.entries.any { it.value == value }
-        IconTask.ASSET -> AssetIconCatalog.entries.any { it.value == value }
-        IconTask.CATEGORY -> CategoryIconCatalog.entries.any { it.value == value }
-    }
-    return if (builtin) value else "external"
+internal fun IconDomain.publicValue(raw: String?): String =
+    if (raw.isNullOrBlank()) "" else fromValue(raw.trim())?.value ?: "external"
+
+internal fun IconDomain.description(raw: String?) = publicValue(raw).removePrefix(prefix).ifBlank { "∅" }
+
+internal fun ChangeRequest.iconChange(table: List<ManagedEntity>): Mutation {
+    input.fields("type", "id", "iconKey")
+    val row = find(table) as? IconEntity ?: invalid("id")
+    val domain = requireNotNull(type.table.iconDomain)
+    val value = domain.byKey(input.string("iconKey").orEmpty())?.value ?: invalid("iconKey")
+    if (value == row.icon?.trim()) invalid("iconKey")
+    return build(row, row.withIcon(value))
 }
 
 internal suspend fun AgentPrivacy.categoryIcons(db: AppDatabase, args: JsonObject): String {
@@ -57,7 +51,7 @@ internal suspend fun AgentPrivacy.categoryIcons(db: AppDatabase, args: JsonObjec
     }
     return iconPage(args, rows) {
         obj("id" to it.id, "book" to it.book, "billType" to it.billType,
-            "path" to it.path, "currentIcon" to IconTask.CATEGORY.publicValue(it.icon))
+            "path" to it.path, "currentIcon" to IconDomain.CATEGORY.publicValue(it.icon))
     }
 }
 
@@ -71,14 +65,14 @@ internal fun <T> AgentPrivacy.iconPage(args: JsonObject, rows: List<T>, item: (T
 }
 
 internal fun CategoryIconRow.description() =
-    "$book / $path → ${IconTask.CATEGORY.publicValue(icon).removePrefix("builtin:cate_icon_").ifBlank { "∅" }}"
+    "$book / $path → ${IconDomain.CATEGORY.description(icon)}"
 
 internal fun Mutation.iconPreview(privacy: AgentPrivacy): CategoryIconPreview? {
-    val old = before?.categoryIcon ?: return null
-    val next = requireNotNull(after?.categoryIcon)
+    val old = (before as? CategoryIcon)?.categoryIcon ?: return null
+    val next = (after as CategoryIcon).categoryIcon
     // 回滚必须保留完整原值。带凭据的旧地址不能进入审计，也不能用脱敏占位符覆盖原值。
     if (listOf(old.icon.orEmpty(), old.name, old.parent, old.book, old.remoteId, old.remoteBookId,
             old.remoteParentId).any { privacy.redact(it) != it }) invalid("private_icon")
     return CategoryIconPreview(privacy.captureText(old.path), privacy.captureText(old.book),
-        old.icon.orEmpty().ifBlank { "" }, requireNotNull(next.icon))
+        IconDomain.CATEGORY.publicValue(old.icon), IconDomain.CATEGORY.publicValue(next.icon))
 }

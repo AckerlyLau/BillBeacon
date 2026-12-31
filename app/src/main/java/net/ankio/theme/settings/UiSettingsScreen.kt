@@ -57,64 +57,59 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
 import net.ankio.theme.AnkioTheme
-import net.ankio.theme.ColorMode
+import net.ankio.theme.DesignPalette
+import net.ankio.theme.ThemeMode
 import net.ankio.theme.ThemeSettings
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.seedColorFromThemeKey
 
-/** 外观使用原有颜色模式编号和主题色键。仅动态配色模式使用壁纸或自选种子色。 */
+/** 明暗、壁纸取色、深色下的纯黑背景彼此独立。 */
 @Composable
 fun UiSettingsScreen(
     modifier: Modifier = Modifier,
     moreSettings: @Composable () -> Unit = {},
     onThemeChanged: () -> Unit = {},
 ) {
-    var mode by remember { mutableStateOf(ColorMode.fromValue(ThemeSettings.colorMode)) }
-    var dynamic by remember { mutableStateOf(ThemeSettings.followSystemAccent) }
+    var mode by remember { mutableStateOf(ThemeSettings.mode) }
+    var dynamic by remember { mutableStateOf(ThemeSettings.dynamicColor) }
     var seed by remember { mutableStateOf(ThemeSettings.themeColor) }
-
-    fun changeMode(next: ColorMode) {
-        mode = next
-        ThemeSettings.colorMode = next.value
-        onThemeChanged()
-    }
+    var amoled by remember { mutableStateOf(ThemeSettings.amoled) }
 
     Column(modifier.fillMaxWidth().padding(horizontal = AnkioTheme.design.dimens.pageMargin)) {
-        PalettePreview(mode, dynamic)
+        PalettePreview(seed, dynamic)
         ThemeSectionHeader(stringResource(R.string.theme_section_appearance))
         AppearanceChoice(
             modifier = Modifier.testTag("appearance:mode"),
             title = stringResource(R.string.theme_color_mode),
             subtitle = stringResource(R.string.theme_color_mode_summary),
             icon = Icons.Filled.DarkMode,
-            position = if (mode.isMonet) SettingCardPosition.First else SettingCardPosition.Single,
+            position = SettingCardPosition.First,
             selected = mode,
             options = listOf(
-                ColorMode.SYSTEM to stringResource(R.string.color_mode_system_miui),
-                ColorMode.LIGHT to stringResource(R.string.color_mode_light_miui),
-                ColorMode.DARK to stringResource(R.string.color_mode_dark_miui),
-                ColorMode.MONET_SYSTEM to stringResource(R.string.color_mode_system_monet),
-                ColorMode.MONET_LIGHT to stringResource(R.string.color_mode_light_monet),
-                ColorMode.MONET_DARK to stringResource(R.string.color_mode_dark_monet),
-                ColorMode.DARK_AMOLED to stringResource(R.string.color_mode_dark_amoled),
+                ThemeMode.SYSTEM to stringResource(R.string.color_mode_system),
+                ThemeMode.LIGHT to stringResource(R.string.color_mode_light),
+                ThemeMode.DARK to stringResource(R.string.color_mode_dark),
             ),
-            onChoice = ::changeMode,
+        ) {
+            mode = it
+            ThemeSettings.mode = it
+            onThemeChanged()
+        }
+        ThemeSettingSwitch(
+            title = stringResource(R.string.theme_follow_system_accent),
+            summary = stringResource(R.string.theme_follow_system_accent_summary),
+            checked = dynamic,
+            onCheckedChange = {
+                dynamic = it
+                ThemeSettings.dynamicColor = it
+                onThemeChanged()
+            },
+            startAction = { Icon(Icons.Filled.WaterDrop, null, tint = AnkioTheme.colorScheme.primary) },
+            modifier = Modifier.testTag("appearance:dynamic"),
+            position = if (dynamic) SettingCardPosition.Last else SettingCardPosition.Middle,
         )
-        if (mode.isMonet) {
-            ThemeSettingSwitch(
-                title = stringResource(R.string.theme_follow_system_accent),
-                summary = stringResource(R.string.theme_follow_system_accent_summary),
-                checked = dynamic,
-                onCheckedChange = {
-                    dynamic = it
-                    ThemeSettings.followSystemAccent = it
-                    onThemeChanged()
-                },
-                startAction = { Icon(Icons.Filled.WaterDrop, null, tint = AnkioTheme.colorScheme.primary) },
-                modifier = Modifier.testTag("appearance:dynamic"),
-                position = SettingCardPosition.Middle,
-            )
+        if (!dynamic) {
             AppearanceChoice(
                 modifier = Modifier.testTag("appearance:seed"),
                 title = stringResource(R.string.theme_theme_color),
@@ -122,12 +117,12 @@ fun UiSettingsScreen(
                 icon = Icons.Filled.Palette,
                 position = SettingCardPosition.Last,
                 selected = seed,
-                options = stringArrayResource(R.array.color_values).zip(stringArrayResource(R.array.color_texts)),
-                swatch = { Color(seedColorFromThemeKey(it)) },
+                options = listOf(ThemeSettings.BEACON to stringResource(R.string.theme_default_seed)) +
+                    stringArrayResource(R.array.color_values).zip(stringArrayResource(R.array.color_texts)),
+                swatch = { if (it == ThemeSettings.BEACON) DesignPalette.light.accent else Color(seedColorFromThemeKey(it)) },
             ) {
                 seed = it
                 ThemeSettings.themeColor = it
-                dynamic = false
                 onThemeChanged()
             }
         }
@@ -136,8 +131,12 @@ fun UiSettingsScreen(
         ThemeSettingSwitch(
             title = stringResource(R.string.theme_amoled_black),
             summary = stringResource(R.string.theme_amoled_black_summary),
-            checked = mode.isAmoled,
-            onCheckedChange = { changeMode(if (it) ColorMode.DARK_AMOLED else ColorMode.DARK) },
+            checked = amoled,
+            onCheckedChange = {
+                amoled = it
+                ThemeSettings.amoled = it
+                onThemeChanged()
+            },
             startAction = { Icon(Icons.Filled.BrightnessLow, null, tint = AnkioTheme.colorScheme.primary) },
             modifier = Modifier.testTag("appearance:amoled"),
             position = SettingCardPosition.Last,
@@ -148,12 +147,12 @@ fun UiSettingsScreen(
 }
 
 @Composable
-private fun PalettePreview(mode: ColorMode, dynamic: Boolean) {
+private fun PalettePreview(seed: String, dynamic: Boolean) {
     val d = AnkioTheme.design
     val c = d.colors
     val caption = when {
-        !mode.isMonet -> R.string.theme_beacon
         dynamic -> R.string.theme_palette_wallpaper
+        seed == ThemeSettings.BEACON -> R.string.theme_beacon
         else -> R.string.theme_palette_custom
     }
     ThemeCard(

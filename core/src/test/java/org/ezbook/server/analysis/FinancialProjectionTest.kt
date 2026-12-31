@@ -121,6 +121,23 @@ class FinancialProjectionTest : CoreTestBase() {
         assertEquals(100.0, summary["expenseByCategory"].asJsonArray.single().asJsonObject["percentage"].asDouble, 0.0)
     }
 
+    @Test fun reportAndChartsUseTheSameMetricsAndIndependentMerchantRankings() = runBlocking<Unit> {
+        val dao = db.billInfoDao()
+        val base = BillInfoModel(type = BillType.Expend, time = now, money = 40.0)
+        repeat(21) { dao.insert(base.copy(shopName = "商户$it")) }
+        repeat(3) { dao.insert(base.copy(shopName = "早餐", money = 2.0)) }
+        val json = JsonParser.parseString(SummaryService.generateSummary(now, now, "今日")).asJsonObject
+        val page = com.google.gson.Gson().toJsonTree(StatisticsService.buildSummaryForWebView(now, now, "今日")).asJsonObject
+        for (field in listOf("basicStats", "expenseByCategory", "incomeByCategory", "merchantAnalysis")) {
+            assertEquals(field, json[field], page[field])
+        }
+        val merchants = json["merchantAnalysis"].asJsonObject
+        assertEquals("早餐", merchants["topByFrequency"].asJsonArray.first().asJsonObject["merchant"].asString)
+        assertEquals(20, merchants["topByAmount"].asJsonArray.size())
+        assertEquals(0, page["bills"].asJsonArray.size())
+        assertEquals(24, json["bills"].asJsonArray.size())
+    }
+
     @Test fun onlyMissingRatesAreReportedAndInvertedIntervalsAreRejected() = runBlocking<Unit> {
         db.billInfoDao().insert(BillInfoModel(type = BillType.Expend, time = now, money = 10.0, currency = missing))
         val summary = JsonParser.parseString(SummaryService.generateSummary(now, now, "今日")).asJsonObject

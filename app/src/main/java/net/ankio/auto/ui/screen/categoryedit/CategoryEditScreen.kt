@@ -17,7 +17,6 @@ package net.ankio.auto.ui.screen.categoryedit
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,24 +25,20 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.ankio.auto.R
-import net.ankio.auto.ui.screen.common.ActionTone
 import net.ankio.auto.ui.screen.common.CategoryUrlIcon
-import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.IconChoice
+import net.ankio.auto.ui.screen.common.IconEditorGrid
+import net.ankio.auto.ui.screen.common.IconGridTags
 import net.ankio.auto.ui.screen.common.ListPage
-import net.ankio.auto.ui.screen.common.iconSuggestions
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemePrimaryButton
@@ -51,28 +46,23 @@ import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.db.model.CategoryModel
 
-object CategoryEditTags {
+object CategoryEditTags : IconGridTags("categoryEdit") {
     const val NAME = "categoryEdit:name"
-    const val SEARCH = "categoryEdit:search"
     const val SAVE = "categoryEdit:save"
-    const val SUGGEST = "categoryEdit:suggest"
-    const val CANCEL = "categoryEdit:cancel"
-    fun pick(i: Int) = "categoryEdit:pick:$i"
     fun icon(i: Int) = "categoryEdit:icon:$i"
 }
 
 @Composable
 fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
     val colors = AnkioTheme.colorScheme
-    val focus = LocalFocusManager.current
     val text = AnkioTheme.textStyles
     ListPage(stringResource(if (vm.isEditing) R.string.edit_category else R.string.add_category), onBack) {
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyVerticalGrid(
-                GridCells.Adaptive(64.dp), Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            IconEditorGrid(
+                vm.picks, CategoryEditTags, vm.visibleIcons, R.string.category_icon_search,
+                enabled = vm.loaded, suggest = vm::recommend, modifier = Modifier.weight(1f),
+                tag = { i, _ -> CategoryEditTags.icon(i) },
+                choice = { icon, tag -> IconOption(vm, icon, tag) },
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ThemeCard(Modifier.fillMaxWidth()) {
@@ -98,27 +88,6 @@ fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
                     ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(CategoryEditTags.NAME),
                         label = stringResource(R.string.category_name_hint))
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ThemeTextField(vm.query, vm::updateQuery, Modifier.weight(1f).testTag(CategoryEditTags.SEARCH),
-                            placeholder = stringResource(R.string.category_icon_search))
-                        if (vm.recommending) {
-                            CompactActionButton(R.string.btn_cancel, ActionTone.SECONDARY, CategoryEditTags.CANCEL,
-                                onClick = vm::cancelRequest)
-                        } else {
-                            CompactActionButton(R.string.category_icon_suggest, ActionTone.SECONDARY, CategoryEditTags.SUGGEST,
-                                enabled = vm.loaded) {
-                                focus.clearFocus()
-                                vm.recommend()
-                            }
-                        }
-                    }
-                }
-                iconSuggestions(vm.recommending, vm.issue, vm.suggestions) { i, icon ->
-                    IconOption(vm, icon, CategoryEditTags.pick(i))
-                }
-                val list = vm.visibleIcons
-                items(list.size) { i -> IconOption(vm, list[i], CategoryEditTags.icon(i)) }
             }
             ThemePrimaryButton(
                 onClick = vm::save,
@@ -134,6 +103,6 @@ fun CategoryEditScreen(vm: CategoryEditViewModel, onBack: () -> Unit) {
 private fun IconOption(vm: CategoryEditViewModel, icon: CategoryModel, tag: String) {
     val selected = vm.selected?.icon == icon.icon && vm.selected?.name == icon.name
     IconChoice(icon.name.orEmpty(), selected, tag, { vm.selectIcon(icon) }) {
-        CategoryUrlIcon(icon.icon, Modifier.size(34.dp), name = icon.name.orEmpty())
+        CategoryUrlIcon(icon.icon, it, name = icon.name.orEmpty())
     }
 }

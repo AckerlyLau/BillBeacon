@@ -8,7 +8,7 @@ import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.service.overlay.*
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
-import net.ankio.auto.ui.page.settings.AgentSettings
+import net.ankio.auto.ai.AgentSettings
 import net.ankio.auto.ui.screen.billeditor.BillEditorFeatures
 import net.ankio.auto.ui.screen.billeditor.BillEditorState
 import net.ankio.auto.ui.utils.ToastUtils

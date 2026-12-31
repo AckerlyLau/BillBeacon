@@ -23,9 +23,9 @@ internal enum class CaptureKey(val id: Long, val field: String, val setting: Str
     APPS(3, "listenerApps", Setting.LISTENER_APP_LIST, DefaultData.APP_FILTER),
     NOTE(4, "noteFormat", Setting.NOTE_FORMAT, DefaultData.NOTE_FORMAT);
 
-    suspend fun row(db: AppDatabase): RuleRow {
+    suspend fun row(db: AppDatabase): CaptureConfig {
         val stored = SettingsStore.read(setting, db)
-        return RuleRow(RuleTable.CAPTURE_CONFIG, id, field, stored ?: fallback, missing = stored == null)
+        return CaptureConfig(id, field, stored ?: fallback, missing = stored == null)
     }
 
     companion object {
@@ -37,8 +37,9 @@ internal enum class CaptureKey(val id: Long, val field: String, val setting: Str
 internal fun String.csvEntries() = split(',').map { it.trim() }.filter { it.isNotEmpty() }
 private val packageName = Regex("""[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*""")
 
-internal fun captureChange(input: JsonObject, row: RuleRow): RuleRow {
-    val key = CaptureKey.parse(row.name)
+internal fun ChangeRequest.captureChange(table: List<ManagedEntity>): Mutation {
+    val key = CaptureKey.parse(input.string("key"))
+    val row = table.single { it.id == key.id } as CaptureConfig
     val value = if (key == CaptureKey.NOTE) {
         input.fields("type", "key", "value")
         input.string("value")?.takeIf { it.length <= 1000 } ?: invalid("value")
@@ -58,24 +59,24 @@ internal fun captureChange(input: JsonObject, row: RuleRow): RuleRow {
         val add = entries("add")
         val remove = entries("remove")
         if (add.isEmpty() && remove.isEmpty() || add.any { it in remove }) invalid("add")
-        (row.mapName.csvEntries().toSet() - remove + add).joinToString(",")
+        (row.value.csvEntries().toSet() - remove + add).joinToString(",")
     }
-    if (value == row.mapName) invalid("no_change")
-    return row.copy(mapName = value, missing = false)
+    if (value == row.value) invalid("no_change")
+    return build(row, row.copy(value = value, missing = false))
 }
 
-/** RuleRow 已含名称、开关、来源、脚本与 element（识别表单的 struct）。 */
+/** RecognitionRule 已含名称、开关、来源、脚本与 element（识别表单的 struct）。 */
 internal data class RecognitionState(
     val app: String, val type: String, val systemRuleName: String, val autoRecord: Boolean, val updateAt: Long,
 )
 
-internal fun RuleModel.recognitionRow() = RuleRow(
-    RuleTable.DATA_RULE, id.toLong(), name, enabled = enabled, creator = creator, js = js, element = struct,
+internal fun RuleModel.recognitionRow() = RecognitionRule(
+    id.toLong(), name, enabled = enabled, creator = creator, js = js, element = struct,
     recognition = RecognitionState(app, type, systemRuleName, autoRecord, updateAt),
 )
 
-internal fun RuleRow.recognitionModel(): RuleModel {
-    val state = requireNotNull(recognition)
+internal fun RecognitionRule.recognitionModel(): RuleModel {
+    val state = recognition
     return RuleModel().also {
         it.id = id.coerceAtLeast(0).toInt()
         it.name = name
@@ -91,7 +92,7 @@ internal fun RuleRow.recognitionModel(): RuleModel {
     }
 }
 
-internal fun RuleRow.recognitionDescription(): String = buildString {
+internal fun RecognitionRule.recognitionDescription(): String = buildString {
     val rule = recognitionModel()
     append("$name · ${rule.app} · ${rule.type}")
     append(if (enabled) " ✓" else " ⊘")
@@ -111,32 +112,32 @@ private fun LocalRuleSpec.mappings() = mapOf(
     "accountNameTo" to accountNameTo, "fee" to fee, "currency" to currency, "time" to time,
 )
 
-internal val recognitionFields = mapOf(
-    "name" to "string", "app" to "string", "type" to "string", "action" to "string",
-    "regex" to "string", "enabled" to "boolean", "autoRecord" to "boolean",
-    "money" to "string", "billType" to "string", "shopName" to "string", "shopItem" to "string",
-    "accountNameFrom" to "string", "accountNameTo" to "string", "fee" to "string",
-    "time" to "string", "currency" to "string", "testData" to "string",
-)
+internal suspend fun AppDatabase.checkRecognitionNames(changes: List<Mutation>) {
+    val forms = changes.filter { it.type == ChangeType.CREATE_LOCAL_RULE || it.type == ChangeType.UPDATE_LOCAL_RULE }
+        .map { (it.after as RecognitionRule).recognitionModel() }
+    if (forms.distinctBy { Triple(it.app, it.type, it.name) }.size != forms.size) invalid("duplicate")
+    for (form in forms) {
+        val same = ruleDao().query(form.type, form.app, form.name, "user")
+        if (same != null && same.id != form.id) invalid("duplicate")
+    }
+}
 
-internal fun recognitionChange(index: Int, type: ChangeType, input: JsonObject, old: RuleRow?, approved: RuleRow?): RuleRow? {
+internal fun ChangeRequest.recognitionChange(table: List<ManagedEntity>, approved: RecognitionRule?): Mutation {
+    val old = find(table) as? RecognitionRule
     if ((type == ChangeType.CREATE_LOCAL_RULE) != (old == null)) invalid("id")
     if (type == ChangeType.TOGGLE_RECOGNITION_RULE) {
         input.fields("type", "id", "enabled", "autoRecord")
         val row = old ?: invalid("id")
-        val previous = requireNotNull(row.recognition)
+        val previous = row.recognition
         val changed = row.copy(
             enabled = input.flag("enabled") ?: row.enabled,
             recognition = previous.copy(autoRecord = input.flag("autoRecord") ?: previous.autoRecord),
         )
         if (row == changed) invalid("no_change")
-        return changed
+        return build(row, changed)
     }
     if (old != null && old.creator != "user") invalid("creator")
-    if (type == ChangeType.DELETE_LOCAL_RULE) {
-        input.fields("type", "id")
-        return null
-    }
+    if (type == ChangeType.DELETE_LOCAL_RULE) return delete(old)
     // 业务动作与采集来源各有 type，故将可编辑表单置于独立的 rule 对象。
     input.fields("type", "id", "rule", "appDataId")
     input.integer("appDataId")?.let { if (it <= 0) invalid("appDataId") }
@@ -181,10 +182,10 @@ internal fun recognitionChange(index: Int, type: ChangeType, input: JsonObject, 
                 invalid(key)
         }
     }
-    return RuleRow(
-        RuleTable.DATA_RULE, old?.id ?: -index.toLong(), spec.name,
+    return build(old, RecognitionRule(
+        old?.id ?: -index.toLong(), spec.name,
         enabled = spec.enabled, js = code, element = LocalRuleCompiler.toStruct(spec, identifier),
         recognition = RecognitionState(spec.app, spec.type, identifier, spec.autoRecord,
             approved?.recognition?.updateAt ?: System.currentTimeMillis()),
-    )
+    ))
 }

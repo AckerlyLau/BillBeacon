@@ -622,13 +622,9 @@
 
     <string name="settings_theme">Theme</string>
     <string name="settings_color_mode">Color Mode</string>
-    <string name="color_mode_system_miui">System</string>
-    <string name="color_mode_light_miui">Light</string>
-    <string name="color_mode_dark_miui">Dark</string>
-    <string name="color_mode_system_monet">System (Monet)</string>
-    <string name="color_mode_light_monet">Light (Monet)</string>
-    <string name="color_mode_dark_monet">Dark (Monet)</string>
-    <string name="color_mode_dark_amoled">Dark (AMOLED)</string>
+    <string name="color_mode_system">System</string>
+    <string name="color_mode_light">Light</string>
+    <string name="color_mode_dark">Dark</string>
     <string name="settings_system_theme_color">System Theme Color</string>
     <string name="settings_theme_color">Theme Color</string>
     <string name="dark_theme">Dark Theme</string>

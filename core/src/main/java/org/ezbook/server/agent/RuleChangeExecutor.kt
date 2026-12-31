@@ -27,8 +27,8 @@ class RuleChangeExecutor(
 
     fun details(row: RuleChangeAuditModel): List<String> = buildList {
         val privacy = AgentPrivacy("", "")
-        val before = snapshot(row.beforeJson).associateBy { it.key }
-        val after = snapshot(row.afterJson).associateBy { it.key }
+        val before = readSnapshot(row.beforeJson).associateBy { it.key }
+        val after = readSnapshot(row.afterJson).associateBy { it.key }
         for (key in before.keys + after.keys) {
             before[key]?.let { add("−  ${privacy.captureText(it.description(after[key]))}") }
             after[key]?.let { add("+  ${privacy.captureText(it.description(before[key]))}") }
@@ -50,7 +50,7 @@ class RuleChangeExecutor(
             val audit = RuleChangeAuditModel(
                 summary = plan.appliedSummary(selectedIds),
                 operationsJson = json.toJson(changes.map { JsonParser.parseString(it.input) }),
-                beforeJson = json.toJson(before), afterJson = json.toJson(after),
+                beforeJson = snapshotRows(before), afterJson = snapshotRows(after),
             )
             AppliedChanges(db.ruleChangeAuditDao().insert(audit), preview.corrections, audit.appliedAt) to after
         }
@@ -60,62 +60,41 @@ class RuleChangeExecutor(
         val dao = db.ruleChangeAuditDao()
         val audit = dao.get(auditId) ?: invalid("audit")
         if (audit.undone) return@commit Unit to emptyList()
-        val before = snapshot(audit.beforeJson)
-        val after = snapshot(audit.afterJson)
+        val before = readSnapshot(audit.beforeJson)
+        val after = readSnapshot(audit.afterJson)
         // 回滚不会覆盖之后的人工作业，也不允许 REPLACE 悄悄挤掉同名资产。
         val affected = (before + after).map { it.key }.toSet()
         val rows = RuleScope(affected).rows(db)
         if (rows.filter { it.key in affected }.toSet() != after.toSet()) invalid("stale")
-        if (before.any { original -> original.table.isMapping && rows.any {
-                it.key !in affected && it.table == original.table && original.name == it.name
+        if (before.filterIsInstance<Mapping>().any { original -> rows.any {
+                it is Mapping && it.key !in affected && it.table == original.table && original.name == it.name
             } }) invalid("duplicate")
         replace(after, before)
         check(dao.markUndone(auditId) == 1)
         Unit to before
     }
 
-    private suspend fun replace(before: List<RuleRow>, after: List<RuleRow>): List<RuleRow> {
+    private suspend fun replace(before: List<ManagedEntity>, after: List<ManagedEntity>): List<ManagedEntity> {
         val originals = before.associateBy { it.key }
         val targets = after.map { it.key }.toSet()
-        before.filterNot { it.table == RuleTable.DATA_RULE && it.key in targets }.forEach { it.remove(db) }
-        return after.map { row ->
-            val state = row.recognition
-            val old = originals[row.key]
-            if (state == null) {
-                row.copy(id = row.insert(db))
-            } else if (old?.recognition != null && old.copy(enabled = row.enabled,
-                    recognition = old.recognition.copy(autoRecord = state.autoRecord)) == row) {
-                check(db.ruleDao().updateFlags(row.id.toInt(), row.enabled, state.autoRecord) == 1)
-                row
-            } else {
-                // 事务内复核同一应用、来源与名称是否已被另一条本地规则占用。
-                if (row.creator != "user") invalid("creator")
-                val same = db.ruleDao().query(state.type, state.app, row.name, "user")
-                if (same != null && same.id.toLong() != row.id) invalid("duplicate")
-                if (old == null) row.copy(id = row.insert(db)) else {
-                    check(db.ruleDao().update(row.recognitionModel()) == 1)
-                    row
-                }
-            }
-        }
+        before.filterNot { it is RecognitionRule && it.key in targets }.forEach { it.remove(db) }
+        return after.map { it.save(db, originals[it.key]) }
     }
 
     /** 由 Room 的提交顺序串行化应用与撤销。所有规则和审计语句成功后才一次写入采集偏好。 */
-    private suspend fun <T> commit(write: suspend () -> Pair<T, List<RuleRow>>): T {
+    private suspend fun <T> commit(write: suspend () -> Pair<T, List<ManagedEntity>>): T {
         currentCoroutineContext().ensureActive()
         return withContext(NonCancellable) {
             db.withTransaction {
                 val (result, changed) = write()
-                val values = changed.filter { it.table == RuleTable.CAPTURE_CONFIG }.associate { row ->
-                    CaptureKey.parse(row.name).setting to if (row.missing) null else row.mapName
+                val values = changed.filterIsInstance<CaptureConfig>().associate { row ->
+                    CaptureKey.parse(row.field).setting to if (row.missing) null else row.value
                 }
                 SettingsStore.write(values, db)
                 result
             }
         }
     }
-
-    private fun snapshot(value: String) = json.fromJson(value, Array<RuleRow>::class.java).toList()
 
     /** 单独确认后才联网；按试跑时的输入分别核对镜像、远端和本地识别上下文。 */
     suspend fun correctHistory(applied: AppliedChanges, config: YiMuMcpConfig): HistoryResult {

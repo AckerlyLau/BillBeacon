@@ -13,7 +13,7 @@ import net.ankio.auto.ui.screen.common.BackTopBarTags
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.theme.AppSettings
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.ColorMode
+import net.ankio.theme.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -33,7 +33,7 @@ class MappingScreenTest {
 
     @Test fun tabsSwitchContentAndEmbeddedListHidesItsTitle() {
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) {
                 MappingScreen(MappingTab.entries, MappingTab.Asset, onBack = {}) { t ->
                     ListPage("inner", onBack = {}) { Box(Modifier.testTag("body:${t.name}")) }
                 }
@@ -49,7 +49,7 @@ class MappingScreenTest {
     @Test fun noStaleAssetTabOrAssistantContextWhenFeatureIsDisabled() {
         val assets = androidx.compose.runtime.mutableStateOf(true)
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) {
                 MappingScreen(MappingTab.available(assets.value), MappingTab.Asset, onBack = {}) { t ->
                     Box(Modifier.testTag("body:${t.name}"))
                 }

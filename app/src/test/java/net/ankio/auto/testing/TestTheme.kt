@@ -19,7 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.test.core.app.ApplicationProvider
 import net.ankio.theme.AppSettings
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.ColorMode
+import net.ankio.theme.ThemeMode
 import net.ankio.theme.ThemeSettings
 
 /**
@@ -29,5 +29,5 @@ import net.ankio.theme.ThemeSettings
 @Composable
 fun TestTheme(content: @Composable () -> Unit) {
     ThemeSettings.init(ApplicationProvider.getApplicationContext())
-    AutoTheme(appSettings = AppSettings(ColorMode.LIGHT, keyColor = 0)) { content() }
+    AutoTheme(appSettings = AppSettings(ThemeMode.LIGHT, keyColor = 0)) { content() }
 }

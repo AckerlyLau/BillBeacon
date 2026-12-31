@@ -84,6 +84,20 @@ private fun mapping(source: String, target: String) = CategoryMapModel().apply {
 }
 
 class CategoryIconResolverTest {
+    @Test fun builtinIconsShareSearchWithoutChangingStoredIdentifiers() {
+        val catalogs = listOf(CategoryIconResolver, BookIconResolver, AssetIconResolver)
+        assertEquals(151, catalogs.flatMap { it.icons }.map { it.value }.distinct().size)
+        for (resolver in catalogs) {
+            for (icon in resolver.icons) {
+                assertEquals(icon, resolver.builtin("  ${icon.value}  "))
+                for (separator in listOf("_", "-", " ")) {
+                    val query = icon.key.uppercase().replace("_", separator)
+                    assertTrue(query, icon.matches("  $query  "))
+                }
+            }
+        }
+    }
+
     @Test fun everySuppliedWebpHasOneStableReversibleKey() {
         val files = File("src/main/res/drawable-nodpi").listFiles()!!
             .filter { it.extension == "webp" && it.name.startsWith("cate_icon_") }

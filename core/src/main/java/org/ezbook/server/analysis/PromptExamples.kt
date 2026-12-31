@@ -1,6 +1,7 @@
 package org.ezbook.server.analysis
 
 import org.ezbook.server.ai.tools.PromptInputs
+import org.ezbook.server.analysis.metrics
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.dao.AmountRow
@@ -43,8 +44,8 @@ object PromptExamples {
             type = BillType.Expend, money = 18.0, currency = "CNY", flag = 0,
             cateName = CATEGORY, shopName = SHOP, shopItem = "燕麦拿铁",
         )
-        val current = SummaryService.periodData(PeriodFigures(listOf(sample), "CNY"))
-        val empty = SummaryService.periodData(PeriodFigures(emptyList(), "CNY"))
+        val current = PeriodFigures(listOf(sample), "CNY").metrics()
+        val empty = PeriodFigures(emptyList(), "CNY").metrics()
         val json = SummaryService.buildFinancialJson(title, start, end, current, empty)
         return PromptInputs.summary(title, start, end, json)
     }

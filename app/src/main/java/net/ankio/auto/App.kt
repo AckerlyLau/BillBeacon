@@ -41,6 +41,7 @@ import net.ankio.auto.utils.CoroutineUtils
 import net.ankio.auto.utils.ExceptionHandler
 import net.ankio.auto.utils.NightMode
 import net.ankio.auto.utils.PrefManager
+import net.ankio.auto.utils.PrefStoreBackend
 import net.ankio.auto.utils.SystemUtils
 import net.ankio.theme.ThemeSettings
 import org.ezbook.server.analysis.BillService
@@ -166,7 +167,7 @@ open class App : Application(), SingletonImageLoader.Factory {
      * 初始化系统组件
      */
     private fun initSystemComponents() {
-        ThemeSettings.init(this)
+        ThemeSettings.init(this, PrefStoreBackend.preferences)
         SystemUtils.init(this)
     }
 

@@ -16,6 +16,7 @@ package net.ankio.auto.ui.nav
 
 import net.ankio.auto.R
 import net.ankio.auto.ui.page.AiAssistantChatPage
+import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.screen.home.HomeTabs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,7 +49,9 @@ class NavRegistryTest {
 
     @Test
     fun allDestinationsRegistered() {
-        assertEquals(41, NavRegistry.destinations.size)
+        assertEquals(pages.toSet(), NavRegistry.destinations.keys)
+        val config = NavRegistry.destinations.filterValues { (it as NavDest.Page).create() is AiConfigPage }
+        assertEquals(setOf(R.id.aiConfigPage), config.keys)
     }
 
     @Test
@@ -73,13 +76,13 @@ class NavRegistryTest {
         R.id.orderPage,
         R.id.categoryEditPage,
         R.id.categoryMapPage,
+        R.id.mappingPage,
         R.id.bookPage,
         R.id.dataFilterPage,
         R.id.pageSignaturesPage,
         R.id.remarkFormatPage,
         R.id.aiConfigPage,
         R.id.promptEditorPage,
-        R.id.aiAgentConfigPage,
         R.id.aiAssistantChatPage,
         R.id.aiAssistantTabPage,
         R.id.statisticPage,

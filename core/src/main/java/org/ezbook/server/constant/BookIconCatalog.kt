@@ -7,9 +7,10 @@ package org.ezbook.server.constant
 /** 账本图标的唯一标识、语义和 AI 白名单。数据库只存 value，不存 Android 资源编号。 */
 object BookIconCatalog {
     class Entry internal constructor(
-        val key: String, val zhName: String, val enName: String, val keywords: String,
-    ) {
-        val value = "builtin:book_icon_$key"
+        override val key: String, override val zhName: String,
+        override val enName: String, override val keywords: String,
+    ) : BuiltinIcon {
+        override val domain get() = IconDomain.BOOK
     }
 
     val entries = listOf(
@@ -43,6 +44,5 @@ object BookIconCatalog {
         Entry("other", "其他综合", "Other", "其他 其它 综合 杂项 杂费 misc miscellaneous"),
     )
 
-    private val keys = entries.associateBy { it.key }
-    fun byKey(key: String): Entry? = keys[key]
+    fun byKey(key: String): Entry? = IconDomain.BOOK.byKey(key) as? Entry
 }

@@ -1,6 +1,6 @@
 # Room 数据层
 
-BillBeacon v1.3.8 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
+BillBeacon v1.3.9 使用 **Room v26**。运行中的库由 `context.getDatabasePath("autoAccount.db")` 定位，备份中的数据库名为 `auto.db`。`.pk` 文件格式版本 203 与数据库版本分别校验。
 
 ## 如何读写
 
@@ -30,7 +30,7 @@ BillBeacon v1.3.8 使用 **Room v26**。运行中的库由 `context.getDatabaseP
 
 ## 版本差异
 
-以 [AppDatabase.kt](AppDatabase.kt) 的迁移 SQL 和 [Db.kt](Db.kt) 的注册顺序为准。[26.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/26.json) 包含 19 张业务表、174 列、14 个索引。
+以 [DatabaseMigrations.kt](DatabaseMigrations.kt) 的迁移 SQL 和 [Db.kt](Db.kt) 的注册顺序为准。[26.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/26.json) 包含 19 张业务表、174 列、14 个索引。
 
 | 升级 | 变化 |
 | --- | --- |
@@ -38,7 +38,7 @@ BillBeacon v1.3.8 使用 **Room v26**。运行中的库由 `context.getDatabaseP
 | v24 → v25 | `external_bill` 新增 `isNotBudget`、`location`、`currency`，旧行初值为 0、空串和空串。 |
 | v25 → v26 | 相比 [25.json](../../../../../../../schemas/org.ezbook.server.db.AppDatabase/25.json)，仅 `BillInfoModel` 增加 `categoryTrace TEXT NOT NULL DEFAULT ''`。`MIGRATION_25_26` 为旧行保留空串，不推测过去的分类依据。 |
 
-从 v1.2.2 到 v1.3.8 沿用 v26。宿主通过 [SettingsProvider](../preferences/SettingsProvider.kt) 读写用户偏好，包括模型的两个用途 ID 与助手附加指令。旧库中的用户设置行不会覆盖已注入的偏好。
+从 v1.2.2 到 v1.3.9 沿用 v26。宿主通过 [SettingsProvider](../preferences/SettingsProvider.kt) 读写用户偏好，包括模型的两个用途 ID 与助手附加指令。旧库中的用户设置行不会覆盖已注入的偏好。
 
 分类、账本和资产沿用各自的 `icon` 列。内置图标按[分类](../constant/CategoryIconCatalog.kt)、[账本](../constant/BookIconCatalog.kt)和[资产](../constant/AssetIconCatalog.kt)目录分别存为 `builtin:cate_icon_<key>`、`builtin:book_icon_<key>`、`builtin:asset_icon_<key>`。自动匹配和单项推荐预览不写库。批量配图在事务内按 ID 只更新图标，前后快照保存在 `RuleChangeAuditModel`。确认及按批撤销均复验目标，避免覆盖之后的手动修改。
 

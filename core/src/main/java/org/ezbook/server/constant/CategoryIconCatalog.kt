@@ -7,9 +7,10 @@ package org.ezbook.server.constant
 /** 本地分类、图标选择器与 AI 共用的稳定标识。目录不含平台资源 ID 或远端地址。 */
 object CategoryIconCatalog {
     class Entry internal constructor(
-        val key: String, val zhName: String, val enName: String, val keywords: String,
-    ) {
-        val value = "builtin:cate_icon_$key"
+        override val key: String, override val zhName: String,
+        override val enName: String, override val keywords: String,
+    ) : BuiltinIcon {
+        override val domain get() = IconDomain.CATEGORY
     }
 
     val entries = listOf(
@@ -209,8 +210,5 @@ object CategoryIconCatalog {
             "其他 其它 未分类 默认 杂项 others default uncategorized miscellaneous"),
     )
 
-    private val index = entries.associateBy { it.key }
-
-    /** AI 只能提供原始 key，拒绝任意资源名、图片地址和自造标识。 */
-    fun byKey(key: String): Entry? = index[key]
+    fun byKey(key: String): Entry? = IconDomain.CATEGORY.byKey(key) as? Entry
 }

@@ -84,9 +84,11 @@ class CoreServiceRefreshTest : AppServerTestBase() {
     @Implements(value = OcrTools::class, isInAndroidSdk = false)
     class Capture {
         var allowed = true
+        lateinit var lastScreenshot: File
         var shots = 0
         var duringCapture: (() -> Unit)? = null
         @Implementation fun takeScreenshot(outFile: File, continuation: Continuation<Boolean>): Any {
+            lastScreenshot = outFile
             shots++
             duringCapture?.invoke()
             if (!allowed) return false
@@ -253,12 +255,14 @@ class CoreServiceRefreshTest : AppServerTestBase() {
             capture.duringCapture = { page(body = "其他页面") }
             process(reserve())
             assertEquals(1, capture.shots)
+            assertFalse(capture.lastScreenshot.exists())
             assertEquals(0, engine.requests)
             assertTrue(drive { db.dataDao().load(1, 0, "", null, null, null) }.isEmpty())
             // 正常预约仍走原有视觉流程，失败也释放票据，允许再次识别。
             capture.duringCapture = null
             process(reserve())
             assertEquals(2, capture.shots)
+            assertFalse(capture.lastScreenshot.exists())
             assertEquals(1, engine.requests)
         } finally {
             core.destroy()

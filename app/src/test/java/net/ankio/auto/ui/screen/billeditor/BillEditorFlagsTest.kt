@@ -24,7 +24,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import net.ankio.auto.R
+import net.ankio.auto.http.api.AssetsMapAPI
 import net.ankio.auto.http.api.BillAPI
+import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.dialog.BillEditorDialog
@@ -37,6 +39,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
+import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.ledger.yimu.RemoteBillRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,6 +81,33 @@ class BillEditorFlagsTest : AppServerTestBase() {
     private fun open(row: BillInfoModel = bill, remote: RemoteBillRef? = null) {
         compose.runOnUiThread { BillEditorDialog.showLedgerBill(compose.activity, row, remote) { saved = it } }
         await { present(BillEditorTags.SAVE) }
+    }
+
+    @Test fun localNoteOnlySaveUsesOneSnapshotAndKeepsCurrencyAndTagsWithoutLearning() {
+        PrefManager.featureAssetManage = true
+        PrefManager.rememberCategory = true
+        PrefManager.autoAssetMapping = true
+        val initial = bill.copy(
+            shopName = "示例早餐铺", rawAccountNameFrom = "识别卡号", accountNameFrom = "储蓄卡",
+            currency = CurrencyModel("USD", "CNY", 7.25).toJson(),
+        ).apply { setTagList(listOf("午餐", "出差")) }
+        val state = BillEditorState(initial, BillEditorFeatures(multiCurrency = true), true, true)
+        state.edit { remark = "已核对" }
+        val shown = state.bill
+        compose.runOnUiThread {
+            BillEditorSaveController.save(state, initial, emptyList()) { saved = it }
+            BillEditorSaveController.save(state, initial, emptyList()) { error("不应重复提交") }
+        }
+        await { saved != null && !state.saving }
+        val persisted = drive { requireNotNull(BillAPI.get(requireNotNull(saved).id)) }
+        assertEquals("已核对", persisted.remark)
+        assertEquals(initial.currency, persisted.currency)
+        assertEquals(initial.tags, persisted.tags)
+        assertEquals(0L, shown.id)
+        assertEquals(initial.state, shown.state)
+        assertEquals(BillState.Edited, persisted.state)
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName(initial.rawAccountNameFrom) == null })
+        assertTrue(PrefManager.rememberCategory && PrefManager.autoAssetMapping)
     }
 
     @Test fun bothFlagsAreEditableWithHiddenBadgesAndPersistThroughSaveAndReopen() {

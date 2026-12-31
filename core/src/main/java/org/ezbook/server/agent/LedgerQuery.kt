@@ -9,10 +9,6 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
-internal const val STATS = "query_yimu_stats"
-internal const val BILLS = "query_yimu_bills"
-internal const val RECONCILE = "reconcile_ledger"
-
 internal val metrics = listOf("overview", "category_stats", "time_stats", "tag_stats", "budget",
     "compare_periods", "upcoming", "debts", "reimbursements", "investments",
     "accounts", "account_flow", "investment_records", "books", "categories", "tags", "write_log")

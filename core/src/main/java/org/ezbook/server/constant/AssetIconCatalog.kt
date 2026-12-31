@@ -7,9 +7,10 @@ package org.ezbook.server.constant
 /** 资产图标的唯一标识、语义和 AI 白名单。数据库只存 value，不存 Android 资源编号。 */
 object AssetIconCatalog {
     class Entry internal constructor(
-        val key: String, val zhName: String, val enName: String, val keywords: String,
-    ) {
-        val value = "builtin:asset_icon_$key"
+        override val key: String, override val zhName: String,
+        override val enName: String, override val keywords: String,
+    ) : BuiltinIcon {
+        override val domain get() = IconDomain.ASSET
     }
 
     val entries = listOf(
@@ -41,6 +42,5 @@ object AssetIconCatalog {
         Entry("other", "其他资产", "Other", "其他 其它 综合 杂项 未分类 misc"),
     )
 
-    private val keys = entries.associateBy { it.key }
-    fun byKey(key: String): Entry? = keys[key]
+    fun byKey(key: String): Entry? = IconDomain.ASSET.byKey(key) as? Entry
 }

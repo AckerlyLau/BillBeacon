@@ -26,11 +26,11 @@ class AgentLlmClient(
 ) {
     /** 探测只让模型返回一个无参数工具请求；不执行工具、不发送任何真实目录。 */
     suspend fun probe(): Boolean {
-        val messages = listOf(Turn("user", "Call list_catalog with empty arguments now."))
+        val messages = listOf(Turn("user", "Call $CATALOG with empty arguments now."))
         val reply = ModelReply(profile.thinking)
         val supported = try {
             stream(messages, true, reply).collect {}
-            reply.calls.any { it.name == "list_catalog" }
+            reply.calls.any { it.name == CATALOG }
         } catch (e: AiFailure) {
             if (e.code != "tools_unsupported") throw e
             stream(messages, false, ModelReply(profile.thinking)).collect {}

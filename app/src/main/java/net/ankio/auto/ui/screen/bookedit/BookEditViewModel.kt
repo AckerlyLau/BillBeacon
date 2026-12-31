@@ -20,16 +20,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.http.api.BookNameAPI
-import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.BookIconResolver
-import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import net.ankio.auto.ui.screen.common.IconSuggestState
+import net.ankio.auto.ui.screen.common.PageEvents
 import org.ezbook.server.ai.tools.BookIconTool
 import org.ezbook.server.constant.BookIconCatalog
 import org.ezbook.server.db.model.BookNameModel
@@ -70,36 +68,29 @@ class BookEditViewModel(
     var icon by mutableStateOf(initial?.icon.orEmpty()); private set
     var nameError by mutableStateOf<Int?>(null); private set
     var saving by mutableStateOf(false); private set
-    var query by mutableStateOf(""); private set
-    var recommending by mutableStateOf(false); private set
-    var suggestions by mutableStateOf<List<BookIconResolver.Icon>>(emptyList()); private set
-    var issue by mutableStateOf<AiNotice?>(null); private set
-    private var request: Job? = null
+    internal val picks = IconSuggestState<BookIconResolver.Icon>(viewModelScope)
+    val query get() = picks.query
+    val recommending get() = picks.loading
+    val suggestions get() = picks.suggestions
+    val issue get() = picks.issue
 
     val visibleIcons get() = BookIconResolver.icons.filter { it.matches(query) }
 
     fun updateName(v: String) {
         if (name == v) return
-        cancelRequest()
-        suggestions = emptyList()
-        issue = null
+        picks.cancel(clear = true)
         name = v
         if (nameError != null) nameError = validateBookName(v)
     }
 
-    fun updateQuery(v: String) { query = v }
+    fun updateQuery(v: String) { picks.query = v }
 
     fun updateIcon(value: String) {
         cancelRequest()
-        issue = null
         icon = value
     }
 
-    fun cancelRequest() {
-        request?.cancel()
-        request = null
-        recommending = false
-    }
+    fun cancelRequest() = picks.cancel()
 
     fun recommend() {
         if (recommending || saving) return
@@ -109,20 +100,9 @@ class BookEditViewModel(
             return
         }
         val current = name.trim()
-        recommending = true
-        issue = null
-        suggestions = emptyList()
-        request = viewModelScope.launch {
-            val result = runCatchingExceptCancel { repo.suggestIcons(current) }
-            ensureActive()
-            recommending = false
-            result.onFailure { issue = AiNotice.from(it) }.onSuccess { entries ->
-                suggestions = entries.mapNotNull { BookIconResolver.builtin(it.value) }
-                val first = suggestions.firstOrNull()
-                if (first == null) issue = AiNotice(R.string.category_icon_no_match)
-                else icon = first.value
-            }
-        }
+        picks.suggest({
+            repo.suggestIcons(current).mapNotNull { BookIconResolver.builtin(it.value) }
+        }) { icon = it.value }
     }
 
     fun save() {

@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import net.ankio.auto.ui.api.toARGBHex
 import net.ankio.auto.ui.api.toHex
-import net.ankio.theme.ColorMode
+import net.ankio.theme.ThemeMode
 import net.ankio.theme.ThemeSettings
 import net.ankio.theme.seedColorFromThemeKey
 import net.ankio.theme.colorSchemeFromSeed
@@ -26,7 +26,7 @@ class ThemeColorsTest {
     @Before fun setUp() { ThemeSettings.init(app) }
 
     @Test fun currentSchemeFollowsThemeSettings() {
-        ThemeSettings.colorMode = ColorMode.MONET_LIGHT.value
+        ThemeSettings.mode = ThemeMode.LIGHT
         ThemeSettings.themeColor = "MATERIAL_BLUE"
         val expected = colorSchemeFromSeed(seedColorFromThemeKey("MATERIAL_BLUE"), darkTheme = false)
         val actual = currentColorScheme(app)

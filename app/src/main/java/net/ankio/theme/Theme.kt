@@ -93,15 +93,17 @@ fun AutoTheme(
 ) {
     val settings = appSettings ?: ThemeSettings.getAppSettings()
     val systemDark = isSystemInDarkTheme()
-    val darkTheme = settings.colorMode.isDark || (settings.colorMode.isSystem && systemDark)
+    val darkTheme = settings.mode.isDark(systemDark)
     val context = LocalContext.current
-    val fixedPalette = !settings.colorMode.isMonet
-    val scheme = remember(settings.colorMode, settings.keyColor, darkTheme, context) {
+    val fixedPalette = !settings.dynamicColor && settings.keyColor == 0
+    val scheme = remember(settings, darkTheme, context) {
         resolveColorScheme(context, settings, darkTheme)
     }
-    val tokens = remember(scheme, darkTheme, fixedPalette) {
+    val black = darkTheme && settings.amoled
+    val tokens = remember(scheme, darkTheme, fixedPalette, black) {
+        val palette = if (fixedPalette) DesignPalette.of(darkTheme) else DesignPalette.fromScheme(scheme, darkTheme)
         DesignTokens(
-            colors = if (fixedPalette) DesignPalette.of(darkTheme) else DesignPalette.fromScheme(scheme, darkTheme),
+            colors = if (black) palette.copy(bg = Color.Black) else palette,
             fixedPalette = fixedPalette,
         )
     }
@@ -131,13 +133,12 @@ fun currentColorScheme(context: Context): ColorScheme =
     resolveColorScheme(context, ThemeSettings.getAppSettings(), ThemeSettings.shouldUseDarkTheme(context))
 
 private fun resolveColorScheme(context: Context, settings: AppSettings, dark: Boolean): ColorScheme {
-    if (!settings.colorMode.isMonet) return DesignPalette.materialScheme(dark)
     val scheme = when {
+        settings.dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         settings.keyColor != 0 -> colorSchemeFromSeed(settings.keyColor, dark)
-        dark -> dynamicDarkColorScheme(context)
-        else -> dynamicLightColorScheme(context)
+        else -> DesignPalette.materialScheme(dark)
     }
-    return if (settings.colorMode.isAmoled) scheme.copy(background = Color.Black, surface = Color.Black) else scheme
+    return if (settings.amoled && dark) scheme.copy(background = Color.Black, surface = Color.Black) else scheme
 }
 
 /** 同步状态栏与导航栏图标深浅，仅当 context 是 Activity 时生效。 */

@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.R
+import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.TagAPI
 import org.ezbook.server.db.model.TagModel
 
@@ -39,9 +40,10 @@ interface TagEditRepository {
         override suspend fun get(id: Long) = TagAPI.getById(id)
         override suspend fun groups() = TagAPI.getGroups()
         override suspend fun nameAvailable(name: String, id: Long) = TagAPI.checkNameAvailable(name, id)
-        override suspend fun save(tag: TagModel): String? {
-            val r = TagAPI.put(tag)
-            return if (r.get("code").asInt == 200) null else r.get("msg").asString
+        override suspend fun save(tag: TagModel): String? = when (TagAPI.put(tag)) {
+            is TagAPI.SaveResult.Saved -> null
+            TagAPI.SaveResult.NameTaken -> autoApp.getString(R.string.tag_name_exists)
+            TagAPI.SaveResult.Failed -> autoApp.getString(R.string.save_failed)
         }
     }
 }

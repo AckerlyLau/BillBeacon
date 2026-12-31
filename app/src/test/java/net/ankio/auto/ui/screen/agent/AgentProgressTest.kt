@@ -97,7 +97,7 @@ class AgentProgressTest : IconAssistantTestBase() {
         tool("list_asset_icons", "{}")
         license.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val assistant = chat
-        compose.setContent { TestTheme { AssetIconAssistant(assistant, {}, {}) } }
+        compose.setContent { TestTheme { IconAssistant(assistant, AgentSkill.ASSIGN_ASSET_ICONS, {}, {}) } }
         send(AgentSkill.ASSIGN_ASSET_ICONS.prompt(app))
         assertStage(R.string.agent_asset_icons)
         compose.onNode(hasTestTag("agent:progress") and hasAnyAncestor(hasTestTag("agent:icons:sheet")))

@@ -41,7 +41,8 @@ import net.ankio.auto.R
 import net.ankio.auto.testing.field
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.ColorMode
+import net.ankio.theme.AppSettings
+import net.ankio.theme.ThemeMode
 import net.ankio.theme.DesignPalette
 import net.ankio.theme.ThemeSettings
 import net.ankio.theme.compat.ThemeTextField
@@ -90,7 +91,7 @@ class MaterialThemeScreenTest {
     }
 
     @Test fun legacyEngineKeyIsIgnoredWhileDarkPaletteAndScaleSurvive() {
-        prefs.edit().putString("ui_mode", "miuix").putInt("color_mode", 2)
+        prefs.edit().clear().putString("ui_mode", "miuix").putInt("color_mode", 2)
             .putInt("display_percentage", 110).putString("theme_color", "MATERIAL_BLUE")
             .putBoolean("follow_system_accent", false).commit()
         ThemeSettings.init(app)
@@ -114,7 +115,8 @@ class MaterialThemeScreenTest {
         compose.onNodeWithText("Beacon Tonal").assertExists()
         compose.onNodeWithText("Miuix", substring = true, ignoreCase = true).assertDoesNotExist()
         assertEquals("miuix", prefs.getString("ui_mode", null))
-        assertEquals(seedColorFromThemeKey("MATERIAL_BLUE"), ThemeSettings.keyColor)
+        assertEquals("MATERIAL_BLUE", prefs.getString("theme_color", null))
+        assertEquals(0, ThemeSettings.keyColor)
     }
 
     @Test fun switchesBetweenDynamicColorsSeedAndAmoledFromAppearance() {
@@ -125,27 +127,89 @@ class MaterialThemeScreenTest {
             }
         }
         compose.onNodeWithTag("appearance:mode").performClick()
-        compose.onNodeWithText(app.getString(R.string.color_mode_light_monet)).performClick()
+        compose.onNodeWithText(app.getString(R.string.color_mode_light)).performClick()
         compose.onNodeWithTag("appearance:seed").assertExists()
+        compose.onNodeWithTag("appearance:dynamic").performClick()
         assertEquals(dynamicLightColorScheme(app).primary, currentColorScheme(app).primary)
+        compose.onNodeWithTag("appearance:dynamic").performClick()
         compose.onNodeWithTag("appearance:seed").performClick()
         compose.onNodeWithText(app.getString(R.string.color_red)).performClick()
         compose.runOnIdle {
             assertEquals("MATERIAL_RED", ThemeSettings.themeColor)
-            assertFalse(ThemeSettings.followSystemAccent)
+            assertFalse(ThemeSettings.dynamicColor)
         }
         compose.onNodeWithTag("appearance:dynamic").performClick()
         compose.onNodeWithTag("appearance:scale").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(115f)) }
         compose.onNodeWithTag("appearance:amoled").performScrollTo().performClick()
         compose.runOnIdle {
-            assertTrue(ThemeSettings.followSystemAccent)
+            assertTrue(ThemeSettings.dynamicColor)
             assertEquals(115, ThemeSettings.displayPercentage)
-            assertEquals(ColorMode.DARK_AMOLED, ThemeSettings.getAppSettings().colorMode)
+            assertEquals(ThemeMode.LIGHT, ThemeSettings.mode)
+            assertTrue(ThemeSettings.amoled)
+            assertEquals(dynamicLightColorScheme(app).surface, currentColorScheme(app).surface)
+            assertEquals(7, changed)
+        }
+        compose.onNodeWithTag("appearance:mode").performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.color_mode_dark)).performClick()
+        compose.runOnIdle {
+            assertEquals(ThemeMode.DARK, ThemeSettings.mode)
             assertEquals(Color.Black, currentColorScheme(app).surface)
             assertEquals(Color.Black, currentColorScheme(app).background)
-            assertEquals(5, changed)
+            assertEquals(8, changed)
         }
+        compose.onNodeWithTag("appearance:mode").performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.color_mode_system)).performClick()
+        compose.onNodeWithTag("appearance:amoled").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(ThemeMode.SYSTEM, ThemeSettings.mode)
+            assertTrue(ThemeSettings.dynamicColor)
+            assertFalse(ThemeSettings.amoled)
+            assertEquals("MATERIAL_RED", ThemeSettings.themeColor)
+        }
+    }
+
+    @Test fun oldModesMigrateOnceFromEitherGenerationOfThemeXml() {
+        for (key in listOf("color_mode", "theme_color_mode")) {
+            for (id in 0..6) {
+                prefs.edit().clear().putInt(key, id).commit()
+                ThemeSettings.init(app)
+                val settings = ThemeSettings.getAppSettings()
+                assertEquals(when (id) {
+                    0, 3 -> ThemeMode.SYSTEM
+                    1, 4 -> ThemeMode.LIGHT
+                    else -> ThemeMode.DARK
+                }, settings.mode)
+                assertEquals(id >= 3, settings.dynamicColor)
+                assertEquals(id == 6, settings.amoled)
+                ThemeSettings.amoled = !settings.amoled
+                ThemeSettings.init(app)
+                assertEquals(settings.copy(amoled = !settings.amoled), ThemeSettings.getAppSettings())
+            }
+        }
+        prefs.edit().clear().putString("theme_color_mode", "6").putBoolean("follow_system_accent", false)
+            .putString("theme_color", "MATERIAL_BLUE").commit()
+        ThemeSettings.init(app)
+        assertEquals(seedColorFromThemeKey("MATERIAL_BLUE"), ThemeSettings.keyColor)
+        assertFalse(ThemeSettings.dynamicColor)
+        assertEquals(Color.Black, currentColorScheme(app).surface)
+    }
+
+    @Test fun legacyBackupRestoresModeEvenOverExistingPreferencesJustOnce() {
+        ThemeSettings.mode = ThemeMode.LIGHT
+        val legacy = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        legacy.edit().putString("theme_color_mode", "6").commit()
+        ThemeSettings.init(app, legacy)
+        assertEquals(ThemeMode.DARK, ThemeSettings.mode)
+        assertTrue(ThemeSettings.dynamicColor)
+        assertTrue(ThemeSettings.amoled)
+        assertFalse(legacy.contains("theme_color_mode"))
+        ThemeSettings.mode = ThemeMode.SYSTEM
+        ThemeSettings.amoled = false
+        ThemeSettings.init(app, legacy)
+        assertEquals(ThemeMode.SYSTEM, ThemeSettings.mode)
+        assertTrue(ThemeSettings.dynamicColor)
+        assertFalse(ThemeSettings.amoled)
     }
 
     @Test fun stateFieldPreservesCursorAndFocusAndAcceptsOnlyModelApprovedText() {
@@ -196,15 +260,20 @@ class MaterialThemeScreenTest {
     }
 
     @Test fun toastTextAlwaysContrastsWithItsActualSemanticBackground() {
-        var mode by mutableStateOf(ColorMode.LIGHT)
+        var mode by mutableStateOf(AppSettings(ThemeMode.LIGHT, 0))
         var backgrounds = emptyList<Color>()
         compose.setContent {
-            AutoTheme(appSettings = ThemeSettings.getAppSettings().copy(colorMode = mode)) {
+            AutoTheme(appSettings = mode) {
                 val c = AnkioTheme.semantic
                 SideEffect { backgrounds = listOf(c.info.text, c.warning.text, c.error.text, c.success.text) }
             }
         }
-        for (candidate in listOf(ColorMode.LIGHT, ColorMode.DARK, ColorMode.MONET_DARK, ColorMode.DARK_AMOLED)) {
+        for (candidate in listOf(
+            AppSettings(ThemeMode.LIGHT, 0), AppSettings(ThemeMode.DARK, 0),
+            AppSettings(ThemeMode.DARK, 0, dynamicColor = true),
+            AppSettings(ThemeMode.DARK, 0, dynamicColor = true, amoled = true),
+            AppSettings(ThemeMode.DARK, 0, amoled = true),
+        )) {
             compose.runOnIdle { mode = candidate }
             compose.runOnIdle {
                 assertEquals(4, backgrounds.size)

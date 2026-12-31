@@ -19,6 +19,7 @@ import org.ezbook.server.db.model.BookBillModel
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -171,6 +172,40 @@ class BillEditorLogicTest {
         assertEquals(-0.25, state.bill.fee, 0.0)
     }
 
+    @Test fun editsAndSaveKeepPreviouslyDisplayedSnapshotsUnchanged() {
+        val source = bill(BillType.Income)
+        val state = BillEditorState(source, BillEditorFeatures(yiMu = true), true, true)
+        val displayed = state.bill
+        state.edit {
+            remark = "补录"
+            setTagList(listOf("生活", "清单"))
+        }
+        assertEquals(source, displayed)
+        assertFalse(state.shouldRememberCategory())
+        assertFalse(state.shouldRememberAsset())
+        val notes = state.bill
+        state.setAccount(true, "现金")
+        state.edit { cateName = "交通" }
+        state.chooseRefund("origin")
+        assertTrue(state.shouldRememberCategory())
+        assertTrue(state.shouldRememberAsset())
+        assertEquals("A", notes.accountNameFrom)
+        assertEquals("餐饮", notes.cateName)
+        assertEquals("", notes.extendData)
+        val linked = state.bill
+        state.prepareSave()
+        assertEquals(BillType.IncomeRefund, state.bill.type)
+        assertTrue("manual" in state.bill.categoryTrace)
+        assertEquals(listOf("生活", "清单"), state.bill.getTagList())
+        assertEquals(BillType.Income, linked.type)
+        assertEquals("", linked.categoryTrace)
+        assertEquals("origin", linked.extendData)
+        state.finishSave()
+        state.setMainType(BillType.Expend)
+        assertEquals("", state.bill.extendData)
+        assertEquals("origin", linked.extendData)
+    }
+
     @Test fun state() {
         val b = bill()
         val s = BillEditorState(b, BillEditorFeatures(), true, false)
@@ -181,7 +216,7 @@ class BillEditorLogicTest {
         s.toggleSubType(BillType.ExpendLending); assertEquals(BillType.Expend, s.bill.type)
         s.setMainType(BillType.Income); assertEquals(BillType.Income, s.bill.type)
         assertFalse(s.shouldRememberCategory())
-        s.bill.cateName = "交通"; assertTrue(s.shouldRememberCategory())
+        s.edit { cateName = "交通" }; assertTrue(s.shouldRememberCategory())
         assertEquals(12.5, b.money, 0.0)
         assertEquals(BillType.Expend, b.type)
     }
@@ -375,7 +410,9 @@ class BillEditorScreenTest {
         assertFalse(b.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
         listOf(BillEditorTags.BOOK, BillEditorTags.CATEGORY, BillEditorTags.TIME, BillEditorTags.ACCOUNT1, BillEditorTags.RULE_CLOSE, BillEditorTags.SAVE)
             .forEach { compose.onNodeWithTag(it).performSemanticsAction(SemanticsActions.OnClick) }
-        s.bill.accountNameTo = ""
+        compose.runOnIdle { s.edit { accountNameTo = ""; remark = "已核对" } }
+        val input = compose.field(BillEditorTags.REMARK).fetchSemanticsNode()
+        assertEquals("已核对", input.config[SemanticsProperties.EditableText].text)
         compose.onNodeWithTag(BillEditorTags.sub(BillType.ExpendLending)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(BillType.ExpendLending, s.bill.type)

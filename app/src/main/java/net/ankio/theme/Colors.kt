@@ -21,40 +21,28 @@ import androidx.compose.ui.graphics.Color
 import com.materialkolor.hct.Hct
 import com.materialkolor.scheme.SchemeTonalSpot
 
-/**
- * 颜色模式：7 种。
- *
- * 0: 跟随系统(固定色), 1: 浅色(固定色), 2: 深色(固定色)
- * 3: 跟随系统(Monet), 4: 浅色(Monet), 5: 深色(Monet), 6: 深色 AMOLED
- */
-enum class ColorMode(val value: Int) {
-    SYSTEM(0),
-    LIGHT(1),
-    DARK(2),
-    MONET_SYSTEM(3),
-    MONET_LIGHT(4),
-    MONET_DARK(5),
-    DARK_AMOLED(6);
+/** 数值在持久化时保持稳定。壁纸取色与黑色背景独立于明暗模式。 */
+enum class ThemeMode(val id: Int) {
+    SYSTEM(0), LIGHT(1), DARK(2);
+
+    fun isDark(systemDark: Boolean) = this == DARK || (this == SYSTEM && systemDark)
 
     companion object {
-        fun fromValue(value: Int) = entries.find { it.value == value } ?: SYSTEM
+        fun fromId(id: Int) = entries.firstOrNull { it.id == id } ?: SYSTEM
     }
-
-    val isSystem: Boolean get() = value == 0 || value == 3
-    val isDark: Boolean get() = value == 2 || value == 5 || value == 6
-    val isAmoled: Boolean get() = value == 6
-    val isMonet: Boolean get() = value >= 3
 }
 
 /**
  * 主题配置：颜色模式 + 强调色 + 显示比例。
- * @param keyColor 0=跟随系统动态色，否则为种子色 ARGB
+ * @param keyColor 未启用动态颜色时，0 使用 Beacon Tonal，否则使用种子色 ARGB
  * @param displayPercentage 全局缩放百分比（影响 [androidx.compose.ui.platform.LocalDensity]，默认 100）
  */
 data class AppSettings(
-    val colorMode: ColorMode,
+    val mode: ThemeMode,
     val keyColor: Int,
     val displayPercentage: Int = 100,
+    val dynamicColor: Boolean = false,
+    val amoled: Boolean = false,
 )
 
 /**

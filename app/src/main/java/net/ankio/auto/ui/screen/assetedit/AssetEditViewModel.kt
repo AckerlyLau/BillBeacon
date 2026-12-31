@@ -20,14 +20,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.http.api.AssetsAPI
-import net.ankio.auto.ui.screen.common.PageEvents
 import net.ankio.auto.ui.screen.common.AssetIconResolver
-import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import net.ankio.auto.ui.screen.common.IconSuggestState
+import net.ankio.auto.ui.screen.common.PageEvents
 import org.ezbook.server.ai.tools.AssetIconTool
 import org.ezbook.server.constant.AssetIconCatalog
 import org.ezbook.server.constant.AssetsType
@@ -66,18 +64,18 @@ class AssetEditViewModel(
     val isEditing = assetId > 0
     private var initial: AssetsModel? = null
     private var suggestedName: String? = null
-    private var request: Job? = null
 
     var name by mutableStateOf(""); private set
     var type by mutableStateOf(AssetsType.NORMAL); private set
     var currency by mutableStateOf(Currency.CNY); private set
-    var query by mutableStateOf(""); private set
+    internal val picks = IconSuggestState<AssetIconResolver.Icon>(viewModelScope)
+    val query get() = picks.query
     var icon by mutableStateOf(""); private set
     var loaded by mutableStateOf(!isEditing); private set
     var saving by mutableStateOf(false); private set
-    var recommending by mutableStateOf(false); private set
-    var suggestions by mutableStateOf<List<AssetIconResolver.Icon>>(emptyList()); private set
-    var issue by mutableStateOf<AiNotice?>(null); private set
+    val recommending get() = picks.loading
+    val suggestions get() = picks.suggestions
+    val issue get() = picks.issue
     val visibleIcons get() = AssetIconResolver.icons.filter { it.matches(query) }
 
     init {
@@ -100,25 +98,24 @@ class AssetEditViewModel(
 
     fun updateName(v: String) {
         if (v == name) return
-        invalidatePicks()
+        picks.cancel(clear = true)
         suggestedName = null
         name = v
     }
 
     fun updateType(t: AssetsType) {
         if (t == type) return
-        invalidatePicks()
+        picks.cancel(clear = true)
         type = t
     }
 
-    fun updateQuery(v: String) { query = v }
+    fun updateQuery(v: String) { picks.query = v }
     fun updateCurrency(c: Currency) { currency = c }
 
     /** 新建时只补全空名或上次自动建议的名字。用户输入优先，自动匹配保存为空串。 */
     fun selectIcon(choice: AssetIconResolver.Icon?, label: String = "") {
         if (saving || !loaded) return
         cancelRequest()
-        issue = null
         if (!isEditing && choice != null && (name.isBlank() || name == suggestedName)) {
             name = label
             suggestedName = label
@@ -126,35 +123,15 @@ class AssetEditViewModel(
         icon = choice?.value.orEmpty()
     }
 
-    fun cancelRequest() {
-        request?.cancel()
-        request = null
-        recommending = false
-    }
-
-    private fun invalidatePicks() {
-        cancelRequest()
-        suggestions = emptyList()
-        issue = null
-    }
+    fun cancelRequest() = picks.cancel()
 
     fun recommend() {
         if (!loaded || recommending || saving) return
         val title = name.trim()
         if (title.isEmpty()) return showError(R.string.asset_name_empty)
-        invalidatePicks()
-        recommending = true
-        request = viewModelScope.launch {
-            val result = runCatchingExceptCancel { repo.suggestIcons(title, type) }
-            ensureActive()
-            recommending = false
-            result.onFailure { issue = AiNotice.from(it) }.onSuccess { picks ->
-                suggestions = picks.mapNotNull { AssetIconResolver.builtin(it.value) }
-                val first = suggestions.firstOrNull()
-                if (first == null) issue = AiNotice(R.string.category_icon_no_match)
-                else icon = first.value
-            }
-        }
+        picks.suggest({
+            repo.suggestIcons(title, type).mapNotNull { AssetIconResolver.builtin(it.value) }
+        }) { icon = it.value }
     }
 
     private fun showError(message: Int) = events.send(AssetEditEvent.Toast(message, true))

@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -154,8 +153,7 @@ fun BillEditor(
     sources: List<BillInfoModel> = emptyList(),
     bookIcon: @Composable () -> Unit = {},
 ) {
-    // 草稿原地更新。为各卡片提供当前版本的只读快照，避免切换标记或分类后仍显示旧值。
-    val b = remember(s, s.version) { s.bill.copy() }
+    val b = s.bill
     val f = s.features
     val main = s.mainType
     val d = AnkioTheme.design
@@ -405,8 +403,6 @@ private fun AccountChip(name: String, tag: String, onClick: () -> Unit, modifier
 
 @Composable
 private fun Accounts(s: BillEditorState, host: BillEditorHost, suggestions: List<String>, stackTransfer: Boolean) {
-    // 强跳过模式下 s 实例不变会跳过重组，这里显式读取版本号订阅账单变化
-    @Suppress("UNUSED_VARIABLE") val v = s.version
     val b = s.bill
     val c = AnkioTheme.colorScheme
     if (stackTransfer) {
@@ -485,8 +481,6 @@ private fun TransferAccount(label: String, name: String, tag: String, onClick: (
 
 @Composable
 private fun RefundLink(s: BillEditorState, host: BillEditorHost) {
-    // 空关联时尚未读取手选摘要。和 Accounts 一样，订阅账单版本以观察就地变化的 extendData。
-    @Suppress("UNUSED_VARIABLE") val v = s.version
     val c = AnkioTheme.colorScheme
     val t = AnkioTheme.textStyles
     val decision = s.refund

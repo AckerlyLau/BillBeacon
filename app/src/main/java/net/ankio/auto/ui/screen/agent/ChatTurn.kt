@@ -1,0 +1,103 @@
+/*
+ * Copyright (C) 2027 BillBeacon Contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+package net.ankio.auto.ui.screen.agent
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.google.gson.JsonObject
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import net.ankio.auto.R
+import net.ankio.auto.storage.LogPrivacy
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import org.ezbook.server.agent.AppliedChanges
+import org.ezbook.server.agent.ConversationPair
+import org.ezbook.server.agent.LedgerWritePlan
+import org.ezbook.server.agent.LedgerWriteStatus
+import org.ezbook.server.agent.PlanSnapshots
+import org.ezbook.server.agent.RuleChangePlan
+
+/** 同一轮可同时出现两种提案。各自的选择、回执和可用操作随卡片整体替换。 */
+internal data class RuleCardState(
+    val plan: RuleChangePlan,
+    val selected: Set<Int> = plan.changes.mapTo(linkedSetOf()) { it.id },
+    val applied: AppliedChanges? = null,
+    val undone: Boolean = false,
+    val expired: Boolean = false,
+    val appliedSummary: String = "",
+    val corrected: Int? = null,
+    val skipped: Int = 0,
+    val failed: Int = 0,
+) {
+    val editable get() = !expired && applied == null && !undone
+}
+
+internal data class WriteCardState(
+    val plan: LedgerWritePlan,
+    val selected: Set<Int> = plan.items.filterNot { it.action == "delete_bill" || it.action == "undo_write" }
+        .mapTo(linkedSetOf()) { it.id },
+    val states: Map<Int, LedgerWriteStatus> = emptyMap(),
+) {
+    private val LedgerWriteStatus.mayRetry get() = retryable && !done && !undone
+
+    fun selectable(id: Int) = states[id]?.mayRetry != false
+
+    fun withReceipt(id: Int, status: LedgerWriteStatus) = copy(
+        states = states + (id to status),
+        selected = if (status.mayRetry) selected else selected - id,
+    )
+}
+
+internal class ChatTurn(val question: String) {
+    private companion object { val ids = AtomicLong() }
+    val id = ids.incrementAndGet()
+    var text by mutableStateOf("")
+    var thinking by mutableStateOf("")
+    var tool by mutableStateOf("")
+    var error by mutableStateOf<AiNotice?>(null)
+    var ruleCard by mutableStateOf<RuleCardState?>(null)
+    var writeCard by mutableStateOf<WriteCardState?>(null)
+
+    // 只有完整结束的回答进入下轮历史。停止或失败时，部分正文仍可在屏幕上回看。
+    var pair by mutableStateOf<ConversationPair?>(null)
+        private set
+
+    fun finish() {
+        // 上下文只含最终正文和摘要，不把审核细节或思考当成已经执行的事实。
+        val answer = listOfNotNull(text, ruleCard?.plan?.summary,
+            writeCard?.let { "已生成账单变更提案，执行状态请核对账本。" })
+            .filter(String::isNotBlank).distinct().joinToString("\n")
+        if (error == null && answer.isNotBlank()) pair = ConversationPair(question, LogPrivacy.sessionText(answer))
+    }
+
+    suspend fun restore(message: Exchange) {
+        text = message.body ?: message.answer.orEmpty()
+        thinking = message.thinking
+        pair = message.answer?.let { ConversationPair(question, it) }
+        error = if (pair == null) AiNotice(R.string.agent_interrupted) else null
+        ruleCard = restoreCard(message.ruleCard) { raw ->
+            val saved = PlanSnapshots.restoreRule(raw)
+            RuleCardState(saved.plan, saved.selected, saved.applied, saved.undone, saved.expired, saved.appliedSummary)
+        }
+        writeCard = restoreCard(message.writeCard) { raw ->
+            val saved = PlanSnapshots.restoreWrites(raw)
+            WriteCardState(saved.plan, saved.selected, saved.states)
+        }
+    }
+
+    // 单张卡片无法解析时仍保留本轮正文、另一张卡和其他历史。
+    private suspend fun <T> restoreCard(raw: JsonObject?, restore: suspend (JsonObject) -> T): T? {
+        if (raw == null) return null
+        return try {
+            restore(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = AiNotice(R.string.agent_card_unavailable)
+            null
+        }
+    }
+}

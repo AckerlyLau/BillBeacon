@@ -15,7 +15,7 @@ import net.ankio.auto.ui.screen.home.home.cards.month.expenseShare
 import net.ankio.auto.ui.screen.home.home.cards.month.monthlyMoney
 import net.ankio.theme.AppSettings
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.ColorMode
+import net.ankio.theme.ThemeMode
 import net.ankio.theme.DesignPalette
 import org.ezbook.server.constant.BillType
 import org.junit.Assert.assertEquals
@@ -45,7 +45,7 @@ class StatusCardColorsScreenTest {
     @Test fun missingOverlayWarnsAndFixes() {
         var fixed = 0
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) {
                 StatusCardContent(true, "2.6.0", false, "v2026.03", "2026-03-16", "Stable",
                     onCheckAppUpdate = {}, onCheckRuleUpdate = {}, missingOverlay = true, onFix = { fixed++ })
             }
@@ -59,7 +59,7 @@ class StatusCardColorsScreenTest {
     @Test fun versionRowsCheckUpdates() {
         val events = mutableListOf<String>()
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) {
                 StatusCardContent(true, "2.6.0", false, "v2026.03", "2026-03-16", "Stable",
                     onCheckAppUpdate = { events += "app" }, onCheckRuleUpdate = { events += "rule" })
             }
@@ -80,7 +80,7 @@ class StatusCardColorsScreenTest {
         val version = mutableStateOf("none")
         var checked = 0
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) {
                 StatusCardContent(true, "1.0", false, version.value, "none", "Stable",
                     onCheckAppUpdate = {}, onCheckRuleUpdate = { checked++ })
             }
@@ -100,7 +100,7 @@ class StatusCardColorsScreenTest {
     @Test fun monthlyCardShowsBigExpenseAndPills() {
         val events = mutableListOf<String>()
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.DARK, 0)) {
+            AutoTheme(AppSettings(ThemeMode.DARK, 0)) {
                 MonthlyCardContent("8.00", "3.50", "4.50", showAiButton = false, showSyncButton = true,
                     onTogglePrivacy = { events += "privacy" }, onNavigateToAiSummary = { events += "ai" },
                     onNavigateToStatistics = { events += "stats" }, onSyncBills = { events += "sync" })
@@ -140,7 +140,7 @@ class StatusCardColorsScreenTest {
         val incomplete = mutableStateOf(false)
         var summaryOpened = false
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.DARK, 0)) {
+            AutoTheme(AppSettings(ThemeMode.DARK, 0)) {
                 MonthlyCardContent(
                     if (hidden.value) "****" else "75.00",
                     if (hidden.value) "****" else "25.00",

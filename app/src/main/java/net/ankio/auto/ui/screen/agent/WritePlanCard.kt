@@ -37,16 +37,14 @@ import net.ankio.theme.compat.ThemePrimaryButton
 import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 
-private fun WriteItemState?.selectable() = this == null || (!done && retryable)
-
 /** 明细和执行回执均为纯文本。只有明确勾选并点击确认，才会执行尚未完成的项。 */
 @Composable
-internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
-    val plan = turn.writePlan ?: return
+internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn, card: WriteCardState) {
+    val plan = card.plan
     val d = AnkioTheme.design
-    val ready = !vm.running && !vm.saving && !vm.loadingSession
-    val pending = plan.items.filter { turn.writeStates[it.id].selectable() }
-    val selected = pending.filter { it.id in turn.writeSelected }
+    val ready = vm.ready
+    val pending = plan.items.filter { card.selectable(it.id) }
+    val selected = pending.filter { it.id in card.selected }
     val deletions = selected.count { it.action == "delete_bill" }
     val destructive = pending.any { it.action == "delete_bill" }
     val surface = if (destructive) lerp(d.colors.card, d.colors.danger, .045f) else d.colors.card
@@ -64,9 +62,9 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
         if (plan.summary.isNotBlank()) ThemeText(plan.summary, d.type.cardTitle, d.colors.text)
         for (item in plan.items) {
             val id = item.id
-            val state = turn.writeStates[id]
+            val state = card.states[id]
             val deleting = item.action == "delete_bill"
-            val checked = id in turn.writeSelected
+            val checked = id in card.selected
             val (label, color) = when (item.action) {
                 "add_bill" -> R.string.agent_write_add to d.colors.success
                 "add_bills" -> R.string.agent_write_batch to d.colors.success
@@ -82,12 +80,12 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
                 .background(if (deleting) d.colors.card else d.colors.tonalLow, RoundedCornerShape(14.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp)
             Column(Modifier.fillMaxWidth().then(group), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (state.selectable()) {
+                if (card.selectable(id)) {
                     // 由整行提供唯一的勾选语义和点击目标，图标只展示状态。
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).testTag("agent:write:select:$id")
                             .toggleable(checked, enabled = ready, role = Role.Checkbox) { on ->
-                                vm.selectWrites(turn, if (on) turn.writeSelected + id else turn.writeSelected - id)
+                                vm.selectWrite(turn, id, on)
                             }.heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -110,7 +108,7 @@ internal fun WritePlanCard(vm: AgentChatViewModel, turn: ChatTurn) {
                     ThemeText(title, d.type.sectionLabel, color)
                     ThemeText(item.detail, d.type.body, d.colors.text)
                 }
-                if (deleting && state.selectable()) {
+                if (deleting && card.selectable(id)) {
                     ThemeText(stringResource(R.string.agent_write_delete_warning), d.type.rowSub, d.colors.danger,
                         Modifier.fillMaxWidth().testTag("agent:write:danger:$id")
                             .background(d.colors.dangerSoft, RoundedCornerShape(10.dp))

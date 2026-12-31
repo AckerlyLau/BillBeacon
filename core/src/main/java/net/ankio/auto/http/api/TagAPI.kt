@@ -16,8 +16,6 @@
 package net.ankio.auto.http.api
 
 import androidx.room.withTransaction
-import com.google.gson.JsonArray
-import com.google.gson.JsonObject
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.TagModel
@@ -37,22 +35,23 @@ object TagAPI {
 
     suspend fun all(): List<TagModel> = list(1, 0)
 
-    private fun response(code: Int, message: String) = JsonObject().apply {
-        addProperty("code", code)
-        addProperty("msg", message)
+    sealed interface SaveResult {
+        data class Saved(val id: Long) : SaveResult
+        data object NameTaken : SaveResult
+        data object Failed : SaveResult
     }
 
-    suspend fun put(model: TagModel): JsonObject = coreCall(response(500, "标签保存失败")) {
-        Db.get().withTransaction {
-            val existing = dao.queryByName(model.name)
-            if (existing != null && existing.id != model.id) {
-                return@withTransaction response(400, "标签名称已存在")
+    suspend fun put(model: TagModel): SaveResult = coreCall(SaveResult.Failed) {
+        val db = Db.get()
+        db.withTransaction {
+            val tags = db.tagDao()
+            val existing = tags.queryByName(model.name)
+            when {
+                existing != null && existing.id != model.id -> SaveResult.NameTaken
+                model.id == 0L -> SaveResult.Saved(tags.insert(model))
+                tags.update(model) == 1 -> SaveResult.Saved(model.id)
+                else -> SaveResult.Failed
             }
-            val id = if (model.id == 0L) dao.insert(model) else {
-                dao.update(model)
-                model.id
-            }
-            response(200, "OK").apply { addProperty("data", id) }
         }
     }
 
@@ -68,22 +67,19 @@ object TagAPI {
     suspend fun getGroups(): List<String> = all().map { it.group.ifEmpty { "其他" } }
         .distinct().sortedBy { it != "其他" }
 
-    suspend fun batchInsert(tags: List<TagModel>, md5: String = ""): JsonObject =
-        coreCall(response(500, "标签批量导入失败")) {
-            if (tags.isEmpty()) return@coreCall response(400, "标签列表不能为空")
-            val db = Db.get()
-            val ids = db.withTransaction {
-                val names = dao.list().mapTo(mutableSetOf()) { it.name }
-                val rows = tags.filter { names.add(it.name) }.map { tag ->
-                    TagModel().apply { name = tag.name; group = tag.group }
-                }
-                val inserted = dao.batchInsert(rows)
-                if (md5.isNotEmpty()) db.settingDao().set(Setting.HASH_TAG, md5)
-                inserted
+    /** 返回本次新增的主键。全部重名是成功的空列表；空输入或数据库失败返回 null。 */
+    suspend fun batchInsert(tags: List<TagModel>, md5: String = ""): List<Long>? = coreCall(null) {
+        if (tags.isEmpty()) return@coreCall null
+        val db = Db.get()
+        db.withTransaction {
+            val table = db.tagDao()
+            val names = table.list().mapTo(mutableSetOf()) { it.name }
+            val rows = tags.filter { names.add(it.name) }.map { tag ->
+                TagModel().apply { name = tag.name; group = tag.group }
             }
-            response(200, "OK").apply {
-                add("insertedIds", JsonArray().apply { ids.forEach { add(it) } })
-                addProperty("count", ids.size)
-            }
+            val inserted = table.batchInsert(rows)
+            if (md5.isNotEmpty()) db.settingDao().set(Setting.HASH_TAG, md5)
+            inserted
         }
+    }
 }

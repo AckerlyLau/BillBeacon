@@ -672,8 +672,6 @@ object PrefManager {
     /** 系统语言设置 - 应用语言（"SYSTEM" 或具体语言代码） */
     var language: String by key(Setting.SYSTEM_LANGUAGE, DefaultData.SYSTEM_LANGUAGE)
 
-    // 主题相关（colorMode/followSystemAccent/themeColor）已迁移至 ThemeManager
-
     // -------- 更新设置 --------
     /** 自动检查规则更新开关 */
     var autoCheckRuleUpdate: Boolean by key(Setting.CHECK_RULE_UPDATE, DefaultData.CHECK_RULE_UPDATE)

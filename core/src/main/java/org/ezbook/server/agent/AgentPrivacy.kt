@@ -11,7 +11,7 @@ import org.ezbook.server.ai.AiRuntime
 
 private val numbers = Regex(LONG_NUMBER)
 private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
-private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|propose_rule_changes|propose_ledger_writes""")
+private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|$PROPOSE|$PROPOSE_WRITES""")
 
 internal fun sampleText(value: String): String =
     if (redactSensitiveFields(value, diagnostics = false) != value) "***" else sampleWithoutCredentials(value)

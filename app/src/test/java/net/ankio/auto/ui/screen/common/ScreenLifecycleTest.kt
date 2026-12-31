@@ -82,7 +82,7 @@ class ScreenLifecycleTest : AppServerTestBase() {
                 assertEquals("新商户", state.bill.shopName)
                 assertEquals("-2", state.feeText)
                 for (bad in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
-                    state.bill.money = bad
+                    state.edit { money = bad }
                     dialog.confirm()
                     assertTrue(dialog.isShowing)
                 }

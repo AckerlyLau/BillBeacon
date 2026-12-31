@@ -11,7 +11,7 @@ import net.ankio.auto.R
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
 import net.ankio.auto.testing.TestTheme
-import net.ankio.auto.ui.page.settings.AgentSettings
+import net.ankio.auto.ai.AgentSettings
 import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.intro.IntroViewModel

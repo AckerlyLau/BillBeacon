@@ -5,6 +5,11 @@
 package net.ankio.auto.ui.screen.agent
 
 import android.util.AtomicFile
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.UUID
@@ -13,8 +18,6 @@ import kotlinx.coroutines.withContext
 import net.ankio.auto.autoApp
 import net.ankio.auto.storage.LogPrivacy
 import org.ezbook.server.agent.PlanSnapshots
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal data class SessionInfo(
     val id: String = UUID.randomUUID().toString(),
@@ -28,8 +31,8 @@ internal data class Exchange(
     val answer: String?,
     val thinking: String = "",
     val body: String? = null,
-    val ruleCard: String? = null,
-    val writeCard: String? = null,
+    val ruleCard: JsonObject? = null,
+    val writeCard: JsonObject? = null,
 )
 
 /** 在主线程捕获本次操作对应的不可变选择和回执，序列化与脱敏留在串行存储线程。 */
@@ -37,18 +40,13 @@ internal fun ChatTurn.snapshot(): () -> Exchange {
     val question = question
     val answer = pair?.answer
     val thinking = thinking
-    val rule = plan
-    val checked = selected
-    val applied = applied
-    val undone = undone
-    val writes = writePlan
-    val writeChecked = writeSelected
-    val states = writeStates
+    val rule = ruleCard
+    val writes = writeCard
     val body = if (rule != null || writes != null) text else null
     return {
         Exchange(question, answer, thinking, body,
-            rule?.let { PlanSnapshots.encodeRule(it, checked, applied, undone, LogPrivacy::sessionText) },
-            writes?.let { PlanSnapshots.encodeWrites(it, writeChecked, states, LogPrivacy::sessionText) })
+            rule?.let { PlanSnapshots.encodeRuleJson(it.plan, it.selected, it.applied, it.undone, LogPrivacy::sessionText) },
+            writes?.let { PlanSnapshots.encodeWritesJson(it.plan, it.selected, it.states, LogPrivacy::sessionText) })
     }
 }
 
@@ -74,16 +72,25 @@ internal object AgentSessions {
 }
 
 internal class AgentSessionStore(private val folder: File) {
+    private companion object {
+        val gson = GsonBuilder().disableHtmlEscaping().serializeNulls().create()
+    }
+
     private val index get() = AtomicFile(File(folder, "index.json"))
     private fun file(id: String): AtomicFile {
         require(UUID.fromString(id).toString() == id)
         return AtomicFile(File(folder, "$id.json"))
     }
 
-    private fun AtomicFile.write(json: String) {
+    private fun AtomicFile.read(): JsonElement =
+        openRead().bufferedReader().use { JsonParser.parseReader(it) }
+
+    private fun AtomicFile.write(json: JsonElement) {
         val stream = startWrite()
         try {
-            stream.write(json.toByteArray())
+            val writer = stream.bufferedWriter()
+            gson.toJson(json, writer)
+            writer.flush()
             finishWrite(stream)
         } catch (e: Throwable) {
             failWrite(stream)
@@ -91,60 +98,72 @@ internal class AgentSessionStore(private val folder: File) {
         }
     }
 
+    private fun JsonObject.text(key: String): String? =
+        get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun JsonObject.card(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+
     fun list(): List<SessionInfo> {
         val rows = try {
-            JSONArray(index.readFully().decodeToString())
+            index.read().asJsonArray
         } catch (_: FileNotFoundException) {
             return emptyList()
         }
-        return List(rows.length()) {
-            val row = rows.getJSONObject(it)
-            SessionInfo(row.getString("id"), row.getString("title"), row.optString("period"))
+        return rows.map {
+            val row = it.asJsonObject
+            SessionInfo(row["id"].asString, row["title"].asString, row.text("period").orEmpty())
         }
     }
 
     private fun publish(rows: List<SessionInfo>) {
-        val json = JSONArray()
+        val json = JsonArray()
         for (row in rows) {
-            json.put(JSONObject().put("id", row.id).put("title", LogPrivacy.sessionText(row.title)).put("period", LogPrivacy.sessionText(row.period)))
+            json.add(JsonObject().apply {
+                addProperty("id", row.id)
+                addProperty("title", LogPrivacy.sessionText(row.title))
+                addProperty("period", LogPrivacy.sessionText(row.period))
+            })
         }
-        index.write(json.toString())
+        index.write(json)
     }
 
     fun read(info: SessionInfo): ChatSession {
-        val json = JSONObject(file(info.id).readFully().decodeToString())
-        val rows = json.getJSONArray("messages")
-        val messages = List(rows.length()) {
-            val row = rows.getJSONObject(it)
+        val json = file(info.id).read().asJsonObject
+        val messages = json.getAsJsonArray("messages").map {
+            val row = it.asJsonObject
             Exchange(
-                row.getString("question"), row.optString("answer").takeIf(String::isNotBlank),
-                row.optString("thinking"), row.opt("body") as? String,
-                row.optJSONObject("plan")?.toString(), row.optJSONObject("writePlan")?.toString(),
+                row["question"].asString, row.text("answer")?.takeIf(String::isNotBlank),
+                row.text("thinking").orEmpty(), row.text("body"), row.card("plan"), row.card("writePlan"),
             )
         }
-        val summary = json.optString("summary")
-        val count = if (summary.isBlank()) 0 else json.optInt("compacted")
+        val summary = json.text("summary").orEmpty()
+        val count = if (summary.isBlank()) 0 else json.text("compacted")?.toIntOrNull() ?: 0
         require(count in 0..messages.count { it.answer != null })
-        return ChatSession(info, messages, summary, count, json.optString("analysis"), json.optInt("tokens"))
+        return ChatSession(info, messages, summary, count, json.text("analysis").orEmpty(),
+            json.text("tokens")?.toIntOrNull() ?: 0)
     }
 
     fun save(session: ChatSession) {
         val rows = list()
-        val transcript = JSONArray()
+        val transcript = JsonArray()
         for (message in session.messages) {
-            val row = JSONObject().put("question", LogPrivacy.sessionText(message.question))
-            message.answer?.let { row.put("answer", LogPrivacy.sessionText(it)) }
-            if (message.thinking.isNotBlank()) row.put("thinking", LogPrivacy.sessionText(message.thinking))
-            message.body?.let { row.put("body", LogPrivacy.sessionText(it)) }
-            // 卡片编码逐字段调用 sessionText，避免直接替换 JSON 串破坏转义和结构。
-            message.ruleCard?.let { row.put("plan", JSONObject(it)) }
-            message.writeCard?.let { row.put("writePlan", JSONObject(it)) }
-            transcript.put(row)
+            transcript.add(JsonObject().apply {
+                addProperty("question", LogPrivacy.sessionText(message.question))
+                message.answer?.let { addProperty("answer", LogPrivacy.sessionText(it)) }
+                if (message.thinking.isNotBlank()) addProperty("thinking", LogPrivacy.sessionText(message.thinking))
+                message.body?.let { addProperty("body", LogPrivacy.sessionText(it)) }
+                // 快照已逐字段脱敏，直接嵌入旧格式的对象，始终保留金额精度和转义。
+                message.ruleCard?.let { add("plan", it) }
+                message.writeCard?.let { add("writePlan", it) }
+            })
         }
-        val json = JSONObject().put("messages", transcript)
-            .put("summary", LogPrivacy.sessionText(session.summary)).put("compacted", session.compacted)
-            .put("analysis", LogPrivacy.sessionText(session.analysis)).put("tokens", session.tokens)
-        file(session.info.id).write(json.toString())
+        file(session.info.id).write(JsonObject().apply {
+            add("messages", transcript)
+            addProperty("summary", LogPrivacy.sessionText(session.summary))
+            addProperty("compacted", session.compacted)
+            addProperty("analysis", LogPrivacy.sessionText(session.analysis))
+            addProperty("tokens", session.tokens)
+        })
         if (rows.firstOrNull() != session.info) {
             publish(listOf(session.info) + rows.filterNot { it.id == session.info.id })
         }

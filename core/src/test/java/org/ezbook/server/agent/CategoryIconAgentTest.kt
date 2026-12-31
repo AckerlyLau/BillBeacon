@@ -155,7 +155,8 @@ class CategoryIconAgentTest : CoreTestBase() {
         assertTrue(preview.changes.all { it.impact.changed == 0 && !it.destructive })
         assertEquals(CategoryIconPreview("餐饮 - 饮品", "日常", "", "builtin:cate_icon_coffee"),
             preview.changes[1].categoryIcon)
-        assertEquals(link, preview.changes[2].categoryIcon!!.before)
+        assertEquals("external", preview.changes[2].categoryIcon!!.before)
+        assertEquals(link, (preview.mutations[2].before as CategoryIcon).icon)
         assertFalse(preview.changes[2].before!!.contains(link))
         val applied = executor.apply(preview, setOf(1, 2, 3, 4))
         assertTrue(applied.corrections.isEmpty())

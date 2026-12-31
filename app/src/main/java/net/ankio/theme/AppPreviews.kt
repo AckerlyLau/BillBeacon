@@ -31,11 +31,13 @@ import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 data class ThemePreviewConfig(val name: String, val appSettings: AppSettings)
 
 class ThemePreviewParameterProvider : PreviewParameterProvider<ThemePreviewConfig> {
-    private val configs = listOf(ColorMode.LIGHT, ColorMode.DARK, ColorMode.MONET_LIGHT, ColorMode.MONET_DARK, ColorMode.DARK_AMOLED)
-        .map { mode ->
-            val seed = if (mode.isMonet) "MATERIAL_RED" else "MATERIAL_DEFAULT"
-            ThemePreviewConfig(mode.name, AppSettings(mode, seedColorFromThemeKey(seed)))
-        }
+    private val configs = listOf(
+        ThemePreviewConfig("Light", AppSettings(ThemeMode.LIGHT, 0)),
+        ThemePreviewConfig("Dark", AppSettings(ThemeMode.DARK, 0)),
+        ThemePreviewConfig("Seed", AppSettings(ThemeMode.LIGHT, seedColorFromThemeKey("MATERIAL_RED"))),
+        ThemePreviewConfig("Dynamic", AppSettings(ThemeMode.DARK, 0, dynamicColor = true)),
+        ThemePreviewConfig("AMOLED", AppSettings(ThemeMode.DARK, 0, amoled = true)),
+    )
 
     override val values = configs.asSequence()
     override fun getDisplayName(index: Int): String? = configs.getOrNull(index)?.name
@@ -48,7 +50,7 @@ annotation class PreviewAll
 fun PreviewAllThemes(config: ThemePreviewConfig, content: @Composable () -> Unit) {
     ThemeSettings.init(LocalContext.current)
     val override = Configuration(LocalConfiguration.current).apply {
-        uiMode = if (config.appSettings.colorMode.isDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        uiMode = if (config.appSettings.mode == ThemeMode.DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
     }
     CompositionLocalProvider(LocalConfiguration provides override) {
         AutoTheme(config.appSettings) {

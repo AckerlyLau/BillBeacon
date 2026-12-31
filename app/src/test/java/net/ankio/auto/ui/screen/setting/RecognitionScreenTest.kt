@@ -8,7 +8,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import net.ankio.auto.ui.screen.home.HomeTabs
 import net.ankio.theme.AutoTheme
 import net.ankio.theme.AppSettings
-import net.ankio.theme.ColorMode
+import net.ankio.theme.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +29,7 @@ class RecognitionScreenTest {
         val opened = mutableListOf<RecognitionEntry>()
         var back = 0
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) { RecognitionScreen(onBack = { back++ }) { opened += it } }
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) { RecognitionScreen(onBack = { back++ }) { opened += it } }
         }
         RecognitionEntry.entries.forEach { compose.onNodeWithTag(RecognitionTags.entry(it)).performClick() }
         assertEquals(RecognitionEntry.entries, opened)

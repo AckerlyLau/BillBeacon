@@ -4,6 +4,7 @@
     SPDX-License-Identifier: GPL-3.0-only
 -->
 <resources>
+    <string name="theme_default_seed">烽火靛蓝</string>
     <string name="theme_beacon">Beacon Tonal</string>
     <string name="theme_palette_wallpaper">壁纸取色</string>
     <string name="theme_palette_custom">自选主题色</string>

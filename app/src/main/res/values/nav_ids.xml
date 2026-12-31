@@ -19,7 +19,6 @@
     <item name="dataManagementPreferencePage" type="id" />
     <item name="systemPreferencePage" type="id" />
     <item name="aboutPreferencePage" type="id" />
-    <item name="aiAgentConfigPage" type="id" />
     <item name="aiAssistantChatPage" type="id" />
     <item name="aiConfigPage" type="id" />
     <item name="promptEditorPage" type="id" />

@@ -257,7 +257,7 @@ class CaptureAgentTest : CoreTestBase() {
         val audit = executor.apply(draft, setOf(1, 2))
         val changed = snapshot()
         val previous = original.last()
-        assertEquals(previous.copy(enabled = false, recognition = previous.recognition!!.copy(autoRecord = false)), changed.last())
+        assertEquals(previous.copy(enabled = false, recognition = previous.recognition.copy(autoRecord = false)), changed.last())
         assertFalse("script" in executor.details(executor.history().single()).toString())
         assertEquals(0, read(RECOGNITION_RULES, obj("creator" to "system", "enabledOnly" to true))["items"].asJsonArray.size())
         val removed = executor.apply(plan(delete(local)), setOf(1))

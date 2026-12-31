@@ -46,7 +46,6 @@ object NavRegistry {
         R.id.dataManagementPreferencePage to NavDest.Page(::DataManagementPreferencePage),
         R.id.systemPreferencePage to NavDest.Page(::SystemPreferencePage),
         R.id.aboutPreferencePage to NavDest.Page(::AboutPreferencePage),
-        R.id.aiAgentConfigPage to NavDest.Page(::AiConfigPage),
         R.id.aiAssistantChatPage to NavDest.Page { AiAssistantChatPage(asTab = false) },
         R.id.aiConfigPage to NavDest.Page(::AiConfigPage),
         R.id.promptEditorPage to NavDest.Page(::PromptEditorPage),

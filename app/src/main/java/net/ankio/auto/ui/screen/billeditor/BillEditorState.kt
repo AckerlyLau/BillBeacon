@@ -16,7 +16,6 @@
 package net.ankio.auto.ui.screen.billeditor
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.gson.Gson
@@ -34,10 +33,10 @@ import org.ezbook.server.refund.RefundMatchDecision
 import org.ezbook.server.refund.RefundTier
 
 /**
- * 编辑独立草稿。父账单合并时按识别输入核对选择，每次修改递增 [version] 触发重组。
+ * 草稿、展示和提交各自持有快照。只在新副本上修改字段，旧快照供弹窗和异步任务核对。
  */
 class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rememberCategory: Boolean, rememberAsset: Boolean) {
-    var bill = bill.copy()
+    var bill by mutableStateOf(bill.copy())
         private set
 
     // 匹配只依赖这些识别字段。备注、分类和标签编辑不应打断在途匹配。
@@ -49,15 +48,14 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         type, money, time, accountNameFrom, accountNameTo, shopName, shopItem, currency,
     )
 
-    val refundInput: RefundInput get() {
-        version
-        return bill.matchInput()
-    }
+    val refundInput: RefundInput get() = bill.matchInput()
 
-    var version by mutableIntStateOf(0); private set
     var rememberCategory by mutableStateOf(rememberCategory)
     private val rememberedByDefault = rememberCategory
     var rememberTime by mutableStateOf(false)
+    private val assetRememberedByDefault = rememberAsset
+    private val initialFrom = bill.accountNameFrom
+    private val initialTo = bill.accountNameTo
     var rememberAsset by mutableStateOf(features.assetManage && rememberAsset)
     /** 金额/手续费输入框文本（允许中间态如 "12."） */
     var amountText by mutableStateOf(fmt(bill.money)); private set
@@ -69,7 +67,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     var refund by mutableStateOf<RefundMatchDecision?>(null)
         private set
     // 缓存的推荐与最终采纳的选择分开。旧账单的 extendData 只能用于展示，不能签发选择来源。
-    var selectionFingerprint: String = ""
+    var selectionFingerprint by mutableStateOf("")
         private set
     val refundMatchId: Long get() = refund?.takeIf {
         val row = it.matchedCandidate
@@ -91,14 +89,15 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     var matching by mutableStateOf(false)
     private var matchInput = bill.matchInput()
     // null 表示未选，空字符串表示用户已经明确解绑。独立于可能被合并替换的账单对象。
-    private var selectedRefund: String? = bill.extendData.takeIf { it.isNotBlank() }
+    private var selectedRefund by mutableStateOf(bill.extendData.takeIf { it.isNotBlank() })
     val chosenByUser get() = selectedRefund != null
     var manualOrigin by mutableStateOf<ExternalBillModel?>(null)
         private set
     var manualExpense by mutableStateOf<BookBillModel?>(null)
         private set
     private var autoLinked: String? = null
-    private var saving = false
+    var saving by mutableStateOf(false)
+        private set
     val canMatch get() = features.yiMu && (RefundDetector.isRefundSignal(bill) ||
         bill.type == BillType.Income && (refund != null || bill.extendData.isNotBlank()))
 
@@ -167,21 +166,23 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         if (matchInput != refundInput) beginMatch()
         saving = true
         if (bill.cateName != initialCateName) {
-            bill.categoryTrace = Gson().toJson(CategoryTrace(
+            val trace = CategoryTrace(
                 method = "manual", originalCategory = initialCateName, result = bill.cateName,
                 recognitionModel = bill.decisionTrace().recognitionModel,
-            ))
+            )
+            edit { categoryTrace = Gson().toJson(trace) }
         }
         if (canMatch && bill.extendData.isNotBlank()) {
-            bill.type = BillType.IncomeRefund
+            edit { type = BillType.IncomeRefund }
             matchInput = bill.matchInput()
         }
     }
 
     private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
 
-    fun touch() { version++ }
-    inline fun edit(block: BillInfoModel.() -> Unit) { bill.block(); touch() }
+    fun edit(block: BillInfoModel.() -> Unit) {
+        bill = bill.copy().apply(block)
+    }
 
     /** 报价到达时只改原币快照，避免覆盖等待期间的输入或用户另选的币种。 */
     internal suspend fun fillMissingRate(base: String, load: suspend (BillInfoModel) -> Boolean) {
@@ -207,17 +208,19 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         }
         bill = merged
         if (!sameInput) beginMatch()
-        amountText = fmt(bill.money); feeText = if (bill.fee == 0.0) "" else fmt(bill.fee); touch()
+        amountText = fmt(bill.money)
+        feeText = if (bill.fee == 0.0) "" else fmt(bill.fee)
     }
 
     val mainType: BillType get() = BillTool.getType(bill.type)
 
     private fun changeType(next: BillType) {
-        if (features.yiMu && bill.type != next && (canMatch || next == BillType.IncomeRefund)) {
-            bill.extendData = ""
-            resetSelection()
+        val clearSelection = features.yiMu && bill.type != next && (canMatch || next == BillType.IncomeRefund)
+        if (clearSelection) resetSelection()
+        edit {
+            type = next
+            if (clearSelection) extendData = ""
         }
-        edit { type = next }
     }
     fun setMainType(t: BillType) { if (t != mainType) changeType(t) }
     /** 再次点击已选子类型则回到主类型 */
@@ -242,4 +245,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     /** 确认时需要写入的"记住"副作用 */
     fun shouldRememberCategory() = rememberCategory && bill.hasValidCategory() &&
         (initialCateName != bill.cateName || rememberTime || !rememberedByDefault)
+
+    fun shouldRememberAsset() = features.assetManage && rememberAsset &&
+        (!assetRememberedByDefault || initialFrom != bill.accountNameFrom || initialTo != bill.accountNameTo)
 }

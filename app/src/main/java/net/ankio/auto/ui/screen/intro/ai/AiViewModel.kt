@@ -29,6 +29,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
+import net.ankio.auto.ai.AgentDraft
 import net.ankio.auto.http.api.AiAPI
 import net.ankio.auto.utils.PrefManager
 import java.util.UUID
@@ -313,14 +314,14 @@ class AiViewModel : ViewModel() {
 }
 
 internal data class AiSavedConfig(
-    val provider: String = AiProtocol.OPENAI_CHAT.id,
-    val apiKey: String = "",
-    val apiUri: String = "",
-    val model: String = "",
+    override val provider: String = AiProtocol.OPENAI_CHAT.id,
+    override val apiKey: String = "",
+    override val apiUri: String = "",
+    override val model: String = "",
     val name: String = "",
     val id: String = "",
     val billing: AiBillingDraft = AiBillingDraft(),
-) {
+) : AgentDraft {
     constructor(p: AiModelProfile, key: String) :
         this(p.protocol.id, key, p.baseUrl, p.model, p.name, p.id, AiBillingDraft(p.budget))
 
@@ -329,7 +330,7 @@ internal data class AiSavedConfig(
         AiProtocol.from(provider), apiUri, model.trim(), billing.toConfig())
 
     /** 测试、探测只归属到同一已保存目标，计价使用已生效的价格。 */
-    fun savedProfile(): AiModelProfile? = synchronized(PrefManager) {
+    override fun savedProfile(): AiModelProfile? = synchronized(PrefManager) {
         if (id.isBlank()) return null
         val endpoint = apiUri.toHttpUrlOrNull() ?: return null
         PrefManager.aiProfiles.firstOrNull {

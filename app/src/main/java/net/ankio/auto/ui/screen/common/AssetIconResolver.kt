@@ -7,20 +7,14 @@ package net.ankio.auto.ui.screen.common
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import net.ankio.auto.R
-import org.ezbook.server.constant.AssetIconCatalog
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.constant.AssetsType
 
-object AssetIconResolver {
-    class Icon internal constructor(val key: String, @DrawableRes val drawable: Int, @StringRes val label: Int) {
-        private val entry = requireNotNull(AssetIconCatalog.byKey(key))
-        val value = entry.value
-        internal val terms = (entry.keywords.split(' ') + listOf(key.replace('_', ' '), entry.zhName, entry.enName))
-            .map { it.lowercase() }.distinct()
+object AssetIconResolver : BuiltinIconResolver<AssetIconResolver.Icon>(IconDomain.ASSET) {
+    class Icon internal constructor(key: String, @DrawableRes drawable: Int, @StringRes label: Int) :
+        PaintedIcon(IconDomain.ASSET, key, drawable, label)
 
-        fun matches(query: String) = terms.any { it.contains(query.trim(), ignoreCase = true) }
-    }
-
-    val icons = listOf(
+    override val icons = listOf(
         Icon("wallet", R.drawable.asset_icon_wallet, R.string.asset_label_wallet),
         Icon("cash", R.drawable.asset_icon_cash, R.string.asset_label_cash),
         Icon("bank_card", R.drawable.asset_icon_bank_card, R.string.asset_label_bank_card),
@@ -48,23 +42,11 @@ object AssetIconResolver {
         Icon("credit_line", R.drawable.asset_icon_credit_line, R.string.asset_label_credit_line),
         Icon("other", R.drawable.asset_icon_other, R.string.asset_label_other),
     )
-    private val values = icons.associateBy { it.value }
-    private val keys = icons.associateBy { it.key }
-    private val terms = icons.flatMap { icon -> icon.terms.map { it to icon } }
-        .sortedByDescending { it.first.length }
-    private val wordBreak = Regex("[^a-z]+")
-
-    fun builtin(value: String?): Icon? = values[value?.trim()]
 
     /** 具体用途优先于通道名（如「支付宝花呗」「银行工资卡」），只有通用名称时才看账户类型。 */
     fun match(name: String, type: AssetsType = AssetsType.NORMAL): Icon {
-        val text = name.trim().lowercase()
-        val words = text.split(wordBreak)
         var generic: Icon? = null
-        for ((term, icon) in terms) {
-            if (term.all { it in 'a'..'z' }) {
-                if (term !in words) continue
-            } else if (term !in text) continue
+        for ((term, icon) in matchesByName(name)) {
             if (icon.key == "balance" && term in listOf("零钱", "余额")) {
                 if (generic == null) generic = icon
                 continue

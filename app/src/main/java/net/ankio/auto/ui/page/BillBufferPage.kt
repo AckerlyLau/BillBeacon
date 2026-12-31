@@ -22,8 +22,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
-import net.ankio.auto.http.api.AppDataAPI
-import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.dialog.BillEditorDialog
@@ -32,8 +30,8 @@ import net.ankio.auto.ui.screen.bill.BillBufferViewModel
 import net.ankio.auto.ui.screen.bill.BufferActions
 import net.ankio.auto.ui.screen.bill.BufferEntry
 import net.ankio.auto.ui.screen.bill.BufferFilter
+import net.ankio.auto.ui.screen.bill.BufferRepository
 import net.ankio.auto.ui.utils.ToastUtils
-import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
 
@@ -75,7 +73,7 @@ class BillBufferPage : ComposePage(), BufferActions {
     override fun source(entry: BufferEntry) {
         when (entry) {
             is BufferEntry.Local -> lifecycleScope.launch {
-                val item = if (entry.appDataId > 0) AppDataAPI.get(entry.appDataId) else null
+                val item = BufferRepository.source(entry)
                 when {
                     item == null -> dialogs.summary(entry.bill)
                     item.image.isNotBlank() -> dialogs.image(item)
@@ -88,7 +86,7 @@ class BillBufferPage : ComposePage(), BufferActions {
 
     private fun withData(entry: BufferEntry, action: (AppDataModel) -> Unit) {
         lifecycleScope.launch {
-            val item = AppDataAPI.get(entry.appDataId)
+            val item = BufferRepository.source(entry)
             if (item != null) action(item) else ToastUtils.warn(R.string.buffer_missing_source)
         }
     }
@@ -100,7 +98,7 @@ class BillBufferPage : ComposePage(), BufferActions {
 /** 缓冲区和账单页的同一张草稿可能刚刚由后台队列提交。 */
 internal fun ComposePage.editPendingBill(bill: BillInfoModel, reload: () -> Unit) {
     lifecycleScope.launch {
-        if (bill.state == BillState.Synced || BillAPI.get(bill.id) != bill) {
+        if (!BufferRepository.isCurrentDraft(bill)) {
             ToastUtils.warn(R.string.sync_changed)
             reload()
         } else BillEditorDialog.showLedgerBill(requireContext(), bill, null) { reload() }

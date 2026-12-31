@@ -18,23 +18,19 @@ package net.ankio.auto.ui.screen.assetedit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -46,8 +42,9 @@ import net.ankio.auto.ui.screen.common.AssetUrlIcon
 import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.FilterDropdown
 import net.ankio.auto.ui.screen.common.IconChoice
+import net.ankio.auto.ui.screen.common.IconEditorGrid
+import net.ankio.auto.ui.screen.common.IconGridTags
 import net.ankio.auto.ui.screen.common.ListPage
-import net.ankio.auto.ui.screen.common.iconSuggestions
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
 import net.ankio.theme.compat.ThemePrimaryButton
@@ -55,61 +52,29 @@ import net.ankio.theme.compat.ThemeText
 import net.ankio.theme.compat.ThemeTextField
 import org.ezbook.server.constant.Currency
 
-object AssetEditTags {
+object AssetEditTags : IconGridTags("assetEdit") {
     const val NAME = "assetEdit:name"
-    const val SEARCH = "assetEdit:search"
     const val SAVE = "assetEdit:save"
     const val PREVIEW = "assetEdit:preview"
     const val AUTO = "assetEdit:auto"
-    const val SUGGEST = "assetEdit:suggest"
-    const val CANCEL = "assetEdit:cancel"
-    fun pick(i: Int) = "assetEdit:pick:$i"
     fun icon(i: Int) = "assetEdit:icon:$i"
 }
 
 @Composable
 fun AssetEditScreen(vm: AssetEditViewModel, onBack: () -> Unit, showCurrency: Boolean = true) {
-    val d = AnkioTheme.design
-    val focus = LocalFocusManager.current
     ListPage(stringResource(if (vm.isEditing) R.string.edit_asset else R.string.add_asset), onBack) {
         if (!vm.loaded) return@ListPage
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyVerticalGrid(
-                GridCells.Adaptive(64.dp), Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            IconEditorGrid(
+                vm.picks, AssetEditTags, vm.visibleIcons, R.string.asset_icon_search,
+                enabled = vm.loaded && !vm.saving, suggest = vm::recommend, modifier = Modifier.weight(1f),
+                tag = { i, _ -> AssetEditTags.icon(i) },
+                choice = { icon, tag -> AssetChoice(vm, icon, tag) },
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) { AssetIconPreview(vm, showCurrency) }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ThemeTextField(vm.name, vm::updateName, Modifier.fillMaxWidth().testTag(AssetEditTags.NAME),
                         label = stringResource(R.string.asset_name_hint), enabled = !vm.saving)
-                }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ThemeTextField(vm.query, vm::updateQuery, Modifier.weight(1f).testTag(AssetEditTags.SEARCH),
-                            placeholder = stringResource(R.string.asset_icon_search))
-                        if (vm.recommending) {
-                            CompactActionButton(R.string.btn_cancel, ActionTone.SECONDARY, AssetEditTags.CANCEL,
-                                onClick = vm::cancelRequest)
-                        } else {
-                            CompactActionButton(R.string.category_icon_suggest, ActionTone.SECONDARY, AssetEditTags.SUGGEST,
-                                enabled = !vm.saving) {
-                                focus.clearFocus()
-                                vm.recommend()
-                            }
-                        }
-                    }
-                }
-                iconSuggestions(vm.recommending, vm.issue, vm.suggestions) { i, icon ->
-                    AssetChoice(vm, icon, AssetEditTags.pick(i))
-                }
-                val icons = vm.visibleIcons
-                if (icons.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                    ThemeText(stringResource(R.string.book_icon_empty), d.type.rowSub, d.colors.muted, Modifier.padding(8.dp))
-                }
-                items(icons.size, key = { icons[it].key }) { i ->
-                    AssetChoice(vm, icons[i], AssetEditTags.icon(i))
                 }
             }
             ThemePrimaryButton(
@@ -158,6 +123,6 @@ private fun AssetIconPreview(vm: AssetEditViewModel, showCurrency: Boolean) {
 private fun AssetChoice(vm: AssetEditViewModel, icon: AssetIconResolver.Icon, tag: String) {
     val label = stringResource(icon.label)
     IconChoice(label, vm.icon == icon.value, tag, { vm.selectIcon(icon, label) }) {
-        AssetUrlIcon(icon.value, "", vm.type, Modifier.size(40.dp))
+        AssetUrlIcon(icon.value, "", vm.type, it)
     }
 }

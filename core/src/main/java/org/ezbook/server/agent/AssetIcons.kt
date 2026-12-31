@@ -6,12 +6,10 @@
 package org.ezbook.server.agent
 
 import com.google.gson.JsonObject
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.AssetsModel
 import java.security.MessageDigest
-
-internal const val BUILTIN_ASSET_ICONS = "list_builtin_asset_icons"
-internal const val ASSET_ICONS = "list_asset_icons"
 
 internal suspend fun AgentPrivacy.assetIcons(db: AppDatabase, args: JsonObject): String {
     args.fields("missingOnly", "limit", "offset")
@@ -19,7 +17,7 @@ internal suspend fun AgentPrivacy.assetIcons(db: AppDatabase, args: JsonObject):
     val assets = db.assetsDao().load().filter { it.id > 0 && (!missingOnly || it.icon.isBlank()) }
     return iconPage(args, assets) {
         obj("id" to it.id, "name" to redact(it.name).iconDisplayName(), "type" to it.type.name,
-            "currentIcon" to IconTask.ASSET.publicValue(it.icon))
+            "currentIcon" to IconDomain.ASSET.publicValue(it.icon))
     }
 }
 
@@ -30,13 +28,13 @@ internal fun AssetsModel.iconState(): AssetIconState {
 }
 
 internal data class AssetIconState(val name: String, val identity: String, val icon: String) {
-    fun description() = "$name → ${IconTask.ASSET.publicValue(icon).removePrefix("builtin:asset_icon_").ifBlank { "∅" }}"
-    override fun toString() = "AssetIconState(icon=${IconTask.ASSET.publicValue(icon)})"
+    fun description() = "$name → ${IconDomain.ASSET.description(icon)}"
+    override fun toString() = "AssetIconState(icon=${IconDomain.ASSET.publicValue(icon)})"
 }
 
 internal fun Mutation.assetIconPreview(privacy: AgentPrivacy): AssetIconPreview? {
-    val old = before?.assetIcon ?: return null
+    val old = (before as? AssetIcon)?.assetIcon ?: return null
     if (privacy.redact(old.name) != old.name || privacy.redact(old.icon) != old.icon) invalid("private_icon")
-    return AssetIconPreview(old.name, IconTask.ASSET.publicValue(old.icon),
-        IconTask.ASSET.publicValue(requireNotNull(after?.assetIcon).icon))
+    return AssetIconPreview(old.name, IconDomain.ASSET.publicValue(old.icon),
+        IconDomain.ASSET.publicValue((after as AssetIcon).assetIcon.icon))
 }

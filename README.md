@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.8-50559E?style=flat-square" alt="BillBeacon v1.3.8"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.9-50559E?style=flat-square" alt="BillBeacon v1.3.9"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.3.8**　等待 AI 分类或一木同步时，其他账单可继续处理。分类试跑与实际记账共用判断逻辑。设置和备份恢复后直接生效，继续兼容旧版备份。
+**v1.3.9**　外观设置可独立选择明暗、动态取色和 AMOLED 纯黑。分类、账本和资产共用图标搜索。编辑助手参数时旋转屏幕，草稿和探测进度都会保留。
 
 ## 核心功能
 
@@ -66,12 +66,12 @@
 <p align="center">
   <a href="assets/bill_editor.png"><img src="assets/bill_editor.png" alt="编辑一笔港元午餐，核对折算金额、账户、标签和备注" width="31%"></a>
   <a href="assets/category_selector.png"><img src="assets/category_selector.png" alt="双栏选择器定位到餐饮下的咖啡，支持搜索或直接使用一级分类" width="31%"></a>
-  <a href="assets/category_icons.png"><img src="assets/category_icons.png" alt="编辑午后甜点分类，预览 AI 推荐并从内置彩绘图标中选择" width="31%"></a>
+  <a href="assets/category_icons.png"><img src="assets/category_icons.png" alt="添加午后甜点分类，预览 AI 推荐并从内置彩绘图标中选择" width="31%"></a>
   <br>
   <sub>外币账单编辑　·　双栏分类选择　·　97 枚分类图标</sub>
 </p>
 
-Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、种子色、AMOLED 纯黑与显示比例调整。配图使用演示数据，点击可查看原图。首页、缓冲区、冲突对比、账本与资产配图、助手查账、技能库、模型配置展示 v1.3.5 的界面。分类详情和双卡确认取自 v1.3.6，账单页取自 v1.3.7，关于页取自 v1.3.8。分类编辑取自 v1.3.3，通知设置取自 v1.3.0，其余取自 v1.2.9。
+Beacon Tonal 基于官方 Material 3。点击图片可查看原图，图中均为演示数据。外观、关于、模型配置主页面和三类图标编辑页取自 v1.3.9。账单页取自 v1.3.7，分类详情和双卡确认取自 v1.3.6。首页、缓冲区、冲突对比、批量配图、助手查账与技能库取自 v1.3.5，通知设置取自 v1.3.0，其余取自 v1.2.9。
 
 ## 快速开始
 
@@ -240,12 +240,13 @@ Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、�
 
 <p align="center">
   <a href="assets/book_icons.png"><img src="assets/book_icons.png" alt="为周末旅行账本预览五个 AI 候选，也可从相册选图" width="31%"></a>
-  <a href="assets/asset_icons.png"><img src="assets/asset_icons.png" alt="编辑差旅报销账户，按名称自动匹配报销图标，下方展示全部 26 枚资产图标" width="31%"></a>
+  <a href="assets/asset_icons.png"><img src="assets/asset_icons.png" alt="添加日常零钱账户，预览零钱活期图标，下方展示 26 枚内置资产图标" width="31%"></a>
   <a href="assets/asset_assistant.png"><img src="assets/asset_assistant.png" alt="快捷助手展示日常现金和差旅报销两项图标变更，等待勾选确认" width="31%"></a>
   <br>
-  <sub>账本单选推荐　·　资产自动匹配　·　批量配图确认</sub>
+  <sub>账本单选推荐　·　资产图标选择　·　批量配图确认</sub>
 </p>
 
+- **手动搜索。** 输入「洗车」就能找到「养车洗车」。英文关键词也可以用空格、下划线或连字符分隔，如 <code>car service</code> 和 <code>car_service</code>。
 - **选一个。** 编辑分类、账本或资产时点「AI 帮我选」。AI 助手模型仅从对应的内置目录中推荐，最多 5 个候选。[首选图标会自动预览](assets/category_icons.png)，也可以在网格里另选，点「保存」才会生效。账本还支持从相册选图。
 - **补一批。** 在相应管理页点「AI 配图标」，快捷助手默认查找未指定图标的项目。分类只查当前账本，资产会检查所有账户类型。核对每行的名称和新旧图标，勾选需要的项目再应用。每批最多 50 项，可在助手「历史记录」按批撤销。
 - **继续调整。** 在浮层里追问，或点右上角扩大到全屏，保留同一会话和勾选状态。也可以从「技能库 › 分类与映射」选择匹配分类、账本或资产图标的技能。
@@ -343,11 +344,14 @@ Beacon Tonal 基于官方 Material 3，支持浅色、深色、动态取色、�
 | AI 助理 › AI 参与程度 | 仅手动使用、规则优先 + AI 辅助、全链路 AI 增强、关闭所有 AI |
 
 <p align="center">
-  <a href="assets/preset.png"><img src="assets/preset.png" alt="切换到先核对再入账前，预览自动记账、MCP 静默写入与合并强度的变化" width="42%"></a>
-  <a href="assets/live.png"><img src="assets/live.png" alt="交互设置中已选择点击结果通知打开烽火账单页，下方可检查实时更新权限和试发胶囊" width="42%"></a>
+  <a href="assets/appearance.png"><img src="assets/appearance.png" alt="深色外观设置，动态颜色、主题色、显示比例与 AMOLED 纯黑" width="31%"></a>
+  <a href="assets/preset.png"><img src="assets/preset.png" alt="切换到先核对再入账前，预览自动记账、MCP 静默写入与合并强度的变化" width="31%"></a>
+  <a href="assets/live.png"><img src="assets/live.png" alt="交互设置中已选择点击结果通知打开烽火账单页，下方可检查实时更新权限和试发胶囊" width="31%"></a>
   <br>
-  <sub>应用前核对每项变更　·　选择记账结果通知的打开方式</sub>
+  <sub>外观与配色　·　预览预设变更　·　记账结果通知</sub>
 </p>
+
+在「设置 › 外观设置」选择「跟随系统」「浅色」或「深色」。打开「动态颜色」使用壁纸配色，关闭后可选择烽火靛蓝或其他主题色。**AMOLED 纯黑只在深色下生效**。例如，选择跟随系统并开启纯黑，白天仍显示浅色，系统入夜切换后自动使用黑色背景。
 
 ### 点击记账结果通知
 
@@ -388,11 +392,12 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.3.8**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.7 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.8 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.3.9**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.8 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.9 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **v1.3.8** | 统一设置读取与分类试跑逻辑，缩短多笔记账相互等待的时间，优化一木月度拉取与并发合并。 |
+| **v1.3.9** | 明暗与取色独立设置，统一三类图标搜索，保留旋转前的助手参数草稿，修正 AI 总结的商户频次排行。 |
+| v1.3.8 | 统一设置读取与分类试跑逻辑，缩短多笔记账相互等待的时间，优化一木月度拉取与并发合并。 |
 | v1.3.7 | 修复跨年日期、跨账本分类重置与异币退款问题。加强一木写前核对、OCR 窗口校验与助手回执保存。 |
 | **v1.3.6** | 本地与一木统一分类顺序，支持双边分类仲裁和详情溯源。助手能在同一轮给出两张独立确认卡，恢复会话时校验待办并保留执行回执。 |
 | v1.3.5 | 新增 28 枚账本与 26 枚资产图标，支持 AI 推荐、批量确认和撤销。一木同步保留图标，防止重名覆盖，移除旧资产图标外链库。账单以分类为标题，模型分配与档案测试分开，助手改进了进度提示和表格阅读体验。Release 说明从[更新日志](CHANGELOG.md)自动生成。 |
@@ -418,7 +423,7 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 <p align="center">
   <a href="assets/backup.png"><img src="assets/backup.png" alt="数据管理页，加密新备份已开启，备份中包含服务凭据已关闭" width="42%"></a>
-  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.8、新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
+  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.9、新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
   <br>
   <sub>本地备份与加密选项　·　版本、源码与上游致谢</sub>
 </p>

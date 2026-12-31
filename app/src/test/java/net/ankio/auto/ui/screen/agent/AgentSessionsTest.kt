@@ -19,6 +19,7 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.agent.RuleChangeValidator
 import org.ezbook.server.db.model.AssetsModel
+import org.ezbook.server.db.model.RuleChangeAuditModel
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,11 +73,11 @@ class AgentSessionsTest : AppServerTestBase() {
             addProperty("mapName", "日常卡")
         }
         val turn = ChatTurn("请核对账户")
-        turn.plan = drive {
+        val plan = drive {
             db.assetsDao().insert(AssetsModel().apply { name = "日常卡" })
             RuleChangeValidator().propose("添加映射", listOf(op))
         }
-        turn.selected = setOf(1)
+        turn.ruleCard = RuleCardState(plan, selected = setOf(1))
         turn.finish()
         LogPrivacy.protect("session-card-test", sensitive)
         try {
@@ -88,8 +89,8 @@ class AgentSessionsTest : AppServerTestBase() {
             assertFalse(folder.listFiles()!!.any { sensitive in it.readText() })
             val reopened = ChatTurn(saved.question)
             drive { reopened.restore(saved) }
-            assertTrue(reopened.expired)
-            assertTrue("日常卡" in reopened.plan!!.changes.single().after.orEmpty())
+            assertTrue(reopened.ruleCard!!.expired)
+            assertTrue("日常卡" in reopened.ruleCard!!.plan.changes.single().after.orEmpty())
         } finally {
             LogPrivacy.protect("session-card-test", "")
         }
@@ -103,6 +104,92 @@ class AgentSessionsTest : AppServerTestBase() {
         val restored = drive { AgentSessions.access { read(row) } }
         assertEquals(Exchange("记了什么", "午餐"), restored.messages.single())
         assertEquals(1, restored.compacted)
+    }
+
+    @Test fun legacyTranscriptRestoresBothCardsAndKeepsCompletedWritesReadOnly() {
+        // 旧版 JSONObject 输出的嵌套对象和缺省字段。固定样本不经过新快照编码器。
+        val row = SessionInfo(title = "旧对话", period = "2026-10")
+        val audit = RuleChangeAuditModel(summary = "整理映射", operationsJson = "[]", beforeJson = "[]", afterJson = "[]")
+        val id = drive { db.ruleChangeAuditDao().insert(audit) }
+        folder.mkdirs()
+        folder.resolve("index.json").writeText("""[{"id":"${row.id}","title":"旧对话","period":"2026-10"}]""")
+        folder.resolve("${row.id}.json").writeText("""
+            {
+              "messages":[
+                {"question":"交通\/餐饮","answer":"先检查\n再操作","thinking":"查看明细","body":"请核对",
+                 "plan":{"version":1,"summary":"整理映射","selected":[1],
+                   "auditId":$id,"appliedAt":${audit.appliedAt},"appliedSummary":"仅一项","undone":false,
+                   "changes":[{"id":1,"type":"UPSERT_ASSET_MAP","after":"钱包 → 现金","destructive":false,
+                     "impact":{"hits":3,"changed":2,"samples":[],"categoryChanges":0}}]},
+                 "writePlan":{"version":1,"summary":"新增两笔","ledgerName":"本地","target":"local",
+                   "items":[{"id":0,"action":"add_bill","detail":"公交 2.50"},{"id":1,"action":"add_bill","detail":"午餐 16"}],
+                   "selected":[0,1],"writeStates":[{"id":0,"message":"已保存","done":true,"undone":false,"retryable":false}]}},
+                {"question":"还在生成","answer":null}
+              ],"summary":"上一次摘要","compacted":1,"analysis":"当月收支","tokens":512
+            }
+        """.trimIndent())
+        val session = drive { AgentSessions.access { read(list().single()) } }
+        assertEquals(row, session.info)
+        assertEquals(1, session.compacted)
+        assertEquals("上一次摘要", session.summary)
+        assertEquals("当月收支", session.analysis)
+        assertEquals(512, session.tokens)
+        assertNull(session.messages.last().answer)
+        val turn = ChatTurn(session.messages.first().question)
+        drive { turn.restore(session.messages.first()) }
+        assertEquals("交通/餐饮", turn.question)
+        assertEquals("先检查\n再操作", turn.pair!!.answer)
+        assertEquals("请核对", turn.text)
+        assertEquals("查看明细", turn.thinking)
+        val rule = checkNotNull(turn.ruleCard)
+        assertEquals(setOf(1), rule.selected)
+        assertEquals(id, rule.applied!!.auditId)
+        assertEquals("仅一项", rule.appliedSummary)
+        assertFalse(rule.editable)
+        assertFalse(rule.undone)
+        val writes = checkNotNull(turn.writeCard)
+        assertEquals(setOf(1), writes.selected)
+        assertTrue(writes.states.getValue(0).done)
+        assertFalse(writes.states.getValue(0).canUndo)
+        assertFalse(writes.selectable(0))
+        assertTrue(writes.selectable(1))
+
+        val snapshot = turn.snapshot()
+        val saved = drive {
+            db.ruleChangeAuditDao().markUndone(id)
+            AgentSessions.access {
+                save(session.copy(messages = listOf(snapshot())))
+                read(row).messages.single()
+            }
+        }
+        val current = ChatTurn(saved.question)
+        drive { current.restore(saved) }
+        assertTrue(current.ruleCard!!.undone)
+        assertEquals(writes.states, current.writeCard!!.states)
+        assertEquals(setOf(1), current.writeCard!!.selected)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun unreadableRuleOnlyDisablesThatCardAndRetainsTheWriteReceipt() {
+        val row = SessionInfo(title = "旧对话")
+        folder.mkdirs()
+        folder.resolve("${row.id}.json").writeText("""
+            {"messages":[{"question":"处理账单","answer":"核对完成","plan":{"version":0},
+               "writePlan":{"version":1,"summary":"新增","ledgerName":"本地","target":"local",
+                   "items":[{"id":0,"action":"add_bill","detail":"午餐 16"}],"selected":[],
+                   "writeStates":[{"id":0,"message":"已撤销","done":true,"undone":true,"retryable":false}]}},
+                {"question":"继续","answer":"已核对"}]}
+        """.trimIndent())
+        val session = drive { AgentSessions.access { read(row) } }
+        val turn = ChatTurn(session.messages.first().question)
+        drive { turn.restore(session.messages.first()) }
+        assertEquals("核对完成", turn.text)
+        assertNotNull(turn.error)
+        assertNull(turn.ruleCard)
+        assertTrue(turn.writeCard!!.states.getValue(0).undone)
+        assertFalse(turn.writeCard!!.selectable(0))
+        assertEquals("已核对", session.messages.last().answer)
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun unfinishedTurnAndOrphanedAtomicWriteDoNotReplaceLastCompleteReply() {

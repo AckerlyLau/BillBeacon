@@ -53,23 +53,25 @@ class BookAndTagTest : CoreTestBase() {
 
     @Test fun tagNameUniqueness() = runBlocking<Unit> {
         val tag = TagModel().apply { name = "出差"; group = "g" }
-        val id = TagAPI.put(tag)["data"].asLong
-        assertEquals(400, TagAPI.put(tag)["code"].asInt)
+        val id = (TagAPI.put(tag) as TagAPI.SaveResult.Saved).id
+        assertEquals(TagAPI.SaveResult.NameTaken, TagAPI.put(tag))
         assertFalse(TagAPI.checkNameAvailable("出差"))
         assertTrue(TagAPI.checkNameAvailable("出差", id))
-        TagAPI.put(TagModel().apply { this.id = id; name = "报销" })
+        assertEquals(TagAPI.SaveResult.Saved(id), TagAPI.put(TagModel().apply { this.id = id; name = "报销" }))
         assertEquals("报销", TagAPI.getById(id)!!.name)
         assertEquals(1, TagAPI.count())
         TagAPI.remove(id)
+        assertEquals(TagAPI.SaveResult.Failed, TagAPI.put(TagModel().apply { this.id = id; name = "已删除" }))
         assertEquals(0, TagAPI.count())
     }
 
     @Test fun batchPagingAndSearch() = runBlocking<Unit> {
-        assertEquals(400, TagAPI.batchInsert(emptyList())["code"].asInt)
+        assertNull(TagAPI.batchInsert(emptyList()))
         val tags = (1..15).map { TagModel().apply { id = it.toLong(); name = "标签$it" } }
-        val result = TagAPI.batchInsert(tags, "x")
-        assertEquals(15, result["count"].asInt)
-        assertEquals(15, result["insertedIds"].asJsonArray.size())
+        val inserted = requireNotNull(TagAPI.batchInsert(tags, "x"))
+        assertEquals(15, inserted.size)
+        assertEquals(TagAPI.all().map { it.id }.toSet(), inserted.toSet())
+        assertEquals(emptyList<Long>(), TagAPI.batchInsert(tags))
         assertEquals("x", SettingAPI.get(Setting.HASH_TAG, ""))
         assertEquals(15, TagAPI.list(1, 0).size)
         assertEquals(10, TagAPI.list(1, 10).size)

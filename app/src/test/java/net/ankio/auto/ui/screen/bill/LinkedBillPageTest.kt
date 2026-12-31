@@ -115,7 +115,13 @@ class LinkedBillPageTest : AppServerTestBase() {
     }
 
     @Test fun linkedBillUsesLiveRemoteDataAndEditsOnlyTheRemoteBill() {
-        ledger.rows = """[{"id":"remote1","type":"expense","amount":47,"time":${row.time},"tags":["current"],"category":"new"}]"""
+        PrefManager.featureAssetManage = true
+        PrefManager.rememberCategory = true
+        PrefManager.autoAssetMapping = true
+        row.shopName = "示例早餐铺"
+        row.rawAccountNameFrom = "识别卡号"
+        drive { db.billInfoDao().update(row) }
+        ledger.rows = """[{"id":"remote1","type":"expense","amount":47,"time":${row.time},"tags":["current"],"category":"new","account":"储蓄卡"}]"""
         page()
         compose.onNode(remoteRow).performClick()
         await { compose.onAllNodesWithTag(BillEditorTags.SAVE).fetchSemanticsNodes().isNotEmpty() }
@@ -129,7 +135,10 @@ class LinkedBillPageTest : AppServerTestBase() {
         assertFalse(args.has("amount"))
         assertEquals(47.0, drive { db.externalBillDao().find("yimu_mcp", "remote1")!!.money }, 0.0)
         assertEquals("updated", args["remark"].asString)
+        assertFalse(args.has("tags") || args.has("category") || args.has("account"))
         assertEquals(row, drive { BillAPI.get(row.id) })
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() && AssetsMapAPI.getByName(row.rawAccountNameFrom) == null })
+        assertTrue(PrefManager.rememberCategory && PrefManager.autoAssetMapping)
     }
 
     @Test fun changingEndpointInvalidatesAnOpenEditorWithoutAddressingTheNewServer() {

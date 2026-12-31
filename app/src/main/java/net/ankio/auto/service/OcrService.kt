@@ -2,13 +2,9 @@ package net.ankio.auto.service
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.VibrationEffect
 import android.os.VibratorManager
-import android.util.Base64
 import androidx.annotation.MainThread
-import androidx.core.graphics.scale
 import androidx.lifecycle.lifecycleScope
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import kotlinx.coroutines.Dispatchers
@@ -19,9 +15,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.http.api.JsAPI
-import net.ankio.auto.service.OcrService.Companion.OCR_MAX_SHORT_EDGE
 import net.ankio.auto.service.api.ICoreService
 import net.ankio.auto.service.api.IService
+import net.ankio.auto.service.ocr.OcrCapturePipeline
 import net.ankio.auto.service.ocr.OcrTools
 import net.ankio.auto.service.ocr.OcrViews
 import net.ankio.auto.service.ocr.PageSignatureManager
@@ -42,7 +38,6 @@ import org.ezbook.server.intent.IntentType
 import org.ezbook.server.models.BillResultModel
 import org.ezbook.server.models.ResultModel
 import org.ezbook.server.tools.runCatchingExceptCancel
-import java.io.File
 
 /**
  * OCR 服务：截取屏幕并完成 OCR / AI 分析。
@@ -195,7 +190,7 @@ class OcrService : ICoreService() {
             val activity = SelectToSpeakService.topActivity.orEmpty()
             val (useVision, data) = withContext(Dispatchers.IO) {
                 val vision = visionEnabled()
-                vision to performOcrCapture(vision, manual, packageName, reservation)
+                vision to OcrCapturePipeline(ctx, processor, ocrView).capture(vision, manual, packageName, reservation)
             }
             if (data == null) return false
             if (!useVision && (!AnalysisUtils.inWhitelist(data) || AnalysisUtils.inBlackList(data))) {
@@ -238,84 +233,6 @@ class OcrService : ICoreService() {
         ocrView.showError(ctx, message ?: ctx.getString(R.string.ocr_no_bill), manual)
     }
 
-    private suspend fun performOcrCapture(
-        useVision: Boolean, manual: Boolean, packageName: String, reservation: Long,
-    ): String? {
-        val ctx = captureContext
-        val file = File.createTempFile("ocr-", ".png", ctx.externalCacheDir ?: ctx.cacheDir)
-        var current: Bitmap? = null
-        fun own(bitmap: Bitmap): Bitmap {
-            if (current !== bitmap) current?.recycle()
-            current = bitmap
-            return bitmap
-        }
-        var error = R.string.ocr_screenshot_failed
-        try {
-            return runCatchingExceptCancel {
-                val service = SelectToSpeakService.instance
-                val before = if (manual) null else service?.captureWindow(packageName, reservation)
-                    ?: return@runCatchingExceptCancel null
-                check(OcrTools.takeScreenshot(file))
-                if (!manual && before != service?.captureWindow(packageName, reservation)) {
-                    return@runCatchingExceptCancel null
-                }
-                error = R.string.ocr_error_capture_failed
-                withContext(Dispatchers.Main) {
-                    ocrView.show(ctx, ctx.getString(R.string.ocr_status_processing_screenshot))
-                }
-                val decoded = own(checkNotNull(BitmapFactory.decodeFile(file.absolutePath)))
-                val cropped = own(cropScreenshotTop(decoded))
-                val scaledBitmap = own(scaleDownForOcr(cropped))
-                if (useVision) return@runCatchingExceptCancel "data:image/jpeg;base64,${bitmapToBase64(scaledBitmap)}"
-                error = R.string.ocr_error_ocr_failed
-                withContext(Dispatchers.Main) { ocrView.show(ctx, ctx.getString(R.string.ocr_status_recognizing)) }
-                ocrProcessor.attach(ctx)
-                val text = ocrProcessor.startProcess(scaledBitmap)
-                error = R.string.ocr_error_empty_result
-                check(text.isNotBlank())
-                text
-            }.onFailure {
-                Logger.w("OCR capture/recognition failed: ${it.javaClass.simpleName}")
-                withContext(Dispatchers.Main) { ocrView.showError(ctx, ctx.getString(error), manual) }
-            }.getOrNull()
-        } finally {
-            current?.recycle()
-            file.delete()
-        }
-    }
-
-    private fun scaleDownForOcr(source: Bitmap): Bitmap {
-        val shortSide = minOf(source.width, source.height)
-        if (shortSide <= OCR_MAX_SHORT_EDGE) return source
-
-        val scale = OCR_MAX_SHORT_EDGE.toFloat() / shortSide
-        val newW = (source.width * scale).toInt()
-        val newH = (source.height * scale).toInt()
-        return source.scale(newW, newH)
-    }
-
-    /**
-     * 将 Bitmap 压缩为 JPEG 并编码为 Base64
-     * @param bitmap 位图（不回收，调用方负责）
-     * @return Base64 字符串
-     */
-    private fun bitmapToBase64(bitmap: Bitmap): String {
-        val stream = java.io.ByteArrayOutputStream()
-        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 60, stream))
-        return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-    }
-
-    /**
-     * 裁剪截图顶部区域，移除系统导航栏与状态栏。
-     * @param source 原始截图
-     * @return 去掉顶部导航栏后的位图
-     */
-    private fun cropScreenshotTop(source: Bitmap): Bitmap {
-        val cropHeight = DisplayUtils.getStatusBarHeight(captureContext)
-        if (cropHeight <= 0) return source
-        if (source.height <= cropHeight) return source
-        return Bitmap.createBitmap(source, 0, cropHeight, source.width, source.height - cropHeight)
-    }
     /**
      * 将识别结果交给 JS 引擎做规则/AI 识别。
      * 开启视觉识别时传 image，body 为 data:image/xxx;base64,xxx，核心据此识别为图片。
@@ -394,18 +311,6 @@ class OcrService : ICoreService() {
         /**
          * 启动权限设置页面
          */
-        override fun startPermissionActivity(context: Context) {
-
-        }
-
-        /**
-         * OCR 识别时图片短边最大值（px）。
-         * 720px 对文字识别足够清晰，像素量比 1440p 减少约 75%，OCR 速度显著提升。
-         */
-        private const val OCR_MAX_SHORT_EDGE = 720
-
+        override fun startPermissionActivity(context: Context) = Unit
     }
 }
-
-
-

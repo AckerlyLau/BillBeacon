@@ -13,11 +13,6 @@ import org.ezbook.server.ledger.yimu.tags
 import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.tools.DataConvert
 
-internal const val RAW_DATA = "search_raw_data"
-internal const val RECOGNITION_RULES = "search_recognition_rules"
-internal const val CAPTURE_CONFIG = "get_capture_config"
-internal const val BUFFER_PENDING = "search_buffer_pending"
-
 /** 只返回显式选择的字段，禁止把脚本、截图、复核原始快照或无关设置序列化给模型。 */
 internal class CaptureReads(private val db: AppDatabase, private val privacy: AgentPrivacy) {
     suspend fun read(name: String, args: JsonObject): String {
@@ -25,7 +20,7 @@ internal class CaptureReads(private val db: AppDatabase, private val privacy: Ag
             args.fields()
             val result = JsonObject()
             for (key in CaptureKey.entries) {
-                val raw = key.row(db).mapName
+                val raw = key.row(db).value
                 if (key == CaptureKey.NOTE) result.addProperty(key.field, privacy.captureText(raw))
                 else result.add(key.field, json.toJsonTree(privacy.tags(raw.csvEntries()).map { privacy.captureText(it, 255) }))
             }

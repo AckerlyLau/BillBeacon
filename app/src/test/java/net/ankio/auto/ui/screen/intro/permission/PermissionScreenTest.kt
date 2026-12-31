@@ -11,7 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import net.ankio.auto.R
 import net.ankio.theme.AppSettings
 import net.ankio.theme.AutoTheme
-import net.ankio.theme.ColorMode
+import net.ankio.theme.ThemeMode
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,7 +31,7 @@ class PermissionScreenTest {
             PermItem(mutableStateOf(false), Icons.Filled.Notifications, R.string.auth_title, R.string.auth_subtitle, isRequired = false),
         )
         compose.setContent {
-            AutoTheme(AppSettings(ColorMode.LIGHT, 0)) {
+            AutoTheme(AppSettings(ThemeMode.LIGHT, 0)) {
                 PermissionScreenContent(perms, -1, {}, {}, {}, {})
             }
         }

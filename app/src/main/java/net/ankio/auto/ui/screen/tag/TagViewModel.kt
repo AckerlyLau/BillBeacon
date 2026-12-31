@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.tools.runCatchingExceptCancel
 import net.ankio.auto.R
+import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.TagAPI
 import net.ankio.auto.ui.utils.TagUtils
 import org.ezbook.server.db.model.TagModel
@@ -42,10 +43,8 @@ interface TagRepository {
         override suspend fun all() = TagAPI.all()
         override suspend fun remove(id: Long) { TagAPI.remove(id) }
         override suspend fun defaults() = TagUtils.setDefaultTags()
-        override suspend fun batchInsert(tags: List<TagModel>): String? {
-            val r = TagAPI.batchInsert(tags)
-            return if (r.get("code").asInt == 200) null else r.get("msg").asString
-        }
+        override suspend fun batchInsert(tags: List<TagModel>): String? =
+            if (TagAPI.batchInsert(tags) == null) autoApp.getString(R.string.restore_default_tags_failed) else null
     }
 }
 

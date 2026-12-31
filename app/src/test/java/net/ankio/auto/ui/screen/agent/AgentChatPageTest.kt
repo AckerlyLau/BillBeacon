@@ -29,7 +29,7 @@ import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
 import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.AiAssistantChatPage
-import net.ankio.auto.ui.page.settings.AgentSettings
+import net.ankio.auto.ai.AgentSettings
 import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.ui.screen.common.BackTopBarTags
@@ -1463,6 +1463,39 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(before, drive { AgentSessions.access { list() } })
     }
 
+    @Test fun callbacksFromAnotherSessionCannotChangeSelectionOrExecuteTheOldCard() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val page = open()
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())["ai_tab", AgentChatViewModel::class.java] }
+        proposeWrites(addBill)
+        waitUntil { vm.canManageSessions }
+        val source = vm.active
+        val stale = vm.turns.single()
+        assertEquals(setOf(0), stale.writeCard!!.selected)
+        compose.runOnIdle { vm.newSession() }
+        waitUntil { vm.canManageSessions && vm.active.id != source.id }
+        compose.runOnIdle {
+            vm.selectWrites(stale, emptySet())
+            vm.executeWrites(stale)
+        }
+        assertEquals(setOf(0), stale.writeCard!!.selected)
+        assertTrue(vm.turns.isEmpty())
+        assertTrue(drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty() })
+        compose.runOnIdle { vm.selectSession(source) }
+        waitUntil { enabled("agent:write:execute") && vm.canManageSessions }
+        compose.onNodeWithTag("agent:write:select:0").assertIsOn()
+        click("agent:write:execute")
+        waitUntil { vm.canManageSessions && exists("agent:write:status:0") }
+        val restored = vm.turns.single()
+        compose.runOnIdle {
+            vm.selectWrites(restored, setOf(0))
+            vm.executeWrites(restored)
+        }
+        assertTrue(restored.writeCard!!.selected.isEmpty())
+        assertEquals("示例新增", drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).single().remark })
+        assertEquals(1, license.requestCount)
+    }
+
     @Test fun unavailableSessionStoreStopsBatchUntilReceiptCanBeSaved() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
         val page = open()
@@ -1478,8 +1511,8 @@ class AgentChatPageTest : AppServerTestBase() {
             waitUntil { vm.sessionError && !vm.saving }
             assertEquals(app.getString(R.string.agent_receipt_save_failed), ShadowToast.getTextOfLatestToast())
             assertEquals("示例新增", rows().single().remark)
-            assertTrue(vm.turns.single().writeStates.getValue(0).done)
-            assertEquals(setOf(1), vm.turns.single().writeSelected)
+            assertTrue(vm.turns.single().writeCard!!.states.getValue(0).done)
+            assertEquals(setOf(1), vm.turns.single().writeCard!!.selected)
             compose.runOnIdle { vm.newSession() }
             waitUntil { !vm.loadingSession }
             assertEquals(1, vm.turns.size)
@@ -1492,8 +1525,8 @@ class AgentChatPageTest : AppServerTestBase() {
         val saved = drive { AgentSessions.access { read(list().single()) } }
         val restored = ChatTurn(saved.messages.single().question)
         drive { restored.restore(saved.messages.single()) }
-        assertEquals(2, restored.writeStates.values.count { it.done })
-        assertTrue(restored.writeSelected.isEmpty())
+        assertEquals(2, restored.writeCard!!.states.values.count { it.done })
+        assertTrue(restored.writeCard!!.selected.isEmpty())
     }
 
     @Test fun savingALedgerWriteAllowsOpeningButLocksSessionActions() {
@@ -1520,8 +1553,8 @@ class AgentChatPageTest : AppServerTestBase() {
         val saved = drive { AgentSessions.access { read(original) } }
         val restored = ChatTurn(saved.messages.single().question)
         drive { restored.restore(saved.messages.single()) }
-        assertTrue(restored.writeStates.getValue(0).done)
-        assertTrue(restored.writeSelected.isEmpty())
+        assertTrue(restored.writeCard!!.states.getValue(0).done)
+        assertTrue(restored.writeCard!!.selected.isEmpty())
         assertTrue(drive { AgentSessions.access { read(vm.active).messages.isEmpty() } })
     }
 
@@ -1722,12 +1755,12 @@ class AgentChatPageTest : AppServerTestBase() {
         val audit = drive { db.ruleChangeAuditDao().list().single() }
         assertEquals("银联", drive { db.assetsMapDao().list().single().name })
         val applied = restart().turns.single()
-        assertEquals(audit.id, applied.applied?.auditId)
+        assertEquals(audit.id, applied.ruleCard!!.applied?.auditId)
         compose.onNodeWithTag("agent:apply").assertDoesNotExist()
         compose.onNodeWithTag("agent:undo").assertIsEnabled()
         // 另一界面通过历史记录撤销，本会话仍保存「已应用」的旧值。
         drive { org.ezbook.server.agent.RuleChangeExecutor().rollback(audit.id) }
-        assertTrue(restart().turns.single().undone)
+        assertTrue(restart().turns.single().ruleCard!!.undone)
         compose.onNodeWithTag("agent:undone").assertExists()
         compose.onNodeWithTag("agent:undo").assertDoesNotExist()
         assertEquals(1, license.requestCount)
@@ -1799,7 +1832,7 @@ class AgentChatPageTest : AppServerTestBase() {
         waitUntil { enabled("agent:write:undo:1") && vm.canManageSessions }
         val rows = drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) }
         assertEquals("示例新增", rows.single().remark)
-        assertEquals(2, restart().turns.single().writeStates.values.count { it.done })
+        assertEquals(2, restart().turns.single().writeCard!!.states.values.count { it.done })
         compose.onNodeWithTag("agent:write:execute").assertDoesNotExist()
         assertEquals(3, license.requestCount)
     }
@@ -1816,7 +1849,7 @@ class AgentChatPageTest : AppServerTestBase() {
         drive { db.billInfoDao().update(changed) }
         click("agent:write:execute")
         waitUntil { exists("agent:write:status:1") && vm.canManageSessions }
-        assertFalse(vm.turns.single().writeStates.getValue(1).done)
+        assertFalse(vm.turns.single().writeCard!!.states.getValue(1).done)
         assertEquals(changed, drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).single() })
     }
 
