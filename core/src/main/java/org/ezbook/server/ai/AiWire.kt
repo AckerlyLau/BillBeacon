@@ -89,7 +89,7 @@ internal object AiWire {
             } catch (e: AiFailure) {
                 if (e.code != "stream_options" || reply.hasOutput || payload.remove("stream_options") == null) {
                     if (cacheId != null && e.code !in setOf("tools_unsupported", "context_overflow")) {
-                        ServerLog.w("AI chat: ${e.message}")
+                        ServerLog.w("AI chat: code=${e.code} ${e.message}")
                     }
                     throw e
                 }
@@ -142,7 +142,9 @@ internal object AiWire {
             val frames = JsonStreamParser(data.toString())
             data.clear()
             while (frames.hasNext()) {
-                val frame = frames.next().asJsonObject
+                val element = frames.next()
+                if (!element.isJsonObject) continue
+                val frame = element.asJsonObject
                 if (type.isNotBlank() && !frame.has("type")) frame.addProperty("type", type)
                 reply.frame(frame, emit)
             }

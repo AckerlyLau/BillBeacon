@@ -32,8 +32,8 @@ data class LedgerSyncOptions(
     val billFlagNotCount: Boolean = false,
     val billFlagNotBudget: Boolean = false,
     val showSuccessPopup: Boolean = false,
-    val bookCount: () -> Int = { 1 },
-    val isCreditAccount: (String) -> Boolean = { false },
+    val bookCount: suspend () -> Int = { 1 },
+    val isCreditAccount: suspend (String) -> Boolean = { false },
     /** 异步等待后、发出实际写入前，由宿主核对本地原始账单是否仍有效。 */
     val isCurrent: (suspend () -> Boolean)? = null,
     /** 写入关联前核对原始字段，包括发送前按用户偏好移除的账户。 */

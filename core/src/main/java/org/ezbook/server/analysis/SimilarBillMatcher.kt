@@ -2,6 +2,8 @@ package org.ezbook.server.analysis
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ezbook.server.ai.AiRuntime
+import org.ezbook.server.ai.activeAiTarget
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
@@ -11,7 +13,6 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ai.tools.safeCategoryField
-import org.ezbook.server.settings.SettingUtils
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -96,8 +97,9 @@ internal suspend fun classifyWithHistory(
     localCategory: String = "", yimuCategory: String = "", extra: List<String> = emptyList(),
 ): CategoryTrace = withContext(Dispatchers.Default) {
     val direction = CategoryTool.categoryType(bill.type) ?: return@withContext CategoryTrace()
-    val key = SettingUtils.apiKey("")
-    fun safe(value: String) = safeCategoryField(value, key)
+    val target = activeAiTarget()
+    val secrets = AiRuntime.registeredSecrets() + target.key
+    fun safe(value: String) = safeCategoryField(value, secrets)
     val originalCategory = listOfNotNull(original?.category, original?.subCategory)
         .filter(String::isNotBlank).joinToString(" - ", transform = ::safe)
     val current = CategorySample(bill.time, bill.money, bill.bookName, originalCategory, bill.shopName,
@@ -109,7 +111,7 @@ internal suspend fun classifyWithHistory(
         includeYiMu = endpoint != null, endpointChangedAt = endpoint ?: 0L,
     )
     val similar = SimilarBillMatcher.top(current, rows, extra, ::safe)
-    val model = safe(SettingUtils.apiModel("").ifBlank { SettingUtils.apiProvider() })
+    val model = safe(target.model.ifBlank { target.profile.name.ifBlank { target.protocol.id } })
     val reply = tool.classify(SimilarBillMatcher.details(current, extra, ::safe), safe(bill.app), dataType, categories,
         similar.map { listOf(it.dateTime, it.amount, it.book, it.detail, it.channel, it.category).joinToString(" | ") },
         originalCategory, localCategory, yimuCategory)

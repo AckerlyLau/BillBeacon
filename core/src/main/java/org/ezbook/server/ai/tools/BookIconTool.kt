@@ -14,7 +14,7 @@ object BookIconTool {
 
     suspend fun suggest(name: String): List<BookIconCatalog.Entry> {
         require(name.isNotBlank())
-        val book = JsonObject().apply { addProperty("name", safeCategoryField(name, "")) }
+        val book = JsonObject().apply { addProperty("name", safeCategoryField(name)) }
         return icons.request(book)
     }
 

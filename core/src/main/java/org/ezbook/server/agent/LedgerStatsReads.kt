@@ -10,7 +10,7 @@ import org.ezbook.server.ledger.yimu.DetailPage
 import org.ezbook.server.ledger.yimu.Overview
 import org.ezbook.server.ledger.yimu.Stat
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
-import org.ezbook.server.ledger.yimu.minute
+import org.ezbook.server.tools.minute
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeParseException

@@ -20,7 +20,7 @@ object AssetIconTool {
     internal fun safeName(value: String): String {
         if (imageOrUrl.containsMatchIn(value)) return "***"
         val sanitized = redactSensitiveFields(value, diagnostics = false, registered = AiRuntime.registeredSecrets())
-        return safeCategoryField(sanitized, "").take(80)
+        return safeCategoryField(sanitized).take(80)
     }
 
     suspend fun suggest(name: String, type: AssetsType): List<AssetIconCatalog.Entry> {

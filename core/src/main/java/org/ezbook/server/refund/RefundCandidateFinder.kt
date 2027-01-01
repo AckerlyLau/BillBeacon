@@ -8,7 +8,7 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
-import org.ezbook.server.ledger.yimu.localDate
+import org.ezbook.server.tools.localDate
 import org.ezbook.server.ledger.yimu.mergeRemote
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel

@@ -64,7 +64,7 @@ class QianJiAdapter : ExternalLedger {
     }
 
     /** 构建钱迹 addbill URI（纯逻辑，便于测试）；负手续费时会把手续费并入 money，与原逻辑一致 */
-    internal fun buildSyncUri(billInfoModel: BillInfoModel, qjType: Int, o: LedgerSyncOptions): StringBuilder {
+    internal suspend fun buildSyncUri(billInfoModel: BillInfoModel, qjType: Int, o: LedgerSyncOptions): StringBuilder {
         // 1) 映射账单类型到钱迹类型编码
 
         // 2) 必填参数：type、money
@@ -171,9 +171,9 @@ class QianJiAdapter : ExternalLedger {
     }
 
     /** 仅使用钱迹公开协议支持的类型编码。 */
-    internal fun toQianJiType(
+    internal suspend fun toQianJiType(
         billInfoModel: BillInfoModel,
-        isCredit: (String) -> Boolean = { false },
+        isCredit: suspend (String) -> Boolean = { false },
     ): Int = when (billInfoModel.type) {
         BillType.Expend, BillType.ExpendLending, BillType.ExpendRepayment -> 0
         BillType.Income, BillType.IncomeReimbursement, BillType.IncomeLending,

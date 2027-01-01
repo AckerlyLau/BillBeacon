@@ -17,6 +17,8 @@ package org.ezbook.server.ai.tools
 
 import org.ezbook.server.ai.AiFailure
 import org.ezbook.server.ai.AiManager
+import org.ezbook.server.ai.AiRuntime
+import org.ezbook.server.ai.activeAiTarget
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.AppDatabase
@@ -34,8 +36,8 @@ private val cardNumber = Regex(LONG_NUMBER)
 
 private val newline = Regex("[\r\n]+")
 
-internal fun safeCategoryField(value: String, key: String): String =
-    cardNumber.replace(redactSensitiveFields(value, diagnostics = false, registered = listOf(key)), "***")
+internal fun safeCategoryField(value: String, secrets: Collection<String> = AiRuntime.registeredSecrets()): String =
+    cardNumber.replace(redactSensitiveFields(value, diagnostics = false, registered = secrets), "***")
         .replace(newline, " ").trim()
 
 class CategoryTool(private val db: AppDatabase = Db.get()) {
@@ -76,10 +78,10 @@ class CategoryTool(private val db: AppDatabase = Db.get()) {
         val prompt = SettingUtils.aiCategoryRecognitionPrompt()
         // 记录分类候选规模
         ServerLog.d("分类候选统计：total=${categoryPaths.size}")
-        val key = SettingUtils.apiKey("")
+        val secrets = AiRuntime.registeredSecrets() + activeAiTarget().key
         val user = PromptInputs.category(
-            data, app, dataType, history, originalCategory, categoryPaths.map { safeCategoryField(it, key) },
-            safeCategoryField(localCategory, key), safeCategoryField(yimuCategory, key),
+            data, app, dataType, history, originalCategory, categoryPaths.map { safeCategoryField(it, secrets) },
+            safeCategoryField(localCategory, secrets), safeCategoryField(yimuCategory, secrets),
         )
 
         // 调用 AI 进行分类选择

@@ -6,7 +6,7 @@ package org.ezbook.server.agent
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import org.ezbook.server.ledger.yimu.fingerprint
+import org.ezbook.server.tools.fingerprint
 
 /**
  * 会话 v1 的确认指纹覆盖审计快照的 JSON 字段顺序和默认值。仅在落盘或计算指纹时

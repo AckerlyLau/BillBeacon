@@ -17,9 +17,11 @@ import org.ezbook.server.log.ServerLog
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.runCatchingExceptCancel
+import org.ezbook.server.tools.startMillis
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneId
+import org.ezbook.server.tools.fingerprint
+import org.ezbook.server.tools.localDate
 
 /** 仅远端主键可用于编辑。localBillId 只用于检索识别来源，展示 ID 始终为负。 */
 data class RemoteBillRef(
@@ -270,8 +272,6 @@ class YiMuLedgerReader private constructor(
         val kind = (error as? McpException)?.kind?.name ?: "UNAVAILABLE"
         ServerLog.w("YiMuLedgerReader operation=$operation degraded=true kind=$kind")
     }
-
-    private fun LocalDate.startMillis() = atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     private fun BillInfoModel.matches(keyword: String, location: String = "") = keyword.isEmpty() ||
         listOf(remark, location, cateName, shopName, shopItem, tags, accountNameFrom, accountNameTo, bookName)

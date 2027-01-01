@@ -15,6 +15,8 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
+import org.ezbook.server.tools.fingerprint
+import org.ezbook.server.tools.parseTime
 
 /** 请求、协议校验和响应转换。端点有效性由宿主提供，传输层不读写本地镜像。 */
 open class YiMuRpcClient(

@@ -5,6 +5,8 @@
 package org.ezbook.server.tools
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -22,4 +24,22 @@ enum class LedgerTime(pattern: String) {
 
     fun format(epochMillis: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String =
         formatter.format(Instant.ofEpochMilli(epochMillis).atZone(zone))
+}
+
+internal fun minute(time: Long): String = LedgerTime.MINUTE.format(time)
+
+internal fun localDate(millis: Long): LocalDate =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+internal fun LocalDate.startMillis(zone: ZoneId = ZoneId.systemDefault()): Long =
+    atStartOfDay(zone).toInstant().toEpochMilli()
+
+internal fun parseTime(value: String): Long? {
+    value.toLongOrNull()?.let { return if (it in 1_000_000_000..9_999_999_999) it * 1000 else it }
+    val text = value.trim().replace(' ', 'T')
+    val zone = ZoneId.systemDefault()
+    return runCatching {
+        if ('T' in text) LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        else LocalDate.parse(text).atStartOfDay(zone).toInstant().toEpochMilli()
+    }.getOrNull()
 }

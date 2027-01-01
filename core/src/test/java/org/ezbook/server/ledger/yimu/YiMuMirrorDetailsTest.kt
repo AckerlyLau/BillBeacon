@@ -16,6 +16,7 @@ import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
+import org.ezbook.server.tools.parseTime
 
 class YiMuMirrorDetailsTest : CoreTestBase() {
     private val time = parseTime("2026-06-02 08:00")!!

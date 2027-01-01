@@ -25,7 +25,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -363,12 +362,10 @@ object AppAdapterManager {
         } else null,
     )
 
-    fun isCreditAccount(accountName: String): Boolean = runBlocking {
+    suspend fun isCreditAccount(accountName: String): Boolean {
         val asset = AssetsAPI.getByName(accountName)
-        return@runBlocking asset?.type == AssetsType.CREDIT
+        return asset?.type == AssetsType.CREDIT
     }
 
-    fun bookSize(): Int = runBlocking {
-        return@runBlocking BookNameAPI.list().size
-    }
+    suspend fun bookSize(): Int = BookNameAPI.list().size
 }

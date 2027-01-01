@@ -15,6 +15,7 @@ import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.parseTime
 
 class YiMuUriReceiptTest : CoreTestBase() {
     private val time = parseTime("2026-06-02 12:03:10")!!

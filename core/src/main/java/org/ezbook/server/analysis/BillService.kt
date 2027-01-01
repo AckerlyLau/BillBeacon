@@ -20,6 +20,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ezbook.server.ai.activeAiTarget
 import org.ezbook.server.ai.tools.BillTool
 import org.ezbook.server.ai.tools.CategoryTool
 import org.ezbook.server.constant.BillState
@@ -268,8 +269,10 @@ class BillService(
                     ServerLog.d("AI returned no valid bill")
                     null to null
                 } else {
+                    val target = activeAiTarget()
+                    val provider = target.profile.name.ifBlank { target.protocol.id }
                     bill.apply {
-                        ruleName = aiRuleName(SettingUtils.apiProvider(), SettingUtils.apiModel(""))
+                        ruleName = aiRuleName(provider, target.model)
                         state = BillState.Wait2Edit
                         this.app = app
                         ServerLog.d("AI parsed bill")

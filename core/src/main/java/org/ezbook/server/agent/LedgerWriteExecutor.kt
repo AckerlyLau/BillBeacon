@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.Db
 import org.ezbook.server.ledger.mcp.McpException
-import org.ezbook.server.ledger.yimu.fingerprint
+import org.ezbook.server.tools.fingerprint
 import java.util.concurrent.ConcurrentHashMap
 
 class LedgerWriteItem internal constructor(

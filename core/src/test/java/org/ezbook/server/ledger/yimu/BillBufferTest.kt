@@ -23,6 +23,7 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.parseTime
 
 class BillBufferTest : CoreTestBase() {
     private val time = parseTime("2026-06-02 00:03")!!

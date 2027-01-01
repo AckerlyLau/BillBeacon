@@ -9,6 +9,7 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.parseTime
 
 class YiMuWriteLogTest : CoreTestBase() {
     private val input = BillInput("expense", 12.0, parseTime("2026-04-03 08:00")!!, "餐饮")

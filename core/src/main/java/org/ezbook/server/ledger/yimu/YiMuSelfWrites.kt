@@ -5,6 +5,7 @@ import android.os.SystemClock
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import kotlin.math.abs
+import org.ezbook.server.tools.fingerprint
 
 /** URI 没有远端 ID。每次调起只抵消一张在时间、金额、方向上相符的新单。 */
 object YiMuSelfWrites {

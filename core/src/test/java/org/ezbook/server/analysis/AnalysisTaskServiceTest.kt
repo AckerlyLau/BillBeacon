@@ -24,7 +24,7 @@ import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.AnalysisTaskModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-import org.ezbook.server.ledger.yimu.parseTime
+import org.ezbook.server.tools.parseTime
 import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.settings.AiPrompt
 import org.ezbook.server.testing.CoreTestBase

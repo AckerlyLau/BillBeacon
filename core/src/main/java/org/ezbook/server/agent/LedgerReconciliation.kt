@@ -19,7 +19,7 @@ import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.links
 import org.ezbook.server.ledger.yimu.localRow
-import org.ezbook.server.ledger.yimu.minute
+import org.ezbook.server.tools.minute
 import org.ezbook.server.ledger.yimu.originRefunds
 import org.ezbook.server.ledger.yimu.path
 import org.ezbook.server.ledger.yimu.remoteContexts

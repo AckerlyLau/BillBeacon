@@ -10,7 +10,7 @@ import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 
 import org.ezbook.server.ledger.yimu.YiMuMcpClient
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
-import org.ezbook.server.ledger.yimu.parseTime
+import org.ezbook.server.tools.parseTime
 import org.ezbook.server.ledger.yimu.str
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*

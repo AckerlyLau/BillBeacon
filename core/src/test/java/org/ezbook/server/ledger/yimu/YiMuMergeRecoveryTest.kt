@@ -16,6 +16,7 @@ import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.parseTime
 
 class YiMuMergeRecoveryTest : CoreTestBase() {
     @Test fun bufferRetryAfterTagFailureOnlySendsTheOutstandingDelta() = runBlocking<Unit> {

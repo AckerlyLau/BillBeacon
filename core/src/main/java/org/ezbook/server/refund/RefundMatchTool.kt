@@ -3,6 +3,8 @@ package org.ezbook.server.refund
 import androidx.room.withTransaction
 import com.google.gson.JsonParser
 import org.ezbook.server.ai.AiManager
+import org.ezbook.server.ai.AiRuntime
+import org.ezbook.server.ai.activeAiTarget
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -12,7 +14,7 @@ import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.args
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
-import org.ezbook.server.ledger.yimu.minute
+import org.ezbook.server.tools.minute
 import org.ezbook.server.ledger.yimu.sameVersion
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.extractJsonObject
@@ -57,7 +59,7 @@ class RefundMatchTool(private val request: suspend (String, String) -> String = 
         val current = candidates.filter { it.belongsToEndpoint(config.endpointChangedAt) && it.eligible(bill, base) }
         val ai = runCatchingExceptCancel {
             if (current.isEmpty() || !config.refundAiEnabled || !SettingUtils.featureAiAvailable()) return@runCatchingExceptCancel RefundJudgment()
-            val secrets = current.map { it.remoteId } + listOf(config.token, SettingUtils.apiKey(""))
+            val secrets = current.map { it.remoteId } + AiRuntime.registeredSecrets() + listOf(config.token, activeAiTarget().key)
             val answer = parse(request(PROMPT, payload(bill, current, secrets)))
             answer.copy(reason = redact(answer.reason, secrets))
         }.getOrDefault(RefundJudgment())

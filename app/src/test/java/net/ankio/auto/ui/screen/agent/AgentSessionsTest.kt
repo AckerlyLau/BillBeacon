@@ -265,4 +265,50 @@ class AgentSessionsTest : AppServerTestBase() {
             otherDir.deleteRecursively()
         }
     }
+
+    @Test fun failedTurnPersistsThinkingPartialBodyAndSanitizedErrorCodeWithoutJoiningContext() {
+        val failed = ChatTurn("转账能否忽略").apply {
+            thinking = "先核对两笔同账户流水\n再确认是否需要忽略规则"
+            text = "正在整理建议"
+            errorCode = "empty_reasoning"
+            error = net.ankio.auto.ui.screen.intro.ai.AiNotice.from("empty_reasoning")
+        }
+        val unsafeCode = ChatTurn("异常错误码").apply {
+            thinking = "内部推理"
+            errorCode = "raw provider error with spaces"
+            error = net.ankio.auto.ui.screen.intro.ai.AiNotice(net.ankio.auto.R.string.agent_connection_error)
+        }
+        val encodeFailed = failed.snapshot()
+        val encodeUnsafe = unsafeCode.snapshot()
+        val saved = drive {
+            AgentSessions.access {
+                save(ChatSession(SessionInfo(title = "失败回看"), listOf(encodeFailed(), encodeUnsafe())))
+                read(list().single())
+            }
+        }
+        assertEquals("empty_reasoning", saved.messages[0].errorCode)
+        assertNull(saved.messages[1].errorCode)
+        assertFalse("raw provider error" in folder.listFiles()!!.joinToString { it.readText() })
+
+        val reopenedFailed = ChatTurn(saved.messages[0].question)
+        val reopenedUnsafe = ChatTurn(saved.messages[1].question)
+        drive {
+            reopenedFailed.restore(saved.messages[0])
+            reopenedUnsafe.restore(saved.messages[1])
+        }
+        assertNull(reopenedFailed.pair)
+        assertEquals("先核对两笔同账户流水\n再确认是否需要忽略规则", reopenedFailed.thinking)
+        assertEquals("正在整理建议", reopenedFailed.text)
+        assertEquals("empty_reasoning", reopenedFailed.errorCode)
+        assertEquals(
+            net.ankio.auto.ui.screen.intro.ai.AiNotice(net.ankio.auto.R.string.ai_failure_empty_reasoning),
+            reopenedFailed.error,
+        )
+        assertNull(reopenedUnsafe.pair)
+        assertEquals("内部推理", reopenedUnsafe.thinking)
+        assertEquals(
+            net.ankio.auto.ui.screen.intro.ai.AiNotice(net.ankio.auto.R.string.agent_interrupted),
+            reopenedUnsafe.error,
+        )
+    }
 }

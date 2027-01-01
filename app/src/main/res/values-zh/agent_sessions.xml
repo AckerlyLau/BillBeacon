@@ -12,6 +12,7 @@
     <string name="agent_session_confirm">确定删除「%1$s」和其中的全部消息吗？已应用的规则不受影响。</string>
     <string name="agent_session_error">无法读写本机会话，请检查存储空间。</string>
     <string name="agent_interrupted">此轮未完成，未加入后续上下文。</string>
+    <string name="agent_retry">重试</string>
     <string name="agent_analyze_more">用 AI 助手深入分析</string>
     <string name="agent_period_title">%1$s 收支分析</string>
     <string name="agent_period_totals">%1$s\n收入 %2$s %3$s · 支出 %2$s %4$s</string>

@@ -19,6 +19,7 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.minute
 
 class YiMuLinkedBillTest : CoreTestBase() {
     private val bill = BillInfoModel(id = 53, type = BillType.Expend, time = 1700000000000,

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.4.0-50559E?style=flat-square" alt="BillBeacon v1.4.0"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.4.1-50559E?style=flat-square" alt="BillBeacon v1.4.1"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.4.0**　编辑中的账单会保留你改过的字段。一木自动合并前会核对原单，退款收入若未收到回执，可在[缓冲区核实](#外币与退款)后再决定是否重发。
+**v1.4.1**　AI 助手区分「仅思考无输出」与「达到输出上限」，失败或中断后完整保留思考过程与真实原因，重进会话也能直接点击「重试」原地重发。
 
 ## 核心功能
 
@@ -401,11 +401,12 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.4.0**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.9 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.4.0 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.4.1**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.4.0 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.4.1 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **v1.4.0** | 补充退款核实入口，保护一木手改内容和账单编辑草稿，修正规则试跑、批量同步与备份恢复。 |
+| **v1.4.1** | AI 助手细化仅思考/截断诊断、失败轮次保留思考与真实报错，新增原地「重试」按钮，并完成偏好、编辑器与异步回调模块化清理。 |
+| v1.4.0 | 补充退款核实入口，保护一木手改内容和账单编辑草稿，修正规则试跑、批量同步与备份恢复。 |
 | v1.3.9 | 明暗与取色独立设置，统一三类图标搜索，保留旋转前的助手参数草稿，修正 AI 总结的商户频次排行。 |
 | v1.3.8 | 统一设置读取与分类试跑逻辑，缩短多笔记账相互等待的时间，优化一木月度拉取与并发合并。 |
 | v1.3.7 | 修复跨年日期、跨账本分类重置与异币退款问题。加强一木写前核对、OCR 窗口校验与助手回执保存。 |

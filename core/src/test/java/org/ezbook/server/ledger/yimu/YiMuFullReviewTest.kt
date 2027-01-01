@@ -25,6 +25,7 @@ import org.ezbook.server.runtime.CoreRuntime
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.parseTime
 
 class YiMuFullReviewTest : CoreTestBase() {
     @org.junit.Before fun enableCurrentMirror() {

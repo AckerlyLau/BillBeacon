@@ -280,9 +280,9 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
      * - Transfer：默认 type=transfer；目标账户为信用卡时改为 repayment
      * - ExpendRepayment：固定 type=repayment
      */
-    internal fun buildTransferRepaymentUri(
+    internal suspend fun buildTransferRepaymentUri(
         billInfoModel: BillInfoModel,
-        isCredit: (String) -> Boolean = { false },
+        isCredit: suspend (String) -> Boolean = { false },
     ): Uri {
         val type = when {
             billInfoModel.type == BillType.ExpendRepayment -> "repayment"

@@ -36,6 +36,7 @@ data class AiNotice(val message: Int, val status: Int? = null) {
                 "tls" -> R.string.ai_failure_tls
                 "network" -> R.string.ai_failure_network
                 "empty", "response" -> R.string.ai_failure_parse
+                "empty_reasoning" -> R.string.ai_failure_empty_reasoning
                 "redirect" -> R.string.ai_failure_redirect
                 "configuration" -> R.string.ai_failure_config
                 "output_truncated" -> R.string.agent_output_truncated

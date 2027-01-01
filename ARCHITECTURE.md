@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.4.0。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.4.1。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -30,7 +30,7 @@
 
 宿主在启动时通过 `PrefManager.bindSettings()` 注入 [SettingsProvider](core/src/main/java/org/ezbook/server/preferences/SettingsProvider.kt)。核心每次读取普通设置都以宿主当前值为准，未设置时由调用方使用默认值，空串则保留各键定义的含义。核心发起的设置写入也走同一入口。无需在启动、恢复或后台任务中复制一份用户偏好到 Room。独立运行 `:core` 时可注入测试实现，未注入时兼容原设置表。
 
-- [PrefStoreBackend](app/src/main/java/net/ankio/auto/utils/PrefStoreBackend.kt) 用 `PrefKey<T>` 关联键名、类型、缺省值和备份读写。保留历史键名与 v203 备份的类型。
+- [PrefStoreBackend](app/src/main/java/net/ankio/auto/utils/PrefStoreBackend.kt) 用 `PrefKey<T>` 关联键名、类型、缺省值和备份读写。保留历史键名与 v203 备份的类型。[PrefManager](app/src/main/java/net/ankio/auto/utils/PrefManager.kt) 通过接口委托聚合记账、一木、交互、AI 与备份五个领域偏好模块。
 - [DeviceSecretVault](app/src/main/java/net/ankio/auto/utils/DeviceSecretVault.kt) 隔离本机凭据与服务端点。[AiProfileStore](app/src/main/java/net/ankio/auto/utils/AiProfileStore.kt) 管理模型档案、两个用途的选择与旧配置迁移。业务调用仍经 `PrefManager`。
 - Room 的 `SettingModel` 供脚本、摘要哈希、汇率缓存和托管分类等核心状态使用。[数据层说明](core/src/main/java/org/ezbook/server/db/README.md) 列出旧库与备份边界。
 
@@ -152,7 +152,7 @@ flowchart TD
 - [AgentContextManager](core/src/main/java/org/ezbook/server/agent/AgentContextManager.kt) 用模型返回的输入用量校准估算。初始上下文长度 128000，最大输出 8192，压缩阈值 85%。触发线为 `max(1024, (上下文长度 - 输出预留) × 阈值 / 100)`，取整数，初始为 101836。最大输出留空或填 0 时，不强传上限，仍预留 8192 与上下文四分之一中的较小值。
 - 超线时可折叠早期工具结果，并把较早的完整问答归纳成摘要，自动压缩保留最近两轮。上下文超限时每轮至多紧急压缩重试一次。
 - [SessionCoordinator](app/src/main/java/net/ankio/auto/ui/screen/agent/SessionCoordinator.kt) 负责切换会话与持久化。[PlanExecutionController](app/src/main/java/net/ankio/auto/ui/screen/agent/PlanExecutionController.kt) 处理勾选、应用、撤销和历史记录。单条回复的两种卡片各自持有状态，落盘使用同一份会话快照。
-- [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要、分析上下文及脱敏后的折叠内容和确认卡。原生工具一次返回多个调用时，先处理该步，再分别交付规则与账单提案。需要继续请求模型的中间说明移入「思考过程」，最终说明与两类卡片共用一条回复。
+- [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要、分析上下文及脱敏后的折叠内容、确认卡和受白名单校验的失败码。失败或中断的轮次保留思考过程、部分正文与失败码供重进会话后回看或原地重试，且不加入后续上下文。原生工具一次返回多个调用时，先处理该步，再分别交付规则与账单提案。需要继续请求模型的中间说明移入「思考过程」，最终说明与两类卡片共用一条回复。
 - [PlanSnapshots](core/src/main/java/org/ezbook/server/agent/PlanSnapshots.kt) 和会话存储之间直接传递 Gson 的 JSON 对象，保留旧版字段与卡片版本。快照区分只读展示和待验证指令。待应用规则按当前库重新提案并核对指纹，旧值变动时保留只读快照。已应用规则按审计记录核对撤销状态。待执行账单在用户再次确认时复验目标与原单，已执行回执不能重放。会话文件不保存可执行脚本、数据库实体或账单撤销凭据。
 
 ## 工具与写入确认

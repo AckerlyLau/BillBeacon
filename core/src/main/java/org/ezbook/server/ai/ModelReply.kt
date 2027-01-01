@@ -106,9 +106,11 @@ internal class ModelReply(private val thinking: Boolean) {
 
     private fun chat(frame: JsonObject, emit: (ModelDelta) -> Unit) {
         frame.list("choices").firstOrNull().objectOrNull()?.let { choice ->
-            if (choice.str("finish_reason") == "length") truncated = true
-            val row = choice["delta"].objectOrNull() ?: choice["message"].objectOrNull() ?: return@let
-            reasoning(row.str("reasoning_content").ifBlank { row.str("reasoning") }, emit)
+            if (choice.str("finish_reason") in setOf("length", "max_tokens")) truncated = true
+            val row = choice["delta"].objectOrNull()?.takeIf { it.size() > 0 }
+                ?: choice["message"].objectOrNull()
+                ?: return@let
+            reasoning(row.str("reasoning_content").ifEmpty { row.str("reasoning") }, emit)
             accept(row.str("content"), emit)
             row.list("tool_calls").forEachIndexed { index, element ->
                 val call = element.objectOrNull() ?: return@forEachIndexed
@@ -300,9 +302,11 @@ internal class ModelReply(private val thinking: Boolean) {
 
     fun finish(emit: (ModelDelta) -> Unit) {
         accept("", emit, end = true)
-        // 文本可流式展示，但截断的正文、工具和摘要都不得作为完整结果交付。
-        if (truncated) throw AiFailure("output_truncated")
-        if (body.isBlank() && functions.isEmpty()) throw AiFailure("empty")
+        // 文本可流式展示，但截断的正文、未闭合的思考标签、工具和摘要都不得作为完整结果交付。
+        if (truncated || thinkingTag) throw AiFailure("output_truncated")
+        if (body.isBlank() && functions.isEmpty()) {
+            throw AiFailure(if (thought.isNotBlank()) "empty_reasoning" else "empty")
+        }
         emit(ModelDelta.Finished)
     }
 }

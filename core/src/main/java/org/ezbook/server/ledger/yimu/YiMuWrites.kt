@@ -10,6 +10,8 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.tools.roundAmount
+import org.ezbook.server.tools.minute
+import org.ezbook.server.tools.parseTime
 
 internal suspend fun YiMuMcpClient.originalForUpdate(id: String): ExternalBillModel {
     mirrors.current(id)?.let { return it }

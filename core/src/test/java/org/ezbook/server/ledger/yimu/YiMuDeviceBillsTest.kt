@@ -9,6 +9,7 @@ import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.fingerprint
 
 class YiMuDeviceBillsTest : CoreTestBase() {
     @Test fun envelopeIsReadOnceWithoutChangingTheWireObject() {

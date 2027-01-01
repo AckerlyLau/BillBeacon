@@ -15,7 +15,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
-import org.ezbook.server.ledger.yimu.fingerprint
+import org.ezbook.server.tools.fingerprint
 import org.ezbook.server.ledger.yimu.queryResponse
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
@@ -58,7 +58,7 @@ class RefundSelectionTest : CoreTestBase() {
             server.respond = { _, _ -> """{"bills":[$rows]}""" }
             assertEquals(12, RefundCandidateFinder(org.ezbook.server.ledger.yimu.YiMuMcpClient(server.config())).find(draft).size)
             assertEquals(14, YiMuMcpAPI.refundCandidates(draft, server.config()).size)
-            assertEquals(listOf(30L, 90L).map { org.ezbook.server.ledger.yimu.localDate(now - it * 86_400_000L).toString() },
+            assertEquals(listOf(30L, 90L).map { org.ezbook.server.tools.localDate(now - it * 86_400_000L).toString() },
                 server.calls.map { it.second["start_date"].asString })
         }
     }

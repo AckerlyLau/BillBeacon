@@ -183,7 +183,7 @@ class ExternalLedgerTest {
         assertEquals("收入", u.getQueryParameter("parentCategory")); assertEquals("餐饮", u.getQueryParameter("childCategory"))
     }
 
-    @Test fun yiMuTransferAndRepaymentIncludeBookAndTags() {
+    @Test fun yiMuTransferAndRepaymentIncludeBookAndTags() = runBlocking<Unit> {
         for ((type, expected) in listOf(BillType.Transfer to "transfer", BillType.ExpendRepayment to "repayment")) {
             val bill = bill(type).apply { accountNameTo = "储蓄卡"; bookName = "家庭 & 日常" }
             val uri = YiMuAdapter().buildTransferRepaymentUri(bill) { false }
@@ -195,7 +195,7 @@ class ExternalLedgerTest {
         }
     }
 
-    @Test fun yiMuTransferToCreditCardUsesRepayment() {
+    @Test fun yiMuTransferToCreditCardUsesRepayment() = runBlocking<Unit> {
         val transfer = bill(BillType.Transfer).apply { accountNameTo = "信用卡" }
         val uri = YiMuAdapter().buildTransferRepaymentUri(transfer) { it == "信用卡" }
         assertEquals("repayment", uri.getQueryParameter("type"))
@@ -240,7 +240,7 @@ class ExternalLedgerTest {
 
     // ===== 钱迹（纯逻辑：开关通过 LedgerSyncOptions 注入）=====
     private fun qj(b: BillInfoModel, o: LedgerSyncOptions = LedgerSyncOptions(), type: Int = 0) =
-        Uri.parse(QianJiAdapter().buildSyncUri(b, type, o).toString())
+        runBlocking { Uri.parse(QianJiAdapter().buildSyncUri(b, type, o).toString()) }
 
     @Test fun qianJiMinimalUri() {
         val u = qj(bill())
@@ -279,9 +279,9 @@ class ExternalLedgerTest {
         assertEquals("1.0", pos.getQueryParameter("discount")); assertEquals("12.5", pos.getQueryParameter("money"))
     }
 
-    @Test fun qianJiTypeMapping() {
+    @Test fun qianJiTypeMapping() = runBlocking<Unit> {
         val a = QianJiAdapter()
-        fun t(bt: BillType, credit: Boolean = false) = a.toQianJiType(bill(bt)) { credit }
+        suspend fun t(bt: BillType, credit: Boolean = false) = a.toQianJiType(bill(bt)) { credit }
         assertEquals(2, t(BillType.Transfer))
         assertEquals(3, t(BillType.Transfer, credit = true))
         assertEquals(5, t(BillType.ExpendReimbursement))

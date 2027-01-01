@@ -206,6 +206,17 @@ internal class AgentChatViewModel : ViewModel() {
         generate(turn)
     }
 
+    fun canRetry(turn: ChatTurn): Boolean =
+        !running && turn === turns.lastOrNull() && turn.pair == null &&
+            turn.ruleCard == null && turn.writeCard == null
+
+    fun retry(turn: ChatTurn) {
+        if (!ready || !canRetry(turn)) return
+        turn.resetForRetry()
+        sessions.queueSave()
+        generate(turn)
+    }
+
     fun compactNow() {
         if (canCompact) generate(null)
     }
@@ -264,8 +275,8 @@ internal class AgentChatViewModel : ViewModel() {
                         is AgentEvent.PlanReady -> turn?.ruleCard = RuleCardState(event.plan)
                         is AgentEvent.Failed -> {
                             fail(turn, event.safeMessage)
-                            // 并行提案可能已有一张有效卡，纠错请求失败不能让它在重开后消失。
-                            if (turn?.ruleCard != null || turn?.writeCard != null) sessions.persist(source)
+                            // 失败时也落盘思考过程、已流式展示的部分正文、已生成卡片与真实错误码，避免重开会话退化成“此轮未完成”。
+                            if (turn != null) sessions.persist(source)
                         }
                         AgentEvent.Finished -> if (turn != null) {
                             turn.finish()
@@ -274,10 +285,15 @@ internal class AgentChatViewModel : ViewModel() {
                     }
                 }
             } catch (e: CancellationException) {
+                if (turn != null && turn in sessions.turns && turn.pair == null &&
+                    (turn.thinking.isNotBlank() || turn.text.isNotBlank() || turn.ruleCard != null || turn.writeCard != null)) {
+                    sessions.persist(source)
+                }
                 throw e
             } catch (_: Exception) {
                 ensureActive()
                 fail(turn)
+                if (turn != null) sessions.persist(source)
             } finally {
                 turn?.tool = ""
                 generation = null
@@ -295,7 +311,12 @@ internal class AgentChatViewModel : ViewModel() {
     private fun fail(turn: ChatTurn?, code: String = "") {
         val fallback = if (turn == null) R.string.agent_compact_failed else R.string.agent_connection_error
         val error = AiNotice.from(code, fallback)
-        if (turn == null) compactError = error else turn.error = error
+        if (turn == null) {
+            compactError = error
+        } else {
+            turn.errorCode = code.ifBlank { "unavailable" }
+            turn.error = error
+        }
     }
 
     fun selectRule(turn: ChatTurn, id: Int, on: Boolean) = plans.selectRule(turn, id, on)

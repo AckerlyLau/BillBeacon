@@ -60,7 +60,7 @@ internal suspend fun activeAiTarget(): AiTarget {
     AiRuntime.active?.invoke()?.let { (profile, key) -> return AiTarget(profile, key.trim()) }
     val provider = SettingUtils.apiProvider()
     val uri = SettingUtils.apiUri("")
-    val profile = AiModelProfile("", "", AiProtocol.from(provider), uri.trim(), SettingUtils.apiModel("").trim())
+    val profile = AiModelProfile("", provider.trim(), AiProtocol.from(provider), uri.trim(), SettingUtils.apiModel("").trim())
     return AiTarget(profile, SettingUtils.boundApiKey(provider, uri).trim())
 }
 

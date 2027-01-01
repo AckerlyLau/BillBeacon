@@ -1933,4 +1933,91 @@ class AgentChatPageTest : AppServerTestBase() {
         }
         assertEquals(2, license.requestCount)
     }
+
+    @Test fun reopeningAfterReasoningOnlyFailurePreservesThinkingAndExactErrorWithoutPollutingContext() {
+        PrefManager.agentThinkingEnabled = true
+        val current = mutableStateOf(AgentChatViewModel())
+        compose.setContent {
+            val vm = current.value
+            key(vm) {
+                LaunchedEffect(vm) { vm.refresh("") }
+                TestTheme { AgentChatScreen(vm, null) {} }
+            }
+        }
+        waitUntil { enabled("agent:model") && current.value.model == "custom-m" && current.value.turns.isEmpty() }
+
+        license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            """data: {"choices":[{"delta":{"reasoning_content":"先核对两笔同账户转账"}}]}""" + "\n\n" +
+                """data: {"choices":[{"delta":{"reasoning_content":"\n"}}]}""" + "\n\n" +
+                """data: {"choices":[{"delta":{"reasoning_content":"准备生成忽略规则"}}]}""" + "\n\n" +
+                """data: {"choices":[{"delta":{},"finish_reason":"stop"}]}""" + "\n\n" +
+                "data: [DONE]\n\n"
+        ))
+        compose.field("agent:input").performTextInput("自己转自己能否忽略")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:send") && license.requestCount == 1 }
+        assertEquals(listOf("自己转自己能否忽略"), sentMessages())
+        val expectedError = app.getString(R.string.ai_failure_empty_reasoning)
+        compose.onNodeWithText(expectedError).assertIsDisplayed()
+        compose.onNodeWithTag("agent:thinking").assertIsDisplayed()
+
+        // 离开再重进会话：思考过程与真实失败原因必须保留，且仍不进入后续上下文。
+        compose.runOnIdle { current.value = AgentChatViewModel() }
+        waitUntil {
+            current.value.model == "custom-m" && current.value.turns.size == 1 &&
+                compose.onAllNodesWithText(expectedError).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText(app.getString(R.string.agent_interrupted)).assertDoesNotExist()
+        click("agent:thinking")
+        compose.onNodeWithText("先核对两笔同账户转账\n准备生成忽略规则").assertIsDisplayed()
+
+        ask("换个简单问题", "好的")
+        assertEquals(listOf("换个简单问题"), sentMessages())
+        compose.onNodeWithTag("agent:retry").assertDoesNotExist()
+    }
+
+    @Test fun retryReRunsFailedTurnInPlaceAfterReopenAndJoinsSubsequentContext() {
+        PrefManager.agentThinkingEnabled = true
+        val current = mutableStateOf(AgentChatViewModel())
+        compose.setContent {
+            val vm = current.value
+            key(vm) {
+                LaunchedEffect(vm) { vm.refresh("") }
+                TestTheme { AgentChatScreen(vm, null) {} }
+            }
+        }
+        waitUntil { enabled("agent:model") && current.value.model == "custom-m" && current.value.turns.isEmpty() }
+
+        // 首次失败：返回仅思考过程 -> 显示失败原因和重试按钮。
+        license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            """data: {"choices":[{"delta":{"reasoning_content":"尝试分析转账规则"}}]}""" + "\n\n" +
+                """data: {"choices":[{"delta":{},"finish_reason":"stop"}]}""" + "\n\n" +
+                "data: [DONE]\n\n"
+        ))
+        compose.field("agent:input").performTextInput("忽略自己转自己")
+        compose.onNodeWithTag("agent:send").performClick()
+        waitUntil { exists("agent:retry") && exists("agent:send") }
+        assertEquals(listOf("忽略自己转自己"), sentMessages())
+
+        // 离开重进会话后仍可直接点击重试，原地重发而不复制用户气泡。
+        compose.runOnIdle { current.value = AgentChatViewModel() }
+        waitUntil { current.value.model == "custom-m" && exists("agent:retry") }
+        license.enqueue(answer("可以添加一条忽略规则"))
+        click("agent:retry")
+        waitUntil {
+            exists("agent:send") &&
+                compose.onAllNodesWithText("可以添加一条忽略规则").fetchSemanticsNodes().size == 1
+        }
+        assertEquals(1, current.value.turns.size)
+        assertEquals(listOf("忽略自己转自己"), sentMessages())
+        compose.onNodeWithTag("agent:retry").assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.ai_failure_empty_reasoning)).assertDoesNotExist()
+
+        // 重试成功后，本轮问答正常进入后续对话上下文，且磁盘持久化清除旧错误码。
+        val saved = drive { AgentSessions.access { read(list().single()) } }
+        assertEquals("可以添加一条忽略规则", saved.messages.single().answer)
+        assertNull(saved.messages.single().errorCode)
+        ask("再确认一下", "已确认")
+        assertEquals(listOf("忽略自己转自己", "可以添加一条忽略规则", "再确认一下"), sentMessages())
+    }
 }

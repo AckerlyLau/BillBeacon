@@ -7,14 +7,11 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
+import org.ezbook.server.tools.localDate
 import org.ezbook.server.tools.roundAmount
-import java.time.Instant
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 private const val OVERLAP_MS = 5 * 60_000L
-
-internal fun localDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /** 仅策略 A 的已执行部分退款改变一木原单金额。策略 B 另记收入。 */
 internal suspend fun ExternalBillModel.appliedReduction(endpointChangedAt: Long = 0L): Double =

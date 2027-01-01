@@ -28,6 +28,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import org.ezbook.server.tools.parseTime
 
 class YiMuLedgerReaderTest : CoreTestBase() {
     private val time = parseTime("2024-02-29 12:00")!!

@@ -17,6 +17,8 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.runCatchingExceptCancel
 import kotlin.math.abs
+import org.ezbook.server.tools.minute
+import org.ezbook.server.tools.localDate
 
 internal fun ExternalBillModel.duplicateLocalId() = reviewPayload().localBillId?.takeIf { it > 0 }
 

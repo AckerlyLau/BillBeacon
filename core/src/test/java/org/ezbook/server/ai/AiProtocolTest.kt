@@ -225,4 +225,54 @@ class AiProtocolTest : CoreTestBase() {
         }
         assertEquals(1, server.requestCount)
     }
+
+    @Test fun reasoningOnlyUnclosedThinkAndWhitespaceDeltasProduceAccurateDiagnostics() = runBlocking<Unit> {
+        fun events(vararg frames: String) = server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(frames.joinToString("") { "data: $it\n\n" }))
+        val client = AgentLlmClient(AgentProfile(AiProtocol.OPENAI_CHAT.id, uri, key, "demo", thinking = true))
+
+        // 仅输出思考过程（含纯换行/空白增量）且未返回正文或工具调用 -> empty_reasoning，不吞空白。
+        events(
+            "null",
+            """{"choices":[{"delta":{"reasoning_content":"步骤一"}}]}""",
+            """{"choices":[{"delta":{"reasoning_content":"\n"}}]}""",
+            """{"choices":[{"delta":{"reasoning_content":"  步骤二"}}]}""",
+            """{"choices":[{"delta":{},"finish_reason":"stop"}]}""",
+            "[DONE]",
+        )
+        val reasoning = StringBuilder()
+        val reasoningOnly = runCatching {
+            client.stream("排查", native = true).collect {
+                if (it is org.ezbook.server.agent.AgentDelta.Thinking) reasoning.append(it.text)
+            }
+        }.exceptionOrNull()
+        assertEquals("步骤一\n  步骤二", reasoning.toString())
+        assertEquals("empty_reasoning", (reasoningOnly as AiFailure).code)
+
+        // finish_reason=max_tokens -> output_truncated。
+        events(
+            """{"choices":[{"delta":{"content":"半截"},"finish_reason":"max_tokens"}]}""",
+            "[DONE]",
+        )
+        val maxTokens = runCatching { client.stream("继续", native = true).toList() }.exceptionOrNull()
+        assertEquals("output_truncated", (maxTokens as AiFailure).code)
+
+        // 未闭合的 <think> 标签即使 finish_reason=stop 也按截断处理。
+        events(
+            """{"choices":[{"delta":{"content":"<think>一直在思考"}}]}""",
+            """{"choices":[{"delta":{},"finish_reason":"stop"}]}""",
+            "[DONE]",
+        )
+        val unclosed = runCatching { client.stream("再试", native = true).toList() }.exceptionOrNull()
+        assertEquals("output_truncated", (unclosed as AiFailure).code)
+
+        // 非对象 JSON 帧被安全跳过，不影响后续有效正文帧。
+        events(
+            "null",
+            "123",
+            """{"choices":[{"delta":{"content":"正常回复"},"finish_reason":"stop"}]}""",
+            "[DONE]",
+        )
+        assertEquals(listOf("正常回复"), AiAPI.requestStreamFlow("s", "u", "openai_chat", key, uri, "demo").toList())
+    }
 }

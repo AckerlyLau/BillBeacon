@@ -6,13 +6,12 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.mcp.McpJsonRpc
 import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.tools.CategoryPath
-import org.ezbook.server.tools.LedgerTime
+import org.ezbook.server.tools.fingerprint
+import org.ezbook.server.tools.minute
+import org.ezbook.server.tools.parseTime
 import java.math.BigDecimal
-import java.security.MessageDigest
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.YearMonth
-import java.time.ZoneId
 
 data class YiMuBook(val id: String, val name: String, val isDefault: Boolean, val icon: String)
 data class YiMuCategory(val id: String, val name: String, val type: String, val parentId: String, val icon: String)
@@ -173,18 +172,6 @@ data class CategoryComparison(
 )
 data class Upcoming(val name: String, val time: Long, val amount: Double?, val type: String)
 
-internal fun minute(time: Long): String = LedgerTime.MINUTE.format(time)
-
-internal fun parseTime(value: String): Long? {
-    value.toLongOrNull()?.let { return if (it in 1_000_000_000..9_999_999_999) it * 1000 else it }
-    val text = value.trim().replace(' ', 'T')
-    val zone = ZoneId.systemDefault()
-    return runCatching {
-        if ('T' in text) LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
-        else LocalDate.parse(text).atStartOfDay(zone).toInstant().toEpochMilli()
-    }.getOrNull()
-}
-
 /** 一木的数字账单编号按 integer 发送，兼容使用字符串编号的旧服务。 */
 internal fun mcpId(id: String): Any =
     if (id.all { it in '0'..'9' }) id.toLongOrNull() ?: id else id
@@ -230,11 +217,6 @@ internal fun JsonElement.date() = parseTime(str("time", "date", "created_at", "d
 internal fun JsonElement.items(vararg keys: String): List<JsonElement> {
     val list = if (isJsonArray) this else field(*keys, "items", "list", "data", "records")
     return list?.takeIf { it.isJsonArray }?.asJsonArray?.toList() ?: invalidResponse()
-}
-
-internal fun fingerprint(vararg fields: Any): String {
-    val bytes = McpJsonRpc.gson.toJson(fields).toByteArray()
-    return MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 }
 
 internal fun ExternalBillModel.withFingerprint() = copy(

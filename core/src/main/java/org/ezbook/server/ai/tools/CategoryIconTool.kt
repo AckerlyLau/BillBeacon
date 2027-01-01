@@ -16,8 +16,8 @@ object CategoryIconTool {
     suspend fun suggest(name: String, parent: String, type: BillType): List<CategoryIconCatalog.Entry> {
         require(name.isNotBlank())
         val category = JsonObject().apply {
-            addProperty("name", safeCategoryField(name, ""))
-            addProperty("parent", safeCategoryField(parent, ""))
+            addProperty("name", safeCategoryField(name))
+            addProperty("parent", safeCategoryField(parent))
             addProperty("type", type.toChineseString())
         }
         return icons.request(category)

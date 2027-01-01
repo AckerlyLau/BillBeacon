@@ -18,6 +18,8 @@ import org.junit.Test
 import org.robolectric.shadows.ShadowLog
 import java.time.LocalDate
 import java.time.YearMonth
+import org.ezbook.server.tools.fingerprint
+import org.ezbook.server.tools.parseTime
 
 class YiMuMcpTest : CoreTestBase() {
     private val time = parseTime("2026-03-04 05:06:59")!!

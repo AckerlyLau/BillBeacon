@@ -15,6 +15,7 @@ import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.projectAmount
 import org.ezbook.server.tools.roundAmount
+import org.ezbook.server.tools.fingerprint
 
 internal const val ADJUST_ORIGIN = "strategy_a_adjust_origin"
 

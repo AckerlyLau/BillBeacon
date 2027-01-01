@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -135,11 +136,13 @@ internal fun AgentConversation(
         enteringPeriod = false
         manualTurn = null
     }
-    if (vm.compacting || vm.saving) {
-        // 保存和手动压缩不会新增一轮问答。
-        LaunchedEffect(Unit) {
-            val welcome = if (last == null && openSkills != null) 1 else 0
-            scroll.scrollToItem(lastIndex + 1 + welcome)
+    if (vm.running || vm.saving) {
+        // 保存、手动压缩与原地重试不会新增一轮问答。
+        LaunchedEffect(vm.compacting, vm.saving, last?.id) {
+            if (!vm.running || vm.compacting || (last != null && last.ruleCard == null && last.writeCard == null)) {
+                val welcome = if (last == null && openSkills != null) 1 else 0
+                scroll.scrollToItem(lastIndex + 1 + welcome)
+            }
         }
     }
     Column(Modifier.fillMaxSize().background(color.bg).imePadding()
@@ -212,6 +215,22 @@ internal fun AgentConversation(
                     }
                     if (turn.text.isNotEmpty()) AgentMarkdownText(turn.text, assistant = true)
                     turn.error?.let { issue -> ThemeText(issue.text(), text.body2, color.danger) }
+                    if (vm.canRetry(turn)) {
+                        Box(Modifier.testTag("agent:retry").clip(agentCorner)
+                            .clickable(enabled = ready, role = Role.Button) { vm.retry(turn) }
+                            .heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                            Row(
+                                Modifier.background(if (ready) color.accentSoft else color.tonalLow, agentCorner)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val tint = if (ready) color.accent else color.muted.copy(alpha = .65f)
+                                ThemeIcon(Icons.Filled.Refresh, null, Modifier.size(16.dp), tint)
+                                ThemeText(stringResource(R.string.agent_retry), d.type.rowSub, tint)
+                            }
+                        }
+                    }
                     turn.ruleCard?.let { RulePlanCard(vm, turn, it) }
                     turn.writeCard?.let { WritePlanCard(vm, turn, it) }
                 }

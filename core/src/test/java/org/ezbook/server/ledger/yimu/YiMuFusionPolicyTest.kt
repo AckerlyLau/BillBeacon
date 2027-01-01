@@ -25,6 +25,7 @@ import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.ezbook.server.tools.parseTime
 
 class YiMuFusionPolicyTest : CoreTestBase() {
     private val remote = ExternalBillModel(

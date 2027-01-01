@@ -12,6 +12,7 @@
     <string name="agent_session_confirm">Delete “%1$s” and all its messages? Applied rules will stay in place.</string>
     <string name="agent_session_error">Unable to access local chats. Check storage space.</string>
     <string name="agent_interrupted">This exchange was interrupted and will be omitted from follow-ups.</string>
+    <string name="agent_retry">Retry</string>
     <string name="agent_analyze_more">Explore with the AI assistant</string>
     <string name="agent_period_title">Income and spending · %1$s</string>
     <string name="agent_period_totals">%1$s\nIncome %2$s %3$s · Expenses %2$s %4$s</string>

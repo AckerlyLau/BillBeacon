@@ -9,7 +9,7 @@ import org.ezbook.server.ledger.yimu.BillQuery
 import org.ezbook.server.ledger.yimu.CachedBill
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.ledger.yimu.localRow
-import org.ezbook.server.ledger.yimu.minute
+import org.ezbook.server.tools.minute
 import org.ezbook.server.ledger.yimu.offlineRows
 import org.ezbook.server.ledger.yimu.remoteRows
 import org.ezbook.server.ledger.yimu.tags

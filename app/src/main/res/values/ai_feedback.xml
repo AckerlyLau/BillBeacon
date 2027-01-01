@@ -13,6 +13,7 @@
     <string name="ai_failure_tls">Cannot establish a secure connection. Check the server certificate.</string>
     <string name="ai_failure_network">Cannot connect to the AI service. Check your network.</string>
     <string name="ai_failure_parse">Cannot read the model response. Check the API format.</string>
+    <string name="ai_failure_empty_reasoning">The model only output reasoning without an answer or tool call. Try again or raise the output limit.</string>
     <string name="ai_failure_redirect">Blocked a redirect to a different server. Enter the final endpoint URL.</string>
     <string name="ai_failure_config">Invalid AI settings. Check the URL and model name.</string>
     <string name="ai_failure_service">The AI request failed. Check the endpoint or try again later.</string>

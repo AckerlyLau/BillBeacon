@@ -12,6 +12,7 @@ import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
+import org.ezbook.server.tools.fingerprint
 
 class OfflineLedgerTest : CoreTestBase() {
     private val local = BillInfoModel(time = 1_712_345_678_000L, type = BillType.Expend, state = BillState.Synced,

@@ -33,7 +33,12 @@ internal data class Exchange(
     val body: String? = null,
     val ruleCard: JsonObject? = null,
     val writeCard: JsonObject? = null,
+    val errorCode: String? = null,
 )
+
+private val safeErrorCode = Regex("^[a-z0-9_]{1,40}$")
+private fun sanitizeErrorCode(code: String?): String? =
+    code?.trim()?.takeIf { safeErrorCode.matches(it) }
 
 /** 在主线程捕获本次操作对应的不可变选择和回执，序列化与脱敏留在串行存储线程。 */
 internal fun ChatTurn.snapshot(): () -> Exchange {
@@ -42,11 +47,13 @@ internal fun ChatTurn.snapshot(): () -> Exchange {
     val thinking = thinking
     val rule = ruleCard
     val writes = writeCard
-    val body = if (rule != null || writes != null) text else null
+    val body = if (rule != null || writes != null || (answer == null && text.isNotBlank())) text else null
+    val code = if (answer == null) sanitizeErrorCode(errorCode) else null
     return {
         Exchange(question, answer, thinking, body,
             rule?.let { PlanSnapshots.encodeRuleJson(it.plan, it.selected, it.applied, it.undone, LogPrivacy::sessionText) },
-            writes?.let { PlanSnapshots.encodeWritesJson(it.plan, it.selected, it.states, LogPrivacy::sessionText) })
+            writes?.let { PlanSnapshots.encodeWritesJson(it.plan, it.selected, it.states, LogPrivacy::sessionText) },
+            code)
     }
 }
 
@@ -134,6 +141,7 @@ internal class AgentSessionStore(private val folder: File) {
             Exchange(
                 row["question"].asString, row.text("answer")?.takeIf(String::isNotBlank),
                 row.text("thinking").orEmpty(), row.text("body"), row.card("plan"), row.card("writePlan"),
+                sanitizeErrorCode(row.text("error")),
             )
         }
         val summary = json.text("summary").orEmpty()
@@ -155,6 +163,7 @@ internal class AgentSessionStore(private val folder: File) {
                 // 快照已逐字段脱敏，直接嵌入旧格式的对象，始终保留金额精度和转义。
                 message.ruleCard?.let { add("plan", it) }
                 message.writeCard?.let { add("writePlan", it) }
+                sanitizeErrorCode(message.errorCode)?.let { addProperty("error", it) }
             })
         }
         file(session.info.id).write(JsonObject().apply {

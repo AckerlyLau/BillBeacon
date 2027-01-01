@@ -58,6 +58,7 @@ internal class ChatTurn(val question: String) {
     var thinking by mutableStateOf("")
     var tool by mutableStateOf("")
     var error by mutableStateOf<AiNotice?>(null)
+    var errorCode by mutableStateOf<String?>(null)
     var ruleCard by mutableStateOf<RuleCardState?>(null)
     var writeCard by mutableStateOf<WriteCardState?>(null)
 
@@ -73,11 +74,23 @@ internal class ChatTurn(val question: String) {
         if (error == null && answer.isNotBlank()) pair = ConversationPair(question, LogPrivacy.sessionText(answer))
     }
 
+    fun resetForRetry() {
+        text = ""
+        thinking = ""
+        tool = ""
+        error = null
+        errorCode = null
+    }
+
     suspend fun restore(message: Exchange) {
         text = message.body ?: message.answer.orEmpty()
         thinking = message.thinking
         pair = message.answer?.let { ConversationPair(question, it) }
-        error = if (pair == null) AiNotice(R.string.agent_interrupted) else null
+        errorCode = if (pair == null) message.errorCode else null
+        error = if (pair == null) {
+            message.errorCode?.let { AiNotice.from(it, R.string.agent_connection_error) }
+                ?: AiNotice(R.string.agent_interrupted)
+        } else null
         ruleCard = restoreCard(message.ruleCard) { raw ->
             val saved = PlanSnapshots.restoreRule(raw)
             RuleCardState(saved.plan, saved.selected, saved.applied, saved.undone, saved.expired, saved.appliedSummary)

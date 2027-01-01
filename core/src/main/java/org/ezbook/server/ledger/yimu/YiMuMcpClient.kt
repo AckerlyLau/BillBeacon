@@ -17,6 +17,8 @@ import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpHttpClient
 import org.ezbook.server.tools.CategoryPath
+import org.ezbook.server.tools.fingerprint
+import org.ezbook.server.tools.minute
 
 class YiMuMcpClient private constructor(
     http: McpHttpClient,

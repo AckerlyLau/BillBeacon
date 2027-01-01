@@ -19,6 +19,7 @@ import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.YearMonth
+import org.ezbook.server.tools.localDate
 
 class YiMuEndpointIsolationTest : CoreTestBase() {
     private val cutoff = System.currentTimeMillis() - 60_000

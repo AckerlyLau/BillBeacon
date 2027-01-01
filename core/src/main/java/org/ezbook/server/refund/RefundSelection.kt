@@ -10,7 +10,7 @@ import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.db.model.metadata
 import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
-import org.ezbook.server.ledger.yimu.fingerprint
+import org.ezbook.server.tools.fingerprint
 import org.ezbook.server.settings.SettingUtils
 
 /** 与 sameVersion 一致，包括累计退款，但排除镜像行号、拉取时间和复核状态。 */
