@@ -19,13 +19,15 @@ import kotlinx.coroutines.flow.flow
 sealed interface AgentEvent {
     data class ContextUsage(val usedTokens: Int, val contextLength: Int, val measured: Boolean) : AgentEvent
     data class ContextCompacted(val compactedTurns: Int, val summary: String, val estimatedTokens: Int) : AgentEvent
-    data class ToolRunning(val name: String, val label: String) : AgentEvent
+    /** callId 只在本轮内递增，不使用模型提供的标识。 */
+    data class ToolRunning(val name: String, val label: String, val callId: Int) : AgentEvent
+    data class ToolFinished(val callId: Int, val failed: Boolean) : AgentEvent
     data class ThinkingDelta(val text: String) : AgentEvent
     /** ReAct 读到 final 前缀时的临时显示。整轮响应到齐后由正式 TextDelta 替换。 */
     data class PreviewDelta(val text: String) : AgentEvent
     data class TextDelta(val text: String) : AgentEvent
-    /** 本步还需追问模型，将已通过 TextDelta 展示的整段正文移入思考区。 */
-    data class IntermediateText(val text: String) : AgentEvent
+    /** 本步还需追问模型，将已展示的正文移到本步首个工具之前。 */
+    data class IntermediateText(val text: String, val beforeCallId: Int) : AgentEvent
     data class PlanReady(val plan: RuleChangePlan) : AgentEvent
     data class WritePlanReady(val plan: LedgerWritePlan) : AgentEvent
     data object Finished : AgentEvent
@@ -82,6 +84,27 @@ class AgentLoop(
         var emergency = false
         var ruleReady = false
         var writeReady = false
+        suspend fun execute(request: ToolRequest, tool: AgentToolDef?, historyCalls: MutableList<ToolRequest>): AgentToolResult {
+            // 工具历史只保留经校验的参数。未知工具不回显模型给出的名称。
+            val call = request.copy(id = privacy.redact(request.id), name = tool?.name ?: "unknown",
+                args = "{}", signature = request.signature?.let(privacy::redact))
+            historyCalls += call
+            if (tool == null) return AgentToolResult("""{"error":"unknown_tool"}""")
+            val args = request.args.takeIf { it.length <= 32_000 }?.let {
+                runCatching { JsonParser.parseString(it).asJsonObject }.getOrNull()
+            }
+            if (args == null || privacy.sensitive(args)) return AgentToolResult("""{"error":"invalid_arguments"}""")
+            // 配图校验失败时不把模型误填的图片或账户原文再送回上下文。
+            if (context.icons != IconDomain.ASSET || tool.name != PROPOSE) {
+                historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
+            }
+            val result = tools.call(tool.name, args, adapter, profile.key)
+            if (result.plan?.changes?.any { it.type.isIcon && it.type != context.icons?.change } == true) {
+                return AgentToolResult("""{"error":"validation","field":"type","retry":true}""")
+            }
+            return result
+        }
+
         while (step < maxSteps) {
             var body = context.payload(native)
             var estimate = body.promptEstimate()
@@ -151,41 +174,35 @@ class AgentLoop(
                     }
                 }
             }
+            // 普通查询的念白先归入思考；有提案时要等结果，最终确认卡的说明保留在正文。
+            val preface = if (native && text.isNotEmpty() && requests.isNotEmpty() &&
+                step < maxSteps && used + requests.size <= maxSteps
+            ) AgentEvent.IntermediateText(text, used + 1) else null
+            val mayPropose = requests.any { agentTools[it.name]?.proposal == true }
+            if (preface != null && !mayPropose) emit(preface)
+
             val results = mutableListOf<String>()
             val historyCalls = mutableListOf<ToolRequest>()
             var rulePlan: RuleChangePlan? = null
             var writePlan: LedgerWritePlan? = null
+            var hadError = false
             for (request in requests) {
                 val tool = agentTools[request.name]?.takeIf { it.visibleTo(context.icons) }
                 // 最后一次模型回复后没有机会再使用查询结果，提案仍可直接生成卡片。
                 if (step == maxSteps && tool?.proposal != true) continue
                 if (++used > maxSteps) throw AiFailure("limit")
-                val label = tool?.label
-                // 无论何种协议，只回送已校验的参数。错误请求也不能经下一步的工具历史泄漏凭据。
-                val call = request.copy(id = privacy.redact(request.id), name = if (label == null) "unknown" else request.name,
-                    args = "{}", signature = request.signature?.let(privacy::redact))
-                historyCalls.add(call)
-                if (label == null) {
-                    results.add("""{"error":"unknown_tool"}""")
-                    continue
+                emit(AgentEvent.ToolRunning(tool?.name ?: "unknown", tool?.label ?: "未知工具", used))
+                val result: AgentToolResult
+                val failed = try {
+                    result = execute(request, tool, historyCalls)
+                    val value = JsonParser.parseString(result.content)
+                    value.isJsonObject && value.asJsonObject.has("error")
+                } catch (e: Throwable) {
+                    if (e !is CancellationException) emit(AgentEvent.ToolFinished(used, failed = true))
+                    throw e
                 }
-                emit(AgentEvent.ToolRunning(request.name, label))
-                val args = request.args.takeIf { it.length <= 32_000 }?.let {
-                    runCatching { JsonParser.parseString(it).asJsonObject }.getOrNull()
-                }
-                if (args == null || privacy.sensitive(args)) {
-                    results.add("""{"error":"invalid_arguments"}""")
-                    continue
-                }
-                // 配图校验失败时不把模型误填的图片或账户原文再送回上下文。
-                if (context.icons != IconDomain.ASSET || request.name != PROPOSE) {
-                    historyCalls[historyCalls.lastIndex] = call.copy(args = privacy.samples(args).toString())
-                }
-                val result = tools.call(request.name, args, adapter, profile.key)
-                if (result.plan?.changes?.any { it.type.isIcon && it.type != context.icons?.change } == true) {
-                    results.add("""{"error":"validation","field":"type","retry":true}""")
-                    continue
-                }
+                emit(AgentEvent.ToolFinished(used, failed))
+                if (failed) hadError = true
                 if (!ruleReady) rulePlan = rulePlan ?: result.plan
                 if (!writeReady) writePlan = writePlan ?: result.writePlan
                 results.add(result.content)
@@ -200,16 +217,13 @@ class AgentLoop(
                 writeReady = true
             }
             val delivered = rulePlan != null || writePlan != null
-            val retry = delivered && results.size > 1 && results.any { content ->
-                val value = JsonParser.parseString(content)
-                value.isJsonObject && value.asJsonObject.has("error")
-            }
+            val retry = delivered && results.size > 1 && hadError
             val finalCard = (delivered && !retry) || (step == maxSteps && (ruleReady || writeReady))
             if (requests.isEmpty() || finalCard) {
                 emit(AgentEvent.Finished)
                 return@flow
             }
-            if (native && step < maxSteps && text.isNotEmpty()) emit(AgentEvent.IntermediateText(text))
+            if (preface != null && mayPropose) emit(preface)
             context.steps += Turn("assistant", if (native) privacy.conversation(text) else "",
                 historyCalls, results, privacy.conversation(reply.thought.toString()),
                 reasoningBlocks = reply.reasoningBlocks.filterNot { privacy.sensitive(it) })

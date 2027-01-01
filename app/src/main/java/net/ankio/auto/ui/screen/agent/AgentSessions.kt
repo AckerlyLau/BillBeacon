@@ -34,6 +34,7 @@ internal data class Exchange(
     val ruleCard: JsonObject? = null,
     val writeCard: JsonObject? = null,
     val errorCode: String? = null,
+    val trace: List<TraceStep> = emptyList(),
 )
 
 private val safeErrorCode = Regex("^[a-z0-9_]{1,40}$")
@@ -44,16 +45,16 @@ private fun sanitizeErrorCode(code: String?): String? =
 internal fun ChatTurn.snapshot(): () -> Exchange {
     val question = question
     val answer = pair?.answer
-    val thinking = thinking
+    val trace = trace
     val rule = ruleCard
     val writes = writeCard
     val body = if (rule != null || writes != null || (answer == null && text.isNotBlank())) text else null
     val code = if (answer == null) sanitizeErrorCode(errorCode) else null
     return {
-        Exchange(question, answer, thinking, body,
-            rule?.let { PlanSnapshots.encodeRuleJson(it.plan, it.selected, it.applied, it.undone, LogPrivacy::sessionText) },
-            writes?.let { PlanSnapshots.encodeWritesJson(it.plan, it.selected, it.states, LogPrivacy::sessionText) },
-            code)
+        Exchange(question, answer, body = body,
+            ruleCard = rule?.let { PlanSnapshots.encodeRuleJson(it.plan, it.selected, it.applied, it.undone, LogPrivacy::sessionText) },
+            writeCard = writes?.let { PlanSnapshots.encodeWritesJson(it.plan, it.selected, it.states, LogPrivacy::sessionText) },
+            errorCode = code, trace = trace)
     }
 }
 
@@ -108,6 +109,8 @@ internal class AgentSessionStore(private val folder: File) {
     private fun JsonObject.text(key: String): String? =
         get(key)?.takeIf { it.isJsonPrimitive }?.asString
 
+    private fun JsonObject.display(key: String) = text(key)?.let(LogPrivacy::sessionText)
+
     private fun JsonObject.card(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 
     fun list(): List<SessionInfo> {
@@ -118,7 +121,7 @@ internal class AgentSessionStore(private val folder: File) {
         }
         return rows.map {
             val row = it.asJsonObject
-            SessionInfo(row["id"].asString, row["title"].asString, row.text("period").orEmpty())
+            SessionInfo(row["id"].asString, row.display("title").orEmpty(), row.display("period").orEmpty())
         }
     }
 
@@ -134,20 +137,44 @@ internal class AgentSessionStore(private val folder: File) {
         index.write(json)
     }
 
+    // 预置任务重试时仍需要完整的本地指令。磁盘仅记技能 ID 与前置范围/样本行。
+    private fun JsonObject.putQuestion(question: String) {
+        if ('_' in question) {
+            for (skill in AgentSkill.entries) {
+                val template = skill.prompt(autoApp)
+                if (question == template || question.endsWith("\n$template")) {
+                    addProperty("skill", skill.id)
+                    addProperty("question", LogPrivacy.sessionText(question.removeSuffix(template)))
+                    return
+                }
+            }
+        }
+        addProperty("question", LogPrivacy.sessionText(question))
+    }
+
+    private fun JsonObject.question(): String {
+        val prefix = LogPrivacy.sessionText(get("question").asString)
+        val id = text("skill") ?: return prefix
+        val skill = AgentSkill.entries.find { it.id == id } ?: return prefix
+        return prefix + skill.prompt(autoApp)
+    }
+
     fun read(info: SessionInfo): ChatSession {
         val json = file(info.id).read().asJsonObject
         val messages = json.getAsJsonArray("messages").map {
             val row = it.asJsonObject
+            val trace = row.readTrace()
             Exchange(
-                row["question"].asString, row.text("answer")?.takeIf(String::isNotBlank),
-                row.text("thinking").orEmpty(), row.text("body"), row.card("plan"), row.card("writePlan"),
-                sanitizeErrorCode(row.text("error")),
+                row.question(), row.display("answer")?.takeIf(String::isNotBlank),
+                trace.thinkingText().ifBlank { row.display("thinking").orEmpty() },
+                row.display("body"), row.card("plan"), row.card("writePlan"),
+                sanitizeErrorCode(row.display("error")), trace,
             )
         }
-        val summary = json.text("summary").orEmpty()
+        val summary = json.display("summary").orEmpty()
         val count = if (summary.isBlank()) 0 else json.text("compacted")?.toIntOrNull() ?: 0
         require(count in 0..messages.count { it.answer != null })
-        return ChatSession(info, messages, summary, count, json.text("analysis").orEmpty(),
+        return ChatSession(info, messages, summary, count, json.display("analysis").orEmpty(),
             json.text("tokens")?.toIntOrNull() ?: 0)
     }
 
@@ -156,9 +183,10 @@ internal class AgentSessionStore(private val folder: File) {
         val transcript = JsonArray()
         for (message in session.messages) {
             transcript.add(JsonObject().apply {
-                addProperty("question", LogPrivacy.sessionText(message.question))
+                putQuestion(message.question)
                 message.answer?.let { addProperty("answer", LogPrivacy.sessionText(it)) }
-                if (message.thinking.isNotBlank()) addProperty("thinking", LogPrivacy.sessionText(message.thinking))
+                if (message.trace.isNotEmpty()) add("trace", message.trace.encodeTrace())
+                else if (message.thinking.isNotBlank()) addProperty("thinking", LogPrivacy.sessionText(message.thinking))
                 message.body?.let { addProperty("body", LogPrivacy.sessionText(it)) }
                 // 快照已逐字段脱敏，直接嵌入旧格式的对象，始终保留金额精度和转义。
                 message.ruleCard?.let { add("plan", it) }

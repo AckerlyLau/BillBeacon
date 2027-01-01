@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -121,22 +122,27 @@ internal fun AgentConversation(
     val ready = vm.ready
     val scroll = rememberLazyListState()
     val last = vm.turns.lastOrNull()
+    val working = last?.takeIf { vm.running && !vm.compacting && !vm.saving && it.pair == null && it.error == null }
+    val liveSteps = working?.trace
+    val activeTool = liveSteps?.lastOrNull { it is TraceStep.Tool && it.status == ToolStatus.RUNNING } as? TraceStep.Tool
+    val showProgress = working != null || vm.compacting || vm.saving
     // 手动压缩后展示摘要。自动压缩即便与回答在同一帧完成，也继续跟随最新回复。
     var manualTurn by remember { mutableStateOf<Long?>(null) }
     val lastIndex = vm.turns.lastIndex + (if (vm.compactedCount > 0) 1 else 0) + (if (vm.analysis.isNotEmpty()) 1 else 0)
     var enteringPeriod by remember(vm.active.id) { mutableStateOf(vm.analysis.isNotEmpty()) }
-    LaunchedEffect(vm.active.id, last, last?.text, last?.ruleCard?.plan, last?.writeCard?.plan, vm.compactedCount) {
+    LaunchedEffect(vm.active.id, last, last?.text, last?.ruleCard?.plan, last?.writeCard?.plan,
+        vm.compactedCount, liveSteps) {
         when {
             enteringPeriod && !vm.running -> scroll.scrollToItem(if (vm.compactedCount > 0) 1 else 0)
             last != null && manualTurn == last.id -> scroll.scrollToItem(0)
             // 流式长答跟随末尾的状态行，生成确认卡时仍从卡片起始处开始阅读。
-            last != null && vm.running && last.ruleCard == null && last.writeCard == null -> scroll.scrollToItem(lastIndex + 1)
+            working != null && working.ruleCard == null && working.writeCard == null -> scroll.scrollToItem(lastIndex + 1)
             last != null -> scroll.scrollToItem(lastIndex)
         }
         enteringPeriod = false
         manualTurn = null
     }
-    if (vm.running || vm.saving) {
+    if (showProgress) {
         // 保存、手动压缩与原地重试不会新增一轮问答。
         LaunchedEffect(vm.compacting, vm.saving, last?.id) {
             if (!vm.running || vm.compacting || (last != null && last.ruleCard == null && last.writeCard == null)) {
@@ -192,27 +198,11 @@ internal fun AgentConversation(
             }
             items(vm.turns, key = { it.id }) { turn ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // 分类页在模板前附带账本限制。展示时保留这一行，收起原样的工具指令。
-                    val categoryPrompt = stringResource(R.string.skill_assign_category_icons_prompt)
-                    val question = when {
-                        turn.question.endsWith("\n$categoryPrompt") ->
-                            turn.question.removeSuffix(categoryPrompt) + stringResource(R.string.skill_assign_category_icons_note)
-                        quickSkill != null && turn.question == stringResource(quickSkill.promptTemplate) ->
-                            stringResource(quickSkill.summary)
-                        else -> turn.question
-                    }
+                    val question = displayQuestion(turn.question, quickSkill)
                     ThemeText(question, d.type.body, color.text, Modifier.align(Alignment.End)
                         .padding(start = 24.dp).background(color.accentSoft, bubble)
                         .padding(horizontal = 15.dp, vertical = 11.dp))
-                    if (turn.thinking.isNotBlank()) {
-                        var expanded by remember(turn) { mutableStateOf(false) }
-                        ThemeText(stringResource(R.string.agent_reasoning) + if (expanded) "  ▴" else "  ▾",
-                            d.type.sectionLabel, color.accent, Modifier.testTag("agent:thinking")
-                                .clip(agentCorner).clickable(role = Role.Button) { expanded = !expanded }
-                                .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 14.dp))
-                        if (expanded) ThemeText(turn.thinking, d.type.body, color.muted,
-                            Modifier.fillMaxWidth().background(color.tonalLow, agentCorner).padding(14.dp))
-                    }
+                    AgentTimeline(turn.trace, turn === working, if (turn === working) activeTool else null)
                     if (turn.text.isNotEmpty()) AgentMarkdownText(turn.text, assistant = true)
                     turn.error?.let { issue -> ThemeText(issue.text(), text.body2, color.danger) }
                     if (vm.canRetry(turn)) {
@@ -235,40 +225,39 @@ internal fun AgentConversation(
                     turn.writeCard?.let { WritePlanCard(vm, turn, it) }
                 }
             }
-            if (vm.running || vm.saving) item(key = "progress") {
-                val message = when {
-                    vm.compacting -> R.string.agent_compacting
-                    vm.saving -> R.string.agent_progress_saving
-                    else -> replyStage(last)
+            if (showProgress) item(key = "progress") {
+                when {
+                    vm.compacting -> AgentProgress(R.string.agent_compacting)
+                    vm.saving -> AgentProgress(R.string.agent_progress_saving)
+                    // 工具进度已在时间线内。仅保留尾部滚动锚点，保证超长思考也能跟到当前步骤。
+                    activeTool != null -> Spacer(Modifier.size(1.dp))
+                    last?.text.isNullOrEmpty() -> AgentProgress(R.string.agent_progress_thinking)
+                    else -> AgentProgress(R.string.agent_progress_replying)
                 }
-                AgentProgress(message)
             }
         }
         AgentComposer(vm, editor, ready)
     }
 }
 
-private fun replyStage(turn: ChatTurn?): Int = when (turn?.tool) {
-    "list_catalog" -> R.string.agent_catalog
-    "list_builtin_icons" -> R.string.agent_builtin_icons
-    "list_category_icons" -> R.string.agent_category_icons
-    "list_builtin_book_icons" -> R.string.agent_builtin_book_icons
-    "list_book_icons" -> R.string.agent_book_icons
-    "list_builtin_asset_icons" -> R.string.agent_builtin_asset_icons
-    "list_asset_icons" -> R.string.agent_asset_icons
-    "search_category_rules" -> R.string.agent_rules
-    "search_asset_maps", "search_category_maps" -> R.string.agent_maps
-    "search_recent_bills" -> R.string.agent_samples
-    "search_raw_data" -> R.string.agent_search_raw
-    "search_recognition_rules" -> R.string.agent_search_recognition
-    "get_capture_config" -> R.string.agent_capture_config
-    "search_buffer_pending" -> R.string.agent_search_buffer
-    "query_yimu_stats" -> R.string.agent_stats
-    "query_yimu_bills" -> R.string.agent_bills
-    "reconcile_ledger" -> R.string.agent_reconcile
-    "propose_rule_changes" -> R.string.agent_dry_run
-    "propose_ledger_writes" -> R.string.agent_write_preview
-    else -> if (turn?.text.isNullOrEmpty()) R.string.agent_progress_thinking else R.string.agent_progress_replying
+// 浮层转全屏后仍使用相同的短标题，配图技能保留分类页附带的账本限制。
+@Composable
+private fun displayQuestion(question: String, quickSkill: AgentSkill?): String {
+    val context = LocalContext.current
+    return remember(question, quickSkill, LocalConfiguration.current) {
+        val skills = if (quickSkill != null) listOf(quickSkill) else listOf(
+            AgentSkill.ASSIGN_CATEGORY_ICONS, AgentSkill.ASSIGN_BOOK_ICONS, AgentSkill.ASSIGN_ASSET_ICONS,
+        )
+        for (skill in skills) {
+            val prompt = skill.prompt(context)
+            if (question == prompt) return@remember context.getString(skill.summary)
+            // 分类助手可能在模板前附有一行账本限制，须保留。
+            if (skill == AgentSkill.ASSIGN_CATEGORY_ICONS && question.endsWith("\n$prompt")) {
+                return@remember question.removeSuffix(prompt) + context.getString(skill.summary)
+            }
+        }
+        question
+    }
 }
 
 @Composable

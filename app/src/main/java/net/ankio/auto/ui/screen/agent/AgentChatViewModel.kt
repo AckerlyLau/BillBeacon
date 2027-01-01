@@ -249,28 +249,21 @@ internal class AgentChatViewModel : ViewModel() {
                             sessions.persist(source)
                         }
                         is AgentEvent.PreviewDelta -> if (turn != null) {
-                            turn.tool = ""
                             if (previewStart == null) previewStart = turn.text.length
                             turn.text += event.text
                         }
                         is AgentEvent.TextDelta -> if (turn != null) {
-                            turn.tool = ""
                             val prefix = previewStart?.let { turn.text.take(it) } ?: turn.text
                             turn.text = prefix + event.text
                             previewStart = null
                         }
-                        is AgentEvent.ThinkingDelta -> if (turn != null) {
-                            if (turn.tool.isNotEmpty() && turn.thinking.isNotBlank()) turn.thinking += "\n\n"
-                            turn.tool = ""
-                            turn.thinking += event.text
-                        }
-                        is AgentEvent.IntermediateText -> if (turn != null) {
-                            turn.text = turn.text.removeSuffix(event.text)
-                            turn.thinking = listOf(turn.thinking, event.text).filter(String::isNotBlank)
-                                .joinToString("\n\n")
+                        is AgentEvent.ThinkingDelta -> turn?.appendThinking(event.text)
+                        is AgentEvent.IntermediateText -> {
+                            turn?.moveIntermediate(event.text, event.beforeCallId)
                             previewStart = null
                         }
-                        is AgentEvent.ToolRunning -> turn?.tool = event.name
+                        is AgentEvent.ToolRunning -> turn?.startTool(event.callId, event.name)
+                        is AgentEvent.ToolFinished -> turn?.finishTool(event.callId, event.failed)
                         is AgentEvent.WritePlanReady -> turn?.writeCard = WriteCardState(event.plan)
                         is AgentEvent.PlanReady -> turn?.ruleCard = RuleCardState(event.plan)
                         is AgentEvent.Failed -> {
@@ -285,8 +278,9 @@ internal class AgentChatViewModel : ViewModel() {
                     }
                 }
             } catch (e: CancellationException) {
+                turn?.endPendingTools(ToolStatus.INTERRUPTED)
                 if (turn != null && turn in sessions.turns && turn.pair == null &&
-                    (turn.thinking.isNotBlank() || turn.text.isNotBlank() || turn.ruleCard != null || turn.writeCard != null)) {
+                    (turn.trace.isNotEmpty() || turn.text.isNotBlank() || turn.ruleCard != null || turn.writeCard != null)) {
                     sessions.persist(source)
                 }
                 throw e
@@ -295,7 +289,6 @@ internal class AgentChatViewModel : ViewModel() {
                 fail(turn)
                 if (turn != null) sessions.persist(source)
             } finally {
-                turn?.tool = ""
                 generation = null
                 compacting = false
                 running = false
@@ -314,6 +307,7 @@ internal class AgentChatViewModel : ViewModel() {
         if (turn == null) {
             compactError = error
         } else {
+            turn.endPendingTools(ToolStatus.FAILED)
             turn.errorCode = code.ifBlank { "unavailable" }
             turn.error = error
         }

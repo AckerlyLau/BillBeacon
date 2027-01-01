@@ -5,6 +5,7 @@
 package net.ankio.auto.ui.screen.agent
 
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import java.net.URLEncoder
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CoroutineStart
@@ -63,6 +64,152 @@ class AgentSessionsTest : AppServerTestBase() {
         } finally {
             LogPrivacy.protect("chat-test", "")
         }
+    }
+
+    @Test fun snapshotKeepsStepOrderWithoutRevivingTheToolThatWasRunning() {
+        val turn = ChatTurn("查上月消费").apply {
+            appendThinking("先看")
+            appendThinking("汇总")
+            startTool(1, "query_yimu_stats")
+            finishTool(1, failed = false)
+            appendThinking("按分类比较")
+            startTool(2, "query_yimu_stats")
+            finishTool(2, failed = true)
+            startTool(3, "unexpected-provider-function")
+            text = "已经查到收支"
+        }
+        val captured = turn.snapshot()
+        // 生成继续推进或用户重试，不应改到已排队的快照。
+        turn.finishTool(3, failed = false)
+        turn.resetForRetry()
+        turn.appendThinking("另一轮")
+        val stored = drive { AgentSessions.access {
+            save(ChatSession(messages = listOf(captured())))
+            read(list().single())
+        } }
+        val message = stored.messages.single()
+        val expected = listOf(
+            TraceStep.Thought("先看汇总"),
+            TraceStep.Tool(1, TraceTool.STATS, ToolStatus.DONE),
+            TraceStep.Thought("按分类比较"),
+            TraceStep.Tool(2, TraceTool.STATS, ToolStatus.FAILED),
+            TraceStep.Tool(3, TraceTool.UNKNOWN, ToolStatus.INTERRUPTED),
+        )
+        assertEquals(expected, message.trace)
+        assertEquals("先看汇总\n\n按分类比较", message.thinking)
+        val reopened = ChatTurn(message.question)
+        drive { reopened.restore(message) }
+        assertEquals(expected, reopened.trace)
+        assertEquals("已经查到收支", reopened.text)
+        assertNull(reopened.pair)
+        val raw = folder.resolve("${stored.info.id}.json").readText()
+        assertFalse("query_yimu_stats" in raw || "unexpected-provider-function" in raw)
+        val row = JsonParser.parseString(raw).asJsonObject["messages"].asJsonArray.single().asJsonObject
+        assertFalse(row.has("thinking"))
+        val trace = row.getAsJsonArray("trace")
+        assertEquals(setOf("text"), trace[0].asJsonObject.keySet())
+        assertEquals(setOf("callId", "code", "status"), trace[1].asJsonObject.keySet())
+        assertEquals(TraceTool.STATS.code, trace[1].asJsonObject["code"].asString)
+        assertEquals("interrupted", trace[4].asJsonObject["status"].asString)
+    }
+
+    @Test fun storedSkillsAndCodeAnswersPreserveUsefulContentWhileRedactingSecretsAndToolProtocol() {
+        val skill = AgentSkill.ASSIGN_CATEGORY_ICONS.prompt(app)
+        val prompt = "日常账本\n$skill"
+        val sample = AgentSkill.WRITE_LOCAL_RULE.prompt(app, appDataId = 54L)
+        val thought = "核对当月流水金额，Authorization: Bearer synthetic-value"
+        val answer = "规则解析示例：\n```js\nconst parser = { function: (args) => args.money };\n```\n日常卡支出 32.50"
+        val session = ChatSession(
+            info = SessionInfo(title = "配图与规则排查"),
+            messages = listOf(
+                Exchange(prompt, answer, trace = listOf(
+                    TraceStep.Thought(thought),
+                    TraceStep.Tool(1, TraceTool.RULE_PLAN, ToolStatus.DONE),
+                    TraceStep.Tool(2, TraceTool.BILLS, ToolStatus.FAILED),
+                )),
+                Exchange(sample, null, trace = listOf(TraceStep.Tool(1, TraceTool.RAW_DATA, ToolStatus.RUNNING))),
+            ),
+            summary = "汇总 Bearer synthetic-summary",
+            analysis = "当月分析",
+        )
+        val stored = drive { AgentSessions.access {
+            save(session)
+            read(list().single())
+        } }
+        val first = stored.messages[0]
+        val second = stored.messages[1]
+        assertEquals(prompt, first.question)
+        assertEquals(answer, first.answer)
+        assertEquals(sample, second.question)
+        assertTrue("核对当月流水金额" in first.thinking)
+        assertEquals(listOf(TraceStep.Tool(1, TraceTool.RAW_DATA, ToolStatus.INTERRUPTED)), second.trace)
+        val raw = folder.listFiles()!!.joinToString { it.readText() }
+        for (marker in listOf("Bearer", "synthetic-value", "synthetic-summary",
+                "propose_rule_changes", "query_yimu_bills", "list_category_icons", "tool_calls")) {
+            assertFalse(marker, marker in raw)
+        }
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun legacyThinkingAndUnknownStepsSurviveASecondSaveWithoutLeakingOrReplayingCalls() {
+        val info = SessionInfo(title = "历史")
+        folder.mkdirs()
+        val file = folder.resolve("${info.id}.json")
+        file.writeText("""
+            {"messages":[
+              {"question":"查支出","answer":"午餐","thinking":"先查账\n再归类"},
+              {"question":"继续","trace":[{"text":"查明细"},{"code":"futureTool","callId":2,
+                "status":"running","arguments":"previous-params"},{"callId":"foreign-id","status":"done"}]}
+            ]}
+        """.trimIndent())
+        val session = drive { AgentSessions.access { read(info) } }
+        val legacy = ChatTurn("查支出")
+        drive { legacy.restore(session.messages.first()) }
+        assertEquals(listOf(TraceStep.Thought("先查账\n再归类")), legacy.trace)
+        assertEquals("午餐", legacy.pair!!.answer)
+        val pending = session.messages.last()
+        assertEquals(listOf(TraceStep.Thought("查明细"),
+            TraceStep.Tool(2, TraceTool.UNKNOWN, ToolStatus.INTERRUPTED)), pending.trace)
+        val capture = legacy.snapshot()
+        val again = drive { AgentSessions.access {
+            save(session.copy(messages = listOf(capture(), pending)))
+            read(info)
+        } }
+        assertEquals(legacy.thinking, again.messages.first().thinking)
+        assertEquals(pending, again.messages.last())
+        val raw = file.readText()
+        assertFalse("previous-params" in raw || "futureTool" in raw || "foreign-id" in raw)
+        assertEquals(0, license.requestCount)
+    }
+
+    @Test fun toolTraceDoesNotChangeTheVerifiedRuleOrApplyItOnReopening() {
+        val op = JsonObject().apply {
+            addProperty("type", "UPSERT_ASSET_MAP")
+            addProperty("name", "零钱")
+            addProperty("mapName", "日常卡")
+        }
+        val plan = drive {
+            db.assetsDao().insert(AssetsModel().apply { name = "日常卡" })
+            RuleChangeValidator().propose("添加映射", listOf(op))
+        }
+        val turn = ChatTurn("确认前先显示变更").apply {
+            startTool(1, "propose_rule_changes")
+            finishTool(1, failed = false)
+            ruleCard = RuleCardState(plan)
+            finish()
+        }
+        val capture = turn.snapshot()
+        val saved = drive { AgentSessions.access {
+            save(ChatSession(messages = listOf(capture())))
+            read(list().single()).messages.single()
+        } }
+        val reopened = ChatTurn(saved.question)
+        drive { reopened.restore(saved) }
+        assertEquals(turn.trace, reopened.trace)
+        assertTrue(reopened.ruleCard!!.editable)
+        assertEquals(setOf(1), reopened.ruleCard!!.selected)
+        assertTrue(drive { db.assetsMapDao().list().isEmpty() && db.ruleChangeAuditDao().list().isEmpty() })
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun credentialsInCardFieldsAreRedactedAndCannotBecomeExecutablePlaceholders() {
@@ -268,13 +415,13 @@ class AgentSessionsTest : AppServerTestBase() {
 
     @Test fun failedTurnPersistsThinkingPartialBodyAndSanitizedErrorCodeWithoutJoiningContext() {
         val failed = ChatTurn("转账能否忽略").apply {
-            thinking = "先核对两笔同账户流水\n再确认是否需要忽略规则"
+            appendThinking("先核对两笔同账户流水\n再确认是否需要忽略规则")
             text = "正在整理建议"
             errorCode = "empty_reasoning"
             error = net.ankio.auto.ui.screen.intro.ai.AiNotice.from("empty_reasoning")
         }
         val unsafeCode = ChatTurn("异常错误码").apply {
-            thinking = "内部推理"
+            appendThinking("内部推理")
             errorCode = "raw provider error with spaces"
             error = net.ankio.auto.ui.screen.intro.ai.AiNotice(net.ankio.auto.R.string.agent_connection_error)
         }

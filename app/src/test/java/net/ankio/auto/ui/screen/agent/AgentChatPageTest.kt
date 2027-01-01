@@ -288,6 +288,8 @@ class AgentChatPageTest : AppServerTestBase() {
             compose.onNodeWithTag("agent:stop").performClick()
             waitUntil { exists("agent:send") }
             compose.onNodeWithText(app.getString(status)).assertDoesNotExist()
+            val saved = drive { AgentSessions.access { read(list().single()).messages.last() } }
+            assertEquals(listOf(TraceStep.Tool(1, TraceTool.fromFunction(name), ToolStatus.INTERRUPTED)), saved.trace)
             assertEquals(before + 4, license.requestCount)
         }
         sendProposal()
@@ -296,18 +298,20 @@ class AgentChatPageTest : AppServerTestBase() {
     @Test fun captureToolsShowTheirOwnProgressAndStopWithoutChangingSettings() {
         open()
         val original = PrefManager.noteFormat
-        for ((name, status) in listOf("search_raw_data" to R.string.agent_search_raw,
-            "search_recognition_rules" to R.string.agent_search_recognition,
-            "get_capture_config" to R.string.agent_capture_config,
-            "search_buffer_pending" to R.string.agent_search_buffer)) {
+        for ((name, status) in listOf("search_raw_data" to R.string.agent_trace_raw_data,
+            "search_recognition_rules" to R.string.agent_trace_recognition_rules,
+            "get_capture_config" to R.string.agent_trace_capture_config,
+            "search_buffer_pending" to R.string.agent_trace_buffer_pending)) {
             val before = license.requestCount
             tool(name)
             // 让本地只读工具完成，在模型开始续答前检查实际显示的工具状态。
             license.enqueue(MockResponse().setBody(" ".repeat(256 * 1024)).throttleBody(8192, 500, TimeUnit.MILLISECONDS))
             compose.field("agent:input").performTextInput("检查采集")
             tap("agent:send")
-            waitUntil { license.requestCount == before + 2 }
+            waitUntil { license.requestCount == before + 2 && exists("agent:trace:tool:1") }
             compose.onNodeWithText(app.getString(status)).assertIsDisplayed()
+            compose.onNodeWithText(app.getString(R.string.agent_trace_done)).assertIsDisplayed()
+            compose.onNodeWithText(app.getString(R.string.agent_progress_thinking)).assertIsDisplayed()
             tap("agent:stop")
             waitUntil { exists("agent:send") }
             compose.onNodeWithText(app.getString(status)).assertDoesNotExist()
@@ -1807,10 +1811,21 @@ class AgentChatPageTest : AppServerTestBase() {
         click("agent:write:select:1")
         val restored = restart().turns.single()
         assertEquals("请分别核对两项操作。", restored.text)
+        compose.onNodeWithText(app.getString(R.string.agent_trace_count, 4)).assertExists()
         assertEquals("先检查待办。\n\n再检查账户。", restored.thinking)
         compose.onNodeWithText("先检查待办。", substring = true).assertDoesNotExist()
         click("agent:thinking")
-        compose.onNodeWithText(restored.thinking).assertExists()
+        assertEquals(listOf(
+            TraceStep.Thought("先检查待办。"),
+            TraceStep.Tool(1, TraceTool.BUFFER_PENDING, ToolStatus.DONE),
+            TraceStep.Thought("再检查账户。"),
+            TraceStep.Tool(2, TraceTool.CATALOG, ToolStatus.DONE),
+            TraceStep.Tool(3, TraceTool.WRITE_PLAN, ToolStatus.DONE),
+            TraceStep.Tool(4, TraceTool.RULE_PLAN, ToolStatus.DONE),
+        ), restored.trace)
+        compose.onNodeWithText("先检查待办。").assertExists()
+        compose.onNodeWithText("再检查账户。").assertExists()
+        (1..4).forEach { compose.onNodeWithTag("agent:trace:tool:$it").assertExists() }
         compose.onNodeWithTag("agent:select:1").assertIsOff()
         compose.onNodeWithTag("agent:write:select:1").assertIsOn()
         click("agent:write:select:1")
@@ -1934,6 +1949,40 @@ class AgentChatPageTest : AppServerTestBase() {
         assertEquals(2, license.requestCount)
     }
 
+    @Test fun failedToolAndRecoveryAreOrderedAndPrivateAfterReopening() {
+        val restart = restartingChat()
+        PrefManager.agentThinkingEnabled = true
+        fun checkTool(thought: String, args: String) {
+            // 两步故意复用上游的调用 ID，第二次用修正后的参数重试。
+            val call = """{"id":"same-id","type":"function","function":{"name":"list_catalog","arguments":${Gson().toJson(args)}}}"""
+            license.enqueue(MockResponse().setBody(
+                """{"choices":[{"message":{"reasoning_content":"$thought","tool_calls":[$call]}}]}"""))
+        }
+        checkTool("先核对目录。", "无效参数")
+        checkTool("再查一次。", """{"keyword":"仅作查询的内部条件"}""")
+        ask("有哪些可选分类", "请从已有分类中选择。")
+        compose.onNodeWithTag("agent:trace:tool:1").assertDoesNotExist()
+        val turn = restart().turns.single()
+        assertEquals(listOf(
+            TraceStep.Thought("先核对目录。"),
+            TraceStep.Tool(1, TraceTool.CATALOG, ToolStatus.FAILED),
+            TraceStep.Thought("再查一次。"),
+            TraceStep.Tool(2, TraceTool.CATALOG, ToolStatus.DONE),
+        ), turn.trace)
+        assertEquals("请从已有分类中选择。", turn.pair?.answer)
+        compose.onNodeWithText("再查一次。").assertDoesNotExist()
+        click("agent:thinking")
+        val bounds = listOf(
+            compose.onNodeWithText("先核对目录。"), compose.onNodeWithTag("agent:trace:tool:1"),
+            compose.onNodeWithText("再查一次。"), compose.onNodeWithTag("agent:trace:tool:2"),
+        ).map { it.getUnclippedBoundsInRoot() }
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.bottom <= b.top })
+        val disk = app.filesDir.resolve("agent_sessions").listFiles()!!.joinToString { it.readText() }
+        for (secret in listOf("list_catalog", "same-id", "无效参数", "仅作查询的内部条件", "tool_calls", "test-agent-")) {
+            assertFalse(secret in disk)
+        }
+    }
+
     @Test fun reopeningAfterReasoningOnlyFailurePreservesThinkingAndExactErrorWithoutPollutingContext() {
         PrefManager.agentThinkingEnabled = true
         val current = mutableStateOf(AgentChatViewModel())
@@ -2017,6 +2066,8 @@ class AgentChatPageTest : AppServerTestBase() {
         val saved = drive { AgentSessions.access { read(list().single()) } }
         assertEquals("可以添加一条忽略规则", saved.messages.single().answer)
         assertNull(saved.messages.single().errorCode)
+        assertTrue(saved.messages.single().trace.isEmpty())
+        compose.onNodeWithTag("agent:thinking").assertDoesNotExist()
         ask("再确认一下", "已确认")
         assertEquals(listOf("忽略自己转自己", "可以添加一条忽略规则", "再确认一下"), sentMessages())
     }

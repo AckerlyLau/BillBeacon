@@ -24,7 +24,7 @@ import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
 import org.ezbook.server.ledger.yimu.FakeYiMuMcpServer
-
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.ledger.yimu.YiMuMcpConfig
 import org.ezbook.server.rule.CategoryRuleCompiler
 import org.ezbook.server.rule.CategoryRuleSpec
@@ -68,6 +68,16 @@ class AgentLoopTest : CoreTestBase() {
     private fun addBillProposal() = obj("summary" to "新增一笔", "operations" to listOf(
         obj("action" to "add_bill", "amount" to 13, "type" to "expense", "category" to "餐饮")))
     private fun next() = JsonParser.parseString(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).asJsonObject
+
+    private fun List<AgentEvent>.assertToolPairs(count: Int, vararg failed: Int) {
+        val trace = filter { it is AgentEvent.ToolRunning || it is AgentEvent.ToolFinished }
+        assertEquals(count * 2, trace.size)
+        trace.chunked(2).forEachIndexed { index, (start, end) ->
+            val id = index + 1
+            assertEquals(id, (start as AgentEvent.ToolRunning).callId)
+            assertEquals(AgentEvent.ToolFinished(id, id in failed), end)
+        }
+    }
 
     @Test fun profileUsesMigratedEndpointAndIsolatesTemporaryGemini() = runBlocking {
         db.settingDao().set(Setting.API_PROVIDER, "DeepSeek")
@@ -138,6 +148,7 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(AgentEvent.Finished, events.last())
         assertEquals("调整分类", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
         assertEquals(6, events.filterIsInstance<AgentEvent.ToolRunning>().size)
+        events.assertToolPairs(6, 5)
         val first = next()
         assertEquals(14, first.getAsJsonArray("tools").size())
         assertFalse(first.has("thinking") || first.has("enable_thinking"))
@@ -257,6 +268,7 @@ class AgentLoopTest : CoreTestBase() {
         submit(obj("type" to "UPDATE_CATEGORY_ICON", "id" to db.categoryDao().all().first().id, "iconKey" to "coffee"))
         submit(obj("type" to "UPDATE_BOOK_ICON", "id" to bookId, "iconKey" to "food"))
         val events = AgentLoop(client("react"), registry).run("用 list_book_icons 给账本配图").toList()
+        events.assertToolPairs(2, 1)
         assertEquals(ChangeType.UPDATE_BOOK_ICON,
             events.filterIsInstance<AgentEvent.PlanReady>().single().plan.changes.single().type)
         assertFalse(next().has("tools"))
@@ -359,17 +371,21 @@ class AgentLoopTest : CoreTestBase() {
     @Test fun nativeStreamingReclassifiesEachToolPrefaceOnceWithoutReplayingTheAnswer() = runBlocking {
         enqueue(choice(obj("reasoning_content" to "核对")), reply("先查"),
             choice(obj("content" to "分类。", "tool_calls" to listOf(call("list_catalog")))))
-        enqueue(reply("再查"), choice(obj("tool_calls" to listOf(call("search_category_rules")))), reply("规则。"))
+        enqueue(choice(obj("reasoning_content" to "比对")), reply("再查"),
+            choice(obj("tool_calls" to listOf(call("search_category_rules")))), reply("规则。"))
         enqueue(reply("还没有"), reply("分类规则。"))
         val events = AgentLoop(client(), registry).run("检查分类规则").toList()
         assertEquals(listOf(
             AgentEvent.ThinkingDelta("核对"),
             AgentEvent.TextDelta("先查"), AgentEvent.TextDelta("分类。"),
-            AgentEvent.ToolRunning("list_catalog", toolLabels.getValue("list_catalog")),
-            AgentEvent.IntermediateText("先查分类。"),
+            AgentEvent.IntermediateText("先查分类。", 1),
+            AgentEvent.ToolRunning(CATALOG, toolLabels.getValue(CATALOG), 1),
+            AgentEvent.ToolFinished(1, false),
+            AgentEvent.ThinkingDelta("比对"),
             AgentEvent.TextDelta("再查"), AgentEvent.TextDelta("规则。"),
-            AgentEvent.ToolRunning("search_category_rules", toolLabels.getValue("search_category_rules")),
-            AgentEvent.IntermediateText("再查规则。"),
+            AgentEvent.IntermediateText("再查规则。", 2),
+            AgentEvent.ToolRunning(CATEGORY_RULES, toolLabels.getValue(CATEGORY_RULES), 2),
+            AgentEvent.ToolFinished(2, false),
             AgentEvent.TextDelta("还没有"), AgentEvent.TextDelta("分类规则。"), AgentEvent.Finished,
         ), events.filterNot { it is AgentEvent.ContextUsage })
         assertEquals(3, server.requestCount)
@@ -378,6 +394,60 @@ class AgentLoopTest : CoreTestBase() {
         val history = next().getAsJsonArray("messages").map { it.asJsonObject }.filter { it.has("tool_calls") }
         assertEquals(listOf("先查分类。", "再查规则。"), history.map { it["content"].asString })
         assertEquals("核对", history.first()["reasoning_content"].asString)
+    }
+
+    @Test fun repeatedIdsMalformedArgumentsAndUnknownNamesHaveIndependentSafeResults() = runBlocking {
+        val requests = listOf(
+            call(CATALOG, obj("keyword" to "sample-marker").toString()),
+            call(CATALOG, "[]", 1),
+            call("private-tool-marker", index = 2),
+            call(STATS, obj("metric" to "invalid").toString(), 3),
+        )
+        requests.forEach { it.addProperty("id", "upstream-marker") }
+        enqueue(choice(obj("tool_calls" to requests)))
+        enqueue(reply("继续核对。"), choice(obj("tool_calls" to listOf(call(CATALOG)))))
+        enqueue(reply("已核对"))
+        val events = AgentLoop(client(), registry).run("核对目录").toList()
+        events.assertToolPairs(5, 2, 3, 4)
+        val starts = events.filterIsInstance<AgentEvent.ToolRunning>()
+        assertEquals(listOf(CATALOG, CATALOG, "unknown", STATS, CATALOG), starts.map { it.name })
+        assertTrue(starts[2].label.isNotBlank())
+        assertFalse("marker" in events.toString())
+        assertEquals(AgentEvent.IntermediateText("继续核对。", 5), events.filterIsInstance<AgentEvent.IntermediateText>().single())
+        assertEquals(AgentEvent.Finished, events.last())
+        next()
+        val retry = next().toString()
+        assertTrue("invalid_arguments" in retry && "unknown_tool" in retry && "validation" in retry)
+        assertFalse("private-tool-marker" in retry)
+    }
+
+    @Test fun toolExceptionEndsTheActiveCallBeforeReportingASafeFailure() = runBlocking {
+        enqueue(choice(obj("tool_calls" to listOf(call(BUFFER_PENDING)))))
+        val savedEndpoint = YiMuEndpoint.lastChange
+        val events = try {
+            YiMuEndpoint.lastChange = { error("private settings failure") }
+            AgentLoop(client(), registry).run("查缓冲区").toList()
+        } finally {
+            YiMuEndpoint.lastChange = savedEndpoint
+        }
+        assertEquals(listOf(
+            AgentEvent.ToolRunning(BUFFER_PENDING, toolLabels.getValue(BUFFER_PENDING), 1),
+            AgentEvent.ToolFinished(1, true),
+            AgentEvent.Failed("unavailable"),
+        ), events.afterEstimate())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun interruptedFinalStreamRetainsPartialAnswerAfterTheCompletedTool() = runBlocking {
+        enqueue(reply("先核对。"), choice(obj("tool_calls" to listOf(call(CATALOG)))))
+        enqueue(reply("部分回答"), obj("choices" to listOf(obj("finish_reason" to "length"))))
+        val events = AgentLoop(client(), registry).run("核对").toList()
+        assertEquals(listOf(
+            AgentEvent.TextDelta("先核对。"), AgentEvent.IntermediateText("先核对。", 1),
+            AgentEvent.ToolRunning(CATALOG, toolLabels.getValue(CATALOG), 1),
+            AgentEvent.ToolFinished(1, false), AgentEvent.TextDelta("部分回答"),
+            AgentEvent.Failed("output_truncated"),
+        ), events.filterNot { it is AgentEvent.ContextUsage })
     }
 
     @Test fun unsupportedToolsDowngradeOnceAndCacheByEndpointAndModel() = runBlocking {
@@ -491,8 +561,10 @@ class AgentLoopTest : CoreTestBase() {
             assertEquals("add_bill", billCard.plan.items.single().action)
             assertEquals(listOf(
                 AgentEvent.TextDelta("请分别确认"), AgentEvent.TextDelta("两项变更。"),
-                AgentEvent.ToolRunning(batch.first().first, toolLabels.getValue(batch.first().first)),
-                AgentEvent.ToolRunning(batch.last().first, toolLabels.getValue(batch.last().first)),
+                AgentEvent.ToolRunning(batch.first().first, toolLabels.getValue(batch.first().first), 1),
+                AgentEvent.ToolFinished(1, false),
+                AgentEvent.ToolRunning(batch.last().first, toolLabels.getValue(batch.last().first), 2),
+                AgentEvent.ToolFinished(2, false),
                 ruleCard, billCard, AgentEvent.Finished,
             ), events.afterEstimate())
             val prompt = next().getAsJsonArray("messages").first().asJsonObject["content"].asString
@@ -507,7 +579,7 @@ class AgentLoopTest : CoreTestBase() {
 
     @Test fun parallelInvalidRuleCanRetryWithoutDroppingOrRepeatingTheBillCard() = runBlocking {
         fun rule(category: String) = obj("summary" to "分类修正", "operations" to listOf(createRule(category = category)))
-        enqueue(choice(obj("tool_calls" to listOf(
+        enqueue(reply("先核实两项。"), choice(obj("tool_calls" to listOf(
             call(PROPOSE_WRITES, addBillProposal().toString()), call(PROPOSE, rule("餐饮 - 饮").toString(), 1)))))
         enqueue(choice(obj("tool_calls" to listOf(call("list_catalog")))))
         enqueue(choice(obj("tool_calls" to listOf(call(PROPOSE, rule("餐饮 - 饮品").toString())))))
@@ -515,6 +587,11 @@ class AgentLoopTest : CoreTestBase() {
         assertEquals(AgentEvent.Finished, events.last())
         assertEquals("新增一笔", events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan.summary)
         assertEquals("分类修正", events.filterIsInstance<AgentEvent.PlanReady>().single().plan.summary)
+        events.assertToolPairs(4, 2)
+        val preface = events.filterIsInstance<AgentEvent.IntermediateText>().single()
+        assertEquals(AgentEvent.IntermediateText("先核实两项。", 1), preface)
+        assertTrue(events.indexOf(preface) > events.indexOf(AgentEvent.ToolFinished(2, true)))
+        assertTrue(events.indexOf(preface) < events.indexOfFirst { it is AgentEvent.ToolRunning && it.callId == 3 })
         next()
         val messages = next().getAsJsonArray("messages").toList().takeLast(2)
         assertTrue("preview" in messages.first().toString())
@@ -559,6 +636,7 @@ class AgentLoopTest : CoreTestBase() {
         enqueue(reply("已保留支出预览。"))
         val events = AgentLoop(client(), registry).run("给账本配图，同时记一笔餐饮支出").toList()
         assertEquals(listOf(PROPOSE_WRITES, PROPOSE), events.filterIsInstance<AgentEvent.ToolRunning>().map { it.name })
+        events.assertToolPairs(2, 2)
         assertTrue(events.none { it is AgentEvent.PlanReady })
         assertEquals("add_bill", events.filterIsInstance<AgentEvent.WritePlanReady>().single().plan.items.single().action)
         assertEquals(AgentEvent.Finished, events.last())
@@ -700,6 +778,7 @@ class AgentLoopTest : CoreTestBase() {
             enqueue(reply(if (mode == "native") "OK" else """{"action":"final","answer":"OK"}"""))
             val events = AgentLoop(client(mode), tools).run("明细").toList()
             assertEquals(AgentEvent.Finished, events.last())
+            events.assertToolPairs(3, 1, 2)
             val body = List(4) { next().toString() }.joinToString()
             assertTrue("invalid_arguments" in body && "local_cache" in body)
             for (hidden in listOf("ledger-part", "two\\", "third", "mock-credential", "slash", "Authorization",
@@ -827,13 +906,16 @@ class AgentLoopTest : CoreTestBase() {
                     YiMuMcpLedgerAdapter(YiMuMcpConfig("http://127.0.0.1:${socket.localPort}/mcp", "mock-ledger", enabled = true))
                 }
                 enqueue(choice(obj("tool_calls" to listOf(call(tool, if (tool == STATS) """{"metric":"overview"}""" else "{}")))))
-                val job = async(Dispatchers.IO) { AgentLoop(client(), tools).run("cancel").toList() }
+                val events = mutableListOf<AgentEvent>()
+                val job = async(Dispatchers.IO) { AgentLoop(client(), tools).run("cancel").toList(events) }
                 withTimeout(10000) { ready.await() }
                 withTimeout(5000) {
                     job.cancelAndJoin()
                     assertTrue(peer.await())
                 }
                 assertTrue(job.isCancelled)
+                // 停止时保留正在执行的调用，由界面标为中断，不能伪报完成或失败。
+                assertEquals(listOf(AgentEvent.ToolRunning(tool, toolLabels.getValue(tool), 1)), events.afterEstimate())
             }
         }
         assertEquals(3, server.requestCount)
@@ -866,6 +948,7 @@ class AgentLoopTest : CoreTestBase() {
         val events = AgentLoop(client(), registry).run("repeat").toList()
         assertEquals(16, server.requestCount)
         assertEquals(15, events.filterIsInstance<AgentEvent.ToolRunning>().size)
+        events.assertToolPairs(15)
         assertEquals(AgentEvent.Failed("limit"), events.last())
     }
 

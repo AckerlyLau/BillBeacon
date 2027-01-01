@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.4.1。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.4.2。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -152,7 +152,7 @@ flowchart TD
 - [AgentContextManager](core/src/main/java/org/ezbook/server/agent/AgentContextManager.kt) 用模型返回的输入用量校准估算。初始上下文长度 128000，最大输出 8192，压缩阈值 85%。触发线为 `max(1024, (上下文长度 - 输出预留) × 阈值 / 100)`，取整数，初始为 101836。最大输出留空或填 0 时，不强传上限，仍预留 8192 与上下文四分之一中的较小值。
 - 超线时可折叠早期工具结果，并把较早的完整问答归纳成摘要，自动压缩保留最近两轮。上下文超限时每轮至多紧急压缩重试一次。
 - [SessionCoordinator](app/src/main/java/net/ankio/auto/ui/screen/agent/SessionCoordinator.kt) 负责切换会话与持久化。[PlanExecutionController](app/src/main/java/net/ankio/auto/ui/screen/agent/PlanExecutionController.kt) 处理勾选、应用、撤销和历史记录。单条回复的两种卡片各自持有状态，落盘使用同一份会话快照。
-- [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要、分析上下文及脱敏后的折叠内容、确认卡和受白名单校验的失败码。失败或中断的轮次保留思考过程、部分正文与失败码供重进会话后回看或原地重试，且不加入后续上下文。原生工具一次返回多个调用时，先处理该步，再分别交付规则与账单提案。需要继续请求模型的中间说明移入「思考过程」，最终说明与两类卡片共用一条回复。
+- [AgentSessions](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentSessions.kt) 通过 `AtomicFile` 在 `filesDir/agent_sessions/` 保存索引、问答、摘要、分析上下文及脱敏后的时序轨迹（[TraceTool](core/src/main/java/org/ezbook/server/agent/TraceTool.kt) 白名单展示码与终态）、确认卡和受白名单校验的失败码。进行中通过 [AgentTimeline](app/src/main/java/net/ankio/auto/ui/screen/agent/AgentTimeline.kt) 实时展开思考与工具调用列表；失败或中断的轮次保留轨迹、部分正文与失败码供重进会话后回看或原地重试，且不加入后续上下文。原生工具一次返回多个调用时，先处理该步，再分别交付规则与账单提案。需要继续请求模型的中间说明按首调用序号归入「思考过程」，最终说明与两类卡片共用一条回复。
 - [PlanSnapshots](core/src/main/java/org/ezbook/server/agent/PlanSnapshots.kt) 和会话存储之间直接传递 Gson 的 JSON 对象，保留旧版字段与卡片版本。快照区分只读展示和待验证指令。待应用规则按当前库重新提案并核对指纹，旧值变动时保留只读快照。已应用规则按审计记录核对撤销状态。待执行账单在用户再次确认时复验目标与原单，已执行回执不能重放。会话文件不保存可执行脚本、数据库实体或账单撤销凭据。
 
 ## 工具与写入确认

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2027 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="agent_trace_count">Calls · %1$d</string>
+    <string name="agent_trace_running">Running</string>
+    <string name="agent_trace_running_unknown">Processing request…</string>
+    <string name="agent_trace_done">Done</string>
+    <string name="agent_trace_failed">Failed</string>
+    <string name="agent_trace_interrupted">Interrupted</string>
+    <string name="agent_trace_collapse">Collapse steps</string>
+    <string name="agent_trace_expand">Expand steps</string>
+    <string name="agent_trace_catalog">Check books and categories</string>
+    <string name="agent_trace_category_rules">Look up category rules</string>
+    <string name="agent_trace_category_maps">Look up category mappings</string>
+    <string name="agent_trace_asset_maps">Look up account mappings</string>
+    <string name="agent_trace_recent_bills">Find recent bills</string>
+    <string name="agent_trace_raw_data">Find masked records</string>
+    <string name="agent_trace_recognition_rules">Look up recognition rules</string>
+    <string name="agent_trace_capture_config">Read capture settings</string>
+    <string name="agent_trace_buffer_pending">Check pending bills</string>
+    <string name="agent_trace_stats">Check ledger totals</string>
+    <string name="agent_trace_bills">Look up bill details</string>
+    <string name="agent_trace_reconcile">Reconcile bills</string>
+    <string name="agent_trace_rule_plan">Test and preview changes</string>
+    <string name="agent_trace_write_plan">Preview bill changes</string>
+    <string name="agent_trace_builtin_icons">Browse category icons</string>
+    <string name="agent_trace_category_icons">Check category icons</string>
+    <string name="agent_trace_builtin_book_icons">Browse book icons</string>
+    <string name="agent_trace_book_icons">Check book icons</string>
+    <string name="agent_trace_builtin_asset_icons">Browse account icons</string>
+    <string name="agent_trace_asset_icons">Check account icons</string>
+    <string name="agent_trace_unknown">Process request</string>
+</resources>

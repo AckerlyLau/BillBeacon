@@ -5,6 +5,7 @@
 package net.ankio.auto.ui.screen.agent
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.gson.JsonObject
@@ -55,8 +56,9 @@ internal class ChatTurn(val question: String) {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
     var text by mutableStateOf("")
-    var thinking by mutableStateOf("")
-    var tool by mutableStateOf("")
+    private val steps = mutableStateListOf<TraceStep>()
+    val trace: List<TraceStep> get() = steps.toList()
+    val thinking: String get() = trace.thinkingText()
     var error by mutableStateOf<AiNotice?>(null)
     var errorCode by mutableStateOf<String?>(null)
     var ruleCard by mutableStateOf<RuleCardState?>(null)
@@ -65,6 +67,43 @@ internal class ChatTurn(val question: String) {
     // 只有完整结束的回答进入下轮历史。停止或失败时，部分正文仍可在屏幕上回看。
     var pair by mutableStateOf<ConversationPair?>(null)
         private set
+
+    fun appendThinking(delta: String) {
+        if (delta.isEmpty()) return
+        val last = steps.lastOrNull()
+        if (last is TraceStep.Thought) {
+            steps[steps.lastIndex] = TraceStep.Thought(last.text + delta)
+        } else if (delta.isNotBlank()) {
+            steps.add(TraceStep.Thought(delta))
+        }
+    }
+
+    // 生成提案后才知道这段话是最终说明还是中间步骤，后者放回该步第一个工具之前。
+    fun moveIntermediate(body: String, beforeCallId: Int) {
+        text = text.removeSuffix(body)
+        if (body.isBlank()) return
+        val index = steps.indexOfFirst { it is TraceStep.Tool && it.callId == beforeCallId }
+        steps.add(if (index < 0) steps.size else index, TraceStep.Thought(body))
+    }
+
+    fun startTool(callId: Int, name: String) {
+        steps.add(TraceStep.Tool(callId, TraceTool.fromFunction(name), ToolStatus.RUNNING))
+    }
+
+    fun finishTool(callId: Int, failed: Boolean) {
+        val index = steps.indexOfLast { it is TraceStep.Tool && it.callId == callId }
+        if (index < 0) return
+        val step = steps[index] as TraceStep.Tool
+        if (step.status == ToolStatus.RUNNING) {
+            steps[index] = step.copy(status = if (failed) ToolStatus.FAILED else ToolStatus.DONE)
+        }
+    }
+
+    fun endPendingTools(status: ToolStatus) {
+        steps.forEachIndexed { i, step ->
+            if (step is TraceStep.Tool && step.status == ToolStatus.RUNNING) steps[i] = step.copy(status = status)
+        }
+    }
 
     fun finish() {
         // 上下文只含最终正文和摘要，不把审核细节或思考当成已经执行的事实。
@@ -76,15 +115,15 @@ internal class ChatTurn(val question: String) {
 
     fun resetForRetry() {
         text = ""
-        thinking = ""
-        tool = ""
+        steps.clear()
         error = null
         errorCode = null
     }
 
     suspend fun restore(message: Exchange) {
         text = message.body ?: message.answer.orEmpty()
-        thinking = message.thinking
+        if (message.trace.isEmpty()) appendThinking(message.thinking)
+        else steps.addAll(message.trace)
         pair = message.answer?.let { ConversationPair(question, it) }
         errorCode = if (pair == null) message.errorCode else null
         error = if (pair == null) {

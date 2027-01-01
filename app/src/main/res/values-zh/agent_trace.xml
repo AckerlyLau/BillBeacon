@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2027 BillBeacon Contributors
+  SPDX-License-Identifier: GPL-3.0-only
+-->
+<resources>
+    <string name="agent_trace_count">%1$d 次调用</string>
+    <string name="agent_trace_running">进行中</string>
+    <string name="agent_trace_running_unknown">正在处理请求…</string>
+    <string name="agent_trace_done">已完成</string>
+    <string name="agent_trace_failed">失败</string>
+    <string name="agent_trace_interrupted">已中断</string>
+    <string name="agent_trace_collapse">收起过程</string>
+    <string name="agent_trace_expand">展开过程</string>
+    <string name="agent_trace_catalog">核对账本和分类</string>
+    <string name="agent_trace_category_rules">查询分类规则</string>
+    <string name="agent_trace_category_maps">查询分类映射</string>
+    <string name="agent_trace_asset_maps">查询账户映射</string>
+    <string name="agent_trace_recent_bills">查找近期账单</string>
+    <string name="agent_trace_raw_data">查找脱敏原始记录</string>
+    <string name="agent_trace_recognition_rules">查询识别规则</string>
+    <string name="agent_trace_capture_config">读取采集设置</string>
+    <string name="agent_trace_buffer_pending">检查缓冲区待办</string>
+    <string name="agent_trace_stats">查询账本统计</string>
+    <string name="agent_trace_bills">查询账单明细</string>
+    <string name="agent_trace_reconcile">对账与巡检</string>
+    <string name="agent_trace_rule_plan">试跑并预览变更</string>
+    <string name="agent_trace_write_plan">预览账单变更</string>
+    <string name="agent_trace_builtin_icons">浏览分类图标库</string>
+    <string name="agent_trace_category_icons">查询分类图标</string>
+    <string name="agent_trace_builtin_book_icons">浏览账本图标库</string>
+    <string name="agent_trace_book_icons">查询账本图标</string>
+    <string name="agent_trace_builtin_asset_icons">浏览账户图标库</string>
+    <string name="agent_trace_asset_icons">查询账户图标</string>
+    <string name="agent_trace_unknown">处理请求</string>
+</resources>
