@@ -66,8 +66,10 @@ class AiViewModel : ViewModel() {
         private set
     internal var draft by mutableStateOf(current())
         private set
-    private var inheritedKey = draft.apiKey.isNotEmpty()
-    var keyCleared by mutableStateOf(false)
+    private var hasOriginalKey = draft.apiKey.isNotEmpty()
+    private var originalTarget: Pair<String, String>? =
+        if (hasOriginalKey) draft.provider to draft.effectiveApiUri else null
+    var targetChanged by mutableStateOf(false)
         private set
     val provider get() = draft.provider
     val token get() = draft.apiKey
@@ -129,9 +131,17 @@ class AiViewModel : ViewModel() {
 
     fun save(): Boolean {
         if (!draft.billing.valid) return false
+        draft.endpointError()?.let {
+            fetchError = AiNotice(it)
+            return false
+        }
+        if (draft.model.trim().isBlank()) {
+            fetchError = AiNotice(R.string.ai_model_required)
+            return false
+        }
         val profile = draft.profile()
-        if (!draft.valid || !profile.safeMetadata(PrefManager.aiSecrets() + token)) {
-            fetchError = AiNotice(R.string.ai_profile_invalid)
+        if (!profile.safeMetadata(PrefManager.aiSecrets() + token)) {
+            fetchError = AiNotice(R.string.ai_metadata_contains_secret)
             return false
         }
         PrefManager.saveAiProfile(profile, token)
@@ -192,18 +202,19 @@ class AiViewModel : ViewModel() {
     }
 
     private fun loadDraft(value: AiSavedConfig) {
-        inheritedKey = value.apiKey.isNotEmpty()
-        keyCleared = false
+        hasOriginalKey = value.apiKey.isNotEmpty()
+        originalTarget = if (hasOriginalKey) value.provider to value.effectiveApiUri else null
+        targetChanged = false
         change(value)
     }
 
     private fun changeTarget(value: AiSavedConfig) {
-        val same = provider == value.provider && apiUri.toHttpUrlOrNull() == value.apiUri.toHttpUrlOrNull()
-        if (inheritedKey && !same) {
-            inheritedKey = false
-            keyCleared = true
-            change(value.copy(apiKey = ""))
-        } else change(value)
+        // 修改协议或地址时保留原 API 密钥，只做温和提醒，避免误删或反复重填。
+        targetChanged = originalTarget?.let { (origProvider, origUri) ->
+            hasOriginalKey && (origProvider != value.provider ||
+                origUri.toHttpUrlOrNull() != value.effectiveApiUri.toHttpUrlOrNull())
+        } == true
+        change(value)
     }
 
     fun updateProvider(value: String) {
@@ -214,8 +225,8 @@ class AiViewModel : ViewModel() {
 
     fun updateToken(value: String) {
         if (value.trim() == token) return
-        inheritedKey = false
-        keyCleared = false
+        hasOriginalKey = false
+        targetChanged = false
         change(draft.copy(apiKey = value.trim()))
     }
 
@@ -232,13 +243,13 @@ class AiViewModel : ViewModel() {
         models = emptyList()
         fetchError = null
         val config = draft
-        if (!AiProfiles.validEndpoint(config.apiUri)) {
-            fetchError = AiNotice(R.string.ai_endpoint_required)
+        config.endpointError()?.let {
+            fetchError = AiNotice(it)
             return
         }
         request(Request.Models, onFailure = { fetchError = AiNotice.from(it) }) {
             models = withContext(Dispatchers.Default) {
-                AiAPI.getModels(config.provider, config.apiKey, config.apiUri)
+                AiAPI.getModels(config.provider, config.apiKey, config.effectiveApiUri)
                     .filter { it.isNotBlank() && config.redact(it) == it }.distinct()
             }
             if (models.isEmpty()) fetchError = AiNotice(R.string.ai_models_unavailable)
@@ -275,7 +286,7 @@ class AiViewModel : ViewModel() {
                 userPrompt = userPrompt,
                 provider = config.provider,
                 apiKey = config.apiKey,
-                apiUri = config.apiUri,
+                apiUri = config.effectiveApiUri,
                 model = config.model.trim(),
                 image = image,
                 profile = config.savedProfile(),
@@ -290,7 +301,11 @@ class AiViewModel : ViewModel() {
     /** 三项能力测试共用一份快照与可取消请求，改动连接字段或离开表单即失效。 */
     private fun test(run: suspend (AiSavedConfig) -> AiTestResult) {
         val config = draft
-        if (!config.valid) {
+        config.endpointError()?.let {
+            testResult = AiTestResult.Failed(AiNotice(it))
+            return
+        }
+        if (!canTestAi(config.provider, config.model)) {
             testResult = AiTestResult.NoConfig
             return
         }
@@ -325,14 +340,23 @@ internal data class AiSavedConfig(
     constructor(p: AiModelProfile, key: String) :
         this(p.protocol.id, key, p.baseUrl, p.model, p.name, p.id, AiBillingDraft(p.budget))
 
-    val valid get() = canTestAi(provider, model) && AiProfiles.validEndpoint(apiUri)
+    override val effectiveApiUri: String
+        get() = apiUri.trim().ifBlank { AiProtocol.from(provider).defaultBaseUrl }
+
+    fun endpointError(): Int? = when (AiProfiles.endpointError(effectiveApiUri)) {
+        null -> null
+        AiProfiles.EndpointError.INVALID_FORMAT -> R.string.ai_endpoint_invalid_format
+        AiProfiles.EndpointError.CONTAINS_SECRET -> R.string.ai_endpoint_contains_secret
+    }
+
+    val valid get() = canTestAi(provider, model) && endpointError() == null
     fun profile() = AiModelProfile(id.ifBlank { UUID.randomUUID().toString() }, name.trim().ifBlank { model.trim() },
-        AiProtocol.from(provider), apiUri, model.trim(), billing.toConfig())
+        AiProtocol.from(provider), effectiveApiUri, model.trim(), billing.toConfig())
 
     /** 测试、探测只归属到同一已保存目标，计价使用已生效的价格。 */
     override fun savedProfile(): AiModelProfile? = synchronized(PrefManager) {
         if (id.isBlank()) return null
-        val endpoint = apiUri.toHttpUrlOrNull() ?: return null
+        val endpoint = effectiveApiUri.toHttpUrlOrNull() ?: return null
         PrefManager.aiProfiles.firstOrNull {
             it.id == id && it.protocol.id == provider && it.model == model.trim() &&
                 it.baseUrl.toHttpUrlOrNull() == endpoint && PrefManager.aiProfileKey(id) == apiKey

@@ -27,6 +27,7 @@ internal interface AgentDraft {
     val provider: String
     val apiKey: String
     val apiUri: String
+    val effectiveApiUri: String get() = apiUri
     val model: String
     fun savedProfile(): AiModelProfile?
 }
@@ -42,7 +43,7 @@ internal object AgentSettings {
             val profile = if (draft == null) effectiveAgentAiProfile() else draft.savedProfile()?.let { it to draft.apiKey }
             AgentOptions(
                 custom = draft != null || profile?.first?.id == agentAiProfileId,
-                provider = draft?.provider.orEmpty(), uri = draft?.apiUri.orEmpty(),
+                provider = draft?.provider.orEmpty(), uri = draft?.effectiveApiUri.orEmpty(),
                 key = draft?.apiKey.orEmpty(), model = draft?.model.orEmpty(),
                 temperature = agentTemperature, thinking = agentThinkingEnabled, mode = agentToolMode,
                 contextLength = agentContextLength, maxOutputTokens = agentMaxOutputTokens,

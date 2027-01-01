@@ -14,6 +14,11 @@
     <string name="ai_profile_name_hint">Defaults to model name</string>
     <string name="ai_profile_previous_assistant">Previous assistant model</string>
     <string name="ai_profile_key_hint">Optional for local servers</string>
+    <string name="ai_key_target_changed">The server or protocol changed. Your existing API key is kept; update or clear it if the new service uses a different key.</string>
+    <string name="ai_endpoint_invalid_format">Invalid base URL format. Enter a full http:// or https:// URL, or leave it blank to use the default.</string>
+    <string name="ai_endpoint_contains_secret">Base URL cannot contain keys or auth parameters. Put credentials in the API key field.</string>
+    <string name="ai_model_required">Enter a model name first.</string>
+    <string name="ai_metadata_contains_secret">Do not place API keys in the name, URL, or model fields. Use the API key field only.</string>
     <string name="ai_profile_invalid">Enter a valid base URL and model name. Keep credentials in the API key field only.</string>
     <string name="ai_recognition_model">Recognition model</string>
     <string name="ai_assistant_model">AI assistant model</string>

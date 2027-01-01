@@ -367,7 +367,7 @@
     <string name="ai_test_result">Test Result</string>
     <string name="ai_test_success_message">AI connection successful! The model is working properly.</string>
     <string name="ai_test_failed_message">Connection failed. Check the protocol, base URL, model and API key.</string>
-    <string name="ai_test_no_config">Enter the base URL and model name before testing.</string>
+    <string name="ai_test_no_config">Enter a model name before testing.</string>
     <string name="setting_backup_to_local">Backup to local</string>
     <string name="setting_backup_to_local_summary">Export data to local file</string>
     <string name="setting_restore_from_local">Restore from local</string>

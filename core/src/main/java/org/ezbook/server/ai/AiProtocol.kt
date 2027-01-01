@@ -15,6 +15,12 @@ enum class AiProtocol(val id: String) {
     GEMINI("gemini"),
     ANTHROPIC("anthropic");
 
+    val defaultBaseUrl: String get() = when (this) {
+        OPENAI_CHAT, OPENAI_RESPONSES -> "https://api.openai.com/v1"
+        GEMINI -> "https://generativelanguage.googleapis.com/v1beta"
+        ANTHROPIC -> "https://api.anthropic.com"
+    }
+
     companion object {
         /** 旧的 OpenAI 兼容厂商名称也统一落到 Chat。具体默认地址只在升级档案时补。 */
         fun from(value: String): AiProtocol = when (value.trim().lowercase()) {

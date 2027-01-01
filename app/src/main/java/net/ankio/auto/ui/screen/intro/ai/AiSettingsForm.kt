@@ -85,12 +85,6 @@ internal val AiProtocol.label: String get() = when (this) {
     AiProtocol.ANTHROPIC -> "Anthropic Claude"
 }
 
-private val AiProtocol.example: String get() = when (this) {
-    AiProtocol.OPENAI_CHAT, AiProtocol.OPENAI_RESPONSES -> "https://api.openai.com/v1"
-    AiProtocol.GEMINI -> "https://generativelanguage.googleapis.com/v1beta"
-    AiProtocol.ANTHROPIC -> "https://api.anthropic.com"
-}
-
 @Composable
 fun AiSettingsForm(vm: AiViewModel, onTestTools: (() -> Unit)? = null) {
     DisposableEffect(vm) { onDispose { vm.cancelRequest() } }
@@ -114,7 +108,7 @@ fun AiSettingsForm(vm: AiViewModel, onTestTools: (() -> Unit)? = null) {
         loading = vm.isLoading,
         testing = vm.testing,
         fetchError = vm.fetchError,
-        keyCleared = vm.keyCleared,
+        targetChanged = vm.targetChanged,
         billing = { AiBillingForm(vm.draft.billing, vm::updateBilling) },
     )
 }
@@ -138,7 +132,7 @@ internal fun AiSettingsFormContent(
     onTestVisionAi: () -> Unit,
     loading: Boolean = false,
     fetchError: AiNotice? = null,
-    keyCleared: Boolean = false,
+    targetChanged: Boolean = false,
     onTestTools: (() -> Unit)? = null,
     testing: Boolean = false,
     billing: @Composable () -> Unit = {},
@@ -163,7 +157,7 @@ internal fun AiSettingsFormContent(
                 )
                 RowDivider(0.dp)
                 FormRow(stringResource(R.string.setting_bill_one_api_uri), AiFormTags.URI, longValue = true) {
-                    InlineField(apiUri, onApiUriChange, protocol.example, keyboard = KeyboardType.Uri,
+                    InlineField(apiUri, onApiUriChange, protocol.defaultBaseUrl, keyboard = KeyboardType.Uri,
                         label = R.string.setting_bill_one_api_uri)
                 }
                 RowDivider(0.dp)
@@ -171,8 +165,8 @@ internal fun AiSettingsFormContent(
                     InlineField(token, onTokenChange, stringResource(R.string.ai_profile_key_hint),
                         password = true, label = R.string.ai_token_hint)
                 }
-                if (keyCleared || onTestTools != null) {
-                    ThemeText(stringResource(if (keyCleared) R.string.ai_key_cleared else R.string.agent_key_note),
+                if (targetChanged || onTestTools != null) {
+                    ThemeText(stringResource(if (targetChanged) R.string.ai_key_target_changed else R.string.agent_key_note),
                         d.type.caption, d.colors.muted, Modifier.padding(bottom = 10.dp))
                 }
                 RowDivider(0.dp)

@@ -14,6 +14,11 @@
     <string name="ai_profile_name_hint">默认使用模型名</string>
     <string name="ai_profile_previous_assistant">原助手模型</string>
     <string name="ai_profile_key_hint">本地服务可留空</string>
+    <string name="ai_key_target_changed">服务地址或协议已变更，当前仍保留原 API 密钥；如换了新服务请手动修改或清空。</string>
+    <string name="ai_endpoint_invalid_format">基础地址格式不正确，请填写完整的 http:// 或 https:// 地址（留空则使用官方默认地址）。</string>
+    <string name="ai_endpoint_contains_secret">基础地址中不能包含密钥或认证参数，请将密钥填在 API 密钥栏。</string>
+    <string name="ai_model_required">请先填写模型名称。</string>
+    <string name="ai_metadata_contains_secret">名称、地址或模型名中不能包含 API 密钥，请仅填在 API 密钥栏。</string>
     <string name="ai_profile_invalid">请填写有效的基础地址和模型名，密钥只能填在 API 密钥栏。</string>
     <string name="ai_recognition_model">识别模型</string>
     <string name="ai_assistant_model">AI 助手模型</string>

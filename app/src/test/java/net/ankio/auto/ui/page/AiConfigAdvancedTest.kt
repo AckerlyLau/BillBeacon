@@ -12,6 +12,9 @@ import net.ankio.auto.ai.AgentSettings
 import net.ankio.auto.ui.page.settings.AiConfigPage
 import net.ankio.auto.ui.screen.common.ConfirmTags
 import net.ankio.auto.ui.screen.intro.ai.AiFormTags
+import net.ankio.auto.ui.screen.intro.ai.AiNotice
+import net.ankio.auto.ui.screen.intro.ai.AiTestResult
+import net.ankio.auto.ui.screen.intro.ai.AiViewModel
 import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.utils.ToastUtils
 import net.ankio.auto.utils.PrefManager
@@ -207,7 +210,7 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         assertEquals(1, license.requestCount)
     }
 
-    @Test fun changedServerDropsInheritedKeyBeforeModelListTextVisionAndSave() {
+    @Test fun changedServerKeepsExistingKeyWithReminderAndSavesItUntouched() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }
         MockWebServer().use { other ->
@@ -215,7 +218,7 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             tap("ai_profile_edit:base")
             val endpoint = other.url("/model/v1").toString()
             edit(AiFormTags.URI, endpoint)
-            compose.onNodeWithText(app.getString(R.string.ai_key_cleared)).assertExists()
+            compose.onNodeWithText(app.getString(R.string.ai_key_target_changed)).assertExists()
             other.enqueue(MockResponse().setBody("""{"data":[]}"""))
             tap(AiFormTags.FETCH)
             waitFor { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
@@ -230,33 +233,33 @@ class AiConfigAdvancedTest : AppServerTestBase() {
             waitFor { compose.onAllNodesWithText(app.getString(R.string.agent_react_ok)).fetchSemanticsNodes().isNotEmpty() }
             repeat(4) {
                 val request = requireNotNull(other.takeRequest(2, TimeUnit.SECONDS))
-                assertNull(request.getHeader("Authorization"))
+                assertEquals("Bearer base-fixture", request.getHeader("Authorization"))
                 assertFalse("base-fixture" in request.body.readUtf8())
             }
             assertEquals("base-fixture", PrefManager.apiKey)
             tap("ai_profile_save")
             compose.waitForIdle()
             assertEquals(endpoint, PrefManager.apiUri)
-            assertTrue(PrefManager.apiKey.isEmpty() && PrefManager.aiProfileKey("base").isEmpty())
+            assertEquals("base-fixture", PrefManager.apiKey)
+            assertEquals("base-fixture", PrefManager.aiProfileKey("base"))
             assertEquals("independent-fixture", PrefManager.aiProfileKey("second"))
         }
     }
 
-    @Test fun changedProtocolNeedsItsOwnKeyAndCancellingKeepsTheSavedOne() {
+    @Test fun changedProtocolKeepsKeyUntilManuallyEditedAndCancellingKeepsSavedProfile() {
         val page = AiConfigPage()
         compose.setContent { page.Render(null) }
         tap("ai_profile_edit:base")
         tap(AiFormTags.PROVIDER)
         compose.onNodeWithText("Anthropic Claude").performClick()
-        compose.onNodeWithText(app.getString(R.string.ai_key_cleared)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.ai_key_target_changed)).assertExists()
         license.enqueue(MockResponse().setBody("""{"data":[]}"""))
         tap(AiFormTags.FETCH)
         waitFor { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
         val first = request()
-        assertNull(first.getHeader("Authorization"))
-        assertNull(first.getHeader("x-api-key"))
+        assertEquals("base-fixture", first.getHeader("x-api-key"))
         edit(AiFormTags.TOKEN, "explicit-draft-key")
-        compose.onNodeWithText(app.getString(R.string.ai_key_cleared)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.ai_key_target_changed)).assertDoesNotExist()
         license.enqueue(MockResponse().setBody("""{"data":[]}"""))
         tap(AiFormTags.FETCH)
         waitFor { compose.onAllNodesWithText(app.getString(R.string.ai_models_unavailable)).fetchSemanticsNodes().isNotEmpty() }
@@ -264,6 +267,53 @@ class AiConfigAdvancedTest : AppServerTestBase() {
         tap("ai_profile_cancel")
         assertEquals("base-fixture", PrefManager.apiKey)
         assertEquals(AiProtocol.OPENAI_CHAT.id, PrefManager.apiProvider)
+    }
+
+    @Test fun blankBaseUrlUsesProtocolDefaultAndInvalidUrlsShowSpecificErrors() {
+        val vm = AiViewModel()
+        vm.beginNew()
+        // 留空基础地址时，按协议自动解析官方默认地址，不再误报未填写 URL。
+        assertEquals("https://api.openai.com/v1", vm.draft.effectiveApiUri)
+        vm.updateProvider(AiProtocol.GEMINI.id)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta", vm.draft.effectiveApiUri)
+        vm.updateProvider(AiProtocol.ANTHROPIC.id)
+        assertEquals("https://api.anthropic.com", vm.draft.effectiveApiUri)
+        vm.updateProvider(AiProtocol.OPENAI_RESPONSES.id)
+        assertEquals("https://api.openai.com/v1", vm.draft.effectiveApiUri)
+
+        // 未填模型名时仅提示填写模型名。
+        assertFalse(vm.save())
+        assertEquals(R.string.ai_model_required, vm.fetchError?.message)
+        vm.testTextAi()
+        assertEquals(AiTestResult.NoConfig, vm.testResult)
+
+        // 填错 URL 格式时明确报格式错误（而不是“未填写”）。
+        vm.updateModel("gpt-5")
+        vm.updateApiUri("api.openai.com/v1")
+        vm.fetchModels()
+        assertEquals(R.string.ai_endpoint_invalid_format, vm.fetchError?.message)
+        vm.testTextAi()
+        assertEquals(AiTestResult.Failed(AiNotice(R.string.ai_endpoint_invalid_format)), vm.testResult)
+        assertFalse(vm.save())
+        assertEquals(R.string.ai_endpoint_invalid_format, vm.fetchError?.message)
+
+        // URL 中夹带密钥参数时明确报包含密钥，而不是“未填写”。
+        vm.updateApiUri("https://api.openai.com/v1?key=sk-secret")
+        vm.fetchModels()
+        assertEquals(R.string.ai_endpoint_contains_secret, vm.fetchError?.message)
+        vm.testTextAi()
+        assertEquals(AiTestResult.Failed(AiNotice(R.string.ai_endpoint_contains_secret)), vm.testResult)
+        assertFalse(vm.save())
+        assertEquals(R.string.ai_endpoint_contains_secret, vm.fetchError?.message)
+
+        // 清空基础地址并填写模型与密钥即可直接保存为官方默认地址。
+        vm.updateApiUri("")
+        vm.updateToken("official-key")
+        assertTrue(vm.save())
+        val saved = PrefManager.aiProfiles.last()
+        assertEquals(AiProtocol.OPENAI_RESPONSES, saved.protocol)
+        assertEquals("https://api.openai.com/v1", saved.baseUrl)
+        assertEquals("official-key", PrefManager.aiProfileKey(saved.id))
     }
 
     @Test fun textAndVisionUseOnlyActiveCredentialsAndSendAnImageOnlyForVision() {

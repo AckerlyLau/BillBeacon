@@ -350,7 +350,7 @@
     <string name="ai_test_result">测试结果</string>
     <string name="ai_test_success_message">AI 连接成功！模型工作正常。</string>
     <string name="ai_test_failed_message">连接失败，请检查协议、地址、模型和密钥。</string>
-    <string name="ai_test_no_config">请先填写基础地址和模型名，再测试连接。</string>
+    <string name="ai_test_no_config">请先填写模型名称，再测试连接。</string>
     <string name="setting_backup_to_local">备份到本地</string>
     <string name="setting_backup_to_local_summary">导出数据到本地文件</string>
     <string name="setting_restore_from_local">从本地恢复</string>

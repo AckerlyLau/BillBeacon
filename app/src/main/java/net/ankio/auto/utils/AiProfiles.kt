@@ -91,7 +91,21 @@ internal object AiProfiles {
         return clean.takeIf { redactSensitiveFields(it, false) == it }.orEmpty()
     }
 
-    fun validEndpoint(value: String) = value.toHttpUrlOrNull() != null && cleanEndpoint(value) == value
+    enum class EndpointError { INVALID_FORMAT, CONTAINS_SECRET }
+
+    /** 区分地址格式错误与夹带凭据，不再把填错的地址误报成未填写。 */
+    fun endpointError(raw: String): EndpointError? {
+        val value = raw.trim()
+        val url = value.toHttpUrlOrNull() ?: return EndpointError.INVALID_FORMAT
+        val hasSecret = url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.queryParameterNames.any { sensitive.matches(it) } ||
+            redactSensitiveFields(value, false) != value
+        if (hasSecret) return EndpointError.CONTAINS_SECRET
+        if (url.fragment != null) return EndpointError.INVALID_FORMAT
+        return null
+    }
+
+    fun validEndpoint(value: String) = endpointError(value) == null
 
     fun legacyKey(raw: String): String {
         val url = raw.toHttpUrlOrNull() ?: return ""
