@@ -8,6 +8,10 @@ internal const val ACTIVE_REFUND = """
     (status IN ('confirmed','applied') OR (status='failed' AND writeLogIdsJson!='[]'))
 """
 
+internal const val UNFINISHED_REFUND = """
+    (status='confirmed' OR (status='failed' AND writeLogIdsJson!='[]'))
+"""
+
 // 草稿已选中原单时也要保留原消费，直到用户提交或丢弃草稿。
 internal const val REFUND_TARGETS = """
     SELECT targetRemoteId FROM refund_match WHERE $ACTIVE_REFUND
@@ -70,9 +74,18 @@ interface RefundMatchDao {
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND
-            (status='confirmed' OR (status='failed' AND writeLogIdsJson!='[]')))
+            $UNFINISHED_REFUND)
     """)
     suspend fun hasUnfinishedRefund(id: String, endpointChangedAt: Long = 0L): Boolean
+
+    @Query("SELECT * FROM refund_match WHERE $UNFINISHED_REFUND AND (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) ORDER BY id DESC")
+    suspend fun unfinished(endpointChangedAt: Long): List<RefundMatchModel>
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM refund_match WHERE $UNFINISHED_REFUND
+            AND (localBillId=:id OR localBillId IN (SELECT id FROM BillInfoModel WHERE groupId=:id)))
+    """)
+    suspend fun unfinishedForBill(id: Long): Boolean
 
     @Query("SELECT * FROM refund_match WHERE (:endpointChangedAt=0 OR createdAt>:endpointChangedAt) AND targetRemoteId=:id AND status='applied' AND strategy='strategy_a_adjust_origin' AND matchType='partial'")
     suspend fun adjustments(id: String, endpointChangedAt: Long = 0L): List<RefundMatchModel>

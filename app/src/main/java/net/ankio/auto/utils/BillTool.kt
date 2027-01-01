@@ -149,16 +149,17 @@ object BillTool {
     private val batchSync = Mutex()
 
     fun syncBills(onComplete: () -> Unit = {}) {
+        val target = AppAdapterManager.BatchTarget()
         App.launch {
             try {
-                YiMuMcpAPI.withSyncBatch { batchSync.withLock { syncPendingBills() } }
+                YiMuMcpAPI.withSyncBatch { batchSync.withLock { syncPendingBills(target) } }
             } finally {
                 onComplete()
             }
         }
     }
 
-    private suspend fun syncPendingBills() {
+    private suspend fun syncPendingBills(target: AppAdapterManager.BatchTarget) {
         ToastUtils.info(R.string.sync_starting)
         val billsToSync = BillAPI.syncResult().getOrElse {
             if (it is CancellationException) throw it
@@ -174,9 +175,10 @@ object BillTool {
         var syncedCount = 0
         var duplicate = false
         var failure: String? = null
-        billsToSync.forEachIndexed { index, bill ->
+        for ((index, bill) in billsToSync.withIndex()) {
+            if (!target.isCurrent()) break
             try {
-                val result = AppAdapterManager.adapter().syncBill(bill, ::prepareBillForSync)
+                val result = target.syncBill(bill)
                 if (result.success) {
                     syncedCount++
                     if (result.channel == LedgerChannel.URI && index < billsToSync.lastIndex) delay(3000L)

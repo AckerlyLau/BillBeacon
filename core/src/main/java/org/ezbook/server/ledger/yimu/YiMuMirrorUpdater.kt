@@ -25,16 +25,32 @@ internal class YiMuMirrorUpdater(
     suspend fun saveCapabilities(caps: LedgerCapabilities) =
         database().ledgerSyncStateDao().saveCapabilities(McpJsonRpc.gson.toJson(caps), System.currentTimeMillis())
 
-    suspend fun record(write: ConfirmedWrite, localBillId: Long, mirror: ExternalBillModel?) {
+    suspend fun record(
+        write: ConfirmedWrite, localBillId: Long, mirror: ExternalBillModel?, submission: Boolean = false,
+    ) {
         val ids = write.result.remoteIds
         // 撤销、退款、融合等多步写的最终镜像由上层与业务记录原子提交。
         if (mirror == null && write.created.isEmpty() && write.action != "delete_bill") {
+            YiMuEndpoint.checkCurrent(endpointChangedAt, written = true)
             if (ids.isEmpty()) YiMuLedgerReader.resetReports() else ids.forEach(YiMuSyncBatch::mirrorChanged)
             return
         }
         val db = database()
         withContext(NonCancellable) {
             db.withTransaction {
+                val boundary = YiMuEndpoint.lastChange()
+                if (submission && boundary > endpointChangedAt) {
+                    // 旧端点已明确回执。保留历史关联以阻止再次新增，绝不覆盖新端点同号镜像。
+                    // 原位修改已有旧关联，只有新增账单才需补记。当前连接只读 createdAt > boundary。
+                    for (row in write.created) {
+                        db.mcpWriteAuditDao().insert(McpWriteAuditModel(
+                            localBillId = localBillId, remoteBillId = row.remoteId, action = write.action,
+                            createdAt = boundary,
+                        ))
+                    }
+                    return@withTransaction
+                }
+                YiMuEndpoint.checkCurrent(endpointChangedAt, written = true)
                 val dao = db.externalBillDao()
                 if (mirror != null) dao.upsert(mirror)
                 for (row in write.created) {

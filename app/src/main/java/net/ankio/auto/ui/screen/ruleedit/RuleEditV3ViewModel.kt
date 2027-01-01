@@ -53,6 +53,7 @@ class RuleEditV3ViewModel(
     /** 进行中操作的提示（字符串资源），null 表示空闲 */
     var busy by mutableStateOf<Int?>(null); private set
     var runJs: ((String) -> Unit)? = null; private set
+    private var pendingAiFields: JsonObject? = null
 
     fun onWebReleased() { runJs = null }
 
@@ -60,8 +61,10 @@ class RuleEditV3ViewModel(
 
     fun onWebReady(js: (String) -> Unit) {
         runJs = js
-        val fields = RuleJsBuilder.parseForm(rule.struct) ?: JsonObject()
-        if (fields.has("autoRecord") || rule.autoRecord) fields.addProperty("autoRecord", rule.autoRecord.toString())
+        val fields = pendingAiFields ?: (RuleJsBuilder.parseForm(rule.struct) ?: JsonObject()).apply {
+            if (has("autoRecord") || rule.autoRecord) addProperty("autoRecord", rule.autoRecord.toString())
+        }
+        pendingAiFields = null
         js("webviewCallback.setData($fields)")
     }
 
@@ -97,6 +100,7 @@ class RuleEditV3ViewModel(
     }
 
     fun test(raw: String?) {
+        if (busy != null) return
         val f = form(raw) ?: return
         val exec = runCatching {
             RuleJsBuilder.executableJs(f.get("systemRuleName").asString, f.get("testData").asString, RuleJsBuilder.ruleJs(f))
@@ -111,6 +115,7 @@ class RuleEditV3ViewModel(
     }
 
     fun ai(raw: String?) {
+        if (busy != null) return
         val f = form(raw) ?: return
         val testData = f.get("testData")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
             ?: run { events.send(RuleEditEvent.Toast(R.string.rule_test_data_required)); return }
@@ -129,7 +134,14 @@ class RuleEditV3ViewModel(
                 else -> {
                     r.addProperty("testData", testData)
                     r.addProperty("action", if (ignore) "ignore" else "record")
-                    runJs?.invoke("webviewCallback.setData($r)")
+                    val js = runJs
+                    if (js == null) {
+                        // 页面重建期间保留本次请求的表单，补上 AI 返回的字段后只回填一次。
+                        r.entrySet().forEach { (key, value) -> f.add(key, value) }
+                        pendingAiFields = f
+                    } else {
+                        js("webviewCallback.setData($r)")
+                    }
                     events.send(RuleEditEvent.Toast(R.string.rule_ai_generate_success, error = false))
                 }
             }

@@ -258,13 +258,14 @@ class YiMuFullReviewTest : CoreTestBase() {
                 }};""")
                 val next = original.copy(remoteId = "next", money = 18.0)
                 saveSource(next)
+                server.serveBills(next)
                 val merged = pipe.process(next)!!
                 assertEquals("餐饮", merged.category)
                 assertEquals("餐饮", merged.reviewTrace()!!.localCategory)
                 assertEquals("餐饮", merged.reviewTrace()!!.yimuCategory)
                 assertEquals("rule", merged.reviewTrace()!!.method)
                 assertEquals(0, ai.requestCount)
-                assertEquals(listOf("update_bill"), server.calls.map { it.first })
+                assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
             }
         }
     }
@@ -296,6 +297,7 @@ class YiMuFullReviewTest : CoreTestBase() {
             ai.reply("交通")
             FakeYiMuMcpServer().use { server ->
                 val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config()), mode = "auto_apply")
+                server.serveBills(remote)
                 val saved = pipe.process(remote)!!
                 assertEquals("applied", saved.reviewState)
                 assertEquals("交通", saved.category)
@@ -316,7 +318,7 @@ class YiMuFullReviewTest : CoreTestBase() {
                 listOf("Top 10", "本地方向分类：餐饮", "一木方向分类：交通", "购物", "示例食堂", "工作午餐",
                     "午休记录", "站点付款", "园区").forEach { assertTrue(it, it in prompt) }
                 assertFalse(prompt.contains(original.account))
-                assertEquals(listOf("update_bill"), server.calls.map { it.first })
+                assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
                 assertEquals(setOf("id", "category"), server.last("update_bill").keySet())
                 assertEquals("交通", server.last("update_bill").str("category"))
             }
@@ -417,6 +419,7 @@ class YiMuFullReviewTest : CoreTestBase() {
                 val localId = saveSource(remote)
                 val config = server.config()
                 val pipeline = YiMuReviewPipeline(YiMuMcpClient(config), mode = "suggest")
+                server.serveBills(remote)
                 val pending = pipeline.process(remote)!!
                 assertEquals("pending", pending.reviewState)
                 assertEquals("购物", pending.category)
@@ -449,7 +452,7 @@ class YiMuFullReviewTest : CoreTestBase() {
                 assertEquals("餐饮", applied.audit().winnerSnapshot.cateName)
                 assertEquals(audit.loserSnapshot, applied.audit().loserSnapshot)
                 assertEquals(pending.reviewTrace(), applied.reviewTrace())
-                assertEquals(listOf("update_bill", "query_bills", "update_bill"), server.calls.map { it.first })
+                assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.calls.map { it.first })
                 assertEquals(setOf("id", "category"), server.last("update_bill").keySet())
                 assertTrue(dao.pending().isEmpty())
             }
@@ -459,16 +462,19 @@ class YiMuFullReviewTest : CoreTestBase() {
     @Test fun disabledWriteAndRejectedCorrectionPreserveActionableReviewAndIgnoreRetainsTrace() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val client = YiMuMcpClient(server.config())
-            server.respond = { _, _ -> """{"success":false}""" }
+
             for ((index, enabled) in listOf(false, true).withIndex()) {
                 val row = original.copy(remoteId = "silent$index", money = original.money + index)
+                server.respond = { name, _ ->
+                    if (name == "query_bills") row.queryResponse() else """{"success":false}"""
+                }
                 val localId = saveSource(row)
                 val pipe = YiMuReviewPipeline(client, mode = "auto_apply", allowWrite = enabled) {
                     ReviewSuggestion("餐饮", confidence = 0.7, fromAi = true)
                 }
                 val pending = pipe.process(row)!!
                 assertEquals("pending", pending.reviewState)
-                assertEquals(index, server.calls.size)
+                assertEquals(index * 2, server.calls.size)
                 assertEquals(localId, pending.audit().localBillId)
                 assertEquals(row.category, pending.category)
                 assertEquals(BillState.Synced, db.billInfoDao().queryId(localId)?.state)
@@ -481,7 +487,7 @@ class YiMuFullReviewTest : CoreTestBase() {
                 assertNull(pipe.process(row))
             }
             assertTrue(dao.pending().isEmpty())
-            assertEquals(listOf("update_bill"), server.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
         }
     }
 }

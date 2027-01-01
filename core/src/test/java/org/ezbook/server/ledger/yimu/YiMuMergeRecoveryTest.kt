@@ -58,7 +58,7 @@ class YiMuMergeRecoveryTest : CoreTestBase() {
             server.respond = { tool, _ -> if (tool == "query_bills")
                 pending.copy(tagsJson = """["原单","手动"]""").queryResponse() else null }
             assertEquals(AutoMergeSummary(1, 0), YiMuMcpAPI.autoMergeDuplicates(config))
-            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags", "query_bills", "set_bill_tags"),
+            assertEquals(listOf("query_bills", "query_bills", "update_bill", "set_bill_tags", "query_bills", "query_bills", "set_bill_tags"),
                 server.calls.map { it.first })
             val tags = server.last("set_bill_tags")
             assertEquals(setOf("本地", "早餐"), tags["add"].asJsonArray.map { it.asString }.toSet())

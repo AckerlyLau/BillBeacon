@@ -90,7 +90,7 @@ class CategoryIconResolverTest {
         for (resolver in catalogs) {
             for (icon in resolver.icons) {
                 assertEquals(icon, resolver.builtin("  ${icon.value}  "))
-                for (separator in listOf("_", "-", " ")) {
+                for (separator in listOf("_", "-", " ", " -  ", "  ")) {
                     val query = icon.key.uppercase().replace("_", separator)
                     assertTrue(query, icon.matches("  $query  "))
                 }

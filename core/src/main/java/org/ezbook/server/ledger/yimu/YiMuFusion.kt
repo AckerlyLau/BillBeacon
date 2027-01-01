@@ -53,16 +53,30 @@ private data class FusionSnapshot(
     val protected: Boolean,
 )
 
+/** 固定分析时真正要补的字段。回读后只把这些差量施加到新原单，不能用旧输入覆盖其它手改。 */
+private class Enrichment(before: ExternalBillModel, input: BillInput) {
+    val fields = ReviewFields(
+        category = input.category.takeIf { it.isNotBlank() && it != before.category },
+        subCategory = input.subCategory.takeIf { input.category.isNotBlank() && it != before.subCategory },
+        book = input.book.takeIf { it.isNotBlank() && it != before.bookName },
+        account = input.account.takeIf { it.isNotBlank() && it != before.account },
+    )
+    val remark = input.remark.takeIf { it != before.remark }
+    val tags = input.tags.cleanTags() - before.tagNames().toSet()
+
+    fun conflicts(before: ExternalBillModel, now: ExternalBillModel, base: String) =
+        now.money != before.money || now.type != before.type || now.refundedAmount != before.refundedAmount ||
+            !now.currency.ifBlank { base }.equals(before.currency.ifBlank { base }, ignoreCase = true) ||
+            fields.conflicts(before.reviewFields(), now.reviewFields()) ||
+            remark != null && now.remark != before.remark && now.remark != remark
+}
+
 /** 融合只能补资料和追加标签。远端分步确认，镜像与来源关联留给同一次本地提交。 */
 private suspend fun YiMuMcpClient.enrich(
-    row: ExternalBillModel, input: BillInput, confirmed: (ExternalBillModel) -> Unit,
+    row: ExternalBillModel, changes: Enrichment, confirmed: (ExternalBillModel) -> Unit,
 ) {
-    val patch = BillPatch(
-        category = input.category.takeIf { it.isNotBlank() && it != row.category },
-        subCategory = input.subCategory.takeIf { input.category.isNotBlank() && it != row.subCategory },
-        remark = input.remark.takeIf { it != row.remark },
-        book = input.book.takeIf { it.isNotBlank() && it != row.bookName },
-        account = input.account.takeIf { it.isNotBlank() && it != row.account },
+    val patch = changes.fields.pendingPatch(row.reviewFields(), row.type == "income").copy(
+        remark = changes.remark?.takeUnless { it == row.remark },
     )
     var current = row
     if (patch != BillPatch()) {
@@ -74,7 +88,7 @@ private suspend fun YiMuMcpClient.enrich(
         ).withFingerprint()
         confirmed(current)
     }
-    val additions = input.tags.cleanTags() - row.tagNames().toSet()
+    val additions = changes.tags - row.tagNames().toSet()
     if (additions.isNotEmpty()) {
         setBillTags(listOf(row.remoteId), add = additions)
         confirmed(current.copy(
@@ -126,6 +140,7 @@ internal suspend fun reconcilePair(
         else -> FusionPlan()
     }
 
+    var latest = remote
     var confirmed: ExternalBillModel? = null
     suspend fun verify(): Boolean {
         YiMuEndpoint.checkCurrent(endpointChangedAt, written = confirmed != null)
@@ -143,7 +158,7 @@ internal suspend fun reconcilePair(
         val review = db.withTransaction {
             verify()
             // update_bill 已成功而标签失败，不能退回原镜像。
-            val row = confirmed ?: remote
+            val row = confirmed ?: latest
             when {
                 pending -> {
                     val updated = if (trace == null || trace == row.reviewTrace()) row else {
@@ -154,6 +169,8 @@ internal suspend fun reconcilePair(
                 local.toDedupCandidate(base) == null || row.toDedupCandidate(base) == null ->
                     saveReview(row, ReviewState.DUPLICATE, ExternalReviewPayload(localBillId = local.id, matchingSource = origin))
                 else -> saveDuplicate(row, local, origin, trace)
+            }.also {
+                if (latest.changesMirror(remote, endpointChangedAt)) YiMuSyncBatch.mirrorChanged(id)
             }
         }
         if (!pending) notifyReview(review)
@@ -166,8 +183,18 @@ internal suspend fun reconcilePair(
         val update = plan.update.takeIf { allowWrite }
         if (!db.withTransaction { verify() }) return@commit queue(trace, false)
         if (client != null && update != null) {
+            val changes = Enrichment(remote, update)
+            // 精确回读失败不能按照「仅分类写回被拒」降级挂靠。网络等待不占 Room 事务。
+            latest = try {
+                client.readOne(id).mergeRemote(remote, endpointChangedAt = endpointChangedAt) ?: changedBill()
+            } catch (_: McpException) {
+                return@commit queue(trace, true)
+            }
+            if (!db.withTransaction { verify() } || changes.conflicts(remote, latest, base)) {
+                return@commit queue(trace, false)
+            }
             try {
-                client.enrich(remote, update) { confirmed = it }
+                client.enrich(latest, changes) { confirmed = it }
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { runCatching { queue(trace, true) } }
                 throw e
@@ -182,7 +209,7 @@ internal suspend fun reconcilePair(
         val result = withContext(NonCancellable) {
             db.withTransaction {
                 if (!verify()) changedBill()
-                val saved = (confirmed ?: remote).recordFusion(remote, local, plan.classification)
+                val saved = (confirmed ?: latest).recordFusion(remote, local, plan.classification)
                 val key = dao.upsert(saved)
                 linkBill(local.id, id, "link", endpointChangedAt)
                 bills.updateStatus(local.id, BillState.Synced)

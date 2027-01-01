@@ -18,6 +18,26 @@ enum class IconDomain(val prefix: String) {
         }
 
     private val index by lazy { entriesList.associateBy { it.key } }
+    private val searchTerms by lazy {
+        entriesList.associate { entry ->
+            val names = entry.keywords.split(' ') + listOf(entry.key, entry.zhName, entry.enName)
+            entry.key to names.filter(String::isNotBlank)
+                .flatMap { listOf(it.lowercase(), normalized(it)) }.distinct()
+        }
+    }
+
+    /** 名称兜底仍可用原始 key，搜索框和助手统一容忍空白与分隔符。 */
+    fun terms(key: String): List<String> = searchTerms.getValue(key)
+
+    fun matches(key: String, query: String): Boolean {
+        val search = normalized(query)
+        return terms(key).any { search in it }
+    }
+
+    private companion object {
+        val separators = Regex("""[\s_-]+""")
+        fun normalized(value: String) = value.trim().lowercase().replace(separators, " ")
+    }
 
     /** AI 只接收目录中的原始 key，不接受任意资源路径。 */
     fun byKey(key: String): BuiltinIcon? = index[key]

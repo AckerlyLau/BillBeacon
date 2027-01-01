@@ -59,13 +59,18 @@ import net.ankio.auto.ui.screen.common.CompactActionButton
 import net.ankio.auto.ui.screen.common.DesignCard
 import net.ankio.auto.ui.screen.common.RowDivider
 import net.ankio.auto.ui.screen.common.displayCurrencyCode
+import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.DateUtils
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCheckbox
 import net.ankio.theme.compat.ThemeIcon
+import net.ankio.theme.compat.ThemePrimaryButton
+import net.ankio.theme.compat.ThemeSecondaryButton
 import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.refund.PendingRefund
+import org.ezbook.server.refund.RefundDecision
 
 /** 卡片只接收当帧的显示值与操作回调，不持有队列或对话框状态。 */
 @Composable
@@ -75,20 +80,24 @@ internal fun BufferCard(
     toggle: () -> Unit, accept: () -> Unit, reject: () -> Unit,
     compare: (BufferEntry.DuplicateReview) -> Unit, correct: (BufferEntry.CategoryReview) -> Unit,
     detail: (DecisionBill) -> Unit,
+    verify: (BufferEntry.Local, RefundDecision) -> Unit,
 ) {
     val open = when {
         busy -> null
-        multi && row.actionable -> toggle
+        multi && row.batchable -> toggle
         !multi && row is BufferEntry.DuplicateReview -> ({ compare(row) })
         else -> null
     }
     DesignCard(Modifier.testTag("buffer:${row.key}"), onClick = open) {
-        EntryBody(row, prefs, onDetail = if (multi || busy) null else detail) {
-            if (multi && row.actionable) {
+        val refund = (row as? BufferEntry.Local)?.refund
+        EntryBody(row, prefs, onDetail = if (multi || busy || refund != null && refund.draft == null) null else detail) {
+            if (multi && row.batchable) {
                 ThemeCheckbox(selected, { toggle() }, Modifier.testTag("buffer:select:${row.key}"), enabled = !busy)
             }
         }
-        if (!multi && !busy) EntryActions(row, actions, accept, reject, compare, correct)
+        if (row is BufferEntry.Local && refund?.needsVerification == true) {
+            RefundActions(refund, !multi && !busy) { verify(row, it) }
+        } else if (!multi && !busy) EntryActions(row, actions, accept, reject, compare, correct)
     }
 }
 
@@ -96,7 +105,7 @@ internal fun BufferCard(
 private fun EntryStatus(entry: BufferEntry, duplicate: Boolean) {
     val colors = AnkioTheme.design.colors
     val merged = entry as? BufferEntry.Merged
-    val failed = !duplicate && entry is BufferEntry.Local && entry.actionable && entry.bill.syncError.isNotBlank()
+    val failed = !duplicate && entry is BufferEntry.Local && entry.status == BufferStatus.FAILED && entry.bill.syncError.isNotBlank()
     val label = when {
         duplicate -> R.string.buffer_duplicate
         failed -> R.string.buffer_failed
@@ -104,7 +113,7 @@ private fun EntryStatus(entry: BufferEntry, duplicate: Boolean) {
     }
     val color = when {
         failed -> colors.danger
-        entry.filter == BufferFilter.PENDING_REVIEW || duplicate -> colors.warm
+        entry.filter == BufferFilter.PENDING_REVIEW || entry.status == BufferStatus.REFUND || duplicate -> colors.warm
         entry.actionable -> colors.accent
         entry.status == BufferStatus.IGNORED -> colors.muted
         else -> colors.success
@@ -184,7 +193,7 @@ private fun EntryBody(
                 { DetailButton("buffer:detail:${entry.key}") { onDetail(entry.decisionBill()) } }
             })
     }
-    if (!entry.actionable) return
+    if (!entry.actionable || entry.status == BufferStatus.REFUND) return
     if (entry is BufferEntry.Local && entry.bill.syncError.isNotBlank()) {
         ThemeText(entry.bill.syncError, d.type.rowSub.copy(lineBreak = LineBreak.Heading), d.colors.danger,
             Modifier.fillMaxWidth().padding(horizontal = d.dimens.cardPadding, vertical = 5.dp)
@@ -357,12 +366,50 @@ private fun EntryActions(
         CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
         when {
             row is BufferEntry.Local -> {
-                CompactActionButton(R.string.edit, ActionTone.SECONDARY, "buffer:edit:$key") { actions.edit(row.bill) }
+                if (row.refund == null) CompactActionButton(R.string.edit, ActionTone.SECONDARY, "buffer:edit:$key") { actions.edit(row.bill) }
                 CompactActionButton(submitLabel(row.bill), ActionTone.PRIMARY, "buffer:submit:$key", onClick = accept)
-                CompactActionButton(R.string.delete, ActionTone.DANGER, "buffer:delete:$key", onClick = reject)
+                if (row.refund == null) CompactActionButton(R.string.delete, ActionTone.DANGER, "buffer:delete:$key", onClick = reject)
             }
             row is BufferEntry.DuplicateReview -> CompactActionButton(R.string.buffer_compare, ActionTone.PRIMARY, "buffer:compare:$key") { compare(row) }
         }
+    }
+}
+
+@Composable
+private fun RefundActions(refund: PendingRefund, enabled: Boolean, onDecision: (RefundDecision) -> Unit) {
+    val d = AnkioTheme.design
+    val origin = refund.original
+    val id = refund.match.id
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().background(d.colors.warmSoft, RoundedCornerShape(12.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (origin != null) {
+                val amount = BillTool.formatAmount(origin.money)
+                val label = listOf(DateUtils.stampToDate(origin.time, "MM-dd HH:mm"), origin.bookName,
+                    origin.category, amount).filter(String::isNotBlank).joinToString(" · ")
+                ThemeText(stringResource(R.string.refund_verify_original, label), d.type.sectionLabel, d.colors.warm)
+            }
+            ThemeText(stringResource(when {
+                origin == null -> R.string.refund_verify_missing
+                refund.adjustment -> R.string.refund_verify_adjustment
+                refund.draft == null -> R.string.refund_verify_orphan
+                !refund.canRelease -> R.string.refund_verify_linked
+                else -> R.string.refund_verify_hint
+            }), d.type.rowSub, d.colors.warm)
+        }
+        if (!enabled) return@Column
+        val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        if (origin != null) ThemePrimaryButton({ onDecision(RefundDecision.POSTED) },
+            stringResource(if (refund.adjustment) R.string.refund_verify_adjusted else R.string.refund_verify_posted),
+            button.testTag("buffer:refund:posted:$id"))
+        if (refund.canRelease) ThemeSecondaryButton({ onDecision(RefundDecision.NOT_POSTED) },
+            stringResource(when {
+                refund.adjustment -> R.string.refund_verify_not_adjusted
+                refund.draft == null -> R.string.refund_verify_release
+                else -> R.string.refund_verify_retry
+            }),
+            button.testTag("buffer:refund:retry:$id"))
     }
 }
 

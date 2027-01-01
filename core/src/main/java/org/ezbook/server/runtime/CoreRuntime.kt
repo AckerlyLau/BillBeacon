@@ -27,6 +27,8 @@ object CoreRuntime {
     val debugPackage get() = CoreProcess.debugPackage
 
     @Volatile private var ready = false
+    @Volatile var recoveryBlocked = false
+        private set
 
     /** 在 init 和待执行任务恢复前安装。独立核心不绑定宿主。 */
     fun setSettingsProvider(provider: SettingsProvider?) {
@@ -80,7 +82,13 @@ object CoreRuntime {
     ) {
         if (ready && CoreProcess.application === application) return
         ready = false
-        Db.initIfNeeded(application)
+        try {
+            Db.initIfNeeded(application)
+            recoveryBlocked = false
+        } catch (_: Db.RecoveryRequired) {
+            recoveryBlocked = true
+            return
+        }
         val load = CoreProcess.scope.async(start = CoroutineStart.LAZY) {
             loadJs()
         }

@@ -36,6 +36,7 @@ import org.ezbook.server.refund.RefundTier
  * 草稿、展示和提交各自持有快照。只在新副本上修改字段，旧快照供弹窗和异步任务核对。
  */
 class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rememberCategory: Boolean, rememberAsset: Boolean) {
+    private var baseline = bill.copy()
     var bill by mutableStateOf(bill.copy())
         private set
 
@@ -54,13 +55,11 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     private val rememberedByDefault = rememberCategory
     var rememberTime by mutableStateOf(false)
     private val assetRememberedByDefault = rememberAsset
-    private val initialFrom = bill.accountNameFrom
-    private val initialTo = bill.accountNameTo
     var rememberAsset by mutableStateOf(features.assetManage && rememberAsset)
     /** 金额/手续费输入框文本（允许中间态如 "12."） */
     var amountText by mutableStateOf(fmt(bill.money)); private set
-    var feeText by mutableStateOf(if (bill.fee == 0.0) "" else fmt(bill.fee)); private set
-    val initialCateName: String = bill.cateName
+    var feeText by mutableStateOf(formatFee(bill.fee)); private set
+    val initialCateName: String get() = baseline.cateName
     /** 已禁用规则后隐藏关闭按钮 */
     var ruleDisabled by mutableStateOf(false)
 
@@ -179,6 +178,7 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
     }
 
     private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
+    private fun formatFee(fee: Double) = if (fee == 0.0) "" else fmt(fee)
 
     fun edit(block: BillInfoModel.() -> Unit) {
         bill = bill.copy().apply(block)
@@ -196,10 +196,36 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         }
     }
 
-    /** 外部（父账单编辑等）修改后同步输入框 */
-    fun reload(source: BillInfoModel = bill) {
-        val merged = source.copy()
-        if (merged.id != bill.id) return
+    /** 迟到的来源只更新未编辑字段，来源编号、原始卡号和识别轨迹始终取新父单。 */
+    fun reload(source: BillInfoModel = baseline) {
+        val draft = bill
+        if (source.id != draft.id) return
+        val old = baseline
+        // 金额相同时也可能正在输入小数点、负号或清空文本。
+        val keepMoney = draft.money != old.money || amountText != fmt(old.money)
+        val keepFee = draft.fee != old.fee || feeText != formatFee(old.fee)
+        val changedFlags = draft.flag xor old.flag
+        // 对草稿与比较基线做同一次合并。保留用户改动前的值，避免下一次刷新抹掉改动，
+        // 也避免将后台补全的分类、账户当作手工选择。
+        fun merge(keep: BillInfoModel) = source.copy(
+            money = if (keepMoney) keep.money else source.money,
+            fee = if (keepFee) keep.fee else source.fee,
+            remark = if (draft.remark != old.remark) keep.remark else source.remark,
+            shopName = if (draft.shopName != old.shopName) keep.shopName else source.shopName,
+            shopItem = if (draft.shopItem != old.shopItem) keep.shopItem else source.shopItem,
+            cateName = if (draft.cateName != old.cateName) keep.cateName else source.cateName,
+            tags = if (draft.tags != old.tags) keep.tags else source.tags,
+            accountNameFrom = if (draft.accountNameFrom != old.accountNameFrom) keep.accountNameFrom else source.accountNameFrom,
+            accountNameTo = if (draft.accountNameTo != old.accountNameTo) keep.accountNameTo else source.accountNameTo,
+            bookName = if (draft.bookName != old.bookName) keep.bookName else source.bookName,
+            time = if (draft.time != old.time) keep.time else source.time,
+            type = if (draft.type != old.type) keep.type else source.type,
+            currency = if (draft.currency != old.currency) keep.currency else source.currency,
+            extendData = if (!canMatch && draft.extendData != old.extendData) keep.extendData else source.extendData,
+            flag = (keep.flag and changedFlags) or (source.flag and changedFlags.inv()),
+        )
+        val merged = merge(draft)
+        baseline = merge(old)
         val sameInput = merged.matchInput() == matchInput
         val linked = selectedRefund ?: autoLinked
         if (features.yiMu && linked != null && matchInput.type in listOf(BillType.IncomeRefund, BillType.Income)) {
@@ -208,8 +234,8 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         }
         bill = merged
         if (!sameInput) beginMatch()
-        amountText = fmt(bill.money)
-        feeText = if (bill.fee == 0.0) "" else fmt(bill.fee)
+        if (!keepMoney) amountText = fmt(bill.money)
+        if (!keepFee) feeText = formatFee(bill.fee)
     }
 
     val mainType: BillType get() = BillTool.getType(bill.type)
@@ -247,5 +273,5 @@ class BillEditorState(bill: BillInfoModel, val features: BillEditorFeatures, rem
         (initialCateName != bill.cateName || rememberTime || !rememberedByDefault)
 
     fun shouldRememberAsset() = features.assetManage && rememberAsset &&
-        (!assetRememberedByDefault || initialFrom != bill.accountNameFrom || initialTo != bill.accountNameTo)
+        (!assetRememberedByDefault || baseline.accountNameFrom != bill.accountNameFrom || baseline.accountNameTo != bill.accountNameTo)
 }

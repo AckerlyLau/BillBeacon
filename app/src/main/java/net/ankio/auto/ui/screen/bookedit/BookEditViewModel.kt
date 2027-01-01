@@ -119,7 +119,7 @@ class BookEditViewModel(
         }
         viewModelScope.launch {
             val result = runCatchingExceptCancel { if (isEditing) repo.update(book) else repo.add(book) }
-            saving = false
+            if (result.isFailure) saving = false
             val message = when {
                 result.isSuccess -> if (isEditing) R.string.book_updated_success else R.string.book_created_success
                 result.exceptionOrNull() is BookNameAPI.DuplicateName -> R.string.book_duplicate_name.also { nameError = it }

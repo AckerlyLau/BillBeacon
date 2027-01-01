@@ -111,7 +111,7 @@ open class App : Application(), SingletonImageLoader.Factory {
             override fun onActivityStarted(activity: Activity) {
                 val foreground = AppForegroundTracker.isForeground()
                 AppForegroundTracker.onActivityStarted(activity)
-                if (!foreground) CurrencySyncWorker.onForeground()
+                if (!foreground && !CoreRuntime.recoveryBlocked) CurrencySyncWorker.onForeground()
             }
         })
         registerBillDispatcher()
@@ -131,9 +131,10 @@ open class App : Application(), SingletonImageLoader.Factory {
         CoreRuntime.init(this)
         // 初始化核心组件（优先初始化PrefManager以获取用户设置）
         initSystemComponents()
-        pruneBillCache()
         ExceptionHandler.init(this)
         initUI()
+        if (CoreRuntime.recoveryBlocked) return
+        pruneBillCache()
         restoreNotice?.let { ToastUtils.error(it) }
         initNetwork()
         BillExportSignal.register { BillExportScheduler.enqueueImmediate(this) }

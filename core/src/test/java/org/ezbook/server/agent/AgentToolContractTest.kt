@@ -17,6 +17,21 @@ class AgentToolContractTest {
     private fun List<JsonObject>.parameters(name: String) =
         single { it.string("name") == name }.getAsJsonObject("parameters")
 
+    @Test fun iconLookupUsesTheSameSeparatorsAsThePickerWithoutRelaxingProposalKeys() {
+        val privacy = AgentPrivacy("", "")
+        for ((domain, key) in listOf(IconDomain.ASSET to "bank_card", IconDomain.CATEGORY to "car_service",
+            IconDomain.BOOK to "side_hustle")) {
+            for (separator in listOf("-", "_", "  ", " - ")) {
+                val query = "  ${key.uppercase().replace("_", separator)}  "
+                val page = JsonParser.parseString(privacy.builtinIcons(obj("keyword" to query), domain)).asJsonObject
+                val items = page.getAsJsonArray("items").map { it.asJsonObject.string("key") }
+                assertTrue(query, key in items)
+                assertEquals(domain.entriesList.filter { domain.matches(it.key, query) }.map { it.key }, items)
+                assertNull(domain.byKey(query))
+            }
+        }
+    }
+
     @Test fun nestedOperationsDeclareTheirOwnTypesWithoutLeakingAcrossTools() {
         val rules = declarations.parameters(PROPOSE).field("operations").getAsJsonObject("items")
         val form = rules.field("rule")

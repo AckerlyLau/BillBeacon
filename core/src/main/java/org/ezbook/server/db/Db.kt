@@ -85,12 +85,45 @@ object Db {
     @Synchronized
     fun initIfNeeded(context: Context) {
         // Room 延迟打开，isOpen == false 不代表未初始化，尤其不能覆盖注入的内存库。
-        if (!::db.isInitialized) db = build(context)
+        if (!::db.isInitialized) init(context)
     }
 
     @Synchronized
     fun init(context: Context) {
+        recoverInterruptedReplace(context)
         db = build(context)
+    }
+
+    class RecoveryRequired(cause: Exception) : IOException("Interrupted database restore", cause)
+
+    /** replace 已完成 checkpoint，改名间隙退出时旧库应是独立完整文件。先核对再让 Room 打开。 */
+    private fun recoverInterruptedReplace(context: Context) {
+        val current = context.getDatabasePath(DATABASE_NAME)
+        val backup = context.getDatabasePath(ROLLBACK_NAME)
+        if (current.exists() || !backup.exists()) return
+        try {
+            check(backup.isFile && backup.length() > 0)
+            // 两次改名之间不应存在未合并的日志。无法确认来源时不得重放或删除。
+            for (file in listOf(current, backup)) {
+                check(listOf("-wal", "-journal").none { File(file.path + it).length() > 0 })
+            }
+            // 覆盖 SQLite 默认的损坏处理器，禁止检查失败时删除唯一的回滚文件。
+            SQLiteDatabase.openDatabase(backup.path, null, SQLiteDatabase.OPEN_READONLY) {
+                throw IOException("Damaged rollback database")
+            }.use { old ->
+                check(old.version in 2..26)
+                old.rawQuery("PRAGMA quick_check(1)", null).use {
+                    check(it.moveToFirst() && it.getString(0) == "ok")
+                }
+                old.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE type='table' " +
+                    "AND name IN ('BillInfoModel', 'SettingModel')", null).use {
+                    check(it.moveToFirst() && it.getInt(0) == 2)
+                }
+            }
+            check(backup.renameTo(current))
+        } catch (e: Exception) {
+            throw RecoveryRequired(e)
+        }
     }
 
     @Synchronized
@@ -283,6 +316,9 @@ object Db {
     }
 
     suspend fun clear(context: Context) = dbMutex.withLock {
+        // 主动清空不能在下次启动时意外恢复一份早已完成替换的旧库。
+        val rollback = context.getDatabasePath(ROLLBACK_NAME)
+        if (rollback.exists()) check(context.deleteDatabase(ROLLBACK_NAME))
         db.close()
         try {
             context.deleteDatabase(DATABASE_NAME)

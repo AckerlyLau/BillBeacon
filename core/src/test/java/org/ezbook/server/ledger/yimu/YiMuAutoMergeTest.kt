@@ -73,7 +73,7 @@ class YiMuAutoMergeTest : CoreTestBase() {
         val bill = save()
         assertTrue(submit(bill).success)
         assertLinked(bill, remote.remoteId)
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertEquals(setOf("id", "category"), last("update_bill").keySet())
         assertEquals(local.cateName, mirrors.find(remote.source, remote.remoteId)?.category)
         assertTrue(mirrors.pending().isEmpty())
@@ -180,7 +180,7 @@ class YiMuAutoMergeTest : CoreTestBase() {
         YiMuMcpAPI.reviewMerged(config(), bill.id)
         assertLinked(bill, remote.remoteId)
         assertEquals("applied", mirrors.byId(initial.id)?.reviewState)
-        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertEquals(remote.remoteId, last("query_bills")["ids"].asJsonArray.single().asString)
     }
 
@@ -221,7 +221,8 @@ class YiMuAutoMergeTest : CoreTestBase() {
             else -> null
         } }
         assertEquals(AutoMergeSummary(1, 3, 2), YiMuMcpAPI.autoMergeDuplicates(config()))
-        assertEquals(4, calls.count { it.first == "query_bills" })
+        assertEquals(listOf("reverse", "missing", "refused", "refused", "ok", "ok"),
+            calls.filter { it.first == "query_bills" }.map { it.second["ids"].asJsonArray.single().asString })
         assertEquals(listOf("refused", "ok"), calls.filter { it.first == "update_bill" }.map { it.second.str("id") })
         assertTrue(calls.all { it.first == "query_bills" || it.second.keySet() == setOf("id", "category") })
         assertLinked(ok, "ok")
@@ -263,10 +264,10 @@ class YiMuAutoMergeTest : CoreTestBase() {
         }
         assertEquals(listOf(0, 1), results.map { it.merged }.sorted())
         assertTrue(results.all { it.remaining == 0 && it.failed == 0 })
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertLinked(bill, remote.remoteId)
         assertEquals(AutoMergeSummary(0, 0), YiMuMcpAPI.autoMergeDuplicates(cfg))
-        assertEquals(2, calls.size)
+        assertEquals(3, calls.size)
     }
 
     @Test fun cancellingAnInFlightReadLeavesBothReviewsAndDoesNotStartAnotherRequest() = scenario {

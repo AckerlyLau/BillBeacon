@@ -152,3 +152,13 @@ internal fun ExternalBillModel.queryResponse() = args("bills" to listOf(args(
     "not_into_budget" to isNotBudget, "location" to location, "currency" to currency,
     "tags" to tagNames(), "remark" to remark,
 ))).toString()
+
+/** 写前回读只返回指定 ID 的原单，防止读错目标的测试意外通过。 */
+internal fun FakeYiMuMcpServer.serveBills(vararg rows: ExternalBillModel) {
+    respond = { name, args ->
+        if (name == "query_bills") {
+            val id = args["ids"]?.asJsonArray?.singleOrNull()?.asString
+            rows.singleOrNull { it.remoteId == id }?.queryResponse() ?: """{"bills":[]}"""
+        } else null
+    }
+}

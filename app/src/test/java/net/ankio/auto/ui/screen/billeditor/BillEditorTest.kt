@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.width
 import androidx.compose.foundation.layout.Box
 import net.ankio.auto.testing.TestTheme
 import net.ankio.auto.testing.field
+import org.ezbook.server.analysis.decisionTrace
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.refund.RefundMatchDecision
@@ -172,6 +173,55 @@ class BillEditorLogicTest {
         assertEquals(-0.25, state.bill.fee, 0.0)
     }
 
+    @Test fun backgroundCategoryAndAccountsBecomeTheBaselineWithoutLearning() {
+        val row = bill().copy(id = 80)
+        val state = BillEditorState(row, BillEditorFeatures(), true, true)
+        val parent = row.copy(
+            cateName = "交通", accountNameFrom = "储蓄卡", accountNameTo = "", rawAccountNameFrom = "卡尾1234",
+            categoryTrace = """{"method":"rule","result":"交通"}""",
+        )
+        state.reload(parent)
+        state.prepareSave()
+        assertEquals(parent, state.bill)
+        assertFalse(state.shouldRememberCategory())
+        assertFalse(state.shouldRememberAsset())
+
+        state.finishSave()
+        state.edit { cateName = "出行" }
+        state.setAccount(true, "现金")
+        state.reload(parent.copy(accountNameFrom = "信用卡", cateName = "其他", shopName = "站点"))
+        state.prepareSave()
+        assertTrue(state.shouldRememberCategory())
+        assertTrue(state.shouldRememberAsset())
+        assertEquals("现金", state.bill.accountNameFrom)
+        assertEquals("出行", state.bill.cateName)
+        assertEquals("manual", state.bill.decisionTrace().method)
+        assertEquals("交通", state.bill.decisionTrace().originalCategory)
+    }
+
+    @Test fun successiveMergesPreserveInProgressNumbersClearedFieldsAndOnlyChangedFlags() {
+        val row = bill().copy(id = 81, money = 12.0, remark = "原备注", tags = "旧标签")
+        val state = BillEditorState(row, BillEditorFeatures(), true, true)
+        state.onAmount("12.")
+        state.onFee("-")
+        state.edit { remark = ""; tags = ""; bookName = "生活" }
+        state.setFlag(BillInfoModel.FLAG_NOT_COUNT, true)
+        val incoming = row.copy(accountNameFrom = "卡片", flag = BillInfoModel.FLAG_NOT_BUDGET)
+        state.reload(incoming)
+        state.reload(incoming.copy(money = 18.0, fee = -1.0, shopItem = "午餐"))
+        assertEquals("12.", state.amountText)
+        assertEquals(12.0, state.bill.money, 0.0)
+        assertEquals("-", state.feeText)
+        assertEquals(0.0, state.bill.fee, 0.0)
+        assertEquals("", state.bill.remark)
+        assertEquals("", state.bill.tags)
+        assertEquals("生活", state.bill.bookName)
+        assertEquals("午餐", state.bill.shopItem)
+        assertTrue(state.bill.hasFlag(BillInfoModel.FLAG_NOT_COUNT))
+        assertTrue(state.bill.hasFlag(BillInfoModel.FLAG_NOT_BUDGET))
+        assertFalse(state.shouldRememberAsset())
+    }
+
     @Test fun editsAndSaveKeepPreviouslyDisplayedSnapshotsUnchanged() {
         val source = bill(BillType.Income)
         val state = BillEditorState(source, BillEditorFeatures(yiMu = true), true, true)
@@ -240,6 +290,39 @@ private class FakeHost : BillEditorHost {
 @Config(sdk = [35], application = Application::class)
 class BillEditorScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun lateSmsAddsMerchantAndCardWithoutReplacingTypedValuesOrSelections() {
+        val row = bill().copy(id = 79, accountNameFrom = "")
+        val state = BillEditorState(row, BillEditorFeatures(), true, true)
+        compose.setContent { TestTheme { BillEditor(state, FakeHost()) } }
+        compose.field(BillEditorTags.AMOUNT).performTextClearance()
+        compose.field(BillEditorTags.AMOUNT).performTextInput("26.5")
+        compose.field(BillEditorTags.FEE).performTextInput("-0.5")
+        compose.field(BillEditorTags.REMARK).performTextInput("工作午餐")
+        compose.runOnIdle {
+            state.edit { cateName = "餐饮 - 午餐"; setTagList(listOf("工作")) }
+            state.reload(row.copy(
+                money = 26.0, fee = -1.0, remark = "短信补全", tags = "默认", cateName = "其他",
+                accountNameFrom = "储蓄卡", rawAccountNameFrom = "卡尾1234", shopName = "食堂", appDataId = 7,
+            ))
+        }
+        compose.field(BillEditorTags.AMOUNT).assertTextEquals("26.5")
+        compose.field(BillEditorTags.FEE).assertTextContains("-0.5")
+        compose.field(BillEditorTags.REMARK).assertTextContains("工作午餐")
+        compose.onNodeWithText("工作").assertExists()
+        compose.runOnIdle {
+            state.prepareSave()
+            assertEquals(26.5, state.bill.money, 0.0)
+            assertEquals(-0.5, state.bill.fee, 0.0)
+            assertEquals("餐饮 - 午餐", state.bill.cateName)
+            assertEquals("储蓄卡", state.bill.accountNameFrom)
+            assertEquals("卡尾1234", state.bill.rawAccountNameFrom)
+            assertEquals("食堂", state.bill.shopName)
+            assertEquals(7L, state.bill.appDataId)
+            assertTrue(state.shouldRememberCategory())
+            assertFalse(state.shouldRememberAsset())
+        }
+    }
 
     @Test fun emptyRefundCardShowsFirstSelectionAndSwitchesAndUnlinksWithoutARecommendation() {
         val row = bill(BillType.IncomeRefund).apply { id = 39 }

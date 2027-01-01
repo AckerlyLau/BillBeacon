@@ -147,7 +147,9 @@ class BillDispatchTest : AppServerTestBase() {
             withTimeout(5000) { while (BillAPI.get(sms.id)?.state != BillState.Synced) delay(10) }
             BillAPI.get(sms.id)!!
         }
-        assertEquals(listOf("query_bills", "update_bill"), server.tools)
+        // 首次查重和迟到来源复核各自在真正写回前按 ID 复读一次原单。
+        val guardedUpdate = listOf("query_bills", "query_bills", "update_bill")
+        assertEquals(guardedUpdate, server.tools)
         server.rows = rows(parent.accountNameFrom)
         val child = parent.copy(id = 0, groupId = parent.id, app = "com.tencent.mm",
             shopName = "巷口豆浆", channel = "微信", accountNameFrom = "微信支付")
@@ -160,7 +162,7 @@ class BillDispatchTest : AppServerTestBase() {
             assertEquals(listOf(parent.id), YiMuMcpAPI.linkedLocalBills("R8").map { it.id })
             assertTrue(YiMuMcpAPI.pendingReviews().isEmpty())
         }
-        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.tools)
+        assertEquals(guardedUpdate + guardedUpdate, server.tools)
         assertNull(shadowOf(app).nextStartedActivity)
     }
 

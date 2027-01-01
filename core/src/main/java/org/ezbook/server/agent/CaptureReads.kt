@@ -8,6 +8,8 @@ import com.google.gson.JsonObject
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
+import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.reviewPayload
 import org.ezbook.server.ledger.yimu.tags
 import org.ezbook.server.rule.LocalRuleCompiler
@@ -93,7 +95,9 @@ internal class CaptureReads(private val db: AppDatabase, private val privacy: Ag
     private suspend fun buffer(): List<JsonObject> {
         val bills = db.billInfoDao()
         val waiting = bills.loadBuffer(Long.MAX_VALUE).associateBy { it.id }.toMutableMap()
-        val reviews = db.externalBillDao().pending().map { row ->
+        val pending = db.externalBillDao().pending()
+        val endpoint = YiMuEndpoint.lastChange()
+        val reviews = pending.filter { it.belongsToEndpoint(endpoint) }.map { row ->
             val patch = row.reviewPayload()
             val audit = patch.mergeAudit
             val id = (patch.localBillId ?: audit?.localBillId)?.takeIf { it > 0 }

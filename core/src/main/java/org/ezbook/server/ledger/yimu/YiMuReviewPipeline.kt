@@ -75,17 +75,20 @@ class YiMuReviewPipeline(
     ): Unit = YiMuBillLocks.run(remoteIds = listOf(remote.remoteId)) {
         val db = Db.get()
         db.withTransaction<Unit> {
-            if (!remote.belongsToEndpoint(endpointChangedAt) || YiMuSyncBatch.stale(remote.remoteId)) return@withTransaction
+            if (endpointChangedAt < YiMuEndpoint.lastChange() || !remote.belongsToEndpoint(endpointChangedAt) ||
+                YiMuSyncBatch.stale(remote.remoteId)
+            ) return@withTransaction
             val dao = db.externalBillDao()
             val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             val row = remote.mergeRemote(old, started, endpointChangedAt) ?: return@withTransaction
-            dao.upsert(when {
+            val next = when {
                 !row.unreviewedHistory() -> row
                 db.mcpWriteAuditDao().activeForRemote(row.remoteId, endpointChangedAt).any { it.action != "link" } ||
                     row.remoteId in uriMatches -> row.copy(origin = ExternalBillOrigin.SELF_WRITTEN.value)
                 overlapping -> row.copy(suggestedPatchJson = BASELINE)
                 else -> row
-            })
+            }
+            if (next.changesMirror(old, endpointChangedAt)) dao.upsert(next)
         }
     }
 
@@ -105,12 +108,14 @@ class YiMuReviewPipeline(
         val db = Db.get()
         val dao = db.externalBillDao()
         val (row, before, duplicate) = db.withTransaction {
-            if (YiMuSyncBatch.stale(remote.remoteId)) return@withTransaction null
+            if (YiMuBillLocks.isRemoteLocked(remote.remoteId) || YiMuSyncBatch.stale(remote.remoteId) ||
+                endpointChangedAt < YiMuEndpoint.lastChange()
+            ) return@withTransaction null
             val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             val merged = remote.mergeRemote(old, queryStarted, endpointChangedAt) ?: return@withTransaction null
             // 自动增量的五分钟回看只补漏单，不重新分析已见 ID 或认领同金额的新来源。
             if (old?.skipReview(incremental) == true) {
-                dao.upsert(merged)
+                if (merged.changesMirror(old, endpointChangedAt)) dao.upsert(merged)
                 return@withTransaction null
             }
             // 自动认领不等于本机新增。后续独立的微信/短信父单仍能提供互补信息。
@@ -119,14 +124,15 @@ class YiMuReviewPipeline(
             if (links.any { it.action != "link" } || old?.billOrigin == ExternalBillOrigin.SELF_WRITTEN ||
                 (uriMatches?.contains(remote.remoteId) ?: YiMuSelfWrites.consume(remote))
             ) {
-                dao.upsert(merged.copy(origin = ExternalBillOrigin.SELF_WRITTEN.value))
+                val self = merged.copy(origin = ExternalBillOrigin.SELF_WRITTEN.value)
+                if (self.changesMirror(old, endpointChangedAt)) dao.upsert(self)
                 return@withTransaction null
             }
             val local = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId }, endpointChangedAt)
             if (local != null) return@withTransaction Candidate(merged, old, local)
             if (links.isNotEmpty() || old?.billOrigin == ExternalBillOrigin.EXTERNAL_AUTO ||
                 old != null && old.reviewStatus != ReviewState.NONE) {
-                dao.upsert(merged)
+                if (merged.changesMirror(old, endpointChangedAt)) dao.upsert(merged)
                 return@withTransaction null
             }
             Candidate(merged.copy(origin = ExternalBillOrigin.EXTERNAL_AUTO.value), old)
@@ -142,7 +148,7 @@ class YiMuReviewPipeline(
         val suggestion = analyze?.invoke(row) ?: reviewRules(row)
         var late: BillInfoModel? = null
         val saved = db.withTransaction {
-            if (endpointChangedAt < YiMuEndpoint.lastChange() || db !== Db.get() ||
+            if (YiMuBillLocks.isRemoteLocked(row.remoteId) || endpointChangedAt < YiMuEndpoint.lastChange() || db !== Db.get() ||
                 YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().wasAdded(row.remoteId, endpointChangedAt)
             ) return@withTransaction null
             val latest = dao.find(row.source, row.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }

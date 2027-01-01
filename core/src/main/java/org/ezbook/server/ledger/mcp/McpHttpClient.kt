@@ -23,7 +23,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class McpHttpClient private constructor(
-    endpoint: String,
+    internal val endpoint: String,
     private val token: String,
     loopbackOnly: Boolean,
     private val calls: Call.Factory,

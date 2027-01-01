@@ -23,6 +23,9 @@ internal object YiMuBillLocks {
 
     private val active = mutableMapOf<String, CompletableDeferred<Unit>>()
 
+    /** 被动刷新只在短事务内探测占用，不能持有数据库事务等待正在联网的写操作。 */
+    fun isRemoteLocked(id: String): Boolean = synchronized(active) { "remote:$id" in active }
+
     suspend fun <T> run(
         localId: Long = 0, remoteIds: Collection<String> = emptyList(), logId: String = "",
         block: suspend () -> T,

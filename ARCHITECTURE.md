@@ -1,6 +1,6 @@
 # 烽火识账架构
 
-本文对应 BillBeacon v1.3.9。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
+本文对应 BillBeacon v1.4.0。先确认问题发生在哪一层。**没有识别出交易**时从输入和规则查起，**识别正确却没到账**时检查提交渠道、回执和缓冲区，**助手用了不同的模型**时检查两个用途各自选中的档案。
 
 ## 模块与进程
 
@@ -88,6 +88,10 @@ flowchart TD
 [YiMuRpcClient](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuRpcClient.kt) 负责工具调用和协议解析，不访问数据库。[McpJsonRpc](core/src/main/java/org/ezbook/server/ledger/mcp/McpJsonRpc.kt) 将工具结果一次解包为 `McpToolResponse`，保留外层分页信息与业务数据，解析时不改动原始报文。[YiMuMirrorUpdater](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuMirrorUpdater.kt) 负责已确认写入的镜像与关联更新。通用下载和汇率查询支持取消网络请求，下载先写同目录临时文件，成功后原子替换。
 
 [YiMuBillLocks](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuBillLocks.kt) 协调同笔复核、写入、删除和退款，独立交易可以继续处理。`YiMuSyncBatch` 跟踪写入期间变化的镜像，阻止较早的拉取结果覆盖新状态。月度拉取批量读取镜像主键和退款保护信息，写后使月度缓存失效。
+
+[YiMuLedgerReader](core/src/main/java/org/ezbook/server/ledger/yimu/YiMuLedgerReader.kt) 按连接与查询时间范围记录并发刷新的先后顺序。较新的完整拉取覆盖同一时间段后，较早响应不能再改写该段明细或裁剪更新的记录。被动刷新避开正在处理的账单，业务字段相同时保留原同步时间。自动融合有实际写入计划时，持有对应账单锁后按 ID 回读，核对金额、币种、已退金额和待改字段。
+
+[RefundVerification](core/src/main/java/org/ezbook/server/refund/RefundVerification.kt) 与同步队列共用退款阶段判断。提交收入的结果不明确时，同一连接、同一消费下的其他退款也要等人工核实。确认已入账只在本地核销，确认未入账后才允许再次提交。
 
 [BillBufferViewModel](app/src/main/java/net/ankio/auto/ui/screen/bill/BillBufferViewModel.kt) 把本地父单和外部复核项整理为列表。合并卡保留两侧详情。自动合并条只在「全部」或「待复核」有候选且未进入多选时出现，作用范围为全部疑似重复候选。缓存保留和数据库恢复详见[数据层](core/src/main/java/org/ezbook/server/db/README.md)。
 

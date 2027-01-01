@@ -17,6 +17,7 @@ package net.ankio.auto.ui.activity
 
 import android.content.Intent
 import android.os.Bundle
+import org.ezbook.server.runtime.CoreRuntime
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -62,6 +63,7 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (CoreRuntime.recoveryBlocked) return
         setupUpdateListeners()
         if (savedInstanceState == null) readNotification(intent, coldStart = true)
     }
@@ -111,6 +113,7 @@ class HomeActivity : BaseComposeActivity(), AppNavigatorOwner {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (CoreRuntime.recoveryBlocked) return
         setIntent(intent)
         readNotification(intent)
         if (lifecycle.currentState == Lifecycle.State.RESUMED) syncIfRequested()

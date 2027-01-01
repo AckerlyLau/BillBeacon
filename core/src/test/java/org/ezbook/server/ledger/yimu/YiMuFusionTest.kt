@@ -128,7 +128,107 @@ class YiMuFusionTest : CoreTestBase() {
         respond = { name, _ -> if (name == "query_bills") updated.queryResponse() else null }
         assertTrue(send(second).success)
         verifyBoth(first, second)
-        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills", "query_bills", "update_bill"), calls.map { it.first })
+    }
+
+    @Test fun unchangedMonthRefreshDuringAnalysisDoesNotAbortTheLaterWrite() = scenario {
+        val client = YiMuMcpClient(config())
+        val source = store(notice)
+        val key = dao.insert(original.copy(syncedAt = 42))
+        val before = dao.byId(key)!!
+        val result = reconcilePair(client, before, source, "sentinel", "standard", true,
+            analyze = {
+                val month = YiMuLedgerReader(client).listGrouped(year = 2026, month = 6)
+                assertTrue(month.fromRemote)
+                assertEquals(before, dao.byId(key))
+                ReviewSuggestion("餐饮", "早餐", fromRule = true)
+            }, mode = "auto_apply")
+        assertFalse(result.failed)
+        assertEquals("餐饮 - 早餐", mirror().path())
+        assertEquals(BillState.Synced, BillAPI.get(source.id)!!.state)
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(original.remoteId, last("query_bills")["ids"].asJsonArray.single().asString)
+    }
+
+    @Test fun editsToTargetFieldsAndFinancialChangesAreQueuedWithLatestRemoteValues() = scenario {
+        val client = YiMuMcpClient(config())
+        val edits = listOf(
+            original.copy(account = "手工选择的账户"),
+            original.copy(money = 17.0),
+            original.copy(currency = "USD"),
+            original.copy(refundedAmount = 2.0),
+            original.copy(type = "income"),
+        )
+        for ((index, changed) in edits.withIndex()) {
+            val before = original.copy(remoteId = "change$index")
+            val local = store(sms)
+            val current = changed.copy(remoteId = before.remoteId)
+            serveBills(current)
+            val result = reconcilePair(client, before, local, "sentinel", "standard", true)
+            assertFalse(result.failed)
+            val queued = dao.byId(result.row.id)!!
+            assertEquals("duplicate_suspected", queued.reviewState)
+            assertEquals(local.id, queued.duplicateLocalId())
+            assertEquals(current.asInput(), queued.asInput())
+            assertEquals(current.refundedAmount, queued.refundedAmount, 0.0)
+            assertEquals(BillState.Edited, BillAPI.get(local.id)!!.state)
+            assertTrue(YiMuMcpAPI.linkedLocalBills(before.remoteId).isEmpty())
+        }
+        assertEquals(List(edits.size) { "query_bills" }, calls.map { it.first })
+        assertEquals(edits.size, notices.size)
+    }
+
+    @Test fun changesDuringAnalysisDoNotOverwriteManualCategoryOrRemark() = scenario {
+        val source = store(notice)
+        val current = original.copy(category = "交通", remark = "本人填写")
+        val result = reconcilePair(YiMuMcpClient(config()), original, source, "sentinel", "standard", true,
+            analyze = {
+                serveBills(current)
+                ReviewSuggestion("餐饮", "早餐", fromRule = true)
+            }, mode = "auto_apply")
+        assertFalse(result.failed)
+        assertEquals("duplicate_suspected", mirror().reviewState)
+        assertEquals("交通", mirror().category)
+        assertEquals("本人填写", mirror().remark)
+        assertEquals(listOf("query_bills"), calls.map { it.first })
+    }
+
+    @Test fun enrichAppliesOnlyMissingFieldsToTheLatestBillWithoutRestoringDeletedTags() = scenario {
+        val source = store(sms.copy(tags = "本地标签"))
+        val current = original.copy(category = "交通", remark = "本人填写", location = "新地点",
+            tagsJson = """["新标签"]""", isExcluded = false)
+        serveBills(current)
+        val result = reconcilePair(YiMuMcpClient(config()), original, source, "sentinel", "standard", true)
+        assertFalse(result.failed)
+        assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), calls.map { it.first })
+        assertEquals(setOf("id", "account"), last("update_bill").keySet())
+        assertEquals(current.copy(account = sms.accountNameFrom, tagsJson = """["新标签","本地标签"]""").asInput(),
+            mirror().asInput())
+        assertEquals(BillState.Synced, BillAPI.get(source.id)!!.state)
+    }
+
+    @Test fun matchingRemoteEditNeedsNoSecondWriteAndUnchangedPlanNeedsNoRead() = scenario {
+        val source = store(sms)
+        val current = original.copy(account = sms.accountNameFrom)
+        serveBills(current)
+        val client = YiMuMcpClient(config())
+        assertFalse(reconcilePair(client, original, source, "sentinel", "standard", true).failed)
+        val synced = BillAPI.get(source.id)!!
+        assertEquals(BillState.Synced, synced.state)
+        assertEquals(sms.accountNameFrom, mirror().account)
+        assertFalse(reconcilePair(client, mirror(), synced, "sentinel", "standard", true).failed)
+        assertEquals(listOf("query_bills"), calls.map { it.first })
+    }
+
+    @Test fun missingBillAfterAnalysisFailsWithoutWritingOrLinking() = scenario {
+        val source = store(sms)
+        nextToolResponse = """{"matched_count":0,"bills":[]}"""
+        val result = reconcilePair(YiMuMcpClient(config()), original, source, "sentinel", "standard", true)
+        assertTrue(result.failed)
+        assertEquals("duplicate_suspected", mirror().reviewState)
+        assertEquals(BillState.Edited, BillAPI.get(source.id)!!.state)
+        assertTrue(YiMuMcpAPI.linkedLocalBills(original.remoteId).isEmpty())
+        assertEquals(listOf("query_bills"), calls.map { it.first })
     }
 
     @Test fun sentinelFirstWechatThenLateSmsOnlySuppliesMissingAccount() = scenario {
@@ -138,11 +238,13 @@ class YiMuFusionTest : CoreTestBase() {
         pipeline.process(original)
         assertEquals("早餐", mirror().subCategory)
         val second = store(sms)
-        pipeline.process(mirror())
+        val afterWechat = mirror()
+        serveBills(afterWechat)
+        pipeline.process(afterWechat)
         verifyBoth(first, second)
         assertEquals(setOf("id", "account"), last("update_bill").keySet())
         assertNull(pipeline.process(mirror()))
-        assertEquals(2, calls.size)
+        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), calls.map { it.first })
     }
 
     @Test fun lateWechatChildImprovesAutoLinkedParentWithoutResubmitting() = scenario {
@@ -155,7 +257,7 @@ class YiMuFusionTest : CoreTestBase() {
         assertEquals("早餐", mirror().subCategory)
         assertEquals(BillState.Synced, BillAPI.get(child.id)?.state)
         assertEquals(listOf(first.id), YiMuMcpAPI.linkedLocalBills(current.remoteId).map { it.id })
-        assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill", "query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertTrue(notices.isEmpty())
     }
 
@@ -190,7 +292,7 @@ class YiMuFusionTest : CoreTestBase() {
         delayWrite = true
         val results = coroutineScope { List(3) { async { send(bill) } }.awaitAll() }
         assertTrue(results.all { it.success })
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertEquals(1, db.mcpWriteAuditDao().activeForBill(bill.id).size)
         assertTrue(notices.isEmpty())
     }
@@ -216,7 +318,7 @@ class YiMuFusionTest : CoreTestBase() {
         repeat(2) { assertTrue(send(bill).duplicateSuspected) }
         assertEquals(bill, BillAPI.get(bill.id))
         assertTrue(YiMuMcpAPI.linkedLocalBills(original.remoteId).isEmpty())
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertEquals(1, notices.size)
     }
 
@@ -231,7 +333,7 @@ class YiMuFusionTest : CoreTestBase() {
         assertEquals("applied", mirror().reviewState)
         assertEquals(BillState.Synced, BillAPI.get(parent.id)?.state)
         YiMuMcpAPI.reviewMerged(auto(), parent.id)
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertEquals(1, notices.size)
     }
 
@@ -253,7 +355,7 @@ class YiMuFusionTest : CoreTestBase() {
         assertNull(pipeline.process(current.copy(category = "外出", subCategory = "")))
         assertEquals("外出", mirror().category)
         assertTrue(notices.isEmpty())
-        assertEquals(listOf("query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
     }
 
     @Test fun inFlightSentinelCannotUndoAConcurrentPreInsertMerge() = scenario {
@@ -279,7 +381,7 @@ class YiMuFusionTest : CoreTestBase() {
             assertNull(delayed.await())
         }
         assertEquals("早餐", mirror().subCategory)
-        assertEquals(listOf("query_bills", "query_bills", "update_bill"), calls.map { it.first })
+        assertEquals(listOf("query_bills", "query_bills", "query_bills", "update_bill"), calls.map { it.first })
         assertTrue(notices.isEmpty())
     }
 

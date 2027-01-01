@@ -94,7 +94,7 @@ class BackupManager(private val context: Context) {
     /**
      * 保存备份文件到用户选择的目录
      */
-    private fun saveToUserDirectory(backupFile: File, filename: String, uri: Uri) {
+    internal fun saveToUserDirectory(backupFile: File, filename: String, uri: Uri) {
         val newFileUri = context.backupStep(R.string.backup_error_create_file) {
             val parent = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
             checkNotNull(DocumentsContract.createDocument(
@@ -102,8 +102,19 @@ class BackupManager(private val context: Context) {
             ))
         }
         context.backupStep(R.string.backup_error_write_file) {
-            checkNotNull(context.contentResolver.openOutputStream(newFileUri)).use { output ->
-                backupFile.inputStream().use { it.copyTo(output) }
+            val resolver = context.contentResolver
+            try {
+                checkNotNull(resolver.openOutputStream(newFileUri)).use { output ->
+                    backupFile.inputStream().use { it.copyTo(output) }
+                }
+            } catch (error: Exception) {
+                // 仅清理本次 createDocument 返回的文档，清理失败仍报告原写入错误。
+                try {
+                    DocumentsContract.deleteDocument(resolver, newFileUri)
+                } catch (_: Exception) {
+                    // 部分文档提供方只允许新建，不提供删除权限。
+                }
+                throw error
             }
         }
     }

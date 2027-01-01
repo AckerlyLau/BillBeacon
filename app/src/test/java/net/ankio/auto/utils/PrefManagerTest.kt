@@ -71,6 +71,16 @@ class PrefManagerTest {
         }
     }
 
+    @Test fun backupReadsOnlyKnownLegacyStringsAndSkipsRetiredV203Settings() {
+        prefs.edit().putBoolean("retired_switch", true).putInt("retired_index", 4)
+            .putString("retired_text", "obsolete")
+            .putString("setting_webdav_host", "https://example.org")
+            .putString("setting_webdav_path", "/archive").commit()
+        assertEquals(mapOf("setting_webdav_host" to "https://example.org", "setting_webdav_path" to "/archive"),
+            PrefManager.settingsForBackup())
+        assertTrue(prefs.getBoolean("retired_switch", false))
+    }
+
     @Test fun everySettingRoundTripsAndUsesItsOwnKey() {
         val all = props()
         assertTrue("应发现大量设置项，实际 ${all.size}", all.size > 40)

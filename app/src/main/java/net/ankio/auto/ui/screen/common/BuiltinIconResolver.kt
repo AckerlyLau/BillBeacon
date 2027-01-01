@@ -14,16 +14,8 @@ open class PaintedIcon internal constructor(
 ) {
     private val entry = requireNotNull(domain.byKey(key))
     val value = entry.value
-    internal val terms = (entry.keywords.split(' ') + listOf(key, entry.zhName, entry.enName))
-        .map(String::lowercase).filter(String::isNotBlank)
-        .flatMap { listOf(it, normalize(it)) }.distinct()
-
-    fun matches(query: String): Boolean {
-        val search = normalize(query)
-        return terms.any { search in it }
-    }
-
-    private fun normalize(value: String) = value.trim().lowercase().replace('_', ' ').replace('-', ' ')
+    internal val terms = entry.domain.terms(key)
+    fun matches(query: String) = entry.domain.matches(key, query)
 }
 
 /** 三个选择器共用内置图鉴、查找与分词。各域仅定义资源表和业务优先级。 */

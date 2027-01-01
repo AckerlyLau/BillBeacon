@@ -66,8 +66,9 @@ internal class CategoryEngine private constructor(
         fun target() = directory.target(bill.bookName, ruleBook, fixedBook, remote = original != null)
         fun choice(trace: CategoryTrace) = CategoryChoice(trace, target(), ruleBook, remark, tags.toList())
 
+        val input = categoryRuleInput(bill.takeIf { original == null }, original)
         for (cloud in listOf(false, true)) {
-            val rule = evaluator.evaluate(trial, cloudOnly = cloud, verbatim = original != null) ?: continue
+            val rule = evaluator.evaluate(trial, cloudOnly = cloud, input = input) ?: continue
             if (ruleBook.isBlank()) ruleBook = directory.requested(rule.safeGetString("book"), bill.bookName)
             if (remark.isBlank()) remark = rule.safeGetString("remark")
             val rawTags = rule["tags"] ?: rule["tag"]

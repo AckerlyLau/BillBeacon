@@ -29,6 +29,7 @@ import net.ankio.auto.autoApp
 import net.ankio.auto.service.BillNotification
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.ledger.DuplicateResolution
+import org.ezbook.server.refund.RefundDecision
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : ViewModel() {
@@ -47,7 +48,7 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
         BufferFilter.UNCOMMITTED, BufferFilter.COMMITTED -> 0
     }
     val visible get() = entries.filter { filter == BufferFilter.ALL || it.filter == filter }
-    val selectable get() = visible.filter { it.actionable }
+    val selectable get() = visible.filter { it.batchable }
     val chosen get() = selectable.filter { it.key in selected }
 
     fun reload() {
@@ -104,7 +105,7 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
     }
 
     fun toggle(row: BufferEntry) {
-        if (busy || !multi || !row.actionable) return
+        if (busy || !multi || !row.batchable) return
         selected = if (row.key in selected) selected - row.key else selected + row.key
     }
 
@@ -131,6 +132,29 @@ class BillBufferViewModel(initialFilter: BufferFilter = BufferFilter.ALL) : View
                     result.merged, result.remaining))
                 else -> ToastUtils.success(autoApp.getString(R.string.buffer_merge_complete, result.merged))
             }
+        }
+    }
+
+    fun verifyRefund(row: BufferEntry.Local, decision: RefundDecision) {
+        val pending = row.refund ?: return
+        if (busy || multi || !pending.needsVerification) return
+        if (loadedEndpoint != BufferRepository.endpoint || !row.matches(entries.find { it.key == row.key })) {
+            ToastUtils.warn(R.string.sync_changed)
+            reload()
+            return
+        }
+        if (!BufferRepository.yiMuSelected) {
+            ToastUtils.warn(R.string.refund_verify_switch)
+            return
+        }
+        processAndRefresh {
+            val resolved = runCatchingExceptCancel { BufferRepository.verify(pending, decision) }.getOrDefault(false)
+            if (!resolved) ToastUtils.warn(R.string.refund_verify_changed)
+            else ToastUtils.success(when {
+                decision == RefundDecision.POSTED -> R.string.refund_verify_settled
+                pending.draft == null -> R.string.refund_verify_released
+                else -> R.string.refund_verify_can_retry
+            })
         }
     }
 

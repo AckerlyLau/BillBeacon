@@ -8,10 +8,9 @@ import org.ezbook.server.analysis.CategoryRuleEvaluator
 import org.ezbook.server.analysis.CategoryTrace
 import org.ezbook.server.analysis.decisionTrace
 import org.ezbook.server.analysis.isUnclassified
-import org.ezbook.server.constant.BillType
+import org.ezbook.server.analysis.ruleInput
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.DefaultData
-import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -58,17 +57,6 @@ internal fun BillInfoModel.hasAiCategory() =
 
 internal fun String.explicitBook(defaultBook: String = DefaultData.DEFAULT_BOOK_NAME) =
     trim().takeUnless { it == DefaultData.DEFAULT_BOOK_NAME || it == defaultBook.trim() }.orEmpty()
-
-/** 一木只有备注。独立一木侧沿用双字段约定，不能把备注补进已有识别上下文的空字段。 */
-internal fun ExternalBillModel.ruleInput(): BillInfoModel {
-    val note = remark.trim()
-    return BillInfoModel(
-        type = YiMuBillType.from(this.type)?.local ?: BillType.Transfer,
-        money = money, time = time, bookName = bookName, fee = fee,
-        accountNameFrom = account, accountNameTo = toAccount,
-        shopName = note, shopItem = note, remark = note, app = "com.wangc.bill",
-    )
-}
 
 /** 双侧规则相互隔离。一木没有商户/商品字段，只把同一份备注分别代入。 */
 internal suspend fun reviewRules(

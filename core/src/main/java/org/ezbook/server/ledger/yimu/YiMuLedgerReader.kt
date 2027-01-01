@@ -46,20 +46,48 @@ data class LedgerBillView(
 class YiMuLedgerReader private constructor(
     private val enabled: Boolean,
     private val endpointChangedAt: Long,
-    private val source: Any,
+    private val source: String,
     private val connection: () -> YiMuMcpClient,
 ) {
-    constructor(client: YiMuMcpClient) : this(true, client.endpointChangedAt, Any(), { client })
+    constructor(client: YiMuMcpClient) : this(true, client.endpointChangedAt, client.ledgerSource, { client })
     constructor(config: YiMuMcpConfig) : this(
         config.enabled, config.endpointChangedAt, fingerprint(config.endpoint, config.endpointChangedAt),
         { YiMuConnection.client(config) },
     )
 
     // 仅在内存保留确认过的总额。来源键不保存令牌和地址，地址切回时由变更时间隔离。
-    private data class Key(val source: Any, val period: YearMonth, val base: String)
+    private data class Key(val source: String, val period: YearMonth, val base: String)
     private data class Report(val totals: Map<String, Double>, val started: Long)
 
+    // 只在请求在途时记录后来已到达的窗口和 ID。最近五笔不能证明其余账单不存在。
+    private class Refresh(val source: String, val order: Long, val range: LongRange) {
+        val newerIds = mutableSetOf<String>()
+        val newerWindows = mutableListOf<LongRange>()
+        fun superseded(row: ExternalBillModel) =
+            row.remoteId in newerIds || newerWindows.any { row.time in it }
+    }
+
     internal companion object {
+        private val running = mutableSetOf<Refresh>()
+
+        @Synchronized private fun beginRefresh(source: String, range: LongRange) =
+            Refresh(source, ++sequence, range).also { running.add(it) }
+
+        @Synchronized private fun finish(request: Refresh) {
+            running.remove(request)
+        }
+
+        // 在 Room 串行写事务结束前公布覆盖范围，旧请求即使拿到已删除行也不能重新插入。
+        @Synchronized private fun publish(request: Refresh, ids: Set<String>, complete: Boolean) {
+            for (older in running) {
+                if (older.source != request.source || older.order >= request.order) continue
+                older.newerIds += ids
+                if (complete && request.range.first <= older.range.last && request.range.last >= older.range.first) {
+                    older.newerWindows += request.range
+                }
+            }
+        }
+
         private val reports = linkedMapOf<Key, Report>()
 
         // 请求次序与失效边界使用同一序列，避免写入前发出的慢请求重新填回过期月报。
@@ -116,20 +144,28 @@ class YiMuLedgerReader private constructor(
         runCatchingExceptCancel {
             YiMuSyncBatch.run {
                 val started = System.currentTimeMillis()
-                val reportStart = beginReport()
-                val window = if (recent) BillWindow(connection().queryBills(query).bills, false)
-                    else connection().queryWindow(query)
-                val incoming = window.bills
-                if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
-                val rows = incoming.filter { it.time in from..until }.distinctBy { it.remoteId }
-                val display = refresh(rows, from, until, complete = window.complete, started)
-                if (period != null && window.complete) {
-                    val base = SettingUtils.baseCurrency()
-                    val totals = CacheTotals(display.map { CachedBill(it, null) }, base).monthly()
-                    remember(Key(source, period, base), Report(totals, reportStart))
+                val request = beginRefresh(source, from..until)
+                try {
+                    val window = if (recent) BillWindow(connection().queryBills(query).bills, false)
+                        else connection().queryWindow(query)
+                    val incoming = window.bills
+                    if (incoming.any { it.remoteId.isBlank() || it.time <= 0 || it.type.isBlank() || !it.money.isFinite() }) invalidResponse()
+                    val rows = incoming.filter { it.time in request.range }.distinctBy { it.remoteId }
+                    val current = refresh(rows, request, window.complete, started)
+                    if (!current) {
+                        // 已有更新的明细，不能再展示或按这份过期响应缓存月报。
+                        return@run project(Db.get().remoteRows(from, until, endpointChangedAt), keyword, recent, degraded = true)
+                    }
+                    if (period != null && window.complete) {
+                        val base = SettingUtils.baseCurrency()
+                        val totals = CacheTotals(rows.map { CachedBill(it, null) }, base).monthly()
+                        remember(Key(source, period, base), Report(totals, request.order))
+                    }
+                    val contexts = Db.get().remoteContexts(rows, endpointChangedAt)
+                    project(rows.map { CachedBill(it, contexts[it.remoteId]) }, keyword, recent, degraded = false)
+                } finally {
+                    finish(request)
                 }
-                val contexts = Db.get().remoteContexts(display, endpointChangedAt)
-                project(display.map { CachedBill(it, contexts[it.remoteId]) }, keyword, recent, degraded = false)
             }
         }.getOrElse {
             warn("list", it)
@@ -140,37 +176,44 @@ class YiMuLedgerReader private constructor(
 
     /** 只有完整未过滤的窗口才可裁剪。history 来源给哨兵保留首次分类和查重的机会。 */
     private suspend fun refresh(
-        rows: List<ExternalBillModel>, start: Long, end: Long, complete: Boolean, started: Long,
-    ): List<ExternalBillModel> {
+        rows: List<ExternalBillModel>, request: Refresh, complete: Boolean, started: Long,
+    ): Boolean {
         val db = Db.get()
         return db.withTransaction {
+            YiMuEndpoint.checkCurrent(endpointChangedAt)
             val dao = db.externalBillDao()
             val ids = rows.mapTo(mutableSetOf()) { it.remoteId }
             val old = ids.chunked(400).flatMap { dao.findRemote(it) }.associateBy { it.remoteId }
-            val absent = if (!complete) emptyList() else dao.ledgerRange(start, end).filter {
-                it.belongsToEndpoint(endpointChangedAt) && it.remoteId !in ids &&
-                    it.reviewStatus?.awaitingReview == false && it.syncedAt <= started
+            val absent = if (!complete) emptyList() else dao.ledgerRange(request.range.first, request.range.last).filter {
+                it.belongsToEndpoint(endpointChangedAt) && it.remoteId !in ids
             }
+            val current = request.newerWindows.isEmpty() && rows.none(request::superseded) && absent.none(request::superseded)
             val refunds = (ids + absent.map { it.remoteId }).chunked(400)
                 .flatMap { db.refundMatchDao().activeForTargets(it, endpointChangedAt) }
                 .groupBy { it.targetRemoteId }
 
             // 已有主键直接批量更新。切换端点后同号只保留主键，不能继承旧端点的复核/退款。
             val (added, changed) = rows.mapNotNull { row ->
+                if (request.superseded(row) || YiMuBillLocks.isRemoteLocked(row.remoteId)) return@mapNotNull null
                 if (YiMuSyncBatch.stale(row.remoteId)) invalidResponse()
                 val previous = old[row.remoteId]
                 val merged = row.mergeSnapshot(previous, started, endpointChangedAt, refunds[row.remoteId].orEmpty())
                     ?: return@mapNotNull null
-                if (merged === previous) return@mapNotNull null
+                if (merged === previous || !merged.changesMirror(previous, endpointChangedAt)) return@mapNotNull null
                 merged.copy(id = previous?.id ?: 0L)
             }.partition { it.id == 0L }
             if (added.isNotEmpty()) dao.insertAll(added)
             if (changed.isNotEmpty()) dao.updateAll(changed)
-            absent.filterNot { cached ->
-                YiMuSyncBatch.stale(cached.remoteId) || refunds[cached.remoteId].orEmpty().any { it.status != "applied" }
-            }.map { it.id }.chunked(400).forEach { dao.deleteMirrors(it) }
-            // 展示沿用远端净额，不能直接展示镜像的退款前原额。
-            rows
+            val removed = absent.filterNot { cached ->
+                cached.reviewStatus?.awaitingReview != false || cached.syncedAt > started ||
+                    request.superseded(cached) || YiMuBillLocks.isRemoteLocked(cached.remoteId) ||
+                    YiMuSyncBatch.stale(cached.remoteId) || refunds[cached.remoteId].orEmpty().any { it.status != "applied" }
+            }
+            removed.map { it.id }.chunked(400).forEach { dao.deleteMirrors(it) }
+            // 同一 ID 可能改过日期。裁剪过的 ID 也要保护，避免慢请求用上个月的旧值将它补回。
+            removed.mapTo(ids) { it.remoteId }
+            publish(request, ids, complete)
+            current
         }
     }
 

@@ -102,7 +102,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
                     entered.complete(Unit)
                     resume.await(10, TimeUnit.SECONDS)
                 }
-                null
+                if (name == "query_bills") original.queryResponse() else null
             }
             val job = async {
                 runCatching {
@@ -120,7 +120,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
                 resume.countDown()
             }
             assertTrue(job.await().exceptionOrNull() is McpException)
-            assertEquals(listOf("update_bill"), server.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
             assertEquals(original, db.externalBillDao().byId(key))
             assertEquals(edited, bills.queryId(bill.id))
             assertTrue(links.activeForBill(bill.id).isEmpty())
@@ -158,8 +158,9 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         assertEquals("早餐", mapped.subCategory)
         assertFalse(reviewRules(row, parent.copy(cateName = "购物")).fromRule)
         FakeYiMuMcpServer().use { server ->
+            server.serveBills(row)
             val saved = pair(YiMuMcpClient(server.config()), row, parent).row
-            assertEquals(listOf("update_bill", "set_bill_tags"), server.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), server.calls.map { it.first })
             assertEquals(setOf("id", "category", "sub_category"), server.last("update_bill").keySet())
             assertEquals("餐饮", saved.category)
             assertEquals("早餐", saved.subCategory)
@@ -189,6 +190,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             val pending = pair(client, row.copy(remoteId = "R11"), richer, "off")
             checkManual(pending, richer)
             assertTrue(server.calls.isEmpty())
+            server.serveBills(pending.row)
             val done = pair(client, pending.row, richer, "conservative").row
             assertEquals("applied", done.reviewState)
             assertEquals(setOf("appDataId", "categoryTrace", "mergeAudit"), done.reviewData().keySet())
@@ -205,7 +207,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertEquals("购物", saved.reviewData().str("category"))
             assertEquals(explicit.path(), saved.path())
             assertEquals(explicit.remark, saved.remark)
-            assertEquals(1, server.calls.size)
+            assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
         }
     }
 
@@ -231,6 +233,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertTrue(server.calls.isEmpty())
             // 切换合并档位不会授权 AI 改分类，必须启用自动修改。
             val linked = bills.queryId(pending.id)!!
+            server.serveBills(remote, remote.copy(remoteId = "R21"))
             val applied = pair(client, review.row, linked, "aggressive", mode = "auto_apply").row
             assertEquals("餐饮 - 早餐", applied.path())
             assertEquals("applied", applied.reviewState)
@@ -241,7 +244,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertEquals("出行", known.row.category)
             assertEquals("pending", known.row.reviewState)
             assertEquals("购物", known.row.reviewData().str("category"))
-            assertEquals(listOf("update_bill", "update_bill"), server.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill", "query_bills", "update_bill"), server.calls.map { it.first })
         }
     }
 
@@ -285,10 +288,11 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             db.categoryRuleDao().insertExact(CategoryRuleModel().apply {
                 js = """if (window.channel.includes('微信通知')) return {category:'餐饮 - 正餐'};"""
             })
+            server.serveBills(remote)
             val resolved = pair(client, pending, parent).row
             assertEquals("applied", resolved.reviewState)
             assertEquals("餐饮 - 正餐", resolved.path())
-            assertEquals(listOf("update_bill"), server.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
             assertEquals(remote.remoteId, links.activeForBill(parent.id).single().remoteBillId)
         }
     }
@@ -298,6 +302,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         save(local.copy(groupId = parent.id, cateName = "餐饮-早餐", ruleName = "模型 生成"))
         save(local.copy(groupId = parent.id, cateName = "餐饮 - 午餐", ruleName = "通知·消费"))
         FakeYiMuMcpServer().use { server ->
+            server.serveBills(remote.copy(category = "餐饮"))
             val saved = pair(YiMuMcpClient(server.config()), remote.copy(category = "餐饮"), parent).row
             assertEquals("餐饮 - 午餐", saved.path())
             assertEquals(setOf("id", "sub_category"), server.last("update_bill").keySet())
@@ -310,6 +315,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         save(local.copy(groupId = parent.id, cateName = "餐饮-午餐", channel = "通知"))
         save(local.copy(groupId = parent.id, cateName = "购物", ruleName = "模型 生成"))
         FakeYiMuMcpServer().use { server ->
+            server.serveBills(remote.copy(category = "餐饮"))
             val result = pair(YiMuMcpClient(server.config()), remote.copy(category = "餐饮"), parent)
             assertEquals("餐饮 - 午餐", result.row.path())
             assertEquals(setOf("id", "sub_category"), server.last("update_bill").keySet())
@@ -340,6 +346,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertEquals("家庭", pair(client, remote.copy(remoteId = "R31"), placeholder).row.bookName)
             assertTrue(server.calls.isEmpty())
             val empty = remote.copy(remoteId = "R32", bookName = "")
+            server.serveBills(empty)
             assertEquals("家庭", pair(client, empty, save(local)).row.bookName)
             assertEquals(setOf("id", "book"), server.last("update_bill").keySet())
         }
@@ -350,6 +357,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
         FakeYiMuMcpServer().use { server ->
             val client = YiMuMcpClient(server.config())
             val credit = remote.copy(account = "信用卡1234")
+            server.serveBills(credit)
             val saved = pair(client, credit, save(local.copy(accountNameFrom = "常用账户"))).row
             assertEquals("常用账户", saved.account)
             assertEquals(setOf("id", "account"), server.last("update_bill").keySet())
@@ -357,7 +365,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertEquals("余额宝", pair(client, sameRank, save(local)).row.account)
             val card = remote.copy(remoteId = "R42", account = "工资卡(1234)")
             assertEquals(card.account, pair(client, card, save(local), "conservative").row.account)
-            assertEquals(1, server.calls.size)
+            assertEquals(listOf("query_bills", "update_bill"), server.calls.map { it.first })
         }
     }
 
@@ -501,7 +509,11 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             val client = YiMuMcpClient(server.config())
             val bill = save(local.copy(cateName = "餐饮", tags = "早餐"))
             val queued = pair(client, remote, bill, "off").row
-            server.respond = { tool, _ -> if (tool == "set_bill_tags") """{"success":false}""" else null }
+            server.respond = { tool, _ -> when (tool) {
+                "query_bills" -> remote.queryResponse()
+                "set_bill_tags" -> """{"success":false}"""
+                else -> null
+            } }
             val result = pair(client, queued, bill)
             assertTrue(result.failed)
             assertEquals("duplicate_suspected", result.row.reviewState)
@@ -511,7 +523,7 @@ class YiMuFusionPolicyTest : CoreTestBase() {
             assertEquals(result.row, db.externalBillDao().pending().single())
             assertEquals(bill, bills.queryId(bill.id))
             assertTrue(links.activeForBill(bill.id).isEmpty())
-            assertEquals(listOf("update_bill", "set_bill_tags"), server.calls.map { it.first })
+            assertEquals(listOf("query_bills", "update_bill", "set_bill_tags"), server.calls.map { it.first })
         }
     }
 }

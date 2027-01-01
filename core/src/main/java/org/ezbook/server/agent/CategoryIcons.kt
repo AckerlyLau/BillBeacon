@@ -12,10 +12,9 @@ import org.ezbook.server.db.dao.CategoryIconRow
 
 internal fun AgentPrivacy.builtinIcons(args: JsonObject, domain: IconDomain): String {
     args.fields("keyword")
-    val keyword = args.string("keyword").orEmpty().trim()
+    val keyword = args.string("keyword").orEmpty()
     val items = domain.entriesList.mapNotNull { icon ->
-        val terms = listOf(icon.key, icon.zhName, icon.enName, icon.keywords)
-        if (terms.none { it.contains(keyword, ignoreCase = true) }) return@mapNotNull null
+        if (!domain.matches(icon.key, keyword)) return@mapNotNull null
         obj("key" to icon.key, "name" to icon.zhName, "keywords" to icon.keywords)
     }
     return result(obj("total" to items.size), mapOf("items" to items))

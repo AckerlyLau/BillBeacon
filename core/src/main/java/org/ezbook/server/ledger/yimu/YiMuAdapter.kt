@@ -34,7 +34,6 @@ import org.ezbook.server.ledger.LedgerCapabilities
 import org.ezbook.server.ledger.LedgerChannel
 import org.ezbook.server.ledger.LedgerSyncOptions
 import org.ezbook.server.ledger.LedgerSyncResult
-import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.UriLauncher
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.log.ServerLog
@@ -172,7 +171,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
         }
         if (settings.enabled) {
             try {
-                val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
+                val client = YiMuConnection.client(settings).forSubmission(bill, options)
                 if (id > 0 && !options.skipDuplicateCheck) {
                     // 查询发起前完成的另一渠道补全可正常使用，查询途中的改删则不采纳。
                     YiMuSyncBatch.run(fresh = true) {
@@ -221,7 +220,7 @@ class YiMuAdapter(private val config: () -> YiMuMcpConfig = { YiMuMcpConfig() })
     private suspend fun updateExisting(
         settings: YiMuMcpConfig, bill: BillInfoModel, remoteId: String, options: LedgerSyncOptions,
     ): LedgerSyncResult = try {
-        val client = YiMuConnection.client(settings).forSync(options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill))
+        val client = YiMuConnection.client(settings).forSubmission(bill, options)
         val target = client.originalForUpdate(remoteId)
         val input = bill.asInput().forTarget(bill, target, SettingUtils.baseCurrency())
         client.updateLinkedBill(remoteId, bill.id, input, options.featureAssetManage, target)

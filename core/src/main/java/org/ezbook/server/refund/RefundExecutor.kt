@@ -10,6 +10,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.db.model.RefundMatchMetadata.Income
 import org.ezbook.server.db.model.RefundMatchModel
 import org.ezbook.server.db.model.metadata
 import org.ezbook.server.ledger.LedgerChannel
@@ -82,7 +83,8 @@ class RefundExecutor(
             // 未关联的退款是普通收入。统一由账本适配器按币种快照换算一次。
             return fallback()
         }
-        if (ongoing?.errorMessage == UNVERIFIED_INCOME) return failed(UNVERIFIED_INCOME)
+        val linkedIncome = db.mcpWriteAuditDao().activeForBill(bill.id, boundary).firstOrNull()
+        if (ongoing?.needsIncomeCheck(linkedIncome != null) == true) return failed(UNVERIFIED_INCOME)
         val base = SettingUtils.baseCurrency()
         if (!config.enabled || !config.silentWrite) return failed("原单退款需要一木 MCP 静默写入，请开启后重试")
         val target = db.externalBillDao().find("yimu_mcp", bill.extendData)?.takeIf { it.belongsToEndpoint(boundary) }
@@ -97,32 +99,36 @@ class RefundExecutor(
             return failed("原单已变更，请核对后重新选择")
         }
         if (!RefundDetector.isRefundSignal(bill) || !target.eligible(bill, base)) return failed("原单不可退款或可退余额不足，请重新选择")
-        val linkedIncome = db.mcpWriteAuditDao().activeForBill(bill.id, boundary).firstOrNull()
         if (linkedIncome != null && ongoing == null) return failed("已有退款收入，请核对原单")
-        val applied = matches.byTarget(target.remoteId).filter {
-            it.status == "applied" && (boundary == 0L || it.createdAt > boundary)
-        }
+        // 两份草稿可在首次提交前选中同一原单。拿到原单锁后重读全部退款，不能只查本笔草稿。
+        suspend fun history() = matches.activeForTargets(listOf(target.remoteId), boundary)
+        val active = history()
+        if (active.any { it.id != ongoing?.id && it.status != "applied" }) return failed(UNVERIFIED_INCOME)
+        val applied = active.filter { it.status == "applied" }
+        if (!target.covers(bill.money, applied)) return failed("原单可退余额不足，请核对退款记录")
         val partial = bill.money + 0.005 < target.money - target.refundedAmount
         val adjusted = applied.filter { it.strategy == A }.sumOf { it.refundAmount }
         val expectedNet = (target.money - adjusted).roundAmount()
         val now = System.currentTimeMillis()
+        val taggedOnly = choice?.metadata?.income == Income.READY && choice.strategy == B
         var match = (choice ?: RefundMatchModel(createdAt = now)).copy(
             localBillId = bill.id, targetRemoteId = target.remoteId, refundAmount = bill.money,
-            strategy = ongoing?.strategy ?: strategy(config), matchType = if (partial) "partial" else "full", updatedAt = now,
+            strategy = if (taggedOnly) B else ongoing?.strategy ?: strategy(config), matchType = if (partial) "partial" else "full", updatedAt = now,
         )
         if (match.strategy == A && !partial && applied.any { it.strategy == B }) {
             match = match.copy(strategy = B, reason = match.metadata.withNote(PREVIOUS_INCOME).encode())
         }
 
         suspend fun stillCurrent() = isCurrent?.invoke() != false && SettingUtils.baseCurrency() == base &&
+            history().filterNot { it.id == match.id } == applied &&
             (choice?.hasSelection != true || db.billInfoDao().queryId(bill.id)?.let {
                 it.extendData == bill.extendData && it.money == bill.money && it.type == bill.type && it.currency == bill.currency
             } == true) && db.externalBillDao().find("yimu_mcp", bill.extendData)?.let {
                 it.belongsToEndpoint(boundary) && it.sameVersion(target) && it.eligible(bill, base)
             } == true
 
-        suspend fun save(state: String, error: String = "") {
-            match = match.copy(status = state, errorMessage = error, updatedAt = System.currentTimeMillis())
+        suspend fun save(state: String, error: String = "", step: Income? = null) {
+            match = match.withIncome(step).copy(status = state, errorMessage = error, updatedAt = System.currentTimeMillis())
             if (match.id == 0L) match = match.copy(id = matches.insert(match))
             else check(matches.update(match) == 1)
         }
@@ -131,7 +137,7 @@ class RefundExecutor(
         val refund = bill.money.toBigDecimal().setScale(2, RoundingMode.HALF_UP)
         val net = (expectedNet.toBigDecimal() - refund).setScale(2, RoundingMode.HALF_UP).toDouble()
         val label = if (partial) config.partialRefundTag.ifBlank { "部分退款" } else config.refundDoneTag.ifBlank { "已退款" }
-        var firstDone = ongoing != null
+        var firstDone = ongoing != null || taggedOnly
         var verified = false
         var addingIncome = false
         return try {
@@ -166,17 +172,16 @@ class RefundExecutor(
                     tag(client, target, partial, bill.id)
                 }
                 firstDone = true
-                withContext(NonCancellable) { save("confirmed") }
+                withContext(NonCancellable) { save("confirmed", step = if (match.strategy == B) Income.READY else null) }
             }
             if (!removed) {
                 if (match.strategy == A) tag(client, target, true, bill.id)
                 else if (linkedIncome == null) {
                     val input = income(bill, remote)
                     // 非幂等新增先持久化待核实。取消、断连或本地回执落库失败时不得自动重发。
-                    save("confirmed", UNVERIFIED_INCOME)
+                    save("confirmed", UNVERIFIED_INCOME, Income.VERIFY)
                     addingIncome = true
                     client.addBill(input, bill.id)
-                    addingIncome = false
                 }
             }
             val digest = applied.firstNotNullOfOrNull { it.originDigest } ?: target.consumptionDigest()
@@ -206,7 +211,10 @@ class RefundExecutor(
                 e.kind == McpException.Kind.TOOL && e.toolFailure != McpException.ToolFailure.TARGET_MISMATCH)
             if (addingIncome && !rejected) return failed(UNVERIFIED_INCOME)
             val error = (e as? McpException)?.message ?: "一木退款失败，请检查连接或原单后重试"
-            if (verified) save(if (firstDone) "confirmed" else "failed", error)
+            if (verified) {
+                val step = if (firstDone && match.strategy == B) Income.READY else null
+                save(if (firstDone) "confirmed" else "failed", error, step)
+            }
             ServerLog.w("YiMu refund failed localBillId=${bill.id} completedFirst=$firstDone")
             failed(error)
         }

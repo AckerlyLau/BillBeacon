@@ -23,6 +23,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -87,6 +88,122 @@ class YiMuLedgerReaderTest : CoreTestBase() {
         assertEquals(20.0, dao.find("yimu_mcp", "2")!!.money, 0.0)
         assertNotNull(dao.find("yimu_mcp", "waiting"))
         assertNull(dao.find("yimu_mcp", "deleted"))
+    }
+
+    @Test fun refreshingUnchangedRowsDoesNotMoveTheReviewSnapshot() = scenario { reader ->
+        val dao = db.externalBillDao()
+        val stable = remote("stable").bill().copy(origin = "external_auto", reviewState = "reviewed", syncedAt = 42)
+        val key = dao.insert(stable)
+        nextToolResponse = stable.queryResponse()
+        assertTrue(reader.feb().fromRemote)
+        assertEquals(stable.copy(id = key), dao.byId(key))
+        val pipeline = YiMuReviewPipeline(YiMuMcpClient(config()))
+        assertNull(pipeline.process(stable.copy(syncedAt = 100), incremental = true))
+        assertEquals(stable.copy(id = key), dao.byId(key))
+        assertNull(pipeline.process(stable.copy(remark = "手改", syncedAt = 101), incremental = true))
+        assertEquals("手改", dao.byId(key)!!.remark)
+        assertEquals(101L, dao.byId(key)!!.syncedAt)
+    }
+
+    @Test fun activeWritesShieldTheirRowsFromRefreshAndPruningWithoutBlockingOthers() = scenario { reader ->
+        val dao = db.externalBillDao()
+        val locked = remote("editing").bill().copy(origin = "external_auto", reviewState = "reviewed")
+        val absent = locked.copy(remoteId = "deleting")
+        val key = dao.insert(locked)
+        val otherKey = dao.insert(absent)
+        nextToolResponse = args("bills" to listOf(remote("editing", 23.0), remote("free"))).toString()
+        val pipeline = YiMuReviewPipeline(YiMuMcpClient(config()))
+        coroutineScope {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val writer = async {
+                YiMuBillLocks.run(remoteIds = listOf(locked.remoteId, absent.remoteId)) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+            }
+            try {
+                withTimeout(5_000) {
+                    entered.await()
+                    assertTrue(reader.feb().fromRemote)
+                    assertNull(pipeline.process(locked.copy(money = 77.0), incremental = true))
+                    assertEquals(locked.copy(id = key), dao.byId(key))
+                    assertEquals(absent.copy(id = otherKey), dao.byId(otherKey))
+                    assertNotNull(dao.find(locked.source, "free"))
+                }
+            } finally {
+                release.complete(Unit)
+            }
+            writer.await()
+        }
+        assertFalse(YiMuBillLocks.isRemoteLocked(locked.remoteId))
+    }
+
+    private suspend fun FakeYiMuMcpServer.reverseResponses(
+        first: String, second: String, early: suspend () -> LedgerBillView, late: suspend () -> LedgerBillView,
+    ): LedgerBillView = coroutineScope {
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        respond = { _, _ ->
+            if (entered.complete(Unit)) {
+                check(release.await(10, TimeUnit.SECONDS))
+                first
+            } else second
+        }
+        val delayed = async { early() }
+        try {
+            withTimeout(5_000) {
+                entered.await()
+                assertTrue(late().fromRemote)
+            }
+        } finally {
+            release.countDown()
+        }
+        delayed.await()
+    }
+
+    @Test fun olderHomeResponseCannotReinsertDeletedBillOrReplaceNewMonthlyAmount() = scenario { reader ->
+        val now = System.currentTimeMillis()
+        val month = YearMonth.now()
+        val other = YiMuLedgerReader(YiMuMcpClient(config()))
+        val dao = db.externalBillDao()
+        val removed = remote("deleted", 2.0, now)
+        dao.insert(removed.bill().copy(syncedAt = 1))
+        val moved = remote("moved", 4.0, now).bill()
+        dao.insert(moved.copy(syncedAt = 1))
+        val oldDate = month.atDay(1).minusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val earlier = args("bills" to listOf(remote("edited", 10.0, now), removed, remote("moved", 4.0, oldDate))).toString()
+        val current = remote("edited", 25.0, now).apply { remove("is_excluded") }.bill()
+        val home = reverseResponses(earlier, current.queryResponse(), { reader.recent() }) {
+            other.listGrouped(year = month.year, month = month.monthValue)
+        }
+        assertEquals(listOf(25.0), home.rows.map { it.money })
+        assertNull(dao.find("yimu_mcp", "deleted"))
+        assertNull(dao.find("yimu_mcp", "moved"))
+        assertEquals(25.0, dao.find("yimu_mcp", "edited")!!.money, 0.0)
+        redirect = true
+        assertEquals(25.0, reader.monthlyStatsOrNull(month.year, month.monthValue)?.get("expense"))
+        assertEquals(listOf(25.0), reader.recent().rows.map { it.money })
+    }
+
+    @Test fun newerHomePageProtectsItsIdsButDoesNotOwnTheWholeMonth() = scenario { reader ->
+        val now = System.currentTimeMillis()
+        val month = YearMonth.now()
+        val dao = db.externalBillDao()
+        val stable = remote("stable", 3.0, now)
+        dao.insert(stable.bill().copy(syncedAt = 1))
+        dao.insert(remote("obsolete", 1.0, now).bill().copy(syncedAt = 1))
+        val earlier = args("bills" to listOf(remote("edited", 10.0, now), remote("other", 2.0, now))).toString()
+        val current = args("bills" to listOf(remote("edited", 25.0, now), stable)).toString()
+        val result = reverseResponses(earlier, current, {
+            reader.listGrouped(year = month.year, month = month.monthValue)
+        }) { reader.recent() }
+        assertEquals(listOf(2.0, 3.0, 25.0), result.rows.map { it.money }.sorted())
+        assertEquals(1L, dao.find("yimu_mcp", "stable")!!.syncedAt)
+        assertNull(dao.find("yimu_mcp", "obsolete"))
+        redirect = true
+        assertEquals(listOf(2.0, 3.0, 25.0), reader.recent().rows.map { it.money }.sorted())
+        assertNull(reader.monthlyStatsOrNull(month.year, month.monthValue))
     }
 
     @Test fun concurrentDeletesWaitOnlyForTheSameTargetAndInvalidateReports() = scenario { reader ->

@@ -21,8 +21,11 @@ package org.ezbook.server.analysis
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.AppDatabase
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
 import org.ezbook.server.settings.SettingUtils
@@ -30,9 +33,21 @@ import org.ezbook.server.tools.LedgerTime
 import org.ezbook.server.tools.runCatchingExceptCancel
 import org.ezbook.server.tools.safeGetStringNonBlank
 
-/** 运行时与批量试跑的同一份 window。自建规则用规整字段，云规则用原值。 */
-internal fun categoryRuleInput(bill: BillInfoModel, verbatim: Boolean): JsonObject = JsonObject().apply {
-    fun normalize(raw: String) = if (verbatim) raw else sanitizeCategoryMetaForRule(raw).ifEmpty { raw }
+/** 一木只有备注。独立一木侧沿用双字段约定，不能把备注补进已有识别上下文的空字段。 */
+internal fun ExternalBillModel.ruleInput(): BillInfoModel {
+    val note = remark.trim()
+    return BillInfoModel(
+        type = YiMuBillType.from(this.type)?.local ?: BillType.Transfer,
+        money = money, time = time, bookName = bookName, fee = fee,
+        accountNameFrom = account, accountNameTo = toAccount,
+        shopName = note, shopItem = note, remark = note, app = "com.wangc.bill",
+    )
+}
+
+/** 已关联的本地商户和商品也要规整。只有单独评估一木侧时才逐字匹配备注。 */
+internal fun categoryRuleInput(local: BillInfoModel?, remote: ExternalBillModel? = null): JsonObject = JsonObject().apply {
+    val bill = local ?: requireNotNull(remote).ruleInput()
+    fun normalize(raw: String) = if (local == null) raw else sanitizeCategoryMetaForRule(raw).ifEmpty { raw }
     addProperty("type", bill.type.name)
     addProperty("money", bill.money)
     addProperty("shopName", bill.shopName)
@@ -52,7 +67,7 @@ internal class CategoryRuleEvaluator(
     private val generator: RuleGenerator = RuleGenerator,
 ) {
     suspend fun evaluate(
-        bill: BillInfoModel, cloudOnly: Boolean = false, verbatim: Boolean = false,
+        bill: BillInfoModel, cloudOnly: Boolean = false, input: JsonObject = categoryRuleInput(bill),
     ): JsonObject? {
         val rules = if (cloudOnly) emptyList() else db.categoryRuleDao().loadEnabled()
         val js = if (cloudOnly) {
@@ -60,7 +75,6 @@ internal class CategoryRuleEvaluator(
             if (script.isBlank()) return null
             generator.buildCategoryJs(SettingUtils.jsCommon(), script, emptyList())
         } else generator.category(rules, includeCloud = false)
-        val input = categoryRuleInput(bill, verbatim)
         val category = runCatchingExceptCancel {
             Gson().fromJson(executor.run(js, input.toString()), JsonObject::class.java)
         }.getOrNull()

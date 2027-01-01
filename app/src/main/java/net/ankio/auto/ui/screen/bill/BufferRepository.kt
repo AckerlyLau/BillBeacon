@@ -21,6 +21,7 @@ import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.analysis.toDedupCandidate
 import org.ezbook.server.constant.BillState
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.LedgerSyncResult
@@ -28,6 +29,9 @@ import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.yimu.ReviewState
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.reviewStatus
+import org.ezbook.server.refund.PendingRefund
+import org.ezbook.server.refund.RefundDecision
+import org.ezbook.server.refund.RefundVerification
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 /** 缓冲区的读取和写入边界。投影仅用于展示，确认后以当时的副本提交。 */
@@ -48,7 +52,10 @@ internal object BufferRepository {
     suspend fun source(entry: BufferEntry) = if (entry.appDataId > 0L) AppDataAPI.get(entry.appDataId) else null
 
     suspend fun isCurrentDraft(bill: BillInfoModel): Boolean =
-        bill.state != BillState.Synced && BillAPI.get(bill.id) == bill
+        bill.state != BillState.Synced && BillAPI.get(bill.id) == bill && !RefundVerification.protectedDraft(bill.id)
+
+    suspend fun verify(refund: PendingRefund, decision: RefundDecision): Boolean =
+        yiMuSelected && endpoint == refund.endpoint && RefundVerification.resolve(refund, decision)
 
     suspend fun merge() = withContext(Dispatchers.IO) {
         YiMuMcpAPI.autoMergeDuplicates(PrefManager.yimuConfig())
@@ -70,8 +77,14 @@ internal object BufferRepository {
         entry: BufferEntry, reject: Boolean, resolution: DuplicateResolution?, edits: ReviewEdits?,
     ): LedgerSyncResult {
         return when (entry) {
-            is BufferEntry.Local -> if (reject) LedgerSyncResult(BillAPI.removeIfCurrent(entry.bill))
-                else BillTool.syncBill(entry.bill.copy())
+            is BufferEntry.Local -> {
+                val hold = entry.refund
+                if (hold?.needsVerification == true || hold != null && (reject || !yiMuSelected || hold.endpoint != endpoint) ||
+                    hold == null && RefundVerification.protectedDraft(entry.bill.id)) {
+                    return LedgerSyncResult.failed(autoApp.getString(R.string.refund_verify_before_retry))
+                }
+                if (reject) LedgerSyncResult(BillAPI.removeIfCurrent(entry.bill)) else BillTool.syncBill(entry.bill.copy())
+            }
             is BufferEntry.CategoryReview -> {
                 val config = PrefManager.yimuConfig()
                 if (!entry.external.belongsToEndpoint(config.endpointChangedAt)) {
@@ -102,6 +115,18 @@ internal suspend fun loadBuffer(
     val base = PrefManager.baseCurrency
     val folded = mutableSetOf<Long>()
     val entries = mutableListOf<BufferEntry>()
+    // 从退款记录出发，以便旧版已删除本地草稿时仍能核实，且不受保留天数限制。
+    val refunds = RefundVerification.pending(endpoint)
+    for (pending in refunds.filter { it.needsVerification }) {
+        folded += pending.match.localBillId
+        val display = pending.draft ?: BillInfoModel(
+            type = BillType.IncomeRefund, state = BillState.Edited, money = pending.match.refundAmount,
+            time = pending.match.createdAt, bookName = pending.original?.bookName.orEmpty(),
+            currency = pending.original?.currency.orEmpty(),
+        )
+        entries += BufferEntry.Local(display, pending)
+    }
+    val refundsByDraft = refunds.associateBy { it.match.localBillId }
     val reviews = YiMuMcpAPI.bufferReviews(since, endpoint)
     val links = YiMuMcpAPI.duplicateLinks(reviews, endpoint)
     for (row in reviews) {
@@ -123,6 +148,6 @@ internal suspend fun loadBuffer(
             entries += BufferEntry.Merged(row, patch, patch.mergeAudit)
         } else entries += BufferEntry.CategoryReview(row, patch)
     }
-    locals.values.filterNot { it.id in folded }.mapTo(entries) { BufferEntry.Local(it) }
+    locals.values.filterNot { it.id in folded }.mapTo(entries) { BufferEntry.Local(it, refundsByDraft[it.id]) }
     return entries.sortedByDescending { it.time }
 }

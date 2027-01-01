@@ -23,7 +23,9 @@ import net.ankio.auto.ui.models.OrderGroup
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.BillInfoModel
-import org.ezbook.server.refund.RefundExecutor
+import org.ezbook.server.refund.syncableDrafts
+import org.ezbook.server.refund.RefundDetector
+import org.ezbook.server.ledger.yimu.YiMuBillLocks
 import org.ezbook.server.tools.BillExportSignal
 import org.ezbook.server.analysis.AnalysisLedger
 import org.ezbook.server.ledger.yimu.YiMuEndpoint
@@ -95,7 +97,9 @@ object BillAPI {
 
     suspend fun removeConfirmed(id: Long): Boolean = delete(id, null)
 
-    suspend fun removeIfCurrent(expected: BillInfoModel): Boolean = delete(expected.id, expected)
+    suspend fun removeIfCurrent(expected: BillInfoModel): Boolean =
+        if (RefundDetector.isRefundSignal(expected)) YiMuBillLocks.run(expected.id) { delete(expected.id, expected) }
+        else delete(expected.id, expected)
 
     suspend fun removeIfCurrent(expected: BillInfoModel, children: List<BillInfoModel>): Boolean =
         delete(expected.id, expected, children)
@@ -110,6 +114,7 @@ object BillAPI {
             if (expected != null && bills.queryId(id) != expected) return@withTransaction null
             val group = bills.queryGroup(id)
             if (children != null && group.sortedBy { it.id } != children.sortedBy { it.id }) return@withTransaction null
+            if (db.refundMatchDao().unfinishedForBill(id)) return@withTransaction null
             if (bills.deleteId(id) != 1) return@withTransaction null
             bills.deleteGroup(id)
             group
@@ -141,7 +146,10 @@ object BillAPI {
         LocalBillReader.listGrouped(type, year, month, keyword)
     }
 
-    suspend fun syncResult(): Result<List<BillInfoModel>> = readBills { dao.queryNoSync(RefundExecutor.UNVERIFIED_INCOME) }
+    suspend fun syncResult(): Result<List<BillInfoModel>> = readBills {
+        val db = Db.get()
+        db.withTransaction { db.syncableDrafts(YiMuEndpoint.lastChange()) }
+    }
 
     suspend fun sync(): List<BillInfoModel> = syncResult().getOrThrow()
 

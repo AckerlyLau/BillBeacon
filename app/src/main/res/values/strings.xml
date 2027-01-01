@@ -102,6 +102,8 @@
     <string name="editor_transfer_short">Transfer</string>
     <string name="float_expend_debt">Borrower</string>
     <string name="float_income_debt">Creditor</string>
+    <string name="database_recovery_title">Ledger recovery paused</string>
+    <string name="database_recovery_hint">Your original files have been kept. Recording is paused because the database could not be verified. Check storage and restart. If the issue persists, do not clear app data.</string>
     <string name="restart">Restart BillBeacon</string>
     <string name="copy_command_success">Copied to clipboard</string>
     <string name="cancel">Close</string>

@@ -23,11 +23,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import net.ankio.theme.compat.ThemeSurface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import net.ankio.auto.R
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.ui.screen.common.EmptyState
+import net.ankio.auto.utils.SystemUtils
+import org.ezbook.server.runtime.CoreRuntime
 import net.ankio.auto.utils.RecentsUtils
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.AutoTheme
@@ -59,7 +64,14 @@ abstract class BaseComposeActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = AnkioTheme.colorScheme.surface,
                 ) {
-                    Content()
+                    if (CoreRuntime.recoveryBlocked) {
+                        EmptyState(
+                            title = stringResource(R.string.database_recovery_title),
+                            hint = stringResource(R.string.database_recovery_hint),
+                            actionLabel = stringResource(R.string.restart),
+                            onAction = SystemUtils::restart,
+                        )
+                    } else Content()
                 }
             }
         }

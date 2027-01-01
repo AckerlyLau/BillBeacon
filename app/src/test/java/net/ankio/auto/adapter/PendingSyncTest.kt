@@ -33,6 +33,7 @@ import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.ledger.LedgerChannel
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -610,6 +611,95 @@ class PendingSyncTest : AppServerTestBase() {
         val done = CompletableDeferred<Unit>()
         BillTool.syncBills { done.complete(Unit) }
         drive { withTimeout(5000) { done.await() } }
+    }
+
+    @Test fun switchingToLocalDuringAnAddConfirmsOnlyTheSentBill() =
+        switchDuringFirstWrite { PrefManager.bookApp = BuildConfig.APPLICATION_ID }
+
+    @Test fun turningOffSilentWritesDoesNotLaunchTheRestOfTheBatchByUri() =
+        switchDuringFirstWrite { PrefManager.yimuMcpSilentWrite = false }
+
+    @Test fun switchingEndpointDuringAnAddConfirmsTheReceiptOnlyOnTheOldConnection() {
+        val original = YiMuEndpoint.lastChange
+        try {
+            YiMuEndpoint.lastChange = { PrefManager.yimuEndpointChangedAt }
+            switchDuringFirstWrite(newEndpoint = true) {
+                PrefManager.yimuMcpUrl = license.url("/second").toString()
+            }
+        } finally {
+            YiMuEndpoint.lastChange = original
+        }
+    }
+
+    private fun switchDuringFirstWrite(newEndpoint: Boolean = false, change: () -> Unit) = drive {
+        enqueueHandshake()
+        PrefManager.allowBackgroundUriLaunch = true
+        save()
+        save(BillType.Income)
+        val (sent, remaining) = BillAPI.sync()
+        val done = CompletableDeferred<Unit>()
+        BillTool.syncBills { done.complete(Unit) }
+        repeat(2) { assertNotNull(license.takeRequest(5, TimeUnit.SECONDS)) }
+        val request = requireNotNull(license.takeRequest(5, TimeUnit.SECONDS))
+        assertTrue("add_bill" in request.body.readUtf8())
+        change()
+        toolResponse(2, """{"success":true,"bill_id":"B70"}""")
+        withTimeout(5000) { done.await() }
+        assertEquals(sent.copy(state = BillState.Synced), BillAPI.get(sent.id))
+        assertEquals("B70", db.mcpWriteAuditDao().activeForBill(sent.id).single().remoteBillId)
+        if (newEndpoint) {
+            val boundary = PrefManager.yimuEndpointChangedAt
+            assertTrue(boundary > 0L)
+            assertTrue(db.mcpWriteAuditDao().activeForBill(sent.id, boundary).isEmpty())
+            assertNull(db.externalBillDao().find("yimu_mcp", "B70"))
+        }
+        assertEquals(remaining, BillAPI.sync().single())
+        assertTrue(db.mcpWriteAuditDao().byLocalBill(remaining.id).isEmpty())
+        assertEquals(3, license.requestCount)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun targetChangedDuringHandshakeStopsEvenTheFirstUnsentBill() = drive {
+        enableMcp()
+        PrefManager.allowBackgroundUriLaunch = true
+        save()
+        save(BillType.Income)
+        val pending = BillAPI.sync()
+        val done = CompletableDeferred<Unit>()
+        BillTool.syncBills { done.complete(Unit) }
+        val request = requireNotNull(license.takeRequest(5, TimeUnit.SECONDS))
+        assertTrue("initialize" in request.body.readUtf8())
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        enqueueHandshake()
+        withTimeout(5000) { done.await() }
+        assertEquals(2, license.requestCount)
+        assertEquals(pending.map { it.id }, BillAPI.sync().map { it.id })
+        assertEquals(0, db.externalBillDao().count())
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun changingEndpointAndBackDuringTheUriGapStopsOnTheNewGeneration() {
+        enableMcp()
+        PrefManager.yimuMcpSilentWrite = false
+        PrefManager.allowBackgroundUriLaunch = true
+        val (sent, remaining) = drive { save(); save(BillType.Income); BillAPI.sync() }
+        val done = CompletableDeferred<Unit>()
+        BillTool.syncBills { done.complete(Unit) }
+        drive {
+            withTimeout(5000) {
+                while (BillAPI.get(sent.id)?.state != BillState.Synced) delay(10)
+            }
+        }
+        assertEquals("yimu", shadowOf(app).nextStartedActivity.data?.scheme)
+        val original = PrefManager.yimuMcpUrl
+        val generation = PrefManager.yimuEndpointChangedAt
+        PrefManager.yimuMcpUrl = license.url("/another").toString()
+        PrefManager.yimuMcpUrl = original
+        assertNotEquals(generation, PrefManager.yimuEndpointChangedAt)
+        ShadowLooper.idleMainLooper(3001, TimeUnit.MILLISECONDS)
+        drive { withTimeout(5000) { done.await() } }
+        assertEquals(remaining, drive { BillAPI.sync().single() })
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test fun immediateMcpSuccessPopupDoesNotNeedAResultNotification() {

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.3.9-50559E?style=flat-square" alt="BillBeacon v1.3.9"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.4.0-50559E?style=flat-square" alt="BillBeacon v1.4.0"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.3.9**　外观设置可独立选择明暗、动态取色和 AMOLED 纯黑。分类、账本和资产共用图标搜索。编辑助手参数时旋转屏幕，草稿和探测进度都会保留。
+**v1.4.0**　编辑中的账单会保留你改过的字段。一木自动合并前会核对原单，退款收入若未收到回执，可在[缓冲区核实](#外币与退款)后再决定是否重发。
 
 ## 核心功能
 
@@ -71,7 +71,7 @@
   <sub>外币账单编辑　·　双栏分类选择　·　97 枚分类图标</sub>
 </p>
 
-Beacon Tonal 基于官方 Material 3。点击图片可查看原图，图中均为演示数据。外观、关于、模型配置主页面和三类图标编辑页取自 v1.3.9。账单页取自 v1.3.7，分类详情和双卡确认取自 v1.3.6。首页、缓冲区、冲突对比、批量配图、助手查账与技能库取自 v1.3.5，通知设置取自 v1.3.0，其余取自 v1.2.9。
+Beacon Tonal 基于官方 Material 3。点击图片可查看原图，图中均为演示数据。退款核实和关于页取自 v1.4.0，外观、模型配置主页面和三类图标编辑页取自 v1.3.9。账单页取自 v1.3.7，分类详情和双卡确认取自 v1.3.6。首页、缓冲区、冲突对比、批量配图、助手查账与技能库取自 v1.3.5，通知设置取自 v1.3.0，其余取自 v1.2.9。
 
 ## 快速开始
 
@@ -122,6 +122,15 @@ Beacon Tonal 基于官方 Material 3。点击图片可查看原图，图中均�
 
 - **外币折算**　在「记账设置 › 多币种支持」开启汇率更新，编辑时可同时核对原币金额和折算金额。没有有效汇率时，补齐汇率再重试。
 - **退款匹配**　使用一木 MCP 静默记账时，优先查一木原消费，必要时查本地缓存。可核对推荐的原单或手选，再按设置冲减原消费或记录退款收入。[查看两种退款处理方式](docs/user-guide/accounting-app-selection.md#外币与退款)
+
+**看到「退款待核实」时，先到一木查看是否已有对应收入。** 连接中断后，可能是收入已经入账、回执没有送达。核实前，烽火会暂停同一原消费的退款提交。
+
+- **能找到收入**　选「已在一木入账，核销收尾」，只更新本地记录和可退余额。
+- **确认没有收入**　选「确认未入账，允许重发」，下次同步再提交。旧草稿已删除时，仅解除占用。
+
+<p align="center">
+  <a href="assets/refund_check.png"><img src="assets/refund_check.png" alt="账单缓冲区显示退款金额、原消费和核实后的两种处理方式" width="37%"></a>
+</p>
 
 ## 一木双向记账
 
@@ -392,11 +401,12 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.3.9**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.8 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.3.9 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.4.0**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.3.9 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.4.0 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **v1.3.9** | 明暗与取色独立设置，统一三类图标搜索，保留旋转前的助手参数草稿，修正 AI 总结的商户频次排行。 |
+| **v1.4.0** | 补充退款核实入口，保护一木手改内容和账单编辑草稿，修正规则试跑、批量同步与备份恢复。 |
+| v1.3.9 | 明暗与取色独立设置，统一三类图标搜索，保留旋转前的助手参数草稿，修正 AI 总结的商户频次排行。 |
 | v1.3.8 | 统一设置读取与分类试跑逻辑，缩短多笔记账相互等待的时间，优化一木月度拉取与并发合并。 |
 | v1.3.7 | 修复跨年日期、跨账本分类重置与异币退款问题。加强一木写前核对、OCR 窗口校验与助手回执保存。 |
 | **v1.3.6** | 本地与一木统一分类顺序，支持双边分类仲裁和详情溯源。助手能在同一轮给出两张独立确认卡，恢复会话时校验待办并保留执行回执。 |
@@ -423,7 +433,7 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 <p align="center">
   <a href="assets/backup.png"><img src="assets/backup.png" alt="数据管理页，加密新备份已开启，备份中包含服务凭据已关闭" width="42%"></a>
-  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.3.9、新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
+  <a href="assets/about.png"><img src="assets/about.png" alt="关于应用显示烽火识账 1.4.0、新版图标、开源仓库、更新日志、协议及上游致谢" width="42%"></a>
   <br>
   <sub>本地备份与加密选项　·　版本、源码与上游致谢</sub>
 </p>

@@ -151,16 +151,9 @@ interface BillInfoDao {
     @Query("SELECT * FROM BillInfoModel WHERE groupId=-1 AND state!='Synced' AND time >= :start AND time < :end ORDER BY time DESC, id DESC")
     suspend fun pendingBetween(start: Long, end: Long): List<BillInfoModel>
 
-    // 待核实的退款仍显示在缓冲区，不能再次进入自动提交队列。
-    @Query("""
-        SELECT * FROM BillInfoModel b WHERE state = 'Edited' AND groupId = -1
-        AND NOT EXISTS (
-            SELECT 1 FROM refund_match r WHERE r.localBillId = b.id
-              AND r.status = 'confirmed' AND r.errorMessage = :unverifiedIncome
-        )
-    """)
-    suspend fun queryNoSync(unverifiedIncome: String): List<BillInfoModel>
-
+    // 退款的待核实阶段和旧版兼容判断统一在退款模块处理。
+    @Query("SELECT * FROM BillInfoModel WHERE state='Edited' AND groupId=-1")
+    suspend fun queryNoSync(): List<BillInfoModel>
 
     @Query("""
         UPDATE BillInfoModel SET state=:status,

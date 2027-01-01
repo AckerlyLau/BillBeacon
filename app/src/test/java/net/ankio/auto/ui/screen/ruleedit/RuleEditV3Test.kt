@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -46,13 +47,67 @@ private class FakeRepo : RuleEditRepository {
     var ai: JsonObject? = JsonObject().apply { addProperty("regex", "x") }
     var lastJs = ""
     var failSave = false
+    var blocked: CompletableDeferred<Unit>? = null
+    var requests = 0
     override suspend fun save(rule: RuleModel) { check(!failSave); saved += rule }
-    override suspend fun run(js: String): String { lastJs = js; return runResult }
-    override suspend fun aiRegex(testData: String, existingRegex: String) = ai
+    override suspend fun run(js: String): String {
+        requests++
+        lastJs = js
+        blocked?.await()
+        return runResult
+    }
+    override suspend fun aiRegex(testData: String, existingRegex: String): JsonObject? {
+        requests++
+        blocked?.await()
+        return ai
+    }
 }
 
 class RuleEditV3ViewModelTest {
     @get:Rule val main = MainDispatcherRule()
+
+    @Test fun aiFinishingDuringWebRecreationRefillsTheNewFormOnce() {
+        val gate = CompletableDeferred<Unit>()
+        val repo = FakeRepo().apply { blocked = gate }
+        val vm = RuleEditV3ViewModel(RuleModel().apply { struct = FORM }, repo)
+        val old = mutableListOf<String>()
+        vm.onWebReady { old += it }
+        val draft = RuleJsBuilder.parseForm(FORM)!!.apply { addProperty("name", "早餐规则") }
+        vm.ai(draft.toString())
+        vm.onWebReleased()
+        vm.ai(FORM)
+        vm.test(FORM)
+        assertEquals(1, repo.requests)
+        gate.complete(Unit)
+        assertEquals(null, vm.busy)
+        assertEquals(1, old.size)
+        val restored = mutableListOf<String>()
+        vm.onWebReady { restored += it }
+        val fields = RuleJsBuilder.parseForm(restored.single().removePrefix("webviewCallback.setData(").removeSuffix(")"))!!
+        assertEquals("x", fields["regex"].asString)
+        assertEquals("pay 12", fields["testData"].asString)
+        assertEquals("早餐规则", fields["name"].asString)
+        assertEquals("rule_1", fields["systemRuleName"].asString)
+        assertEquals("record", fields["action"].asString)
+        vm.onWebReleased()
+        vm.onWebReady { restored += it }
+        assertEquals(old.single(), restored.last())
+        assertTrue(repo.saved.isEmpty())
+    }
+
+    @Test fun runningTestAlsoBlocksAnotherTestOrGeneration() {
+        val gate = CompletableDeferred<Unit>()
+        val repo = FakeRepo().apply { blocked = gate }
+        val vm = RuleEditV3ViewModel(RuleModel(), repo)
+        vm.test(FORM)
+        vm.test(FORM)
+        vm.ai(FORM)
+        assertEquals(1, repo.requests)
+        assertEquals(R.string.js_executing, vm.busy)
+        gate.complete(Unit)
+        vm.ai(FORM)
+        assertEquals(2, repo.requests)
+    }
 
     @Test fun builder() {
         val r = RuleJsBuilder.newRule(AppDataModel().apply { app = "com.a"; type = DataType.NOTICE }, "T", 5)

@@ -58,6 +58,11 @@ internal fun ExternalBillModel.mergeSnapshot(
     ).withFingerprint()
 }
 
+/** 被动回读不靠接收时间或衍生指纹刷新整行。端点切换后同号账单仍须重新入库。 */
+internal fun ExternalBillModel.changesMirror(previous: ExternalBillModel?, endpointChangedAt: Long): Boolean =
+    previous == null || !previous.belongsToEndpoint(endpointChangedAt) ||
+        copy(syncedAt = previous.syncedAt, fingerprint = previous.fingerprint) != previous
+
 data class PullResult(val newBills: List<ExternalBillModel>, val processed: Int) {
     val pending get() = newBills.count { it.reviewStatus?.awaitingReview == true }
 }

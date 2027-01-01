@@ -12,6 +12,9 @@ import org.ezbook.server.db.model.ExternalBillModel
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -67,6 +70,41 @@ class MigrationTest {
         assertEquals("latest", Db.get().settingDao().query(key)?.value)
         Db.import(app, snapshot)
         assertEquals("before", Db.get().settingDao().query(key)?.value)
+    }
+
+    @Test fun interruptedReplaceReopensOnlyTheCheckpointedOriginal() = runBlocking<Unit> {
+        val file = app.getDatabasePath("autoAccount.db")
+        val backup = app.getDatabasePath("autoAccount.db.backup")
+        Db.init(app)
+        Db.get().settingDao().set("restoreMarker", "original")
+        Db.get().close()
+        assertTrue(file.renameTo(backup))
+        val stage = app.getDatabasePath("db_backup.db").apply { writeText("incomplete") }
+        Db.init(app)
+        assertFalse(backup.exists())
+        assertEquals("original", Db.get().settingDao().query("restoreMarker")?.value)
+        assertEquals("incomplete", stage.readText())
+        Db.get().close()
+        backup.writeText("stale")
+        Db.init(app)
+        assertEquals("original", Db.get().settingDao().query("restoreMarker")?.value)
+        assertEquals("stale", backup.readText())
+        Db.clear(app)
+        assertFalse(backup.exists())
+        assertEquals(null, Db.get().settingDao().query("restoreMarker"))
+    }
+
+    @Test fun unverifiedRollbackDoesNotCreateAnEmptyDatabaseOrConsumeEitherFile() {
+        val file = app.getDatabasePath("autoAccount.db")
+        val backup = app.getDatabasePath("autoAccount.db.backup").apply {
+            parentFile!!.mkdirs()
+            writeText("truncated")
+        }
+        val stage = app.getDatabasePath("db_backup.db").apply { writeText("pending") }
+        assertThrows(Db.RecoveryRequired::class.java) { Db.init(app) }
+        assertFalse(file.exists())
+        assertEquals("truncated", backup.readText())
+        assertEquals("pending", stage.readText())
     }
 
     @Test fun migratesActual21WithoutChangingOldTables() = migrateTo26(21)

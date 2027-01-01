@@ -113,4 +113,19 @@ class BookEditViewModelTest {
         vm.save()
         assertEquals(BookEditResult(false, R.string.book_update_failed), results.single())
     }
+
+    @Test fun failureAllowsRetryButSuccessBlocksTapsUntilThePageCloses() {
+        val repo = FakeBookEditRepository().apply { fail = true }
+        val results = mutableListOf<BookEditResult>()
+        val vm = BookEditViewModel(null, repo, results::add)
+        vm.updateName("日常")
+        vm.save()
+        assertEquals(false, vm.saving)
+        repo.fail = false
+        vm.save()
+        vm.save()
+        assertEquals(true, vm.saving)
+        assertEquals("日常", repo.added.single().name)
+        assertEquals(listOf(false, true), results.map { it.success })
+    }
 }

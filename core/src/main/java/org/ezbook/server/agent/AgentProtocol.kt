@@ -47,20 +47,19 @@ private fun iconSubject(text: String): IconDomain? {
     }
 }
 
+// 只沿连续的短追问向前查找。遇到查账等新问题立即截断，不从压缩摘要猜测任务。
+private const val ICON_FOLLOW_UP_LIMIT = 5
+private val ledgerQuestion = Regex("查账|账单|收支|支出|收入|花了|消费多少|查询|\\b(?:expenses?|income|bills?)\\b", RegexOption.IGNORE_CASE)
+
 internal fun requestedIcons(questions: Sequence<String>): IconDomain? {
-    val turns = questions.iterator()
-    if (!turns.hasNext()) return null
-    val current = turns.next().trimStart()
-    iconSubject(current)?.let { return it }
-    // 只有配图追问继承紧邻的提问。普通查账不能沿用资产图标模式的数字遮盖。
-    val mentionsIcon = iconRequest.containsMatchIn(current)
-    if (!mentionsIcon && !iconFollowUp.containsMatchIn(current)) return null
-    if (turns.hasNext()) {
-        val previous = turns.next()
-        iconSubject(previous)?.let { return it }
-        if (iconRequest.containsMatchIn(previous)) return IconDomain.CATEGORY
+    var fallback: IconDomain? = null
+    for (question in questions.take(ICON_FOLLOW_UP_LIMIT + 1)) {
+        val text = question.trim()
+        iconSubject(text)?.let { return it }
+        if (iconRequest.containsMatchIn(text)) fallback = IconDomain.CATEGORY
+        else if (text.length > 48 || !iconFollowUp.containsMatchIn(text) || ledgerQuestion.containsMatchIn(text)) break
     }
-    return IconDomain.CATEGORY.takeIf { mentionsIcon }
+    return fallback
 }
 
 /** 编辑器预览与实际对话共用。附加内容不参与内置协议的缩进处理。 */

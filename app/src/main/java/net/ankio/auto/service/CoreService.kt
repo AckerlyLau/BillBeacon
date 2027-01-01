@@ -51,6 +51,11 @@ class CoreService : LifecycleService() {
      */
     override fun onCreate() {
         super.onCreate()
+        if (CoreRuntime.recoveryBlocked) {
+            foregroundRejected = true
+            stopSelf()
+            return
+        }
         if (!startForegroundNotification()) return
         Logger.i("CoreService created")
         // 初始化所有子服务
@@ -280,6 +285,7 @@ class CoreService : LifecycleService() {
             reason: String,
             noForegroundService: Boolean = runCatching { PrefManager.noForegroundService }.getOrDefault(false)
         ): Boolean {
+            if (CoreRuntime.recoveryBlocked) return false
             if (noForegroundService) {
                 CoreRuntime.init(context.applicationContext as android.app.Application)
                 return false

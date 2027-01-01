@@ -101,6 +101,8 @@
     <string name="editor_transfer_short">转账/还款</string>
     <string name="float_expend_debt">欠款人</string>
     <string name="float_income_debt">债主</string>
+    <string name="database_recovery_title">账本恢复暂时中断</string>
+    <string name="database_recovery_hint">无法确认原数据库是否完整。已保留原文件并暂停记账，请检查存储空间后重启。若仍无法恢复，请勿清除应用数据。</string>
     <string name="restart">重启烽火识账</string>
     <string name="copy_command_success">已复制到剪贴板</string>
     <string name="cancel">关闭</string>

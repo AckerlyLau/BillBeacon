@@ -37,6 +37,7 @@ import net.ankio.auto.http.api.BillAPI
 import net.ankio.auto.http.api.BookNameAPI
 import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.service.BillNotification
+import net.ankio.auto.service.YiMuSentinelCoordinator
 import net.ankio.auto.utils.AppForegroundTracker
 import net.ankio.auto.utils.BillTool
 import net.ankio.auto.utils.PrefManager
@@ -120,9 +121,26 @@ object AppAdapterManager {
 
     fun adapterList(): List<IAppAdapter> = adapters
 
-    fun adapter(): IAppAdapter {
-        val selected = PrefManager.bookApp
-        return adapters.firstOrNull { it.pkg == selected } ?: adapters.first()
+    private fun adapterFor(pkg: String) = adapters.firstOrNull { it.pkg == pkg } ?: adapters.first()
+
+    fun adapter(): IAppAdapter = adapterFor(PrefManager.bookApp)
+
+    /** 在批次入队时固定目标。只记录一木的路由信息，不保留令牌。 */
+    internal class BatchTarget {
+        private val pkg = PrefManager.bookApp
+        private val adapter = adapterFor(pkg)
+        private val endpoint = PrefManager.yimuMcpUrl
+        private val generation = PrefManager.yimuEndpointChangedAt
+        private val enabled = PrefManager.yimuMcpEnabled
+        private val silentWrite = PrefManager.yimuMcpSilentWrite
+        private val fallbackUri = PrefManager.yimuMcpFallbackUri
+
+        fun isCurrent() = PrefManager.bookApp == pkg && (pkg != YiMuSentinelCoordinator.PACKAGE ||
+            endpoint == PrefManager.yimuMcpUrl && generation == PrefManager.yimuEndpointChangedAt &&
+            enabled == PrefManager.yimuMcpEnabled && silentWrite == PrefManager.yimuMcpSilentWrite &&
+            fallbackUri == PrefManager.yimuMcpFallbackUri)
+
+        suspend fun syncBill(bill: BillInfoModel) = adapter.syncBill(bill, BillTool::prepareBillForSync, this)
     }
 
     /** 本地结案无需连接一木，但等待复核锁期间切换端点后不能再处理旧记录。 */
@@ -171,15 +189,21 @@ object AppAdapterManager {
         override suspend fun syncBill(
             billInfoModel: BillInfoModel,
             prepare: (BillInfoModel) -> BillInfoModel,
+        ): LedgerSyncResult = syncBill(billInfoModel, prepare, null)
+
+        suspend fun syncBill(
+            billInfoModel: BillInfoModel,
+            prepare: (BillInfoModel) -> BillInfoModel,
+            target: BatchTarget?,
         ): LedgerSyncResult {
             val source = BillAPI.snapshot(billInfoModel)
-            if (source.id <= 0L || ledger !is YiMuAdapter) return submit(billInfoModel, source, prepare)
+            if (source.id <= 0L || ledger !is YiMuAdapter) return submit(billInfoModel, source, prepare, target)
             // 入队可能会把 Wait2Edit 改为 Edited，键必须是独立且不再变动的快照。
             val key = source.copy(state = BillState.Edited, syncError = "")
             currentCoroutineContext().ensureActive()
             // 每个等待者独立取消，底层请求由同步队列持有。
             val attempt = syncScope.async(YiMuMcpAPI.syncBatchContext(), start = CoroutineStart.LAZY) {
-                YiMuMcpAPI.withSyncBatch { submit(billInfoModel, source, prepare) }
+                YiMuMcpAPI.withSyncBatch { submit(billInfoModel, source, prepare, target) }
             }
             val running = pending.putIfAbsent(key, attempt)
             if (running != null) {
@@ -206,6 +230,7 @@ object AppAdapterManager {
 
         private suspend fun submit(
             billInfoModel: BillInfoModel, source: BillInfoModel, prepare: (BillInfoModel) -> BillInfoModel,
+            target: BatchTarget?,
         ): LedgerSyncResult {
             return syncMutex.withLock {
                 if (source.id > 0) {
@@ -234,7 +259,9 @@ object AppAdapterManager {
                     when {
                         !ready -> LedgerSyncResult.failed(autoApp.getString(R.string.fx_rate_missing))
                         source.id > 0 && source.currency.isNotBlank() && BillAPI.get(source.id) != source -> staleBill()
-                        else -> sendBill(prepare(source), source)
+                        // 等待锁或汇率时也可能换账本。只在发出前检查，成功回执仍按原单确认。
+                        target?.isCurrent() == false -> return@withLock staleBill()
+                        else -> sendBill(prepare(source), source, target)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -286,8 +313,10 @@ object AppAdapterManager {
                 base == PrefManager.baseCurrency
         }
 
-        private suspend fun sendBill(billInfoModel: BillInfoModel, source: BillInfoModel): LedgerSyncResult {
-            val options = syncOptions(source)
+        private suspend fun sendBill(
+            billInfoModel: BillInfoModel, source: BillInfoModel, target: BatchTarget?,
+        ): LedgerSyncResult {
+            val options = syncOptions(source, target)
             var rejected: LedgerSyncResult? = null
             val launch = launcher(ledger, blocked = {
                 BillNotification.showPendingUriSync(autoApp)
@@ -316,7 +345,7 @@ object AppAdapterManager {
         }
     }
 
-    private fun syncOptions(source: BillInfoModel? = null) = LedgerSyncOptions(
+    private fun syncOptions(source: BillInfoModel? = null, target: BatchTarget? = null) = LedgerSyncOptions(
         featureMultiBook = PrefManager.featureMultiBook,
         featureAssetManage = PrefManager.featureAssetManage,
         featureFee = PrefManager.featureFee,
@@ -329,7 +358,9 @@ object AppAdapterManager {
         bookCount = ::bookSize,
         isCreditAccount = ::isCreditAccount,
         receiptIdFilter = source?.let(::ReceiptIdFilter),
-        isCurrent = if (source != null && source.id > 0) suspend { BillAPI.get(source.id) == source } else null,
+        isCurrent = if (source != null && source.id > 0) suspend {
+            BillAPI.get(source.id) == source && target?.isCurrent() != false
+        } else null,
     )
 
     fun isCreditAccount(accountName: String): Boolean = runBlocking {

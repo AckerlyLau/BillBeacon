@@ -83,6 +83,29 @@ class BillEditorFlagsTest : AppServerTestBase() {
         await { present(BillEditorTags.SAVE) }
     }
 
+    @Test fun lateParentSavedThroughDialogKeepsItsRuleTraceAndDoesNotLearnMappings() {
+        PrefManager.featureAssetManage = true
+        PrefManager.rememberCategory = true
+        PrefManager.autoAssetMapping = true
+        val initial = bill.copy(cateName = "其他").also { it.id = drive { BillAPI.put(it) } }
+        val dialog = compose.runOnUiThread {
+            BillEditorDialog(compose.activity).setBillInfo(initial).setOnConfirm { saved = it }.also { it.show() }
+        }
+        await { present(BillEditorTags.SAVE) }
+        val parent = initial.copy(
+            cateName = "餐饮", categoryTrace = """{"method":"rule","result":"餐饮"}""",
+            shopName = "示例食堂", rawAccountNameFrom = "卡尾1234", accountNameFrom = "储蓄卡",
+        )
+        assertEquals(initial.id, drive { BillAPI.put(parent) })
+        compose.runOnUiThread { dialog.setBillInfo(parent) }
+        node(BillEditorTags.SAVE).performClick()
+        await { saved != null && !present(BillEditorTags.SAVE) }
+        val stored = drive { requireNotNull(BillAPI.get(initial.id)) }
+        assertEquals(parent.copy(state = BillState.Edited), stored)
+        assertTrue(drive { CategoryRuleAPI.list().isEmpty() })
+        assertNull(drive { AssetsMapAPI.getByName(parent.rawAccountNameFrom) })
+    }
+
     @Test fun localNoteOnlySaveUsesOneSnapshotAndKeepsCurrencyAndTagsWithoutLearning() {
         PrefManager.featureAssetManage = true
         PrefManager.rememberCategory = true

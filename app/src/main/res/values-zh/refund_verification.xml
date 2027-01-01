@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="refund_verify_status">退款待核实</string>
+    <string name="refund_verify_original">原消费 · %1$s</string>
+    <string name="refund_verify_hint">未收到一木的退款收入回执。请先在一木核对这笔收入，避免重复入账。</string>
+    <string name="refund_verify_linked">已有关联的退款收入。请在一木核对后完成核销。</string>
+    <string name="refund_verify_orphan">原退款草稿已删除。请在一木核实退款收入，再更新原单可退余额或解除占用。</string>
+    <string name="refund_verify_missing">未找到原消费。已入账请先刷新一木账单，切勿重复提交。</string>
+    <string name="refund_verify_posted">已在一木入账，核销收尾</string>
+    <string name="refund_verify_retry">确认未入账，允许重发</string>
+    <string name="refund_verify_release">确认未入账，解除占用</string>
+    <string name="refund_verify_posted_message">请确认一木已有这笔收入。核销只更新本地已退金额。</string>
+    <string name="refund_verify_retry_message">仅在确认一木没有这笔退款收入后继续。下次同步可再次提交，误选会导致重复入账。</string>
+    <string name="refund_verify_release_message">请确认一木没有这笔退款收入。解除后原消费可再次关联退款，不会恢复已删除的草稿。</string>
+    <string name="refund_verify_before_retry">请先在缓冲区核实这笔退款</string>
+    <string name="refund_verify_switch">请先切换到一木记账再核实退款</string>
+    <string name="refund_verify_changed">退款或原单状态已变化，请刷新后重新核对</string>
+    <string name="refund_verify_settled">退款已核销</string>
+    <string name="refund_verify_released">原单已解除占用</string>
+    <string name="refund_verify_can_retry">已允许下次同步重发退款</string>
+    <string name="refund_verify_adjustment">退款草稿已删除。请在一木查看原消费金额，确认是否已扣除本次退款。</string>
+    <string name="refund_verify_adjusted">已冲减，核销收尾</string>
+    <string name="refund_verify_not_adjusted">确认未冲减，解除占用</string>
+    <string name="refund_verify_adjusted_message">请确认一木原单已扣除这笔退款。核销只更新本地可退余额。</string>
+    <string name="refund_verify_not_adjusted_message">请确认一木原单未扣除这笔退款。解除后可重新关联原单。</string>
+</resources>

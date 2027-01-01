@@ -68,18 +68,22 @@ internal class ConversationContext(
 ) {
     private val profile = client.profile
     private val instructions = profile.extraInstructions.takeIf { it.isNotBlank() }?.let(privacy::conversation).orEmpty()
+    private fun iconsFor(prompt: String, history: List<ConversationPair>, end: Int) = requestedIcons(
+        sequenceOf(prompt) + (end - 1 downTo 0).asSequence().map { history[it].question }
+    )
+
     // 先处理已结束的配图问答，切换到其它任务或压缩历史也不会重新带出卡号、图片地址。
     private var pairs = history.mapIndexed { index, pair ->
         val prompt = privacy.conversation(pair.question)
         val answer = privacy.conversation(pair.answer)
-        if (requestedIcons(sequenceOf(prompt, history.getOrNull(index - 1)?.question).filterNotNull()) == IconDomain.ASSET) {
+        if (iconsFor(prompt, history, index) == IconDomain.ASSET) {
             ConversationPair(prompt.iconDisplayName(), answer.iconDisplayName())
         } else ConversationPair(prompt, answer)
     }
     private var memory = safeSummary(summary)
     private val current = question?.let(privacy::conversation)
     // 同一轮的工具声明与执行范围一致，不让后续工具返回的名称或文本改变配图目标。
-    val icons = current?.let { requestedIcons(sequenceOf(it, pairs.lastOrNull()?.question).filterNotNull()) }
+    val icons = current?.let { iconsFor(it, history, history.size) }
     val steps = mutableListOf<Turn>()
 
     private fun promptText(text: String) = if (icons == IconDomain.ASSET) text.iconDisplayName() else text

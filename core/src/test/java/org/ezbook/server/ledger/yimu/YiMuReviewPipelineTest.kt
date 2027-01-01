@@ -353,6 +353,27 @@ class YiMuReviewPipelineTest : CoreTestBase() {
         }
     }
 
+    @Test fun directionAndCategoryAlreadyCorrectedInYiMuNeedOnlyAnExactRead() = runBlocking<Unit> {
+        FakeYiMuMcpServer().use { server ->
+            val fields = ReviewFields(type = "income", category = "报销")
+            val pending = remote.copy(origin = "external_auto", reviewState = "pending",
+                suggestedPatchJson = ExternalReviewPayload(fields = fields, baseline = remote.reviewFields()).encode())
+            val dao = db.externalBillDao()
+            val id = dao.insert(pending)
+            server.serveBills(remote.copy(type = "income", category = "报销", remark = "已调整"))
+            YiMuReviewPipeline(YiMuMcpClient(server.config())).applyReviewSuggestion(id)
+            assertEquals(listOf("query_bills"), server.calls.map { it.first })
+            val saved = dao.byId(id)!!
+            assertEquals("applied", saved.reviewState)
+            assertEquals("income", saved.type)
+            assertEquals("报销", saved.category)
+            assertEquals("已调整", saved.remark)
+            // 若方向尚未调整，即使分类同名也必须随方向送出。
+            assertEquals(BillPatch(type = "income", category = "报销"),
+                fields.pendingPatch(ReviewFields(type = "expense", category = "报销"), income = true))
+        }
+    }
+
     @Test fun completedChangeDoesNotWriteAgainAndMissingBillCannotStayPending() = runBlocking<Unit> {
         FakeYiMuMcpServer().use { server ->
             val pipe = YiMuReviewPipeline(YiMuMcpClient(server.config())) { ReviewSuggestion(category = "交通") }

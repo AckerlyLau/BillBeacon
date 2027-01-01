@@ -523,13 +523,25 @@ class AgentLoopTest : CoreTestBase() {
         assertTrue(db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE).isEmpty())
     }
 
-    @Test fun assetIconsOnlyCarryIntoImmediateIconFollowUpsAndDoNotMaskLaterAmounts() {
+    @Test fun assetIconsOnlyCarryThroughConsecutiveFollowUpsAndDoNotMaskLaterAmounts() {
         val task = ConversationPair("为资产配图", "选好图标")
         val amount = "123456789012"
         fun payload(current: String, history: List<ConversationPair>) =
             ConversationContext(client(), AgentPrivacy("", ""), history, "之前用 list_asset_icons 给资产配图", current)
                 .payload(true).toString()
-        assertTrue(ASSET_ICONS in payload("再换一个", listOf(task)))
+        // 摘要本身提到工具名称，必须核对实际提供给模型的工具列表。
+        fun tools(current: String, history: List<ConversationPair>) =
+            JsonParser.parseString(payload(current, history)).asJsonObject.getAsJsonArray("tools")
+                .map { it.asJsonObject.getAsJsonObject("function").get("name").asString }
+        assertTrue(ASSET_ICONS in tools("再换一个", listOf(task)))
+        val follow = listOf(task, ConversationPair("换一个", "换成储蓄卡"))
+        val chain = follow + ConversationPair("再换一个", "推荐卡号 $amount")
+        assertTrue(ASSET_ICONS in tools("再换一个", follow))
+        assertTrue(ASSET_ICONS in tools("继续", chain))
+        assertFalse(ASSET_ICONS in tools("换一个月查账", chain))
+        assertFalse(amount in payload("换一个月查账", chain))
+        assertFalse(ASSET_ICONS in tools("继续", chain + List(5) { ConversationPair("换一个", "好") }))
+        assertTrue(BOOK_ICONS in tools("账本也配图标", chain))
         for (history in listOf(emptyList(), listOf(task), listOf(task, ConversationPair("上月总额", "二十")))) {
             val normal = payload("继续查询大于 $amount 的收入", history)
             assertFalse("UPDATE_ASSET_ICON" in normal)

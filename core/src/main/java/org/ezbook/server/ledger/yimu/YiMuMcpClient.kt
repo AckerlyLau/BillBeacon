@@ -11,6 +11,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.ledger.LedgerCapabilities
+import org.ezbook.server.ledger.LedgerSyncOptions
+import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.ReceiptIdFilter
 import org.ezbook.server.ledger.mcp.McpException
 import org.ezbook.server.ledger.mcp.McpHttpClient
@@ -21,7 +23,9 @@ class YiMuMcpClient private constructor(
     private val isCurrent: (suspend () -> Boolean)?,
     filter: ReceiptIdFilter? = null,
     internal val endpointChangedAt: Long = 0L,
+    private val submissionId: Long = 0L,
 ) : YiMuRpcClient(http, filter, { YiMuEndpoint.checkCurrent(endpointChangedAt) }) {
+    internal val ledgerSource = fingerprint(http.endpoint, endpointChangedAt)
     internal val mirrors = YiMuMirrorUpdater(endpointChangedAt)
 
     constructor(http: McpHttpClient) : this(http, null)
@@ -32,6 +36,10 @@ class YiMuMcpClient private constructor(
 
     internal fun forSync(isCurrent: (suspend () -> Boolean)?, filter: ReceiptIdFilter) =
         YiMuMcpClient(http, isCurrent, filter, endpointChangedAt)
+
+    /** 仅适配器直接提交已有本地草稿时，允许单独确认旧连接已完成的写入。 */
+    internal fun forSubmission(bill: BillInfoModel, options: LedgerSyncOptions) =
+        YiMuMcpClient(http, options.isCurrent, options.receiptIdFilter ?: ReceiptIdFilter(bill), endpointChangedAt, bill.id)
 
     constructor(config: YiMuMcpConfig) : this(
         McpHttpClient(config.endpoint, config.token, config.loopbackOnly), null, endpointChangedAt = config.endpointChangedAt,
@@ -150,8 +158,7 @@ class YiMuMcpClient private constructor(
                 YiMuEndpoint.checkCurrent(endpointChangedAt)
                 currentCoroutineContext().ensureActive()
             }
-            YiMuEndpoint.checkCurrent(endpointChangedAt, written = true)
-            mirrors.record(confirmed, localBillId, mirror)
+            mirrors.record(confirmed, localBillId, mirror, submission = submissionId > 0 && submissionId == localBillId)
             confirmed.result
         }
     }

@@ -43,12 +43,15 @@ data class ReviewFields(
             account != null && changed(before.account, now.account, account)
     }
 
-    internal fun pendingPatch(now: ReviewFields, income: Boolean) = BillPatch(
-        type = type?.takeUnless { it == now.type },
-        category = category?.takeUnless { it == now.category && type == null },
-        subCategory = subCategory?.takeUnless { income || it == now.subCategory },
-        book = book?.takeUnless { it == now.book }, account = account?.takeUnless { it == now.account },
-    )
+    internal fun pendingPatch(now: ReviewFields, income: Boolean): BillPatch {
+        val nextType = type?.takeUnless { it == now.type }
+        return BillPatch(
+            type = nextType,
+            category = category?.takeUnless { it == now.category && nextType == null },
+            subCategory = subCategory?.takeUnless { income || it == now.subCategory },
+            book = book?.takeUnless { it == now.book }, account = account?.takeUnless { it == now.account },
+        )
+    }
 
     internal fun json() = args("type" to type, "category" to category, "sub_category" to subCategory,
         "book" to book, "account" to account)

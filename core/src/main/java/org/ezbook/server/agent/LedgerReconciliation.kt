@@ -157,7 +157,7 @@ internal suspend fun AppDatabase.reconcile(
             row.example().apply { reviews[row.remoteId]?.let { addProperty("reviewState", it.reviewState) } }
         }
         val rows = online.filter { it.type in directions }
-        val samples = rows.map { it.sample(snapshot.contexts[it.remoteId] ?: BillInfoModel()) }
+        val samples = rows.map { it.sample(snapshot.contexts[it.remoteId]) }
         val predictions = try {
             evaluator.predictions(this, samples).also { rulesAvailable = true }
         } catch (_: RuleValidationError) {

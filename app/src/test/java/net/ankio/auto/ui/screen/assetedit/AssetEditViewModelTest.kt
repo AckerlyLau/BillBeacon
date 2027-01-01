@@ -79,6 +79,22 @@ class AssetEditViewModelTest {
         assertEquals(listOf(AssetEditEvent.Toast(R.string.save_asset_success, false), AssetEditEvent.Close), events)
     }
 
+    @Test fun pickingARecommendedIconKeepsTheNameUsedForRecommendation() {
+        val repo = FakeAssetEditRepository().apply {
+            suggest = { name, _ ->
+                assertEquals("银行卡", name)
+                listOf("bank_card", "salary").map { AssetIconCatalog.byKey(it)!! }
+            }
+        }
+        val vm = AssetEditViewModel(0, repo, assetTypes(false))
+        vm.selectIcon(AssetIconResolver.match("银行卡"), "银行卡")
+        vm.recommend()
+        vm.selectIcon(vm.suggestions.last(), "工资卡")
+        vm.save()
+        assertEquals("银行卡", repo.saved.single().name)
+        assertEquals("builtin:asset_icon_salary", repo.saved.single().icon)
+    }
+
     @Test fun editAndMissing() {
         val repo = FakeAssetEditRepository(AssetsModel().apply {
             id = 2; name = "我的卡"; icon = "content://offline/example"; type = AssetsType.CREDIT

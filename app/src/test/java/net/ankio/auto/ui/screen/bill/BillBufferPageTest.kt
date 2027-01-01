@@ -56,6 +56,8 @@ import org.ezbook.server.db.model.CategoryModel
 import org.ezbook.server.db.model.CurrencyModel
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.McpWriteAuditModel
+import org.ezbook.server.db.model.RefundMatchModel
+import org.ezbook.server.refund.RefundExecutor
 import org.ezbook.server.ledger.DuplicateResolution
 import org.ezbook.server.ledger.yimu.MergeAudit
 import org.ezbook.server.ledger.yimu.toDisplayBill
@@ -151,6 +153,82 @@ class BillBufferPageTest : AppServerTestBase() {
     private fun closeDetails() {
         node("buffer:detail:close").assertIsDisplayed().performClick()
         await { !visible("buffer:detail") }
+    }
+
+    private fun unverifiedRefund(orphan: Boolean = false): RefundMatchModel = drive {
+        val created = maxOf(System.currentTimeMillis(), PrefManager.yimuEndpointChangedAt + 1)
+        db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "purchase",
+            type = "expense", money = 88.0, time = now - 86_400_000, bookName = "日常", syncedAt = created))
+        val draft = BillInfoModel(type = BillType.IncomeRefund, state = BillState.Edited, extendData = "purchase",
+            money = 18.25, time = now, bookName = "日常", syncError = "回执缺失")
+        val local = if (orphan) 444L else BillAPI.put(draft)
+        val match = RefundMatchModel(localBillId = local, targetRemoteId = "purchase",
+            status = "confirmed", strategy = RefundExecutor.B, matchType = "partial", refundAmount = draft.money,
+            errorMessage = "一木本地 MCP 连接失败或超时", createdAt = created, updatedAt = created)
+        match.copy(id = db.refundMatchDao().insert(match))
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp")
+    fun pendingRefundCannotBeDiscardedOrBatchedAndOnlySettlesAfterConfirmation() {
+        val row = unverifiedRefund()
+        val local = drive { BillAPI.get(row.localBillId)!! }
+        val key = "refund:${row.id}"
+        open()
+        await { visible("buffer:$key") }
+        node("buffer:delete:$key").assertDoesNotExist()
+        node("buffer:submit:$key").assertDoesNotExist()
+        node("buffer:edit:$key").assertDoesNotExist()
+        val stale = BufferEntry.Local(local)
+        assertFalse(drive { BufferRepository.process(stale, true, null, null).success })
+        assertFalse(drive { BufferRepository.isCurrentDraft(local) })
+        node("buffer:multi").performClick()
+        node("buffer:all").assertIsNotEnabled()
+        node("buffer:select:$key").assertDoesNotExist()
+        node("buffer:reject").assertIsNotEnabled()
+        node("buffer:multi").performClick()
+        val posted = "buffer:refund:posted:${row.id}"
+        node(posted).assertHeightIsAtLeast(48.dp)
+        click(posted)
+        node(ConfirmTags.CANCEL).performClick()
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertTrue(drive { BillAPI.sync().isEmpty() })
+        click(posted)
+        node(ConfirmTags.OK).performClick()
+        await { visible("buffer:local:${local.id}") }
+        assertEquals(local.copy(state = BillState.Synced, syncError = ""), drive { BillAPI.get(local.id) })
+        assertEquals(18.25, drive { db.externalBillDao().find("yimu_mcp", "purchase")!!.refundedAmount }, 0.0)
+        assertTrue(drive { db.mcpWriteAuditDao().list().isEmpty() })
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w320dp-h720dp-night")
+    fun declaringMissingOnlyEnablesAnotherSyncAndDoesNotSendTheRefund() {
+        val row = unverifiedRefund()
+        open()
+        val retry = "buffer:refund:retry:${row.id}"
+        click(retry)
+        node(ConfirmTags.CANCEL).performClick()
+        assertTrue(drive { BillAPI.sync().isEmpty() })
+        click(retry)
+        node(ConfirmTags.OK).performClick()
+        await { visible("buffer:submit:local:${row.localBillId}") }
+        assertEquals(row.localBillId, drive { BillAPI.sync().single().id })
+        assertEquals(0.0, drive { db.externalBillDao().find("yimu_mcp", "purchase")!!.refundedAmount }, 0.0)
+        assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun orphanedRefundCanBeReleasedWithoutRecreatingTheDeletedBill() {
+        val row = unverifiedRefund(orphan = true)
+        open()
+        val release = "buffer:refund:retry:${row.id}"
+        await { visible(release) }
+        node(release).assertTextEquals(app.getString(R.string.refund_verify_release))
+        click(release)
+        node(ConfirmTags.OK).performClick()
+        await { !visible("buffer:refund:${row.id}") }
+        assertFalse(drive { db.refundMatchDao().hasUnfinishedRefund(row.targetRemoteId) })
+        assertTrue(drive { BillAPI.uncommitted().isEmpty() })
+        assertTrue(server.tools.isEmpty())
     }
 
     @Test fun cloudRuleFollowedByMappingIsDistinctFromHistoricalMapping() {
@@ -893,7 +971,9 @@ class BillBufferPageTest : AppServerTestBase() {
         val first = review("duplicate_suspected", """{"localBillId":${local.id}}""")
         val second = review("duplicate_suspected", """{"localBillId":${other.id}}""", "R2")
         val release = CountDownLatch(1)
+        val queries = java.util.concurrent.CopyOnWriteArrayList<String>()
         server.queryById = { id ->
+            queries.add(id)
             release.await(5, TimeUnit.SECONDS)
             if (id == "R1") """{"bills":[{"bill_id":"R1","time":$now,"type":"expense","amount":20,
                 "category":"Other","remark":"Morning","tags":["Tag"]}]}""" else """{"bills":[]}"""
@@ -933,7 +1013,8 @@ class BillBufferPageTest : AppServerTestBase() {
         node("buffer:filter:PENDING_REVIEW").performScrollTo().performClick()
         node("buffer:review:$second").assertExists()
         node(tag).assertTextEquals(app.getString(R.string.buffer_merge_candidates, 1)).assertIsEnabled()
-        assertEquals(2, server.tools.count { it == "query_bills" })
+        // 两笔候选各查询一次，仅实际写回的第一笔追加写前核验。
+        assertEquals(3, server.tools.count { it == "query_bills" })
         assertEquals(listOf("update_bill"), server.tools.filterNot { it == "query_bills" })
         assertTrue("R1" in server.updated && "Food" in server.updated && "amount" !in server.updated)
         assertEquals(setOf(7203, 7204, 7205), notices())
@@ -950,7 +1031,7 @@ class BillBufferPageTest : AppServerTestBase() {
         await { !visible(tag) && notices().isEmpty() }
         assertEquals(app.getString(R.string.buffer_merge_complete, 1), ShadowToast.getTextOfLatestToast())
         assertEquals("query_bills", server.tools.last())
-        assertEquals(4, server.tools.size)
+        assertEquals(5, server.tools.size)
         assertEquals(BillState.Synced, drive { BillAPI.get(other.id)?.state })
         assertNull(shadowOf(app).nextStartedActivity)
     }

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="refund_verify_status">Check refund</string>
+    <string name="refund_verify_original">Purchase · %1$s</string>
+    <string name="refund_verify_hint">YiMu did not confirm the refund. Check its income entries first to avoid recording it twice.</string>
+    <string name="refund_verify_linked">A linked income entry exists. Check it in YiMu before settling this refund.</string>
+    <string name="refund_verify_orphan">The draft was deleted. Check YiMu before updating the refundable balance or releasing the hold.</string>
+    <string name="refund_verify_missing">Purchase not found. If YiMu recorded the refund, refresh your bills before proceeding.</string>
+    <string name="refund_verify_posted">Recorded in YiMu · Settle refund</string>
+    <string name="refund_verify_retry">Missing in YiMu · Allow retry</string>
+    <string name="refund_verify_release">Missing in YiMu · Release hold</string>
+    <string name="refund_verify_posted_message">Confirm that YiMu already shows this refund as income. This updates the refunded amount locally without sending another entry.</string>
+    <string name="refund_verify_retry_message">Continue only if you verified that YiMu has no such income entry. The next sync can send this refund again and may create a duplicate.</string>
+    <string name="refund_verify_release_message">Confirm that YiMu has no such income entry. This lets you link refunds to the purchase again. The deleted draft stays deleted.</string>
+    <string name="refund_verify_before_retry">Check this refund in the buffer first</string>
+    <string name="refund_verify_switch">Switch to YiMu before checking this refund</string>
+    <string name="refund_verify_changed">The refund or purchase changed. Refresh and check again.</string>
+    <string name="refund_verify_settled">Refund settled</string>
+    <string name="refund_verify_released">Hold released</string>
+    <string name="refund_verify_can_retry">The next sync can retry this refund</string>
+    <string name="refund_verify_adjustment">Draft deleted. Check whether YiMu reduced the purchase amount by this refund.</string>
+    <string name="refund_verify_adjusted">Amount reduced · Settle refund</string>
+    <string name="refund_verify_not_adjusted">No reduction · Release hold</string>
+    <string name="refund_verify_adjusted_message">Confirm YiMu reduced the purchase amount. This updates only the local refundable balance.</string>
+    <string name="refund_verify_not_adjusted_message">Confirm YiMu did not reduce the purchase amount. This allows a new refund against the purchase.</string>
+</resources>

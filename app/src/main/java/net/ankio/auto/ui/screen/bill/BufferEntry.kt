@@ -16,6 +16,7 @@ import org.ezbook.server.ledger.yimu.MergeAudit
 import org.ezbook.server.ledger.yimu.ReviewState
 import org.ezbook.server.ledger.yimu.reviewStatus
 import org.ezbook.server.ledger.yimu.toDisplayBill
+import org.ezbook.server.refund.PendingRefund
 import org.ezbook.server.tools.CategoryPath
 
 enum class BufferFilter(val label: Int) {
@@ -25,6 +26,7 @@ enum class BufferFilter(val label: Int) {
 
 enum class BufferStatus(val label: Int) {
     UNCOMMITTED(R.string.buffer_waiting), FAILED(R.string.buffer_retry_pending), COMMITTED(R.string.buffer_committed),
+    REFUND(R.string.refund_verify_status),
     CATEGORY(R.string.buffer_category), DUPLICATE(R.string.buffer_duplicate),
     APPLIED(R.string.buffer_applied), IGNORED(R.string.buffer_ignored), REVIEWED(R.string.buffer_reviewed),
 }
@@ -78,28 +80,35 @@ sealed class BufferEntry(
 ) {
     val time get() = displayBill.time
     val filter get() = when (status) {
-        BufferStatus.UNCOMMITTED, BufferStatus.FAILED -> BufferFilter.UNCOMMITTED
+        BufferStatus.UNCOMMITTED, BufferStatus.FAILED, BufferStatus.REFUND -> BufferFilter.UNCOMMITTED
         BufferStatus.DUPLICATE, BufferStatus.CATEGORY -> BufferFilter.PENDING_REVIEW
         else -> BufferFilter.COMMITTED
     }
     val actionable get() = filter != BufferFilter.COMMITTED
 
+    // 已有外部操作的退款必须逐笔处理，不能进入批量删除或提交。
+    val batchable get() = actionable && (this !is Local || refund == null)
+
     // onResume 会重建投影，只有底层数据发生变化才需要用户重新确认。
     internal fun matches(current: BufferEntry?): Boolean {
         if (current == null || key != current.key || status != current.status) return false
         return when (this) {
-            is Local -> current is Local && bill == current.bill
+            is Local -> current is Local && bill == current.bill && refund == current.refund
             is CategoryReview -> current is CategoryReview && external == current.external
             is DuplicateReview -> current is DuplicateReview && external == current.external &&
                 local == current.local && linkedTargets == current.linkedTargets
         }
     }
 
-    class Local(val bill: BillInfoModel) : BufferEntry("local:${bill.id}", bill, bill.appDataId, when (bill.state) {
-        BillState.Synced -> BufferStatus.COMMITTED
-        BillState.Wait2Edit -> BufferStatus.UNCOMMITTED
-        BillState.Edited -> BufferStatus.FAILED
-    })
+    class Local(val bill: BillInfoModel, val refund: PendingRefund? = null) : BufferEntry(
+        if (refund?.needsVerification == true) "refund:${refund.match.id}" else "local:${bill.id}",
+        bill, bill.appDataId, when {
+            refund?.needsVerification == true -> BufferStatus.REFUND
+            bill.state == BillState.Synced -> BufferStatus.COMMITTED
+            bill.state == BillState.Wait2Edit -> BufferStatus.UNCOMMITTED
+            else -> BufferStatus.FAILED
+        },
+    )
 
     open class CategoryReview(val external: ExternalBillModel, val suggestedPatch: ReviewPatch) :
         BufferEntry("review:${external.id}", external.toDisplayBill(), suggestedPatch.appDataId, when (external.reviewStatus) {

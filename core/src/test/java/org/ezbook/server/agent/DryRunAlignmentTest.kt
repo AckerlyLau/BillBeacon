@@ -63,6 +63,20 @@ class DryRunAlignmentTest : CoreTestBase() {
             evaluator.predictions(db, listOf(mirror.sample(), Sample(bill), linked)))
     }
 
+    @Test fun linkedMerchantAndItemUseLocalNormalizationWhileRemoteNoteStaysVerbatim() = runBlocking {
+        val local = bill.copy(id = 7, shopName = "美团-外卖", shopItem = "园区-咖啡 18元")
+        val row = mirror.copy(remark = " 美团-外卖 ")
+        addRule("""
+            if (shopName === '美团-外卖') return {category:'餐饮'};
+            if (shopName === '美团 外卖' && shopItem === '园区 咖啡') return {category:'餐饮 - 饮品'};
+        """.trimIndent())
+        val actual = classify(local)
+        assertEquals("餐饮 - 饮品", actual.category)
+        assertEquals("餐饮", reviewRules(row, allowAi = false).category)
+        assertEquals(listOf(actual.category, actual.category, "餐饮"),
+            evaluator.predictions(db, listOf(Sample(local), row.sample(local), row.sample())))
+    }
+
     @Test fun localInputAndOriginalBookMatchProductionDespiteAnImplicitRuleBook() = runBlocking {
         db.seedExpenseBook("默认账本", "交通")
         addRule("""

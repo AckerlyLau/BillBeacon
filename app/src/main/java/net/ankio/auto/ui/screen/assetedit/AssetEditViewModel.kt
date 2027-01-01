@@ -116,7 +116,7 @@ class AssetEditViewModel(
     fun selectIcon(choice: AssetIconResolver.Icon?, label: String = "") {
         if (saving || !loaded) return
         cancelRequest()
-        if (!isEditing && choice != null && (name.isBlank() || name == suggestedName)) {
+        if (!isEditing && choice != null && (name.isBlank() || suggestions.isEmpty() && name == suggestedName)) {
             name = label
             suggestedName = label
         }

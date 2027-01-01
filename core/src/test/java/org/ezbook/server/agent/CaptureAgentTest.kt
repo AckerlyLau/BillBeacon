@@ -17,6 +17,7 @@ import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.ExternalBillModel
+import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.db.model.RuleChangeAuditModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.rule.LocalRuleCompiler
@@ -387,6 +388,27 @@ class CaptureAgentTest : CoreTestBase() {
         assertEquals(listOf("+  旧名 → 新分类"), executor.details(executor.history().single()))
         executor.rollback(audit)
         assertTrue(db.categoryMapDao().loadWithoutLimit().isEmpty())
+    }
+
+    @Test fun oldEndpointDuplicateCannotHideCurrentLocalBillFromBufferSearch() = runBlocking<Unit> {
+        val localId = db.billInfoDao().insert(BillInfoModel(appDataId = 14, state = BillState.Edited))
+        val previous = ExternalBillModel(source = "yimu_mcp", remoteId = "old", syncedAt = 100,
+            reviewState = "duplicate_suspected", suggestedPatchJson = obj(
+                "localBillId" to localId, "appDataId" to 15, "recommended" to "local",
+            ).toString())
+        db.externalBillDao().insert(previous)
+        db.externalBillDao().insert(previous.copy(remoteId = "new", syncedAt = 101, reviewState = "pending",
+            suggestedPatchJson = obj("appDataId" to 16, "category" to "餐饮").toString()))
+        val saved = YiMuEndpoint.lastChange
+        try {
+            YiMuEndpoint.lastChange = { 100L }
+            val items = read(BUFFER_PENDING)["items"].asJsonArray.map { it.asJsonObject }
+            assertEquals(setOf(14L, 16L), items.map { it["appDataId"].asLong }.toSet())
+            assertEquals(localId, items.single { it.has("state") }["localBillId"].asLong)
+            assertEquals(2, db.externalBillDao().pending().size)
+        } finally {
+            YiMuEndpoint.lastChange = saved
+        }
     }
 
     @Test fun pendingBufferPairsBothSidesAndKeepsErrorsAndSourceIdsWithoutPrivateSnapshots() = runBlocking<Unit> {

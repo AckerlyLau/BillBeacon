@@ -19,7 +19,6 @@ import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
 import org.ezbook.server.ledger.yimu.YiMuEndpoint
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
-import org.ezbook.server.ledger.yimu.ruleInput
 import org.ezbook.server.rule.CategoryRuleSpec
 import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.settings.SettingUtils
@@ -27,7 +26,10 @@ import org.ezbook.server.tools.CategoryPath
 import org.ezbook.server.tools.DataConvert
 
 internal const val DAY = 86_400_000L
-internal data class Sample(val bill: BillInfoModel, val external: ExternalBillModel? = null)
+internal data class Sample(
+    val bill: BillInfoModel, val external: ExternalBillModel? = null,
+    val local: BillInfoModel? = bill,
+)
 
 /** 关联的本地识别记录与一木镜像算一笔。原始备注只在内存试跑时用作无识别上下文的匹配输入。 */
 internal suspend fun AppDatabase.samples(days: Int, now: Long): List<Sample> {
@@ -40,19 +42,19 @@ internal suspend fun AppDatabase.samples(days: Int, now: Long): List<Sample> {
     val localIds = linked.values.map { it.id }.toSet()
     val local = billInfoDao().getBillsByTimeRange(start, now).filterNot { it.id in localIds }.map { Sample(it) }
     val mirrors = external.map { row ->
-        val info = linked[row.remoteId].takeIf { row.source == "yimu_mcp" } ?: BillInfoModel()
+        val info = linked[row.remoteId].takeIf { row.source == "yimu_mcp" }
         row.sample(info)
     }
     return (local + mirrors).sortedByDescending { it.bill.time }
 }
 
-internal fun ExternalBillModel.sample(info: BillInfoModel = BillInfoModel()): Sample =
-    Sample(info.copy(
+internal fun ExternalBillModel.sample(info: BillInfoModel? = null): Sample =
+    Sample((info ?: BillInfoModel()).copy(
         type = YiMuBillType.from(this.type)?.local ?: BillType.Transfer,
         money = this.money, time = this.time,
         bookName = this.bookName, accountNameFrom = this.account, accountNameTo = this.toAccount,
         cateName = CategoryPath.join(this.category, this.subCategory),
-    ), this)
+    ), this, info)
 
 internal data class Preview(val impacts: List<ChangeImpact>, val corrections: List<HistoryCorrection>)
 
@@ -116,10 +118,8 @@ class DryRunEvaluator(
         if (samples.none { it.bill.type != BillType.Transfer } || rules.isEmpty() && cloud.isBlank()) {
             return Matches(emptyMap(), emptyMap())
         }
-        val inputs = samples.map { (bill, mirror) ->
-            if (bill.type == BillType.Transfer) return@map null
-            val input = if (mirror != null && bill.id == 0L) mirror.ruleInput() else bill
-            categoryRuleInput(input, verbatim = mirror != null)
+        val inputs = samples.map { sample ->
+            if (sample.bill.type == BillType.Transfer) null else categoryRuleInput(sample.local, sample.external)
         }
         val common = RuleGenerator.categoryCommon(shared)
         val programs = rules.map { RuleGenerator.categoryBody("", listOf(it.js)) }.toMutableList()

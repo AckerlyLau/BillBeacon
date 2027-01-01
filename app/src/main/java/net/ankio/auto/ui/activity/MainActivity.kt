@@ -16,6 +16,7 @@
 package net.ankio.auto.ui.activity
 
 import android.os.Bundle
+import org.ezbook.server.runtime.CoreRuntime
 import androidx.compose.runtime.Composable
 import net.ankio.auto.service.CoreService
 import net.ankio.auto.storage.Logger
@@ -34,6 +35,7 @@ class MainActivity : BaseComposeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (CoreRuntime.recoveryBlocked) return
         if (!PrefManager.noForegroundService) {
             CoreService.start(this)
         }

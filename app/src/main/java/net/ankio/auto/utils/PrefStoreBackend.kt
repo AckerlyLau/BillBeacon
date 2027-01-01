@@ -118,7 +118,9 @@ internal object PrefStoreBackend : SettingsProvider {
                 val value = when (key) {
                     Setting.BILL_RESULT_CLICK_ACTION -> PrefManager.billResultClickAction
                     Setting.AI_PROFILES -> AiProfiles.encode(PrefManager.aiProfiles)
-                    else -> registered[key]?.get(store) ?: store.getString(key, null) ?: continue
+                    // v203 还可能残留布尔或数值型废弃设置。MMKV 不能把未知键一律按字符串读。
+                    "setting_webdav_host", "setting_webdav_path" -> store.getString(key, null) ?: continue
+                    else -> registered[key]?.get(store) ?: continue
                 }
                 val prompt = AiPrompt.entries.firstOrNull { it.key == key }
                 put(key, if (prompt != null && value is String) prompt.stored(value) else value)

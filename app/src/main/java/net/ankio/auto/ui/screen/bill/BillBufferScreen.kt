@@ -76,6 +76,7 @@ import net.ankio.theme.compat.ThemeText
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.DuplicateResolution
+import org.ezbook.server.refund.RefundDecision
 
 interface BufferActions {
     fun data()
@@ -139,6 +140,7 @@ fun BillBufferScreen(
     }
     var category by remember { mutableStateOf<BufferEntry.CategoryReview?>(null) }
     var compare by remember { mutableStateOf<BufferEntry.DuplicateReview?>(null) }
+    var refund by remember { mutableStateOf<Pair<BufferEntry.Local, RefundDecision>?>(null) }
     var details by remember { mutableStateOf<DecisionBill?>(null) }
     val d = AnkioTheme.design
     val prefs = BillRowPrefs()
@@ -197,6 +199,7 @@ fun BillBufferScreen(
                             else vm.process(listOf(row), reject = true)
                         },
                         compare = { compare = it }, correct = { category = it }, detail = { details = it },
+                        verify = { entry, decision -> refund = entry to decision },
                     )
                 }
             }
@@ -213,6 +216,30 @@ fun BillBufferScreen(
         }
     }
     details?.let { BillDecisionDetailSheet(it) { details = null } }
+    refund?.let { (entry, decision) ->
+        val posted = decision == RefundDecision.POSTED
+        val orphan = entry.refund?.draft == null
+        val adjustment = entry.refund?.adjustment == true
+        ConfirmSheet(
+            title = stringResource(when {
+                adjustment && posted -> R.string.refund_verify_adjusted
+                adjustment -> R.string.refund_verify_not_adjusted
+                posted -> R.string.refund_verify_posted
+                orphan -> R.string.refund_verify_release
+                else -> R.string.refund_verify_retry
+            }),
+            message = stringResource(when {
+                adjustment && posted -> R.string.refund_verify_adjusted_message
+                adjustment -> R.string.refund_verify_not_adjusted_message
+                posted -> R.string.refund_verify_posted_message
+                orphan -> R.string.refund_verify_release_message
+                else -> R.string.refund_verify_retry_message
+            }),
+            onConfirm = { refund = null; vm.verifyRefund(entry, decision) },
+            onDismiss = { refund = null },
+            confirmText = stringResource(R.string.btn_confirm), cancelText = stringResource(R.string.btn_cancel),
+        )
+    }
     if (discard.isNotEmpty()) {
         val locals = discard.count { it is BufferEntry.Local }
         val reviews = discard.size - locals
