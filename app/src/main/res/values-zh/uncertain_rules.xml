@@ -1,0 +1,8 @@
+<!-- Copyright (C) 2027 BillBeacon Contributors | SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="rule_action_record">记账</string>
+    <string name="rule_action_uncertain">存疑</string>
+    <string name="rule_action_ignore">忽略</string>
+    <string name="rule_uncertain_manual">只提取账单信息，不自动记账。可手动核对，或等待其他来源确认。</string>
+    <string name="rule_preview_uncertain">标为存疑 · 不自动记账</string>
+</resources>

@@ -76,6 +76,7 @@ data class FloatTipModel(
     val asset: String?,
     val bookName: String,
     val type: String,
+    val uncertain: Boolean = false,
 )
 
 fun floatTipModel(bill: BillInfoModel, position: TipPosition, colorRes: Int, showAsset: Boolean) = FloatTipModel(
@@ -87,6 +88,7 @@ fun floatTipModel(bill: BillInfoModel, position: TipPosition, colorRes: Int, sho
     asset = bill.accountNameFrom.takeIf { showAsset && it.isNotEmpty() },
     bookName = bill.bookName,
     type = bill.type.name,
+    uncertain = bill.isUncertain(),
 )
 
 /** 浮窗可变状态：内容 + 倒计时（剩余比例 / 秒） */
@@ -160,7 +162,8 @@ private fun TopTip(state: FloatTipState, modifier: Modifier) {
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    ThemeText(m.category, d.type.rowTitle, d.colors.text, maxLines = 1)
+                    if (m.uncertain) ThemeText(stringResource(R.string.uncertain_bill), d.type.rowTitle, d.colors.warm)
+                    else ThemeText(m.category, d.type.rowTitle, d.colors.text, maxLines = 1)
                     if (m.bookName.isNotEmpty()) ThemeText(m.bookName, d.type.rowSub, d.colors.muted, maxLines = 1)
                 }
                 StatusTag("${state.secondsLeft}s", d.colors.warning, d.colors.warningSoft, Modifier.testTag(FloatTipTags.TIME))

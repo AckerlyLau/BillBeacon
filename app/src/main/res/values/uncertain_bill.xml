@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="uncertain_bill">Uncertain · Needs review</string>
+    <string name="uncertain_bill_hint">Check the transaction type and category before saving, or wait for a match from another source.</string>
+    <string name="uncertain_bill_decision">A local rule marked this transaction as uncertain. Automatic categorization was skipped.</string>
+</resources>

@@ -1,6 +1,7 @@
 package org.ezbook.server.ledger.yimu
 
 import org.ezbook.server.analysis.CategoryTrace
+import org.ezbook.server.analysis.BillMerger
 import org.ezbook.server.analysis.DedupCandidate
 import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.analysis.toDedupCandidate
@@ -54,34 +55,106 @@ internal suspend fun ExternalBillModel.matchesLinkedBill(local: BillInfoModel): 
 
 // 延长的短信时间窗用于跨渠道互补。远端已有同渠道来源时，沿用本地的同笔交易判断，
 // 不能仅凭卡号和金额相同把独立的下一笔消费也标为已同步。
-private fun List<BillContext>.acceptsSource(bill: BillInfoModel, base: String, span: Long) = none { (_, prior) ->
+internal fun List<BillContext>.acceptsSource(bill: BillInfoModel, base: String, span: Long) = none { (_, prior) ->
     prior.id != bill.id && DuplicateDetector.sharesSource(prior, bill) &&
         !DuplicateDetector.isDuplicate(prior, bill, base, span)
 }
 
+// 候选筛选与持锁落库都检查本地归属。已有一木关联可以接收不同渠道的补充来源。
+internal suspend fun List<BillContext>.acceptsDraft(
+    parent: BillInfoModel, sources: List<BillInfoModel>, endpointChangedAt: Long,
+): Boolean {
+    val db = Db.get()
+    if (db.mcpWriteAuditDao().activeForBill(parent.id).isNotEmpty() ||
+        pendingDuplicate(parent.id, endpointChangedAt)) return false
+    val base = SettingUtils.baseCurrency()
+    val window = duplicateWindow()
+    for (source in sources) {
+        if (source.id != parent.id && source.groupId != parent.id) continue
+        if (source.isChild() && db.refundMatchDao().hasActiveLink(source.id, "")) return false
+        if (!acceptsSource(source, base, DuplicateDetector.matchWindow(window, source))) return false
+    }
+    return true
+}
+
+/** 同一次拉取中有多笔同额交易时，先为存疑单保留最近的合格目标，避免时间升序抢占。
+ * 只预选，不写库。正式融合仍在账单锁内重新校验全部来源与退款状态。
+ */
+internal suspend fun preferredUncertainTargets(
+    rows: List<ExternalBillModel>, queryStarted: Long, endpointChangedAt: Long,
+): Map<Long, String> {
+    if (rows.size < 2) return emptyMap()
+    val db = Db.get()
+    val span = duplicateWindow()
+    val window = maxOf(span, DuplicateDetector.SMS_WINDOW)
+    val drafts = db.billInfoDao().pendingBetween(rows.minOf { it.time } - window, rows.maxOf { it.time } + window + 1)
+        .filter { it.isUncertain() && !BillMerger.isUserLocked(it) }
+    if (drafts.isEmpty()) return emptyMap()
+
+    val base = SettingUtils.baseCurrency()
+    val competing = mutableSetOf<ExternalBillModel>()
+    for (draft in drafts) {
+        val local = draft.toDedupCandidate(base) ?: continue
+        val limit = DuplicateDetector.matchWindow(span, draft)
+        val matches = rows.filter { row ->
+            if (abs(row.time - draft.time) > limit) return@filter false
+            val remote = row.toDedupCandidate(base) ?: return@filter false
+            DuplicateDetector.isPotentialDuplicate(local, remote, limit)
+        }
+        if (matches.size > 1) competing.addAll(matches)
+    }
+    val nearest = mutableMapOf<Long, Pair<Long, String>>()
+    for (row in competing) {
+        if (YiMuBillLocks.isRemoteLocked(row.remoteId) || YiMuSyncBatch.stale(row.remoteId)) continue
+        val old = db.externalBillDao().find(row.source, row.remoteId)
+        val merged = row.mergeRemote(old, queryStarted, endpointChangedAt) ?: continue
+        if (merged.reviewStatus == ReviewState.DUPLICATE) continue
+        val local = findDuplicateLocal(merged, endpointChangedAt = endpointChangedAt, uncertainOnly = true) ?: continue
+        val gap = abs(merged.time - local.time)
+        if (gap < (nearest[local.id]?.first ?: Long.MAX_VALUE)) nearest[local.id] = gap to row.remoteId
+    }
+    return nearest.mapValues { it.value.second }
+}
+
 internal suspend fun findDuplicateLocal(
     remote: ExternalBillModel, linked: Set<Long> = emptySet(), endpointChangedAt: Long = 0L,
+    uncertainOnly: Boolean = false, uncertainTargets: Map<Long, String> = emptyMap(),
 ): BillInfoModel? {
     val base = SettingUtils.baseCurrency()
     val candidate = remote.toDedupCandidate(base) ?: return null
     val span = duplicateWindow()
     val search = maxOf(span, DuplicateDetector.SMS_WINDOW)
     val db = Db.get()
-    val sources = if (linked.isEmpty()) emptyList() else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId), endpointChangedAt)
+    val bills = db.billInfoDao().getBillsByTimeRange(remote.time - search, remote.time + search)
+    if (uncertainOnly && bills.none { it.isUncertain() }) return null
+    val sources = if (linked.isEmpty() && !uncertainOnly) emptyList()
+        else db.mcpWriteAuditDao().contexts(listOf(remote.remoteId), endpointChangedAt)
     // 已有关联能确定交易身份。方向发生变化时优先核对这对，避免再认领一笔同额反向交易。
-    if (remote.reviewStatus?.closed != true) {
+    if (!uncertainOnly && remote.reviewStatus?.closed != true) {
         for ((_, prior) in sources) {
             val known = prior.toDedupCandidate(base) ?: continue
             if (!known.direction.sameYiMuDirection(candidate.direction)) return prior
         }
     }
-    val bills = db.billInfoDao().getBillsByTimeRange(remote.time - search, remote.time + search)
     val ignored = remote.reviewPayload().ignoredLocalBillId
     var conflict: BillInfoModel? = null
     for (bill in bills.sortedBy { abs(it.time - remote.time) }) {
+        if (uncertainOnly && !bill.isUncertain()) continue
         if (bill.id == ignored || bill.id in linked || (bill.type == BillType.IncomeRefund && bill.extendData.isNotBlank())) continue
         val local = bill.toDedupCandidate(base) ?: continue
         val limit = DuplicateDetector.matchWindow(span, bill)
+        if (bill.isUncertain()) {
+            val preferred = uncertainTargets[bill.id]
+            if (preferred != null && preferred != remote.remoteId) continue
+            if (BillMerger.isUserLocked(bill) || !DuplicateDetector.isPotentialDuplicate(local, candidate, limit) ||
+                db.refundMatchDao().hasActiveLink(bill.id, remote.remoteId, endpointChangedAt)
+            ) continue
+            val group = sourcesFor(bill, sources)
+            val policy = YiMuFusionPolicy(remote, group, YiMuMergeLevel.OFF, SettingUtils.bookName())
+            if (policy.isCandidate(base, span) && sources.acceptsDraft(bill, group, endpointChangedAt)) return bill
+            // 不确定的单据不能成为下面的疑重兜底。
+            continue
+        }
         if (!candidate.matchesYiMu(local, limit) || !sources.acceptsSource(bill, base, limit)) continue
         if (endpointChangedAt > 0 && db.mcpWriteAuditDao().activeForBill(bill.id).let { links ->
                 links.isNotEmpty() && links.none { it.createdAt > endpointChangedAt }
@@ -91,6 +164,33 @@ internal suspend fun findDuplicateLocal(
     }
     return conflict
 }
+
+/** 迟到的存疑单只认领当前端点同一时间窗内的真实一木镜像，最近的有效原单优先。 */
+internal suspend fun reconcileUncertainMirror(
+    localId: Long, endpointChangedAt: Long, pulledIds: Set<String>? = null,
+): Boolean = YiMuSyncBatch.run {
+    val db = Db.get()
+    val bill = db.billInfoDao().queryId(localId) ?: return@run false
+    if (!bill.isUncertain() || bill.isChild() || BillMerger.isUserLocked(bill) || bill.time <= 0 ||
+        endpointChangedAt < YiMuEndpoint.lastChange()) return@run false
+    val base = SettingUtils.baseCurrency()
+    val local = bill.toDedupCandidate(base) ?: return@run false
+    val limit = DuplicateDetector.matchWindow(duplicateWindow(), bill)
+    val rows = db.externalBillDao().ledgerRange(bill.time - limit, bill.time + limit)
+    for (row in rows.sortedBy { abs(it.time - bill.time) }) {
+        if (pulledIds != null && row.remoteId !in pulledIds) continue
+        if (!row.belongsToEndpoint(endpointChangedAt) || row.remoteId.isBlank() ||
+            row.reviewStatus == ReviewState.DUPLICATE || YiMuSyncBatch.stale(row.remoteId)) continue
+        val remote = row.toDedupCandidate(base) ?: continue
+        if (!DuplicateDetector.isPotentialDuplicate(local, remote, limit)) continue
+        if (confirmFromMirror(row, bill, endpointChangedAt).linked) return@run true
+    }
+    false
+}
+
+internal suspend fun confirmFromMirror(row: ExternalBillModel, local: BillInfoModel, endpointChangedAt: Long) =
+    reconcilePair(null, row, local, "mirror", YiMuMergeLevel.OFF.value, allowWrite = false,
+        endpointChangedAt = endpointChangedAt)
 
 internal fun duplicateResult() = LedgerSyncResult(
     false, LedgerChannel.MCP, duplicateSuspected = true, reason = "检测到疑似重复账单，请在账单缓冲区复核",

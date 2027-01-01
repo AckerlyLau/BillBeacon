@@ -50,20 +50,25 @@ internal class BillManager(private val db: AppDatabase) {
             }
         } ?: return BillResultModel(bill)
 
-        val child = bill.copy()
         val parent = match.original.copy()
         val assets = db.assetsDao().load()
-        if (match.transfer) TransferRecognizer.merge(child, parent, assets)
-        else BillMerger.mergeBillData(child, parent, assets)
-        if (needsRecategorize(parent, child)) categorizeParent(parent)
-        parent.ruleName = "由多个账单合并生成"
-        parent.money = parent.money.roundAmount()
-        parent.fee = parent.fee.roundAmount()
+        val child = if (match.transfer) {
+            bill.copy().also { TransferRecognizer.merge(it, parent, assets) }
+        } else BillMerger.mergeBillData(bill.copy(), parent, assets)
+        // 确定通知消解存疑父单时，保留下来作子单的是旧来源；分类判断仍以新通知为准。
+        if (needsRecategorize(parent, bill)) categorizeParent(parent)
+        if (!child.isUncertain()) parent.ruleName = "由多个账单合并生成"
+        if (!bill.isUncertain()) {
+            parent.money = parent.money.roundAmount()
+            parent.fee = parent.fee.roundAmount()
+        }
 
         return deduplicationMutex.withLock {
             db.withTransaction {
                 val dao = db.billInfoDao()
-                if (dao.queryId(parent.id) != match.original) {
+                if (dao.queryId(parent.id) != match.original ||
+                    (child.isUncertain() && db.refundMatchDao().hasActiveLink(parent.id, ""))
+                ) {
                     // 分类期间父单被编辑、删除、同步或再次合并。保留原始单侧信息，交给用户确认。
                     bill.auto = false
                     insert(bill, source)
@@ -71,7 +76,10 @@ internal class BillManager(private val db: AppDatabase) {
                 } else {
                     check(dao.update(parent) == 1)
                     insert(child, source, parent)
-                    BillResultModel(child, parent)
+                    BillResultModel(
+                        child, parent,
+                        resolvedUncertain = match.original.isUncertain() && !parent.isUncertain(),
+                    )
                 }
             }
         }
@@ -95,4 +103,5 @@ internal class BillManager(private val db: AppDatabase) {
 
 /** 独立单已完成分类；已同步或手动确认的父单保留原值。 */
 internal fun needsRecategorize(finalBill: BillInfoModel, categorized: BillInfoModel): Boolean =
-    finalBill !== categorized && !BillMerger.isUserLocked(finalBill)
+    finalBill !== categorized && !categorized.isUncertain() && !finalBill.isUncertain() &&
+        !BillMerger.isUserLocked(finalBill)

@@ -15,6 +15,31 @@ class RuleManageApiTest : CoreTestBase() {
     private val wallet = "example.wallet"
     private val bank = "example.bank"
 
+    @Test fun uncertainCannotAutoRecordOnAddEditToggleOrBulkEnable() = runBlocking<Unit> {
+        val row = RuleModel().apply {
+            creator = "user"
+            struct = """{"action": "uncertain"}"""
+            autoRecord = true
+        }
+        row.id = RuleManageAPI.put(row)
+        assertTrue(row.id > 0)
+        val dao = db.ruleDao()
+        suspend fun current() = dao.byIds(listOf(row.id)).single().autoRecord
+        assertEquals(false, current())
+        row.autoRecord = true
+        assertEquals(row.id, RuleManageAPI.put(row))
+        assertEquals(false, current())
+        dao.updateFlags(row.id, enabled = false, autoRecord = true)
+        assertEquals(false, current())
+        val cloud = insert(wallet, "system", "NOTICE", "云端")
+        val legacy = insert(bank, "user", "NOTICE", "旧版")
+        RuleManageAPI.updateAllAutoRecord(true)
+        assertEquals(false, current())
+        assertTrue(dao.byIds(listOf(cloud, legacy)).all { it.autoRecord })
+        RuleManageAPI.updateAllAutoRecord(false)
+        assertTrue(dao.byIds(listOf(row.id, cloud, legacy)).none { it.autoRecord })
+    }
+
     private suspend fun insert(
         pkg: String, creator: String, type: String, name: String, enabled: Boolean = true,
     ): Int = db.ruleDao().insert(RuleModel().apply {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="uncertain_bill">存疑 · 待确认</string>
+    <string name="uncertain_bill_hint">请核对收支类型和分类后保存。也可留在缓冲区，等待其他来源确认。</string>
+    <string name="uncertain_bill_decision">本地规则标记存疑，已跳过自动分类</string>
+</resources>

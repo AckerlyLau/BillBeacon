@@ -80,6 +80,7 @@ import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.ledger.yimu.RemoteBillRef
 
 object BillEditorTags {
+    const val UNCERTAIN = "be:uncertain"
     const val BOOK = "be:book"; const val MAIN_TYPES = "be:mainTypes"; const val AMOUNT = "be:amount"; const val FEE = "be:fee"
     const val NOT_COUNT = "be:notCount"; const val NOT_BUDGET = "be:notBudget"
     const val REMOTE_INFO = "be:yimu"
@@ -148,6 +149,16 @@ fun BillEditor(
         ThemeSecondaryButton(host::cancel, stringResource(R.string.btn_cancel), Modifier.weight(1f).testTag(BillEditorTags.CANCEL))
         ThemePrimaryButton(host::confirm, stringResource(R.string.btn_save), Modifier.weight(1f).testTag(BillEditorTags.SAVE))
     }) {
+        if (b.isUncertain()) {
+            Column(
+                Modifier.fillMaxWidth().testTag(BillEditorTags.UNCERTAIN)
+                    .background(d.colors.warmSoft, RoundedCornerShape(14.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThemeText(stringResource(R.string.uncertain_bill), d.type.rowTitle, d.colors.warm)
+                ThemeText(stringResource(R.string.uncertain_bill_hint), d.type.rowSub, d.colors.text)
+            }
+        }
         // 账本、金额和收支方向
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(

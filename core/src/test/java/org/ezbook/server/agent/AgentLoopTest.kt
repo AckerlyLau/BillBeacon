@@ -657,6 +657,10 @@ class AgentLoopTest : CoreTestBase() {
         assertTrue(tools.getValue(BILLS).keySet().containsAll(listOf("includeExcluded", "sort", "ids")))
         val writes = tools.getValue(PROPOSE_WRITES)["operations"].asJsonObject["items"].asJsonObject
         assertEquals(7, writes["properties"].asJsonObject["action"].asJsonObject["enum"].asJsonArray.size())
+        val rule = tools.getValue(PROPOSE)["operations"].asJsonObject["items"].asJsonObject
+            .getAsJsonObject("properties").getAsJsonObject("rule").getAsJsonObject("properties")
+        assertEquals(listOf("record", "uncertain", "ignore"),
+            rule.getAsJsonObject("action").getAsJsonArray("enum").map { it.asString })
         assertFalse("delete_bill" in tools.getValue(PROPOSE).toString())
         assertTrue("本轮工具返回值" in systemPrompt(true))
     }
@@ -696,18 +700,19 @@ class AgentLoopTest : CoreTestBase() {
             app = appId
             data = obj("message" to "已支付8.50元", "card" to "1234567890123456", "private" to key).toString()
         })
-        val steps = listOf(
+        fun steps(action: String) = listOf(
             RAW_DATA to obj("id" to id),
             RECOGNITION_RULES to obj("app" to appId, "type" to "DATA"),
             CAPTURE_CONFIG to obj(),
             BUFFER_PENDING to obj(),
             PROPOSE to obj("summary" to "验证报文", "operations" to listOf(obj(
                 "type" to "CREATE_LOCAL_RULE", "appDataId" to id,
-                "rule" to obj("name" to "模拟消费", "app" to appId, "type" to "DATA", "action" to "record",
+                "rule" to obj("name" to "模拟消费", "app" to appId, "type" to "DATA", "action" to action,
                     "regex" to """已支付([0-9.]+)元""", "money" to "$1"),
             ))),
         )
-        for (mode in listOf("native", "react")) {
+        for (mode in listOf("native", "react")) for (action in listOf("record", "uncertain")) {
+            val steps = steps(action)
             for ((tool, args) in steps) {
                 if (mode == "native") enqueue(choice(obj("tool_calls" to listOf(call(tool, args.toString())))))
                 else enqueue(reply(obj("action" to "tool", "name" to tool, "args" to args).toString()))
@@ -720,7 +725,9 @@ class AgentLoopTest : CoreTestBase() {
             assertTrue("已支付8.50元" in requests.last())
             assertFalse(requests.any { "mock-credential" in it || "1234567890123456" in it })
             val plan = events.filterIsInstance<AgentEvent.PlanReady>().single().plan
-            assertEquals("8.5", plan.changes.single().impact.recognition!!.extracted["money"])
+            val preview = requireNotNull(plan.changes.single().impact.recognition)
+            assertEquals("8.5", preview.extracted["money"])
+            assertEquals(action == "uncertain", preview.uncertain)
             assertTrue(db.ruleDao().queryApps().isEmpty())
             assertTrue(db.ruleChangeAuditDao().list().isEmpty())
         }

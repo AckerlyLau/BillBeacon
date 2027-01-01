@@ -15,6 +15,7 @@
 
 package org.ezbook.server.analysis
 
+import androidx.room.withTransaction
 import com.google.gson.JsonParser
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.constant.DefaultData
@@ -47,6 +48,9 @@ data class DedupCandidate(
     // 只有本地外币快照持有第二对金额和币种。不能把换算后的金额再标成原币。
     val originalAmount: Double? = null,
     val originalCurrencyCode: String = "",
+    val uncertain: Boolean = false,
+    // 本地退款在常规去重中归到收入方向，但不能作为存疑转账的到账凭据。
+    val refund: Boolean = false,
 )
 
 fun BillInfoModel.toDedupCandidate(baseCurrency: String): DedupCandidate? {
@@ -61,6 +65,7 @@ fun BillInfoModel.toDedupCandidate(baseCurrency: String): DedupCandidate? {
         bookName = bookName, accountFrom = accountNameFrom, accountTo = accountNameTo,
         rawAccountFrom = rawAccountNameFrom, rawAccountTo = rawAccountNameTo,
         shopName = shopName, shopItem = shopItem, remark = remark, cateName = cateName, tags = getTagList(),
+        uncertain = isUncertain(), refund = type == BillType.IncomeRefund,
     )
 }
 
@@ -75,6 +80,24 @@ fun ExternalBillModel.toDedupCandidate(baseCurrency: String = DefaultData.SETTIN
     )
 }
 
+/** 存疑转账只识别到一张卡时，用它核对收支。展示名与原始名必须整侧选择。 */
+private fun useTransferDestination(
+    income: Boolean, from: String, rawFrom: String, to: String, rawTo: String,
+): Boolean {
+    val hasFrom = from.isNotBlank() || rawFrom.isNotBlank()
+    val hasTo = to.isNotBlank() || rawTo.isNotBlank()
+    return if (hasFrom == hasTo) income else hasTo
+}
+
+internal fun BillInfoModel.transferAccountFor(target: BillType): Pair<String, String> {
+    val destination = if (isUncertain() && type == BillType.Transfer &&
+        (target == BillType.Income || target == BillType.Expend)
+    ) {
+        useTransferDestination(target == BillType.Income, accountNameFrom, rawAccountNameFrom, accountNameTo, rawAccountNameTo)
+    } else target == BillType.Income || target == BillType.IncomeRefund
+    return if (destination) accountNameTo to rawAccountNameTo else accountNameFrom to rawAccountNameFrom
+}
+
 /** 远端复核、写前检查和本地多渠道合并共用同一组互斥条件。 */
 object DuplicateDetector {
     private val tolerance = BigDecimal("0.005")
@@ -83,7 +106,35 @@ object DuplicateDetector {
 
     fun isPotentialDuplicate(a: DedupCandidate, b: DedupCandidate, windowMillis: Long): Boolean {
         val distance = maxOf(a.time, b.time) - minOf(a.time, b.time)
-        return distance in 0..windowMillis && a.direction == b.direction && samePayment(a, b)
+        if (distance !in 0..windowMillis) return false
+        if (a.direction == b.direction) return samePayment(a, b)
+        if (a.uncertain == b.uncertain) return false
+
+        val pending = if (a.uncertain) a else b
+        val confirmed = if (a.uncertain) b else a
+        if (pending.refund || confirmed.refund) return false
+        val compatible = when (pending.direction) {
+            "expense" -> confirmed.direction == "transfer" || confirmed.direction == "repayment"
+            "income" -> confirmed.direction == "transfer"
+            "transfer" -> confirmed.direction == "expense" ||
+                confirmed.direction == "income" || confirmed.direction == "repayment"
+            else -> false
+        }
+        return compatible && samePayment(a.alignedForTransfer(b), b.alignedForTransfer(a))
+    }
+
+    // 将单账户收支放到待核对的一侧，转账、还款自身始终保留两侧完整证据。
+    private fun DedupCandidate.alignedForTransfer(other: DedupCandidate): DedupCandidate {
+        if (direction != "income" && direction != "expense") return this
+        val destination = if (other.uncertain && other.direction == "transfer") {
+            useTransferDestination(
+                direction == "income", other.accountFrom, other.rawAccountFrom, other.accountTo, other.rawAccountTo,
+            )
+        } else direction == "income"
+        val account = accountFrom.ifBlank { accountTo }
+        val raw = rawAccountFrom.ifBlank { rawAccountTo }
+        return if (destination) copy(accountFrom = "", rawAccountFrom = "", accountTo = account, rawAccountTo = raw)
+        else copy(accountFrom = account, rawAccountFrom = raw, accountTo = "", rawAccountTo = "")
     }
 
     internal fun sameAmountAndCurrency(a: DedupCandidate, b: DedupCandidate): Boolean {
@@ -106,6 +157,8 @@ object DuplicateDetector {
         val bookA = a.bookName.explicitBook()
         val bookB = b.bookName.explicitBook()
         if (bookA != null && bookB != null && bookA != bookB) return false
+        // 存疑单不能因另一侧只写了通用钱包名，就忽略映射前后本已矛盾的卡号。
+        if ((a.uncertain || b.uncertain) && (!a.consistentCards() || !b.consistentCards())) return false
         // 单账户收支在旧记录中可能只填写了转入侧。与一木提交时选取账户的顺序保持一致。
         val single = a.direction == b.direction && (a.direction == "expense" || a.direction == "income")
         fun account(from: String, to: String) = if (single && from.isBlank()) to else from
@@ -114,6 +167,9 @@ object DuplicateDetector {
             account(b.accountFrom, b.accountTo), account(b.rawAccountFrom, b.rawAccountTo),
         ) && compatibleSide(a.accountTo, a.rawAccountTo, b.accountTo, b.rawAccountTo)
     }
+
+    private fun DedupCandidate.consistentCards() =
+        compatibleAccount(accountFrom, rawAccountFrom) && compatibleAccount(accountTo, rawAccountTo)
 
     // 不同渠道可能只有一方记录了映射前的卡号，必须交叉检查同一侧的原始和展示账户。
     private fun compatibleSide(a: String, rawA: String, b: String, rawB: String) =
@@ -162,22 +218,38 @@ object DuplicateDetector {
     internal const val SMS_WINDOW = 10 * 60_000L
 
     /** 已入库账单的显式归组。新采集只用 [find] 取快照，提交前不改父子单。 */
-    suspend fun detect(billInfoModel: BillInfoModel): BillInfoModel? =
-        find(billInfoModel, Db.get())?.also { process(it, billInfoModel) }
+    suspend fun detect(billInfoModel: BillInfoModel): BillInfoModel? {
+        val db = Db.get()
+        return db.withTransaction {
+            // 调用方可能还持有归组前的对象，不能再次把已归组的子单当作新来源。
+            val dao = db.billInfoDao()
+            if (dao.queryId(billInfoModel.id) != billInfoModel || dao.queryGroup(billInfoModel.id).isNotEmpty()) {
+                return@withTransaction null
+            }
+            find(billInfoModel, db)?.also { process(it, billInfoModel) }
+        }
+    }
 
     internal suspend fun find(billInfoModel: BillInfoModel, db: AppDatabase): BillInfoModel? {
-        if (!SettingUtils.autoGroup()) return null
+        if (billInfoModel.isChild() || !SettingUtils.autoGroup()) return null
         val window = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
         val base = SettingUtils.baseCurrency()
         val time = billInfoModel.time
         // 仅在 SQL 中限时。不同币种快照的原始金额及收入/退款枚举不能用作前置等值筛选。
         val search = maxOf(window, SMS_WINDOW)
-        return db.billInfoDao().getBillsByTimeRange(time - search, time + search)
-            .firstOrNull { bill ->
-                bill.id != billInfoModel.id &&
-                    (bill.type != BillType.Transfer || !BillMerger.isUserLocked(bill)) &&
-                    isDuplicate(billInfoModel, bill, base, matchWindow(matchWindow(window, billInfoModel), bill))
+        val incomingWindow = matchWindow(window, billInfoModel)
+        return db.billInfoDao().getBillsByTimeRange(time - search, time + search).firstOrNull { bill ->
+            if (bill.id == billInfoModel.id ||
+                !isDuplicate(billInfoModel, bill, base, matchWindow(incomingWindow, bill))
+            ) return@firstOrNull false
+            if (!bill.isUncertain() && !billInfoModel.isUncertain()) {
+                return@firstOrNull bill.type != BillType.Transfer || !BillMerger.isUserLocked(bill)
             }
+            // 已确认的父单只能接受迟到的卡号证据，不能把已锁定的存疑单或关联退款换成另一来源。
+            !BillMerger.isUserLocked(billInfoModel) && !(bill.isUncertain() && BillMerger.isUserLocked(bill)) &&
+                !db.refundMatchDao().hasActiveLink(bill.id, "") &&
+                (billInfoModel.id <= 0L || !db.refundMatchDao().hasActiveLink(billInfoModel.id, ""))
+        }
     }
 
     internal fun isDuplicate(
@@ -192,7 +264,8 @@ object DuplicateDetector {
 
         if (bill1.generateByAi() && bill2.generateByAi()) return false
         val sameChannel = sharesSource(bill1, bill2)
-        if (bill1.type == BillType.Transfer &&
+        if ((a.uncertain || b.uncertain) && sameChannel) return false
+        if ((bill1.type == BillType.Transfer || bill2.type == BillType.Transfer) &&
             (bill1.channel.isBlank() || bill2.channel.isBlank() || sameChannel)) return false
         if (bill1.time == bill2.time) {
             // 短信/通知时间常仅精确到分钟，同渠道仍需商户信号。
@@ -250,10 +323,10 @@ object DuplicateDetector {
         currentBill.groupId = parentBill.id
 
         // 合并账单基础数据（不含分类）
-        BillMerger.mergeBillData(currentBill, parentBill)
+        val child = BillMerger.mergeBillData(currentBill, parentBill)
 
         // 更新数据库
-        BillMerger.saveBillGroup(currentBill, parentBill)
+        BillMerger.saveBillGroup(child, parentBill)
 
         ServerLog.d("去重：合并完成，parentId=${parentBill.id} childId=${currentBill.id}")
     }

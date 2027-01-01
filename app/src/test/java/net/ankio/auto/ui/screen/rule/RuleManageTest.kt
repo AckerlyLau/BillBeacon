@@ -230,6 +230,29 @@ class RuleManageScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
 
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp")
+    fun uncertainAndIgnoreHaveDistinctBadgesAndNoAutoToggle() {
+        val repo = FakeRuleRepo()
+        val pending = repo.rules.first().apply { struct = """{"action":"uncertain"}""" }
+        repo.rules[1].struct = """{"action":"ignore"}"""
+        val vm = DataRulesViewModel(repo).apply { refresh() }
+        val category = CategoryRulesViewModel(repo)
+        var edited: RuleModel? = null
+        compose.setContent { TestTheme { RuleManageScreen(vm, category, {}, { edited = it }, {}) } }
+        compose.onNodeWithTag(RuleTags.chip("creatoruser")).performClick()
+        compose.onNodeWithTag(RuleTags.uncertain(1)).assertTextEquals("存疑").assertIsDisplayed()
+        compose.onNodeWithTag(RuleTags.ignore(2)).assertTextEquals("忽略规则").assertIsDisplayed()
+        for (id in 1..2) compose.onNodeWithTag(RuleTags.auto(id)).assertDoesNotExist()
+        compose.onNodeWithTag(RuleTags.enable(1)).performClick().assertIsOff()
+        compose.onNodeWithTag(RuleTags.edit(1)).performClick()
+        compose.runOnIdle {
+            assertEquals(pending, edited)
+            vm.setAutoRecord(pending, true)
+            assertFalse(pending.autoRecord)
+            assertEquals(1, repo.updated.size)
+        }
+    }
+
     @Test
     @Config(qualifiers = "zh-rCN-w320dp-h640dp")
     fun cloudSwitchesShareOneLineAndAcceptLabelAndThumbTaps() {

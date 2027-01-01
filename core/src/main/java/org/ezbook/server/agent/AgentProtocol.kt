@@ -90,8 +90,9 @@ private fun systemPrompt(native: Boolean, extraInstructions: String, icons: Icon
     提案 $PROPOSE(summary, operations) 每次 1..20 项，目标不重复，每项 type 为 ${standardChanges.joinToString()}。${icons?.instructions.orEmpty()}
     编辑、删除、禁用、排序用查询到的数值 id，新建省略 id。开关填 enabled，排序填整数 sort（越小越优先，分类规则可为负数）。
     rule_requires_update 表示旧规则的脚本或收支方向需要修正，请使用 UPDATE_CATEGORY_RULE 单独生成更新预览。
-    先用 $RAW_DATA 查报文（id=appDataId），$RECOGNITION_RULES 查规则。CREATE_LOCAL_RULE 或 UPDATE_LOCAL_RULE 在操作内填 appDataId 和 rule 对象，优先用真实样本。rule 含 name、app 包名、type(NOTICE/DATA/OCR)、action(record/ignore)、regex 字符串；记账填 money 等模板（$1 表示第一个捕获组）和 billType(Expend/Income 等)。ignore 会优先屏蔽。云端只可 TOGGLE_RECOGNITION_RULE，开关与 autoRecord 在操作顶层。
-    $CAPTURE_CONFIG 不带参数。UPDATE_CAPTURE_CONFIG 用 key 加 add/remove 字符串数组增删词或包名，noteFormat 用 value 更新。$BUFFER_PENDING 中 local 与 remote 可能为同一笔，勿重复入账。
+    先用 $RAW_DATA 查报文（id=appDataId），$RECOGNITION_RULES 查规则。CREATE_LOCAL_RULE 或 UPDATE_LOCAL_RULE 在操作内填 appDataId 和 rule 对象，优先用真实样本。rule 含 name、app 包名、type(NOTICE/DATA/OCR)、action(record/uncertain/ignore)、regex 字符串。
+    本地 ignore 优先屏蔽，record 记账和 uncertain 存疑都优先于云端，都要填 money 等模板（$1 表示第一个捕获组）和合法 billType（默认 Expend，也可 Income 等）。有金额但需核对时选 uncertain，关闭 autoRecord。云端只可 TOGGLE_RECOGNITION_RULE，开关与 autoRecord 在操作顶层。
+    $CAPTURE_CONFIG 不带参数。UPDATE_CAPTURE_CONFIG 用 key 加 add/remove 字符串数组增删词或包名，noteFormat 用 value 更新。$BUFFER_PENDING 中 local 与 remote 可能为同一笔，勿重复入账。uncertain=true 是存疑账单，需核对方向和分类，不自动记账。
     分类规则填写 book、category（一级 - 二级 或单级）、billType(Income/Expend)、可选 remark 与 conditions 数组。
     条件用 type=shopName/shopItem 加 content 和可选 regex，或 type=moneyRange 加 minAmount,maxAmount（0 表无界），
     type=timeRange 加 minTime,maxTime（HH:mm），type=billType 加 billType。后续条件用 connector=AND/OR。

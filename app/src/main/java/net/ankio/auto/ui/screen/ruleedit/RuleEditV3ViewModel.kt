@@ -40,7 +40,7 @@ interface RuleEditRepository {
 
 sealed interface RuleEditEvent {
     data class Toast(val res: Int, val arg: String? = null, val error: Boolean = true) : RuleEditEvent
-    data class Result(val text: String) : RuleEditEvent
+    data class Result(val text: String, val uncertain: Boolean = false) : RuleEditEvent
     data object Saved : RuleEditEvent
 }
 
@@ -57,13 +57,21 @@ class RuleEditV3ViewModel(
 
     fun onWebReleased() { runJs = null }
 
-    val ignore = LocalRuleCompiler.isIgnore(rule)
+    var action by mutableStateOf(LocalRuleCompiler.actionOf(rule))
+        private set
+
+    fun selectAction(value: String) {
+        if (value == action || value !in LocalRuleCompiler.actions) return
+        action = value
+        runJs?.invoke("webviewCallback.setAction('$value')")
+    }
 
     fun onWebReady(js: (String) -> Unit) {
         runJs = js
         val fields = pendingAiFields ?: (RuleJsBuilder.parseForm(rule.struct) ?: JsonObject()).apply {
             if (has("autoRecord") || rule.autoRecord) addProperty("autoRecord", rule.autoRecord.toString())
         }
+        if (fields.has("action") || action != "record") fields.addProperty("action", action)
         pendingAiFields = null
         js("webviewCallback.setData($fields)")
     }
@@ -72,8 +80,9 @@ class RuleEditV3ViewModel(
         if (raw == null || raw == "null") { events.send(RuleEditEvent.Toast(R.string.error_text)); return null }
         val fields = RuleJsBuilder.parseForm(raw)
             ?: run { events.send(RuleEditEvent.Toast(R.string.rule_parse_form_failed)); return null }
-        // 保留规则的行为，旧表单或正则助手返回的字段不能改变忽略/记账语义。
-        fields.addProperty("action", if (ignore) "ignore" else "record")
+        // 动作由原生分段选择器控制，旧表单、异步正则结果都不能覆盖用户选择。
+        fields.addProperty("action", action)
+        if (action != "record") fields.addProperty("autoRecord", "false")
         return fields
     }
 
@@ -86,7 +95,7 @@ class RuleEditV3ViewModel(
         rule.systemRuleName = f.get("systemRuleName").asString
         rule.struct = Gson().toJson(f)
         rule.name = f.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: rule.name
-        rule.autoRecord = !ignore && (f.get("autoRecord")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: rule.autoRecord)
+        rule.autoRecord = f.get("autoRecord")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: rule.autoRecord
         rule.js = js
         saving = true
         viewModelScope.launch {
@@ -108,7 +117,10 @@ class RuleEditV3ViewModel(
         busy = R.string.js_executing
         viewModelScope.launch {
             runCatchingExceptCancel { repo.run(exec) }
-                .onSuccess { if (it.isNotBlank()) events.send(RuleEditEvent.Result(RuleJsBuilder.pretty(it))) else events.send(RuleEditEvent.Toast(R.string.no_rule_hint)) }
+                .onSuccess {
+                    if (it.isBlank()) events.send(RuleEditEvent.Toast(R.string.no_rule_hint))
+                    else events.send(RuleEditEvent.Result(RuleJsBuilder.pretty(it), f["action"].asString == "uncertain"))
+                }
                 .onFailure { events.send(RuleEditEvent.Toast(R.string.rule_test_failed)) }
             busy = null
         }
@@ -133,7 +145,8 @@ class RuleEditV3ViewModel(
                 r == null || r.has("error") -> events.send(RuleEditEvent.Toast(R.string.rule_ai_generate_failed))
                 else -> {
                     r.addProperty("testData", testData)
-                    r.addProperty("action", if (ignore) "ignore" else "record")
+                    r.remove("autoRecord")
+                    r.addProperty("action", action)
                     val js = runJs
                     if (js == null) {
                         // 页面重建期间保留本次请求的表单，补上 AI 返回的字段后只回填一次。

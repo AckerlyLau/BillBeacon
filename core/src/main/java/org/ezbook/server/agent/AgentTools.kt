@@ -14,6 +14,7 @@ import org.ezbook.server.agent.ParamSpec.Text
 import org.ezbook.server.agent.ParamSpec.Whole
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.IconDomain
+import org.ezbook.server.rule.LocalRuleCompiler
 
 /** 每个参数在所属对象中声明类型，嵌套数组和对象同样递归生成 JSON Schema。 */
 internal sealed interface ParamSpec {
@@ -47,7 +48,7 @@ private val conditions = Fields(mapOf(
     "minAmount" to Decimal, "maxAmount" to Decimal, "minTime" to Text, "maxTime" to Text, "billType" to Text,
 ), listOf("type"))
 internal val recognitionFields = mapOf(
-    "name" to Text, "app" to Text, "type" to sourceType, "action" to Choice(listOf("record", "ignore")),
+    "name" to Text, "app" to Text, "type" to sourceType, "action" to Choice(LocalRuleCompiler.actions),
     "regex" to Text, "enabled" to Flag, "autoRecord" to Flag, "money" to Text, "billType" to Text,
     "shopName" to Text, "shopItem" to Text, "accountNameFrom" to Text, "accountNameTo" to Text,
     "fee" to Text, "time" to Text, "currency" to Text, "testData" to Text,

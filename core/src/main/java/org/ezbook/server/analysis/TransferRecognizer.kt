@@ -15,6 +15,7 @@
 
 package org.ezbook.server.analysis
 
+import androidx.room.withTransaction
 import org.ezbook.server.settings.SettingUtils
 import org.ezbook.server.tools.*
 
@@ -49,6 +50,8 @@ object TransferRecognizer {
      * @return 匹配到的转账账单（父账单），如果没有匹配则返回null
      */
     suspend fun recognize(billInfoModel: BillInfoModel, db: AppDatabase = Db.get()): BillInfoModel? {
+        // 存疑仅能由另一条明确的识别结果消解，不能由一进一出推断成转账。
+        if (billInfoModel.isUncertain() || billInfoModel.isChild()) return null
         // 只处理收入、支出和转账类型
         if (billInfoModel.type != BillType.Income &&
             billInfoModel.type != BillType.Expend &&
@@ -83,7 +86,8 @@ object TransferRecognizer {
     private fun canPair(
         current: BillInfoModel, candidate: BillInfoModel, base: String, dedupWindow: Long,
     ): Boolean {
-        if (BillMerger.isUserLocked(candidate) || BillMerger.isUserLocked(current) ||
+        if (current.isUncertain() || candidate.isUncertain() || current.isChild() || candidate.isChild() ||
+            BillMerger.isUserLocked(candidate) || BillMerger.isUserLocked(current) ||
             current.channel.isBlank() || candidate.channel.isBlank() ||
             DuplicateDetector.sharesChannel(current.channel, candidate.channel)) return false
 
@@ -130,8 +134,17 @@ object TransferRecognizer {
         // Expend 的 accountNameFrom 实际是转出账户，保持不变
         val dedupWindow = SettingUtils.autoGroupTimeThreshold().coerceAtLeast(0) * 1000L
         if (!canPair(currentBill, transferBill, SettingUtils.baseCurrency(), dedupWindow)) return
-        merge(currentBill, transferBill, Db.get().assetsDao().load())
-        BillMerger.saveBillGroup(currentBill, transferBill)
+        val db = Db.get()
+        val assets = db.assetsDao().load()
+        db.withTransaction {
+            val dao = db.billInfoDao()
+            // recognize 返回后另一渠道可能已经消解存疑，不能复用旧对象改组。
+            if (dao.queryId(currentBill.id) != currentBill || dao.queryId(transferBill.id) != transferBill ||
+                dao.queryGroup(currentBill.id).isNotEmpty()
+            ) return@withTransaction
+            merge(currentBill, transferBill, assets)
+            BillMerger.saveBillGroup(currentBill, transferBill)
+        }
     }
 
     /** 仅修改传入的工作副本，确认原账单未变后再提交。 */

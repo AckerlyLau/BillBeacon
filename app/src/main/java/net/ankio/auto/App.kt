@@ -24,6 +24,7 @@ import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import net.ankio.auto.export.BillExportScheduler
+import net.ankio.auto.http.api.YiMuMcpAPI
 import net.ankio.auto.http.ClientConfig
 import net.ankio.auto.http.ClientLogger
 import net.ankio.auto.http.HttpImageFetcher
@@ -155,6 +156,10 @@ open class App : Application(), SingletonImageLoader.Factory {
     /** 分发始终在进程内完成。服务未就绪时也无需从后台启动 Activity。 */
     internal fun registerBillDispatcher() {
         BillService.inProcessIntentHandler = ::dispatchBillIntent
+        BillService.reconcileUncertain = { id ->
+            PrefManager.usesYiMuLedger() && PrefManager.yimuMcpEnabled &&
+                YiMuMcpAPI.reconcileUncertain(PrefManager.yimuConfig(), id)
+        }
     }
 
     internal fun dispatchBillIntent(billIntent: BillInfoIntent): Boolean {

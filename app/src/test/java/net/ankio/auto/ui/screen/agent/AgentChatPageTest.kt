@@ -730,6 +730,10 @@ class AgentChatPageTest : AppServerTestBase() {
         }
         compose.onNodeWithTag("agent:preview-counts:1").assertTextEquals(app.getString(R.string.agent_preview_counts, 35, 3, 1))
         compose.onNodeWithText(app.getString(R.string.agent_impact, 0, 0, 0)).assertDoesNotExist()
+        compose.runOnIdle { preview.value = result.copy(uncertain = true) }
+        compose.onNodeWithTag("agent:uncertain:1").assertTextEquals(app.getString(R.string.rule_preview_uncertain))
+        target.assertTextEquals(app.getString(R.string.agent_preview_matched))
+        compose.onNodeWithText("18.50", substring = true).assertExists()
         compose.onNodeWithTag("agent:select:1").performClick()
         compose.runOnIdle {
             assertFalse(selected.value)
@@ -737,6 +741,7 @@ class AgentChatPageTest : AppServerTestBase() {
             preview.value = result.copy(ignored = true, extracted = emptyMap())
         }
         compose.onNodeWithText(app.getString(R.string.agent_local_update)).assertExists()
+        compose.onNodeWithTag("agent:uncertain:1").assertDoesNotExist()
         target.assertTextEquals(app.getString(R.string.agent_preview_blocked))
         compose.onNodeWithText("18.50", substring = true).assertDoesNotExist()
         compose.runOnIdle { preview.value = result.copy(targetMatched = false, ignored = true, extracted = emptyMap()) }
@@ -868,7 +873,8 @@ class AgentChatPageTest : AppServerTestBase() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
         val before = existingBill()
         fun rows() = drive { db.billInfoDao().getBillsByTimeRange(0, Long.MAX_VALUE) }
-        open()
+        val page = open()
+        val vm = compose.runOnIdle { ViewModelProvider(page.requireActivity())["ai_tab", AgentChatViewModel::class.java] }
         proposeWrites(addBill, """{"action":"delete_bill","id":"${before.id}"}""")
         compose.onNodeWithTag("agent:write:danger:1").assertTextContains(app.getString(R.string.agent_write_delete_warning))
         compose.onNodeWithText("示例原单", substring = true).assertExists()
@@ -893,7 +899,8 @@ class AgentChatPageTest : AppServerTestBase() {
         waitUntil { !exists("agent:write:undo:1") && enabled("agent:write:undo:0") }
         assertEquals(before, rows().single { it.id == before.id })
         click("agent:write:undo:0")
-        waitUntil { !exists("agent:write:undo:0") }
+        // The undo button disappears before the final receipt is atomically saved.
+        waitUntil { !exists("agent:write:undo:0") && !vm.saving }
         assertEquals(listOf(before), rows())
         assertEquals(1, license.requestCount)
         val saved = app.filesDir.resolve("agent_sessions").listFiles()!!.joinToString { it.readText() }

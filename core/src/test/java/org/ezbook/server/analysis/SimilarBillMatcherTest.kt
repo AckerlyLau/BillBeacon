@@ -52,6 +52,27 @@ class SimilarBillMatcherTest : CoreTestBase() {
         assertEquals("2026-05-14 12:00", top.first().dateTime)
     }
 
+    @Test fun sameStreetDoesNotMatchUnrelatedShopsButLocationsStillDistinguishHistory() {
+        val current = CategorySample(noon, 18.0, "日常", "其他", "海淀区南院小厨", "", "", "学院南路", "MCP")
+        val sameShop = current.copy(time = noon - day, category = "餐饮")
+        val neighbors = listOf("便民菜站", "老刘精品水果", "小兰智慧").map { sameShop.copy(merchant = it) }
+        val elsewhere = sameShop.copy(location = "西直门北大街")
+        val top = SimilarBillMatcher.top(current, neighbors + sameShop + elsewhere + sameShop) { it }
+
+        assertEquals(2, top.size)
+        assertEquals(setOf("海淀区南院小厨 · 学院南路", "海淀区南院小厨 · 西直门北大街"), top.map { it.detail }.toSet())
+        assertTrue(top.all { it.similarity == 1.0 })
+    }
+
+    @Test fun streetInShopNameCannotMatchLocationButMergedMerchantCanMatchRemark() {
+        val locationOnly = CategorySample(noon, 18.0, "日常", "餐饮", "", "", "", "学院南路", "MCP")
+        val shop = locationOnly.copy(remark = "学院南路便民菜站", location = "")
+        assertTrue(SimilarBillMatcher.top(locationOnly, listOf(shop)) { it }.isEmpty())
+        assertTrue(SimilarBillMatcher.top(shop, listOf(locationOnly)) { it }.isEmpty())
+        val merged = SimilarBillMatcher.top(locationOnly, listOf(shop), extra = listOf("微信支付-便民菜站")) { it }
+        assertEquals(shop.remark, merged.single().detail)
+    }
+
     @Test fun sameDirectionHistoryExcludesCurrentAndUsesConfirmedMirrorOnce() = runBlocking {
         val local = BillInfoModel(type = BillType.Expend, money = 26.0, time = noon, cateName = "零食",
             state = BillState.Edited, shopName = "示例餐厅")
@@ -104,9 +125,11 @@ class SimilarBillMatcherTest : CoreTestBase() {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"choices":[{"message":{"role":"assistant","content":"餐饮 - 饮品"}}]}"""))
             val row = ExternalBillModel(source = "yimu_mcp", remoteId = "101", bookName = "日常",
-                category = "交通", type = "expense", money = 13.5, time = noon, remark = "支付宝-示例咖啡快捷")
+                category = "交通", type = "expense", money = 13.5, time = noon, remark = "支付宝-示例咖啡快捷",
+                location = "学院南路")
             db.externalBillDao().insert(row.copy(remoteId = "102", time = noon - day, category = "餐饮",
                 subCategory = "饮品", remark = "示例咖啡", location = "教学楼 0000111122223333 SampleKey-Redact Bearer FakeAuth"))
+            db.externalBillDao().insert(row.copy(remoteId = "103", time = noon - day, remark = "便民菜站"))
             val suggestion = reviewRules(row)
             assertTrue(suggestion.fromAi)
             assertEquals("饮品", suggestion.subCategory)
@@ -114,11 +137,14 @@ class SimilarBillMatcherTest : CoreTestBase() {
             assertEquals("demo", trace.aiModel)
             assertEquals("交通", trace.originalCategory)
             assertEquals("餐饮 - 饮品", trace.similar.single().category)
+            assertTrue("教学楼" in trace.similar.single().detail)
             val prompt = server.takeRequest().body.readUtf8()
             val sample = prompt.indexOf("Similar Historical Orders (Top 1")
             val current = prompt.indexOf("Current Order Details")
             assertTrue(sample >= 0 && current > sample && prompt.indexOf("External Ledger Original Category") > current)
             assertTrue("教学楼" in prompt && "交通" in prompt)
+            assertTrue("学院南路" in prompt)
+            assertFalse("便民菜站" in prompt)
             for (secret in listOf("0000111122223333", "FakeAuth", "SampleKey-Redact")) {
                 assertFalse(secret in prompt || secret in trace.similar.single().detail)
             }

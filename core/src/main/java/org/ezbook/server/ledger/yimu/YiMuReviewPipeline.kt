@@ -96,27 +96,35 @@ class YiMuReviewPipeline(
         val row: ExternalBillModel,
         val before: ExternalBillModel?,
         val duplicate: BillInfoModel? = null,
+        val seen: Boolean = false,
     )
 
     /** 同一个远端 ID 的复核只创建一次；已处理的单仍可静默认领迟到的本地来源。 */
     suspend fun process(
         remote: ExternalBillModel, queryStarted: Long = Long.MAX_VALUE, incremental: Boolean = false,
-        uriMatches: Set<String>? = null,
+        uriMatches: Set<String>? = null, uncertainTargets: Map<Long, String> = emptyMap(),
     ): ExternalBillModel? = YiMuSyncBatch.run {
         require(remote.source == "yimu_mcp" && remote.remoteId.isNotBlank())
         if (!remote.belongsToEndpoint(endpointChangedAt)) return@run null
         val db = Db.get()
         val dao = db.externalBillDao()
-        val (row, before, duplicate) = db.withTransaction {
+        val (row, before, duplicate, seen) = db.withTransaction {
             if (YiMuBillLocks.isRemoteLocked(remote.remoteId) || YiMuSyncBatch.stale(remote.remoteId) ||
                 endpointChangedAt < YiMuEndpoint.lastChange()
             ) return@withTransaction null
             val old = dao.find(remote.source, remote.remoteId)?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
             val merged = remote.mergeRemote(old, queryStarted, endpointChangedAt) ?: return@withTransaction null
-            // 自动增量的五分钟回看只补漏单，不重新分析已见 ID 或认领同金额的新来源。
+            // 已见 ID 不重做复核；只允许足以确认尚未处理的存疑草稿的来源挂靠。
+            suspend fun existing(current: ExternalBillModel): Candidate? {
+                if (current.changesMirror(old, endpointChangedAt)) dao.upsert(current)
+                if (current.reviewStatus == ReviewState.DUPLICATE) return null
+                val local = findDuplicateLocal(current, endpointChangedAt = endpointChangedAt, uncertainOnly = true,
+                    uncertainTargets = uncertainTargets)
+                    ?: return null
+                return Candidate(current, old, local, seen = true)
+            }
             if (old?.skipReview(incremental) == true) {
-                if (merged.changesMirror(old, endpointChangedAt)) dao.upsert(merged)
-                return@withTransaction null
+                return@withTransaction existing(merged)
             }
             // 自动认领不等于本机新增。后续独立的微信/短信父单仍能提供互补信息。
             val links = db.mcpWriteAuditDao().activeForRemote(remote.remoteId, endpointChangedAt)
@@ -124,12 +132,12 @@ class YiMuReviewPipeline(
             if (links.any { it.action != "link" } || old?.billOrigin == ExternalBillOrigin.SELF_WRITTEN ||
                 (uriMatches?.contains(remote.remoteId) ?: YiMuSelfWrites.consume(remote))
             ) {
-                val self = merged.copy(origin = ExternalBillOrigin.SELF_WRITTEN.value)
-                if (self.changesMirror(old, endpointChangedAt)) dao.upsert(self)
-                return@withTransaction null
+                return@withTransaction existing(merged.copy(origin = ExternalBillOrigin.SELF_WRITTEN.value))
             }
-            val local = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId }, endpointChangedAt)
-            if (local != null) return@withTransaction Candidate(merged, old, local)
+            val local = findDuplicateLocal(merged, links.mapTo(mutableSetOf()) { it.localBillId }, endpointChangedAt,
+                uncertainTargets = uncertainTargets)
+            if (local != null) return@withTransaction Candidate(merged, old, local,
+                seen = local.isUncertain() && links.isNotEmpty())
             if (links.isNotEmpty() || old?.billOrigin == ExternalBillOrigin.EXTERNAL_AUTO ||
                 old != null && old.reviewStatus != ReviewState.NONE) {
                 if (merged.changesMirror(old, endpointChangedAt)) dao.upsert(merged)
@@ -140,14 +148,17 @@ class YiMuReviewPipeline(
 
         suspend fun fuse(local: BillInfoModel): ExternalBillModel? {
             val saved = reconcilePair(client, row, local, "sentinel", mergeLevel, allowWrite, analyze, mode).row
-            return saved.takeUnless { before?.reviewStatus?.closed == true }
+            return saved.takeUnless { seen || before?.reviewStatus?.closed == true }
         }
-        if (duplicate != null) return@run fuse(duplicate)
+        // 只有尚未分类的一木新收支继续走原本的单边复核。存疑单的字段不参与分类或写回。
+        val reviewAlone = !seen && duplicate?.isUncertain() == true && row.unreviewedHistory() &&
+            row.type in listOf("expense", "income") && row.category.isFallbackCategory()
+        if (duplicate != null && !reviewAlone) return@run fuse(duplicate)
 
         // 分析期间不占用事务或写入目标，第二阶段在同一事务内核对镜像、迟到来源与复核状态。
         val suggestion = analyze?.invoke(row) ?: reviewRules(row)
         var late: BillInfoModel? = null
-        val saved = db.withTransaction {
+        val reviewed = db.withTransaction {
             if (YiMuBillLocks.isRemoteLocked(row.remoteId) || endpointChangedAt < YiMuEndpoint.lastChange() || db !== Db.get() ||
                 YiMuSyncBatch.stale(row.remoteId) || db.mcpWriteAuditDao().wasAdded(row.remoteId, endpointChangedAt)
             ) return@withTransaction null
@@ -159,12 +170,13 @@ class YiMuReviewPipeline(
                 val sameRemote = latest.copy(id = row.id, origin = row.origin, syncedAt = row.syncedAt) == row
                 if (!unchanged && !sameRemote) return@withTransaction null
             }
-            late = findDuplicateLocal(row, endpointChangedAt = endpointChangedAt)
-            if (late != null) return@withTransaction null
+            late = findDuplicateLocal(row, endpointChangedAt = endpointChangedAt, uncertainTargets = uncertainTargets)
+            if (late?.isUncertain() == false) return@withTransaction null
             val patch = suggestion.changes(row)
             val state = if (patch.hasChanges) ReviewState.PENDING else ReviewState.REVIEWED
             saveReview(row, state, patch.copy(categoryTrace = suggestion.decision(row)))
         } ?: return@run late?.let { fuse(it) }
+        val saved = late?.let { confirmFromMirror(reviewed, it, endpointChangedAt).row } ?: reviewed
         if (!allowWrite || !suggestion.canApplySingle(mode) || saved.reviewStatus != ReviewState.PENDING) {
             notifyReview(saved)
             return@run saved

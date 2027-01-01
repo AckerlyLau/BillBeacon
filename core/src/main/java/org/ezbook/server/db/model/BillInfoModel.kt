@@ -177,6 +177,9 @@ data class BillInfoModel(
 
         /** 标志位：不计入预算 */
         const val FLAG_NOT_BUDGET = 2
+
+        /** 本地规则只能确定候选，需要用户或另一条确定来源确认。 */
+        const val FLAG_UNCERTAIN = 4
     }
 
     /**
@@ -196,6 +199,8 @@ data class BillInfoModel(
     fun setFlag(flag: Int, enabled: Boolean) {
         this.flag = if (enabled) this.flag or flag else this.flag and flag.inv()
     }
+
+    fun isUncertain(): Boolean = hasFlag(FLAG_UNCERTAIN)
 
     fun needReCategory(): Boolean {
         // 分类内容为空 且 不是AI生成

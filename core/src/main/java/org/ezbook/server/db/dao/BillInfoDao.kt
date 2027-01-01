@@ -19,6 +19,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
@@ -154,6 +155,9 @@ interface BillInfoDao {
     // 退款的待核实阶段和旧版兼容判断统一在退款模块处理。
     @Query("SELECT * FROM BillInfoModel WHERE state='Edited' AND groupId=-1")
     suspend fun queryNoSync(): List<BillInfoModel>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM BillInfoModel WHERE id=:id AND state='Synced')")
+    fun observeSynced(id: Long): Flow<Boolean>
 
     @Query("""
         UPDATE BillInfoModel SET state=:status,

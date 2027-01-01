@@ -32,6 +32,7 @@ import org.ezbook.server.db.model.CategoryMapModel
 import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.engine.JsExecutor
 import org.ezbook.server.engine.RuleGenerator
+import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.settings.SettingsStore
 
 /** 阶段与规则标识供宿主展示。异常消息不包含 JS、原始数据库错误或用户数据。 */
@@ -194,8 +195,12 @@ object RuleManageAPI {
     suspend fun put(rule: RuleModel): Int =
         if (rule.id == 0) add(rule) else if (update(rule) == 1) rule.id else 0
 
-    suspend fun add(rule: RuleModel): Int = coreCall(0) { Db.get().ruleDao().insert(rule).toInt() }
-    suspend fun update(rule: RuleModel): Int = coreCall(0) { Db.get().ruleDao().update(rule) }
+    private fun RuleModel.forSave() = apply {
+        if (autoRecord && LocalRuleCompiler.actionOf(this) != "record") autoRecord = false
+    }
+
+    suspend fun add(rule: RuleModel): Int = coreCall(0) { Db.get().ruleDao().insert(rule.forSave()).toInt() }
+    suspend fun update(rule: RuleModel): Int = coreCall(0) { Db.get().ruleDao().update(rule.forSave()) }
     suspend fun delete(id: Int) = coreCall(Unit) { Db.get().ruleDao().delete(id) }
 
     suspend fun updateAllAutoRecord(autoRecord: Boolean) = coreCall(Unit) {

@@ -216,6 +216,64 @@ class CaptureAgentTest : CoreTestBase() {
         assertTrue(broadened.examples.first().startsWith("#${ids.last()} "))
     }
 
+    @Test fun uncertainProposalExtractsFieldsAndStaysManualAcrossConfirmationAndToggles() = runBlocking<Unit> {
+        val id = sample("在茶馆支付12.50元")
+        sample("在书店支付8元")
+        val create = record(id).apply {
+            getAsJsonObject("rule").apply {
+                addProperty("action", "uncertain")
+                addProperty("autoRecord", true)
+                remove("billType")
+            }
+        }
+        val draft = plan(create)
+        val change = draft.changes.single()
+        val preview = requireNotNull(change.impact.recognition)
+        assertTrue(preview.uncertain && !preview.ignored && preview.targetMatched == true)
+        assertEquals("12.5", preview.extracted["money"])
+        assertEquals("茶馆", preview.extracted["shopName"])
+        assertEquals("Expend", preview.extracted["type"])
+        assertEquals(1, preview.hits)
+        assertTrue("uncertain" in change.after.orEmpty() && "autoRecord=false" in change.after.orEmpty())
+        assertTrue(db.ruleDao().queryApps().isEmpty())
+        val audit = executor.apply(draft, setOf(1))
+        val row = db.ruleDao().loadAllEnabled(pkg, "NOTICE").single()
+        assertTrue(LocalRuleCompiler.isUncertain(row))
+        assertFalse(row.autoRecord)
+        val form = read(RECOGNITION_RULES)["items"].asJsonArray.single().asJsonObject
+        assertEquals("uncertain", form["action"].asString)
+        assertFalse(form["autoRecord"].asBoolean)
+        fun toggle(enabled: Boolean) = obj("type" to "TOGGLE_RECOGNITION_RULE", "id" to row.id,
+            "enabled" to enabled, "autoRecord" to true)
+        assertNull(propose(toggle(true)).plan)
+        val toggleAudit = executor.apply(plan(toggle(false)), setOf(1))
+        val disabled = db.ruleDao().byIds(listOf(row.id)).single()
+        assertFalse(disabled.enabled || disabled.autoRecord)
+        executor.rollback(toggleAudit.auditId)
+        executor.rollback(audit.auditId)
+        assertTrue(db.ruleDao().queryApps().isEmpty())
+    }
+
+    @Test fun convertingAutomaticRuleToUncertainValidatesTemplatesAndRestoresExactly() = runBlocking<Unit> {
+        val id = legacy("user")
+        db.ruleDao().updateFlags(id, enabled = true, autoRecord = true)
+        suspend fun current() = db.ruleDao().byIds(listOf(id)).single()
+        val original = current().recognitionRow()
+        fun update(money: String, type: String = "Income") = obj("type" to "UPDATE_LOCAL_RULE", "id" to id,
+            "rule" to obj("action" to "uncertain", "testData" to "入账18元", "money" to money, "billType" to type))
+        for (op in listOf(update(""), update("$2"), update("$1", "invalid"))) assertNull(propose(op).plan)
+        val draft = plan(update("$1"))
+        val preview = requireNotNull(draft.changes.single().impact.recognition)
+        assertTrue(preview.uncertain)
+        assertEquals("Income", preview.extracted["type"])
+        assertEquals("18", preview.extracted["money"])
+        val audit = executor.apply(draft, setOf(1))
+        assertFalse(current().autoRecord)
+        assertTrue(LocalRuleCompiler.isUncertain(current()))
+        executor.rollback(audit.auditId)
+        assertEquals(original, current().recognitionRow())
+    }
+
     @Test fun ignoreIsTestedAgainstRealMessagesAndDoesNotFabricateAnAmount() = runBlocking<Unit> {
         val id = sample("促销提醒")
         sample("促销已开始", matched = true)
@@ -415,7 +473,9 @@ class CaptureAgentTest : CoreTestBase() {
         val local = db.billInfoDao().insert(BillInfoModel(
             appDataId = 15, state = BillState.Edited, money = 5.0, shopName = "茶馆", syncError = "稍后再试",
         ))
-        db.billInfoDao().insert(BillInfoModel(state = BillState.Wait2Edit, appDataId = 16))
+        db.billInfoDao().insert(BillInfoModel(state = BillState.Wait2Edit, appDataId = 16).apply {
+            setFlag(BillInfoModel.FLAG_UNCERTAIN, true)
+        })
         db.billInfoDao().insert(BillInfoModel(state = BillState.Edited, appDataId = 17, syncError = "未连接"))
         db.billInfoDao().insert(BillInfoModel(state = BillState.Synced, remark = "已提交"))
         val external = ExternalBillModel(source = "yimu_mcp", remoteId = "A", money = 5.0, type = "expense",
@@ -439,6 +499,8 @@ class CaptureAgentTest : CoreTestBase() {
         val items = result["items"].asJsonArray.map { it.asJsonObject }.associateBy { it["appDataId"].asLong }
         assertEquals(setOf(16L, 17L, 18L, 19L, 20L), items.keys)
         assertEquals("Wait2Edit", items.getValue(16)["state"].asString)
+        assertTrue(items.getValue(16)["uncertain"].asBoolean)
+        assertFalse(items.getValue(17).has("uncertain"))
         assertEquals("未连接", items.getValue(17)["syncError"].asString)
         assertEquals("茶点", items.getValue(18)["suggestedPatch"].asJsonObject["sub_category"].asString)
         val duplicate = items.getValue(19)

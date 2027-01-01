@@ -151,6 +151,11 @@ private fun RecognitionResult(id: Int, result: RecognitionPreview) {
     Column(Modifier.fillMaxWidth().testTag("agent:recognition:$id").background(colors.tonal, agentCorner)
         .padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ThemeText(stringResource(R.string.agent_preview_title), text.subtitle, colors.text)
+        if (result.uncertain) {
+            ThemeText(stringResource(R.string.rule_preview_uncertain), text.body2, colors.warm,
+                Modifier.testTag("agent:uncertain:$id").background(colors.warmSoft, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp))
+        }
         ThemeText(stringResource(target), text.body2, if (result.targetMatched == false) colors.danger else colors.accent,
             Modifier.testTag("agent:target:$id"))
         for ((key, value) in result.extracted) {

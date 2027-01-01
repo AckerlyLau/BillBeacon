@@ -17,8 +17,11 @@ package net.ankio.auto.ui.screen.ruleedit
 
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +34,7 @@ import net.ankio.auto.testing.TestTheme
 import org.ezbook.server.constant.DataType
 import org.ezbook.server.db.model.AppDataModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,6 +69,37 @@ private class FakeRepo : RuleEditRepository {
 
 class RuleEditV3ViewModelTest {
     @get:Rule val main = MainDispatcherRule()
+
+    @Test fun chosenActionSurvivesAiRefillPreviewAndReopeningWithoutAutoRecording() {
+        val repo = FakeRepo().apply {
+            ai = RuleJsBuilder.parseForm("""{"action":"ignore","autoRecord":"true","regex":"(\\d+)"}""")
+        }
+        val events = mutableListOf<RuleEditEvent>()
+        val vm = RuleEditV3ViewModel(RuleModel().apply { creator = "user"; autoRecord = true; struct = FORM },
+            repo) { events += it }
+        val scripts = mutableListOf<String>()
+        vm.onWebReady { scripts += it }
+        vm.selectAction("uncertain")
+        assertEquals("webviewCallback.setAction('uncertain')", scripts.last())
+        vm.ai(FORM)
+        val fields = RuleJsBuilder.parseForm(scripts.last().removePrefix("webviewCallback.setData(").removeSuffix(")"))!!
+        assertEquals("uncertain", fields["action"].asString)
+        assertTrue(!fields.has("autoRecord"))
+        vm.test(FORM)
+        assertTrue("uncertain: true" in repo.lastJs)
+        assertTrue((events.last() as RuleEditEvent.Result).uncertain)
+        val form = RuleJsBuilder.parseForm(FORM)!!.apply { addProperty("autoRecord", "true") }
+        vm.save(form.toString())
+        val row = repo.saved.single()
+        assertTrue(LocalRuleCompiler.isUncertain(row))
+        assertTrue(!row.autoRecord && !RuleJsBuilder.parseForm(row.struct)!!["autoRecord"].asBoolean)
+        val reopened = RuleEditV3ViewModel(row, repo)
+        assertEquals("uncertain", reopened.action)
+        reopened.selectAction("record")
+        reopened.save(form.toString())
+        assertTrue(repo.saved.last().autoRecord)
+        assertTrue("uncertain: true" !in repo.saved.last().js)
+    }
 
     @Test fun aiFinishingDuringWebRecreationRefillsTheNewFormOnce() {
         val gate = CompletableDeferred<Unit>()
@@ -224,6 +259,27 @@ class RuleEditV3ViewModelTest {
 class RuleEditV3ScreenTest {
     @get:Rule val main = MainDispatcherRule()
     @get:Rule val compose = createComposeRule()
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp")
+    fun actionsSwitchInBothDirectionsAndIgnoreSavesWithoutMoney() {
+        val repo = FakeRepo()
+        val vm = RuleEditV3ViewModel(RuleModel().apply { creator = "user"; struct = FORM }, repo)
+        compose.setContent { TestTheme {
+            RuleEditV3Screen(vm, {}, {
+                if (it == RuleEditAction.SAVE) vm.save("""{"systemRuleName":"rule_1","regex":"活动广告"}""")
+            }, showWeb = false)
+        } }
+        fun tab(key: String) = compose.onNodeWithTag(RuleEditTags.action(key))
+        tab("record").assertIsSelected()
+        tab("uncertain").performClick().assertIsSelected()
+        compose.onNodeWithTag(RuleEditTags.MANUAL).assertIsDisplayed()
+        tab("ignore").performClick().assertIsSelected()
+        compose.onNodeWithTag(RuleEditTags.MANUAL).assertDoesNotExist()
+        tab("record").performClick().assertIsSelected()
+        tab("ignore").performClick()
+        compose.onNodeWithTag(RuleEditTags.SAVE).performClick()
+        compose.runOnIdle { assertTrue(LocalRuleCompiler.isIgnore(repo.saved.single())) }
+    }
 
     @Test fun toolbar() {
         val vm = RuleEditV3ViewModel(RuleModel(), FakeRepo()) {}

@@ -7,7 +7,9 @@ package org.ezbook.server.ledger.yimu
 import org.ezbook.server.analysis.BillMerger
 import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.analysis.toDedupCandidate
+import org.ezbook.server.analysis.transferAccountFor
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.YiMuBillType
 import org.ezbook.server.db.model.AssetsModel
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -22,6 +24,26 @@ internal data class FusionPlan(
 private fun String.meaningful() = trim().takeUnless { it in BillMerger.paymentChannels }.orEmpty()
 private val cardDigits = Regex("""\d{3,}""")
 
+/** 单账户收入通常存在 from。按一木确认的方向对齐账户，原始卡号也要跟着同一侧走。 */
+internal fun BillInfoModel.alignTo(row: ExternalBillModel): BillInfoModel {
+    val target = YiMuBillType.from(row.type)?.local ?: return this
+    if (type == target) return this
+    if (target == BillType.Income || target == BillType.Expend) {
+        val (name, raw) = transferAccountFor(target)
+        return copy(type = target, accountNameFrom = name, rawAccountNameFrom = raw,
+            accountNameTo = "", rawAccountNameTo = "")
+    }
+    val from = accountNameFrom.ifBlank { accountNameTo }
+    val raw = rawAccountNameFrom.ifBlank { rawAccountNameTo }
+    return when {
+        type == BillType.Income -> copy(type = target, accountNameFrom = "", rawAccountNameFrom = "",
+            accountNameTo = from, rawAccountNameTo = raw)
+        type == BillType.Expend -> copy(type = target, accountNameFrom = from, rawAccountNameFrom = raw,
+            accountNameTo = "", rawAccountNameTo = "")
+        else -> copy(type = target)
+    }
+}
+
 /** 先核对所有原始来源，再择优。不能让某次资产映射、父单合并或旧复核快照掩盖另一张卡。 */
 internal class YiMuFusionPolicy(
     private val row: ExternalBillModel,
@@ -29,12 +51,14 @@ internal class YiMuFusionPolicy(
     private val level: YiMuMergeLevel,
     private val defaultBook: String,
 ) {
+    private val uncertain = sources.first().isUncertain()
+    private val aligned = if (uncertain) sources.map { it.alignTo(row) } else sources
     private val transfer = row.type.isAccountTransfer()
     private fun mainAccount(from: String, to: String) = if (!transfer && from.isBlank()) to else from
-    private val from = listOf(mainAccount(row.account, row.toAccount)) + sources.flatMap {
+    private val from = listOf(mainAccount(row.account, row.toAccount)) + aligned.flatMap {
         listOf(mainAccount(it.accountNameFrom, it.accountNameTo), mainAccount(it.rawAccountNameFrom, it.rawAccountNameTo))
     }
-    private val to = listOf(row.toAccount) + sources.flatMap {
+    private val to = listOf(row.toAccount) + aligned.flatMap {
         listOf(it.accountNameTo, it.rawAccountNameTo)
     }
     // 本地识账会将默认占位符解析成实际名称。非默认账本才参与冲突判断，已记账时保留一木的账本。
@@ -44,19 +68,32 @@ internal class YiMuFusionPolicy(
 
     fun isCandidate(baseCurrency: String, window: Long): Boolean {
         val remote = row.toDedupCandidate(baseCurrency) ?: return false
+        val parent = sources.first()
+        if (uncertain && (BillMerger.isUserLocked(parent) || row.money <= 0 || row.time <= 0 ||
+                row.source != "yimu_mcp" || row.remoteId.isBlank() || row.refundedAmount > 0 ||
+                row.reviewStatus == null || row.reviewStatus == ReviewState.DUPLICATE ||
+                row.reviewPayload().ignoredLocalBillId == parent.id)) return false
         for ((index, bill) in sources.withIndex()) {
             if (bill.type == BillType.IncomeRefund) return false
             val local = bill.toDedupCandidate(baseCurrency) ?: return false
+            if (uncertain && (index == 0 || bill.groupId == parent.id)) {
+                // 每条待确认来源都要独立匹配；不能用父单的映射结果掩盖子单冲突。
+                if (!bill.isUncertain() || bill.time <= 0 || bill.extendData.isNotBlank() ||
+                    !DuplicateDetector.isPotentialDuplicate(local, remote, DuplicateDetector.matchWindow(window, bill))
+                ) return false
+                continue
+            }
             if (!local.direction.sameYiMuDirection(remote.direction)) return false
             if (index == 0) {
                 if (!local.inPaymentWindow(remote, DuplicateDetector.matchWindow(window, bill))) return false
             } else if (!DuplicateDetector.sameAmountAndCurrency(remote, local)) return false
         }
-        return hasDetails()
+        // 一木本身就是确定来源。空备注或未分类不再要求存疑单提供额外的分类证据。
+        return if (uncertain) compatibleSources() else hasDetails()
     }
 
     fun compatibleSources(): Boolean {
-        if (books.size > 1 && (level != YiMuMergeLevel.AGGRESSIVE || row.bookName.explicitBook().isBlank())) return false
+        if (books.size > 1 && (uncertain || level != YiMuMergeLevel.AGGRESSIVE || row.bookName.explicitBook().isBlank())) return false
         return compatibleCards(from) && compatibleCards(to)
     }
 
@@ -151,6 +188,8 @@ internal class YiMuFusionPolicy(
         known: List<AssetsModel>, analyze: (suspend (ExternalBillModel) -> ReviewSuggestion)?,
         mode: String = "suggest",
     ): FusionPlan? {
+        // 已确认交易身份即可挂靠。存疑来源不参与分类仲裁，也不能补写字段或标签。
+        if (uncertain) return FusionPlan(classification = ReviewSuggestion(trace = row.reviewTrace()))
         if (transfer) return FusionPlan().takeIf {
             compatibleSources() && sources.all { accountAllowed(it.accountNameFrom, row.account) && accountAllowed(it.accountNameTo, row.toAccount) }
         }

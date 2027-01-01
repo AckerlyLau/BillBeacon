@@ -43,6 +43,30 @@ class LocalRuleCompilerTest : org.ezbook.server.testing.CoreTestBase() {
         assertEquals("example.demo:NOTICE", result["channel"].asString)
     }
 
+    @Test fun uncertainUsesNormalExtractionAndRejectsMissingAmountOrUnknownDirection() = runBlocking {
+        val spec = LocalRuleSpec(action = "uncertain", app = "example.wallet", autoRecord = true,
+            regex = """(.+) (\d+:\d+) (\w+) (-[\d.]+) (\w+)""", money = "$4", accountNameFrom = "$3",
+            accountNameTo = "收款账户", shopName = "$1", shopItem = "午餐", time = "$2", currency = "$5")
+        val compiled = LocalRuleCompiler.compile(spec, "local")
+        val output = JsExecutor().use { it.evaluateIsolated(
+            "$compiled\nJSON.stringify(local.get(data))", "小店 12:30 wallet -12.80 USD") }
+        val result = JsonParser.parseString(output).asJsonObject
+        assertTrue(result["uncertain"].asBoolean)
+        assertEquals("Expend", result["type"].asString)
+        assertEquals("12.8", result["money"].asString)
+        assertEquals("wallet", result["accountNameFrom"].asString)
+        assertEquals("收款账户", result["accountNameTo"].asString)
+        assertEquals("小店", result["shopName"].asString)
+        assertEquals("午餐", result["shopItem"].asString)
+        assertEquals("12:30", result["timeText"].asString)
+        assertEquals("USD", result["currency"].asString)
+        val form = JsonParser.parseString(LocalRuleCompiler.toStruct(spec, "local")).asJsonObject
+        assertEquals(spec.copy(autoRecord = false), LocalRuleCompiler.fromForm(form))
+        for (bad in listOf(spec.copy(money = ""), spec.copy(billType = "invalid"))) {
+            assertTrue(runCatching { LocalRuleCompiler.compile(bad, "local") }.isFailure)
+        }
+    }
+
     @Test fun malformedOrUnconditionalRulesAreRejected() {
         for (pattern in listOf("", "(", ".*", "(a+)+")) {
             assertTrue(runCatching { LocalRuleCompiler.compile(LocalRuleSpec(action = "ignore", regex = pattern), "r") }.isFailure)

@@ -83,6 +83,28 @@ class BillEditorFlagsTest : AppServerTestBase() {
         await { present(BillEditorTags.SAVE) }
     }
 
+    @Test fun explicitSaveClearsOnlyTheUncertainFlag() {
+        bill.flag = BillInfoModel.FLAG_NOT_COUNT or BillInfoModel.FLAG_UNCERTAIN
+        bill.id = drive { BillAPI.put(bill) }
+        open()
+        node(BillEditorTags.UNCERTAIN).assertIsDisplayed()
+        node(BillEditorTags.SAVE).performClick()
+        await { saved != null }
+        val confirmed = drive { BillAPI.get(bill.id) }!!
+        assertEquals(BillState.Edited, confirmed.state)
+        assertEquals(BillInfoModel.FLAG_NOT_COUNT, confirmed.flag)
+        assertEquals(confirmed.flag, saved!!.flag)
+    }
+
+    @Test fun staleUncertainEditorCannotReplaceANewerConfirmedSource() {
+        bill.flag = BillInfoModel.FLAG_UNCERTAIN
+        bill.id = drive { BillAPI.put(bill) }
+        val settled = bill.copy(type = BillType.Transfer, flag = 0, cateName = "")
+        drive { BillAPI.put(settled) }
+        assertEquals(0L, drive { BillAPI.put(bill.copy(state = BillState.Edited)) })
+        assertEquals(settled, drive { BillAPI.get(bill.id) })
+    }
+
     @Test fun lateParentSavedThroughDialogKeepsItsRuleTraceAndDoesNotLearnMappings() {
         PrefManager.featureAssetManage = true
         PrefManager.rememberCategory = true

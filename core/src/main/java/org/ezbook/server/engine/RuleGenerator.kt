@@ -57,8 +57,8 @@ object RuleGenerator {
         creator: String? = null,
         scope: RuleScope
     ): String {
-        val (ignore, record) = loadRules(app, type, creator, scope).partition(LocalRuleCompiler::isIgnore)
-        val rules = if (scope == RuleScope.Enabled) ignore + record else record
+        val (ignore, records) = loadRules(app, type, creator, scope).partition(LocalRuleCompiler::isIgnore)
+        val rules = if (scope == RuleScope.Enabled) ignore + records else records
         if (rules.isEmpty()) return ""
         return buildRuleJs(SettingUtils.jsCommon(), rules)
     }
@@ -108,11 +108,12 @@ object RuleGenerator {
      * 将规则列表拼装为可执行的 JS。
      */
     internal fun buildRuleJs(commonJs: String, rules: List<RuleModel>): String {
-        val valid = rules.filter { validIdentifier(it.systemRuleName) }
-        if (valid.isEmpty()) return ""
+        // 混合预览与正式识别一致：本地按原顺序匹配后才看云端，只有本地可标记存疑。
+        val (local, cloud) = rules.filter { validIdentifier(it.systemRuleName) }.partition { it.creator == "user" }
+        if (local.isEmpty() && cloud.isEmpty()) return ""
         val js = StringBuilder().appendLine(commonJs)
         val gson = Gson()
-        val rulesStr = valid.joinToString(",", "[", "]") { rule ->
+        val rulesStr = (local + cloud).joinToString(",", "[", "]") { rule ->
             js.appendLine(rule.js)
             """{"name":${gson.toJson(rule.name)},"obj":${rule.systemRuleName}}"""
         }
@@ -140,6 +141,7 @@ object RuleGenerator {
 
                if (result && (result.ignore === true || (result.money && parseFloat(result.money) > 0))) {
                  result.ruleName = rule.name;
+                 if (i >= ${local.size}) delete result.uncertain;
                  print(JSON.stringify(result));
                  break;
                }

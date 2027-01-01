@@ -14,11 +14,50 @@ import org.ezbook.server.constant.DataType
 import org.ezbook.server.constant.Setting
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
+import org.ezbook.server.rule.LocalRuleSpec
 import org.ezbook.server.testing.CoreTestBase
 import org.junit.Assert.*
 import org.junit.Test
 
 class RuleGeneratorTest : CoreTestBase() {
+    @Test fun ignoreWinsThenLocalActionsBeforeNewerCloudRules() = runBlocking<Unit> {
+        val pkg = "example.wallet"
+        suspend fun add(action: String, regex: String) {
+            val spec = LocalRuleSpec(action = action, regex = regex, money = "$1")
+            db.ruleDao().insert(RuleModel().apply {
+                app = pkg
+                creator = "user"
+                type = "NOTICE"
+                name = action
+                systemRuleName = "r_$action"
+                struct = LocalRuleCompiler.toStruct(spec, systemRuleName)
+                js = LocalRuleCompiler.compile(spec, systemRuleName)
+            })
+        }
+        add("ignore", "广告")
+        add("uncertain", """待核 (\d+)""")
+        add("record", """实付 (\d+)""")
+        db.ruleDao().insert(RuleModel().apply {
+            app = pkg
+            creator = "system"
+            type = "NOTICE"
+            name = "cloud"
+            systemRuleName = "cloud"
+            js = "var cloud = { get() { return { money: 9, uncertain: true }; } };"
+        })
+        val code = RuleGenerator.data(pkg, DataType.NOTICE)
+        JsExecutor().use { js ->
+            suspend fun hit(raw: String) = com.google.gson.JsonParser.parseString(js.run(code, raw)).asJsonObject
+            assertTrue(hit("广告 待核 20")["ignore"].asBoolean)
+            assertTrue(hit("待核 20")["uncertain"].asBoolean)
+            assertEquals("record", hit("实付 8")["ruleName"].asString)
+            val cloud = hit("其余付款")
+            assertEquals("cloud", cloud["ruleName"].asString)
+            assertFalse(cloud.has("uncertain"))
+        }
+    }
+
     @Test fun originalInputAndOutputContractForCloudRules() = runBlocking<Unit> {
         val common = "var common = {};"
         db.settingDao().set(Setting.JS_COMMON, common)

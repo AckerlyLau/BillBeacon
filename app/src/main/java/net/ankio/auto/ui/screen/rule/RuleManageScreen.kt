@@ -100,6 +100,7 @@ object RuleTags {
     const val ASSISTANT = "rule:assistant"
     const val WRITE = "rule:local:write"
     fun ignore(id: Int) = "rule:ignore:$id"
+    fun uncertain(id: Int) = "rule:uncertain:$id"
     const val CONSOLIDATE = "rule:cat:consolidate"
     const val ADD = "rule:add"
     const val BATCH = "rule:batch"
@@ -253,8 +254,8 @@ private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, 
     val d = AnkioTheme.design
     val source = sourceLabel(rule.type)
     val subtitle = if (app.isNullOrEmpty()) source else "$source · $app"
-    val ignore = remember(rule.creator, rule.struct) { LocalRuleCompiler.isIgnore(rule) }
-    val hint = if (ignore) null else ruleDescriptionRes(rule)
+    val action = remember(rule.creator, rule.struct) { LocalRuleCompiler.actionOf(rule) }
+    val hint = if (action == "record") ruleDescriptionRes(rule) else null
     var expanded by remember(rule.id) { mutableStateOf(false) }
     DesignCard {
         @Suppress("UNUSED_VARIABLE") val version = vm.version
@@ -273,8 +274,10 @@ private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ThemeText(rule.name, d.type.rowTitle, d.colors.text)
-                        if (ignore) {
-                            StatusTag(stringResource(R.string.skill_ignore_badge), d.colors.accent, d.colors.accentSoft,
+                        when (action) {
+                            "uncertain" -> StatusTag(stringResource(R.string.rule_action_uncertain), d.colors.warm,
+                                d.colors.warmSoft, Modifier.testTag(RuleTags.uncertain(rule.id)))
+                            "ignore" -> StatusTag(stringResource(R.string.skill_ignore_badge), d.colors.accent, d.colors.accentSoft,
                                 Modifier.testTag(RuleTags.ignore(rule.id)))
                         }
                     }
@@ -300,7 +303,7 @@ private fun DataRuleCard(vm: DataRulesViewModel, rule: RuleModel, app: String?, 
         ) {
             RuleSwitch(R.string.rule_switch_enable, stringResource(R.string.recognition_rules_enable, rule.name),
                 RuleTags.enable(rule.id), rule.enabled) { vm.setEnabled(rule, it) }
-            if (!ignore) RuleSwitch(R.string.rule_switch_auto, stringResource(R.string.recognition_rules_auto, rule.name),
+            if (action == "record") RuleSwitch(R.string.rule_switch_auto, stringResource(R.string.recognition_rules_auto, rule.name),
                 RuleTags.auto(rule.id), rule.autoRecord) { vm.setAutoRecord(rule, it) }
         }
     }

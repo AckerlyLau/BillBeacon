@@ -162,10 +162,13 @@ class BillService(
             billInfo.rawAccountNameFrom = billInfo.accountNameFrom
             billInfo.rawAccountNameTo = billInfo.accountNameTo
             // 设置资产映射
-            AssetsMap(db).setAssetsMap(billInfo, createPlaceholders = !analysisParams.fromAppData)
+            AssetsMap(db).setAssetsMap(
+                billInfo, useAi = !billInfo.isUncertain(), createPlaceholders = !analysisParams.fromAppData,
+            )
             // 先根据已有的信息进行分类
             categorize(billInfo, dataType)
-            if (billInfo.remark.isEmpty()) {
+            val needsTemplate = billInfo.remark.isEmpty()
+            if (needsTemplate) {
                 billInfo.remark = BillMerger.getRemark(billInfo, context)
             }
             if (analysisParams.fromAppData) {
@@ -179,12 +182,28 @@ class BillService(
             }
             val result = manager.save(billInfo, source) { parent ->
                 // 合并后的商户、渠道和识别规则名均可能改变分类。展示名在分类之后才替换。
-                if (!categorize(parent, dataType)) parent.remark = BillMerger.getRemark(parent, context)
+                val explicitRemark = parent.appDataId == source.id && !needsTemplate
+                if (!categorize(parent, dataType) && !explicitRemark) {
+                    parent.remark = BillMerger.getRemark(parent, context)
+                }
             }
-            BillPanelDispatcher.enqueue(result)
+            // 落库后再查已到达的一木镜像。未命中或不可用时仍照常分发浮窗。
+            val parent = result.parentInfoModel ?: result.billInfoModel
+            val resolved = parent.isUncertain() && runCatchingExceptCancel {
+                reconcileUncertain?.invoke(parent.id) == true
+            }.onFailure {
+                ServerLog.w("Uncertain bill reconciliation failed: ${it.javaClass.simpleName}")
+            }.getOrDefault(false)
+            if (!resolved) BillPanelDispatcher.enqueue(result)
             BillExportSignal.notifyCommitted()
             ServerLog.d("Analysis done: ${System.currentTimeMillis() - start}ms")
-            ResultModel.ok(result)
+            if (resolved) {
+                val bills = db.billInfoDao()
+                ResultModel.ok(BillResultModel(
+                    bills.queryId(result.billInfoModel.id) ?: result.billInfoModel,
+                    result.parentInfoModel?.let { bills.queryId(it.id) ?: it },
+                ))
+            } else ResultModel.ok(result)
         }
 
     /**
@@ -356,11 +375,15 @@ class BillService(
             val rawRuleName = json.safeGetString("ruleName")
             ruleName = formatRuleName(rawRuleName, dataType)
             
+            if (creator == "user" && json.safeGetBoolean("uncertain")) {
+                setFlag(BillInfoModel.FLAG_UNCERTAIN, true)
+                auto = false
+            }
             cateName = json.safeGetString("cateName")
             // 这个地方不要带上bookName，因为这里的数据来源是JS生成的，Js里面不会输出bookName和cateName，但是AI会携带cateName
             if (!this.generateByAi()) {
                 val rule = db.ruleDao().query(dataType.name, app, rawRuleName, creator)
-                auto = rule?.autoRecord ?: false
+                auto = !isUncertain() && rule?.autoRecord == true
                 ServerLog.d("Rule matched: auto=$auto")
             }
         }
@@ -368,6 +391,13 @@ class BillService(
 
     /** 返回分类规则是否明确提供了备注，合并时据此决定是否重新套用备注模板。 */
     private suspend fun categorize(bill: BillInfoModel, dataType: DataType): Boolean {
+        if (bill.isUncertain()) {
+            bill.auto = false
+            bill.bookName = resolveBookByNameOrDefault("", db).name
+            bill.cateName = "其他"
+            bill.recordDecision(CategoryTrace(method = "uncertain", rule = bill.ruleName, result = bill.cateName))
+            return false
+        }
         if (bill.type == BillType.Transfer) {
             bill.cateName = ""
             bill.bookName = resolveBookByNameOrDefault(bill.bookName, db).name
@@ -402,6 +432,10 @@ class BillService(
         const val CODE_RULE_DISABLED = 211
 
         private val hash = MD5HashTable(300_000)
+
+        /** 由宿主按当前记账应用和端点启用，仅检查新捕获的存疑父单。 */
+        @Volatile
+        var reconcileUncertain: (suspend (Long) -> Boolean)? = null
 
         /** 宿主入口保留在门面上，队列生命周期独立于单次识账。 */
         var inProcessIntentHandler: ((BillInfoIntent) -> Boolean)?

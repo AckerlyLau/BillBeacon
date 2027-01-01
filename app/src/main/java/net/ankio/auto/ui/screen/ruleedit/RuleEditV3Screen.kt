@@ -16,24 +16,41 @@
 package net.ankio.auto.ui.screen.ruleedit
 
 import android.webkit.WebView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.google.gson.Gson
 import net.ankio.auto.R
+import net.ankio.auto.ui.screen.billeditor.billTypeLabel
 import net.ankio.auto.ui.screen.common.BackTopBar
+import net.ankio.auto.ui.screen.common.Segmented
 import net.ankio.auto.ui.screen.common.ThemedWebView
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeIcon
 import net.ankio.theme.compat.ThemeIconButton
 import net.ankio.theme.compat.ThemeLinearProgressIndicator
+import net.ankio.theme.compat.ThemeText
+import org.ezbook.server.constant.BillType
+import org.ezbook.server.rule.LocalRuleCompiler
 
 const val RULE_EDITOR_URL = "file:///android_asset/rule/index.html"
 
-object RuleEditTags { const val RUN = "ruleedit:run"; const val SAVE = "ruleedit:save"; const val AI = "ruleedit:ai"; const val BUSY = "ruleedit:busy" }
+object RuleEditTags {
+    const val RUN = "ruleedit:run"
+    const val SAVE = "ruleedit:save"
+    const val AI = "ruleedit:ai"
+    const val BUSY = "ruleedit:busy"
+    const val MANUAL = "ruleedit:manual"
+    fun action(value: String) = "ruleedit:action:$value"
+}
 
 enum class RuleEditAction { RUN, SAVE, AI }
 
@@ -52,7 +69,7 @@ fun RuleEditV3Screen(
     val c = AnkioTheme.colorScheme
     val enabled = vm.busy == null
     Column(Modifier.fillMaxSize()) {
-        BackTopBar(stringResource(if (vm.ignore) R.string.skill_ignore_badge else R.string.title_rule_edit), onBack) {
+        BackTopBar(stringResource(R.string.title_rule_edit), onBack) {
             ThemeIconButton(onClick = { onAction(RuleEditAction.RUN) }, modifier = Modifier.testTag(RuleEditTags.RUN), enabled = enabled) {
                 ThemeIcon(R.drawable.play_arrow, stringResource(R.string.action_run), tint = c.onSurface)
             }
@@ -63,9 +80,29 @@ fun RuleEditV3Screen(
                 ThemeIcon(R.drawable.ic_ai, stringResource(R.string.ai_assist), tint = c.onSurface)
             }
         }
+        val d = AnkioTheme.design
+        Column(Modifier.padding(horizontal = d.dimens.pageMargin, vertical = 8.dp)) {
+            Segmented(LocalRuleCompiler.actions, vm.action, vm::selectAction, label = {
+                stringResource(when (it) {
+                    "uncertain" -> R.string.rule_action_uncertain
+                    "ignore" -> R.string.rule_action_ignore
+                    else -> R.string.rule_action_record
+                })
+            }, tag = RuleEditTags::action)
+            if (vm.action == "uncertain") {
+                ThemeText(stringResource(R.string.rule_uncertain_manual), d.type.rowSub, d.colors.warm,
+                    Modifier.testTag(RuleEditTags.MANUAL).fillMaxWidth().padding(top = 8.dp)
+                        .background(d.colors.warmSoft, RoundedCornerShape(14.dp)).padding(12.dp))
+            }
+        }
         if (!enabled) ThemeLinearProgressIndicator(modifier = Modifier.fillMaxWidth().testTag(RuleEditTags.BUSY))
         if (showWeb) {
-            ThemedWebView(RULE_EDITOR_URL, onReady = { wv -> vm.onWebReady { js -> wv.evaluateJavascript(js, null) } },
+            ThemedWebView(RULE_EDITOR_URL, onReady = { wv ->
+                // 助手可写入退款等细分类型，重新打开时保留真实方向。
+                val types = BillType.entries.associate { it.name to wv.context.getString(billTypeLabel(it)) }
+                wv.evaluateJavascript("webviewCallback.setBillTypes(${Gson().toJson(types)})", null)
+                vm.onWebReady { js -> wv.evaluateJavascript(js, null) }
+            },
                 modifier = Modifier.fillMaxSize(), configure = configureWeb, onRelease = vm::onWebReleased)
         }
     }

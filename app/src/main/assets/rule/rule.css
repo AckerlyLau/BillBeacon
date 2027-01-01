@@ -102,7 +102,7 @@ h3, h4 {
 
 h3 {
     font-size: 120%;
-    color: #444
+    color: var(--color-text, #444)
 }
 
 h4 {
@@ -682,6 +682,10 @@ span.CodeMirror-selectedtext {
     background: 0 0
 }
 
+.cm-s-default span:is(.cm-a, .cm-b, .cm-g1, .cm-g2, .cm-g3, .cm-g4, .cm-g5) {
+    color: #172038;
+}
+
 .cm-s-default span.cm-a {
     background: #aad1f7
 }
@@ -775,8 +779,8 @@ span.CodeMirror-selectedtext {
 }
 
 .cm-s-default .highlight-blue {
-    background-color: #3498db;
-    color: #fff
+    background-color: var(--color-primary, #246595);
+    color: var(--color-on-primary, #fff)
 }
 
 .cm-s-default .highlight-red {

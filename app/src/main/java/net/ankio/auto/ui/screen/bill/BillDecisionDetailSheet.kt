@@ -177,12 +177,13 @@ private fun CategoryDecision(trace: CategoryTrace?) {
         "mapping" -> R.string.decision_mapping
         "ai" -> if (arbitration) R.string.decision_arbitration else R.string.decision_ai
         "manual" -> R.string.decision_manual
+        "uncertain" -> R.string.uncertain_bill_decision
         "fallback" -> R.string.decision_fallback
         else -> R.string.decision_unknown
     }
     ThemeText(stringResource(label), d.type.rowTitle, d.colors.accent, Modifier.testTag("buffer:detail:method"))
     if (trace == null) return
-    if (trace.rule.isNotBlank()) {
+    if (trace.method != "uncertain" && trace.rule.isNotBlank()) {
         val conditions = trace.rule.replace(" && ", " ${stringResource(R.string.and)} ")
             .replace(" || ", " ${stringResource(R.string.or)} ")
         ThemeText(conditions, d.type.body.copy(lineBreak = LineBreak.Heading), d.colors.text)

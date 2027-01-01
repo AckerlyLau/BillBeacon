@@ -4,6 +4,7 @@
  */
 package net.ankio.auto.service.overlay
 
+import android.os.CountDownTimer
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -25,6 +26,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,11 +71,169 @@ class BillWindowSnapshotTest : AppServerTestBase() {
 
     private fun finished() = await { !ReflectionHelpers.getField<Boolean>(manager, "processing") }
 
+    private val tip: FloatingTip
+        get() = ReflectionHelpers.getField<Lazy<FloatingTip>>(manager, "floatingTip\$delegate").value
+
+    private fun showUncertain(seconds: Int = 0) {
+        PrefManager.manualSync = true
+        PrefManager.showSuccessPopup = false
+        PrefManager.floatTimeoutOff = seconds
+        parent.setFlag(BillInfoModel.FLAG_UNCERTAIN, true)
+        drive { BillAPI.put(parent) }
+        manager.handleBillIntent(BillInfoIntent(parent, "JsAPI"))
+    }
+
+    private fun resolve(auto: Boolean): BillInfoIntent {
+        val confirmed = parent.copy(flag = 0, auto = auto, shopName = "咖啡馆", cateName = "餐饮", remark = "confirmed")
+        val source = child.copy(flag = BillInfoModel.FLAG_UNCERTAIN)
+        drive {
+            BillAPI.put(confirmed)
+            db.billInfoDao().update(source)
+        }
+        return BillInfoIntent(source, "JsAPI", confirmed, resolvedUncertain = true)
+    }
+
+    private fun assertAutoSaved() {
+        drive {
+            withTimeout(5000) {
+                while (BillAPI.get(parent.id)?.state != BillState.Edited) delay(10)
+            }
+        }
+        finished()
+        val saved = drive { BillAPI.get(parent.id)!! }
+        assertTrue(saved.auto)
+        assertFalse(saved.isUncertain())
+        assertEquals("confirmed", saved.remark)
+        assertEquals(listOf(child.id), drive { BillAPI.getBillByGroup(parent.id) }.map { it.id })
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "displayed"))
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "resolutionWatcher"))
+    }
+
     private fun requestDeletion(): SheetButton {
         manager.handleBillIntent(BillInfoIntent(parent.copy(remark = "outdated"), "JsAPI"))
         await { ReflectionHelpers.getField<Any?>(manager, "deleteDialog") != null }
         val dialog = ReflectionHelpers.getField<BottomSheetDialogBuilder>(manager, "deleteDialog")
         return ReflectionHelpers.callInstanceMethod(dialog, "getPositive")
+    }
+
+    @Test fun uncertainBillSurvivesAutoRecordAndInstantTimeoutEvenWithAStaleAutoFlag() {
+        PrefManager.floatTimeoutAction = "AUTO_ACCOUNT"
+        PrefManager.manualSync = true
+        parent.setFlag(BillInfoModel.FLAG_UNCERTAIN, true)
+        parent.auto = true
+        drive { BillAPI.put(parent) }
+        manager.handleBillIntent(BillInfoIntent(parent, "JsAPI"))
+        finished()
+        assertEquals(parent, drive { BillAPI.get(parent.id) })
+    }
+
+    @Test fun resolutionAfterTimeoutSavesTheLatestAutomaticDraft() {
+        showUncertain()
+        finished()
+        assertEquals(parent, drive { BillAPI.get(parent.id) })
+        val event = resolve(auto = true)
+        manager.handleBillIntent(event.copy(parent = event.parent!!.copy(remark = "stale")))
+        manager.handleBillIntent(event)
+        assertAutoSaved()
+    }
+
+    @Test fun resolutionAfterTimeoutShowsManualDraftOnce() {
+        showUncertain()
+        finished()
+        PrefManager.floatTimeoutOff = 30
+        val event = resolve(auto = false)
+        manager.handleBillIntent(event)
+        await { tip.isVisible() }
+        val state = ReflectionHelpers.getField<FloatTipState>(tip, "state")
+        assertFalse(state.model.uncertain)
+        assertEquals("confirmed", state.model.remark)
+        manager.handleBillIntent(event)
+        assertSame(state, ReflectionHelpers.getField<FloatTipState>(tip, "state"))
+        assertEquals(event.parent, drive { BillAPI.get(parent.id) })
+    }
+
+    @Test fun resolutionDuringTipSavesImmediatelyAndOldNoAccountTimerCannotDelete() {
+        PrefManager.confirmDeleteBill = false
+        PrefManager.keepAliveOverlay = true
+        showUncertain(seconds = 30)
+        await { tip.isVisible() }
+        val timer = ReflectionHelpers.getField<CountDownTimer>(tip, "countDownTimer")
+        val event = resolve(auto = true)
+        manager.handleBillIntent(event.copy(parent = event.parent!!.copy(remark = "stale")))
+        assertFalse(tip.isVisible())
+        timer.onFinish()
+        assertAutoSaved()
+    }
+
+    @Test fun manualResolutionDuringTipRestartsTimerAndRespectsTheStoredAutoSwitch() {
+        PrefManager.confirmDeleteBill = false
+        showUncertain(seconds = 30)
+        await { tip.isVisible() }
+        val timer = ReflectionHelpers.getField<CountDownTimer>(tip, "countDownTimer")
+        val event = resolve(auto = false)
+        manager.handleBillIntent(event.copy(parent = event.parent!!.copy(auto = true)))
+        await { tip.isVisible() && !ReflectionHelpers.getField<FloatTipState>(tip, "state").model.uncertain }
+        timer.onFinish()
+        assertTrue(tip.isVisible())
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "resolutionWatcher"))
+        assertEquals(event.parent, drive { BillAPI.get(parent.id) })
+    }
+
+    @Test fun resolutionQueuedBehindAnEditorUsesTheMergedParent() {
+        PrefManager.floatTimeoutAction = "POP_EDIT_WINDOW"
+        val first = BillInfoModel(money = 2.0, flag = BillInfoModel.FLAG_UNCERTAIN)
+        first.id = drive { BillAPI.put(first) }
+        manager.handleBillIntent(BillInfoIntent(first, "JsAPI"))
+        await { ReflectionHelpers.getField<Any?>(manager, "currentDialog") != null }
+        val dialog = ReflectionHelpers.getField<BillEditorDialog>(manager, "currentDialog")
+        showUncertain()
+        manager.handleBillIntent(resolve(auto = true))
+        dialog.cancel()
+        assertAutoSaved()
+        assertEquals(first, drive { BillAPI.get(first.id) })
+    }
+
+    @Test fun queuedUncertainIntentCannotDeleteAConfirmationThatCommittedBeforeDequeue() {
+        PrefManager.manualSync = true
+        PrefManager.showSuccessPopup = false
+        PrefManager.confirmDeleteBill = false
+        val old = BillInfoIntent(parent.copy(flag = BillInfoModel.FLAG_UNCERTAIN), "JsAPI")
+        val event = resolve(auto = true)
+        // 合并事务已经完成，主线程先收到旧通知。旧 NO_ACCOUNT 超时不能作用到新快照。
+        manager.handleBillIntent(old)
+        finished()
+        assertEquals(event.parent, drive { BillAPI.get(parent.id) })
+        manager.handleBillIntent(event)
+        assertAutoSaved()
+    }
+
+    @Test fun confirmedLocalSourceRefreshesTheOpenUncertainEditorInPlace() {
+        PrefManager.floatTimeoutAction = "POP_EDIT_WINDOW"
+        parent.setFlag(BillInfoModel.FLAG_UNCERTAIN, true)
+        drive { BillAPI.put(parent) }
+        manager.handleBillIntent(BillInfoIntent(parent, "JsAPI"))
+        await { ReflectionHelpers.getField<Any?>(manager, "currentDialog") != null }
+        val dialog = ReflectionHelpers.getField<BillEditorDialog>(manager, "currentDialog")
+        val event = resolve(auto = true)
+        val confirmed = requireNotNull(event.parent)
+        manager.handleBillIntent(event)
+        await { ReflectionHelpers.getField<BillInfoModel?>(dialog, "original") == confirmed }
+        assertEquals(dialog, ReflectionHelpers.getField<BillEditorDialog>(manager, "currentDialog"))
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "resolutionWatcher"))
+        assertEquals(confirmed, drive { BillAPI.get(parent.id) })
+    }
+
+    @Test fun uncertainEditorDismissesWhenAnIncomingMirrorResolvesTheParent() {
+        PrefManager.floatTimeoutAction = "POP_EDIT_WINDOW"
+        parent.setFlag(BillInfoModel.FLAG_UNCERTAIN, true)
+        drive { BillAPI.put(parent) }
+        manager.handleBillIntent(BillInfoIntent(parent, "JsAPI"))
+        await { ReflectionHelpers.getField<Any?>(manager, "currentDialog") != null }
+        val resolved = parent.copy(state = BillState.Synced, flag = 0)
+        drive { BillAPI.put(resolved) }
+        finished()
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "currentDialog"))
+        assertEquals(resolved, drive { BillAPI.get(parent.id) })
     }
 
     @Test fun refreshedRoomGroupDeletesOnlyWhenUnchanged() {

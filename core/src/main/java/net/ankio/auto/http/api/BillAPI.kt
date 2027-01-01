@@ -82,6 +82,15 @@ object BillAPI {
         val db = Db.get()
         val id = db.withTransaction {
             val bills = db.billInfoDao()
+            if (bill.state == BillState.Edited && bill.isUncertain()) {
+                // 用户确认前，迟到的确定来源可能已消解这张草稿，不能覆盖或二次提交。
+                if (bill.auto) return@withTransaction 0L
+                if (bill.id > 0) {
+                    val current = bills.queryId(bill.id) ?: return@withTransaction 0L
+                    if (current.state != BillState.Wait2Edit || !current.isUncertain()) return@withTransaction 0L
+                }
+                bill.setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
+            }
             val savedId = if (bill.id == 0L) bills.insert(bill)
             else if (bills.update(bill) == 1) bill.id else 0L
             if (savedId > 0) afterWrite(savedId)
@@ -138,6 +147,8 @@ object BillAPI {
     /** 查询出错要交给缓冲区保留上一份快照，不能当作本地原单已被删除。 */
     suspend fun bufferSource(id: Long): BillInfoModel? = dao.queryId(id)
 
+    fun observeSynced(id: Long) = dao.observeSynced(id)
+
     suspend fun setSyncError(id: Long, error: String) = coreCall(Unit) { dao.updateSyncError(id, error) }
 
     suspend fun listGrouped(
@@ -170,6 +181,12 @@ object BillAPI {
             // 轻量关联与整组同步由一木融合事务一起提交，宿主随后确认相同版本可幂等成功。
             if (next == BillState.Synced && current == expected.copy(state = next, syncError = "")) return@withTransaction true
             if (current != expected) return@withTransaction false
+            if (next == BillState.Edited && current.isUncertain()) {
+                // 缓冲区直接点「提交」与打开编辑器保存一样，都代表本人已确认。
+                current.setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
+                current.state = next
+                return@withTransaction bills.update(current) == 1
+            }
             bills.updateStatus(expected.id, next)
             true
         }

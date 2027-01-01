@@ -100,7 +100,7 @@ internal fun RecognitionRule.recognitionDescription(): String = buildString {
     if (creator == "user") {
         val spec = LocalRuleCompiler.fromRule(rule)
         append("\n${spec.action} · ${spec.regex}")
-        if (spec.action == "record") {
+        if (spec.action != "ignore") {
             append("\n${spec.billType} · ${spec.money}")
             for ((k, v) in spec.mappings()) if (v.isNotBlank()) append(" · $k=$v")
         }
@@ -129,9 +129,10 @@ internal fun ChangeRequest.recognitionChange(table: List<ManagedEntity>, approve
         input.fields("type", "id", "enabled", "autoRecord")
         val row = old ?: invalid("id")
         val previous = row.recognition
+        val auto = input.flag("autoRecord") ?: previous.autoRecord
         val changed = row.copy(
             enabled = input.flag("enabled") ?: row.enabled,
-            recognition = previous.copy(autoRecord = input.flag("autoRecord") ?: previous.autoRecord),
+            recognition = previous.copy(autoRecord = auto && LocalRuleCompiler.actionOf(row.recognitionModel()) == "record"),
         )
         if (row == changed) invalid("no_change")
         return build(row, changed)
@@ -160,8 +161,8 @@ internal fun ChangeRequest.recognitionChange(table: List<ManagedEntity>, approve
     if (spec.name.isBlank()) invalid("name")
     if (!packageName.matches(spec.app)) invalid("app")
     if (DataType.entries.none { it.name == spec.type }) invalid("type")
-    if (spec.action !in listOf("record", "ignore")) invalid("action")
-    if (spec.action == "record") {
+    if (spec.action !in LocalRuleCompiler.actions) invalid("action")
+    if (spec.action != "ignore") {
         if (spec.money.isBlank()) invalid("money")
         if (BillType.entries.none { it.name == spec.billType }) invalid("billType")
     }
@@ -174,7 +175,7 @@ internal fun ChangeRequest.recognitionChange(table: List<ManagedEntity>, approve
     } catch (_: IllegalArgumentException) {
         invalid("regex")
     }
-    if (spec.action == "record") {
+    if (spec.action != "ignore") {
         val groups = Regex(spec.regex).toPattern().matcher("").groupCount()
         for ((key, value) in spec.mappings() + ("money" to spec.money)) {
             // 编译器保留不存在的 $n 字面量，不能让金额归一化把它误当成整数 n。
@@ -185,7 +186,7 @@ internal fun ChangeRequest.recognitionChange(table: List<ManagedEntity>, approve
     return build(old, RecognitionRule(
         old?.id ?: -index.toLong(), spec.name,
         enabled = spec.enabled, js = code, element = LocalRuleCompiler.toStruct(spec, identifier),
-        recognition = RecognitionState(spec.app, spec.type, identifier, spec.autoRecord,
+        recognition = RecognitionState(spec.app, spec.type, identifier, spec.effectiveAutoRecord,
             approved?.recognition?.updateAt ?: System.currentTimeMillis()),
     ))
 }

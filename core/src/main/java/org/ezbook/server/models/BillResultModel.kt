@@ -20,4 +20,6 @@ import org.ezbook.server.db.model.BillInfoModel
 data class BillResultModel(
     val billInfoModel: BillInfoModel,
     val parentInfoModel: BillInfoModel? = null,
+    /** 本次合并将存疑父单转为确定单。子单本身无法区分两个来源的到达顺序。 */
+    val resolvedUncertain: Boolean = false,
 )

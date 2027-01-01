@@ -575,6 +575,23 @@ class BillBufferPageTest : AppServerTestBase() {
         assertEquals(R.id.billBufferPage, destination)
     }
 
+    @Test fun uncertainDraftIsMarkedUntilExplicitBufferConfirmation() {
+        PrefManager.bookApp = BuildConfig.APPLICATION_ID
+        val waiting = bill(BillState.Wait2Edit)
+        waiting.flag = BillInfoModel.FLAG_UNCERTAIN or BillInfoModel.FLAG_NOT_BUDGET
+        drive { BillAPI.put(waiting) }
+        open()
+        val key = "local:${waiting.id}"
+        await { visible("buffer:$key") }
+        detail("buffer:status:$key").assertTextEquals(app.getString(R.string.uncertain_bill))
+        assertEquals(waiting, drive { BillAPI.get(waiting.id) })
+        node("buffer:multi").performClick()
+        node("buffer:all").performClick()
+        node("buffer:recommend").performClick()
+        await { drive { BillAPI.get(waiting.id) }?.state == BillState.Synced }
+        assertEquals(BillInfoModel.FLAG_NOT_BUDGET, drive { BillAPI.get(waiting.id) }!!.flag)
+    }
+
     @Test fun selectedLocalRowsCanBeSubmittedAndCommittedRowsAreSkipped() {
         PrefManager.bookApp = BuildConfig.APPLICATION_ID
         val waiting = bill(BillState.Wait2Edit, time = now + 1000)

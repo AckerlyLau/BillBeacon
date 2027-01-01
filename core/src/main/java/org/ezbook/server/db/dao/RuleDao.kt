@@ -21,6 +21,11 @@ import androidx.room.Query
 import androidx.room.Update
 import org.ezbook.server.db.model.RuleModel
 
+// 全局自动记账开关和单条切换都不能放行存疑、忽略规则。兼容无表单的旧规则。
+private const val AUTO_RECORD = """CASE WHEN creator = 'user'
+    AND json_extract(CASE WHEN json_valid(struct) THEN struct END, '$.action') IN ('uncertain','ignore')
+    THEN 0 ELSE :autoRecord END"""
+
 /** 云规则重排和保留开关只需读取这些字段，事务内无需再读全部脚本。 */
 data class SystemRuleSlot(
     val id: Int, val systemRuleName: String, val name: String, val app: String, val type: String, val enabled: Boolean,
@@ -98,10 +103,9 @@ interface RuleDao {
     suspend fun update(rule: RuleModel): Int
 
     // 助手切换识别开关时不重写云脚本、历史表单和版本信息。
-    @Query("UPDATE RuleModel SET enabled=:enabled, autoRecord=:autoRecord WHERE id=:id")
+    @Query("UPDATE RuleModel SET enabled=:enabled, autoRecord=$AUTO_RECORD WHERE id=:id")
     suspend fun updateFlags(id: Int, enabled: Boolean, autoRecord: Boolean): Int
 
-    // 批量更新所有规则的自动记账标记（全局开关切换时使用）
     @Query("""
         UPDATE RuleModel SET enabled=0 WHERE id=(
             SELECT id FROM RuleModel WHERE app=:app AND name=:name AND (:type='' OR type=:type)
@@ -110,7 +114,7 @@ interface RuleDao {
     """)
     suspend fun disableExact(app: String, name: String, type: String): Int
 
-    @Query("UPDATE RuleModel SET autoRecord = :autoRecord")
+    @Query("UPDATE RuleModel SET autoRecord = $AUTO_RECORD")
     suspend fun updateAllAutoRecord(autoRecord: Boolean)
 
     @Query("DELETE FROM RuleModel WHERE id = :id")

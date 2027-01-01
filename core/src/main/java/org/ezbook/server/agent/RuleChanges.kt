@@ -175,6 +175,7 @@ data class ChangeSample(val time: Long, val label: String, val before: String, v
 data class RecognitionPreview(
     val targetMatched: Boolean?, val ignored: Boolean, val extracted: Map<String, String>,
     val tested: Int, val hits: Int, val possibleFalsePositives: Int, val examples: List<String>,
+    val uncertain: Boolean = false,
 )
 data class ChangeImpact(
     val hits: Int, val changed: Int, val samples: List<ChangeSample>, val categoryChanges: Int,

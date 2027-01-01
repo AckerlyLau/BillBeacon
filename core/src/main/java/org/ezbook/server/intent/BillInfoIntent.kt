@@ -23,6 +23,7 @@ data class BillInfoIntent(
     val billInfoModel: BillInfoModel,
     val from: String,
     val parent: BillInfoModel? = null,
+    val resolvedUncertain: Boolean = false,
 ) : BaseIntent(IntentType.FloatingIntent) {
 
     companion object {
@@ -58,7 +59,7 @@ data class BillInfoIntent(
                 null
             }
 
-            return BillInfoIntent(billInfo, from, parent)
+            return BillInfoIntent(billInfo, from, parent, intent.getBooleanExtra("resolvedUncertain", false))
         }
     }
 
@@ -67,6 +68,8 @@ data class BillInfoIntent(
         val intent = super.toIntent()
         intent.putExtra("billInfo", Gson().toJson(billInfoModel))
         intent.putExtra("id", billInfoModel.id)
+        intent.putExtra("from", from)
+        intent.putExtra("resolvedUncertain", resolvedUncertain)
         if (parent != null) {
             intent.putExtra("parent", Gson().toJson(parent))
         }

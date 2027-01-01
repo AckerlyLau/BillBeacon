@@ -51,21 +51,25 @@ object SimilarBillMatcher {
         return 2.0 * x.intersect(y).size / (x.size + y.size)
     }
 
-    private fun CategorySample.parts(extra: List<String> = emptyList()) = (listOf(merchant, item, remark, location) + extra)
-        .map(String::trim).filter(String::isNotEmpty).distinct()
+    // 同一地点可能有多家商户。地点只用于展示和去重，不参与任一侧的相似度计算。
+    private fun CategorySample.matchKeys(extra: List<String> = emptyList()) =
+        (listOf(merchant, item, remark) + extra).filter(String::isNotBlank)
+            .map(::key).filter { it.length >= 2 }.distinct()
+
+    private fun CategorySample.displayFields(extra: List<String> = emptyList()) =
+        (listOf(merchant, item, remark, location) + extra).map(String::trim).filter(String::isNotEmpty).distinct()
 
     private fun CategorySample.moment() = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
 
     internal fun top(
         current: CategorySample, rows: List<CategorySample>, extra: List<String> = emptyList(), safe: (String) -> String,
     ): List<SimilarBill> {
-        val terms = current.parts(extra).map(::key).filter { it.length >= 2 }.distinct()
+        val terms = current.matchKeys(extra)
         if (terms.isEmpty()) return emptyList()
         val minute = current.moment().toLocalTime().toSecondOfDay() / 60
         return rows.asSequence().mapNotNull { row ->
             if (row.category.isUnclassified() || !row.money.isFinite()) return@mapNotNull null
-            val fields = row.parts().map(::key)
-            val match = fields.maxOfOrNull { b -> terms.maxOf { a -> compareKeys(a, b) } } ?: 0.0
+            val match = row.matchKeys().maxOfOrNull { b -> terms.maxOf { a -> compareKeys(a, b) } } ?: 0.0
             if (match < 0.65) return@mapNotNull null
             val distance = abs(minute - row.moment().toLocalTime().toSecondOfDay() / 60)
             val minutes = minOf(distance, 1440 - distance)
@@ -75,16 +79,16 @@ object SimilarBillMatcher {
                 0.08 / (1 + ageDays / 30) + 0.06 * amount
             Triple(score, row, match)
         }.sortedByDescending { it.first }
-            .distinctBy { (_, row) -> listOf(row.time, row.money, row.book, row.category, row.parts()) }
+            .distinctBy { (_, row) -> listOf(row.time, row.money, row.book, row.category, row.displayFields()) }
             .take(10).map { (_, row, match) ->
-                val fields = row.parts()
+                val fields = row.displayFields()
                 SimilarBill(dateTime.format(row.moment()), row.money, safe(row.book),
                     fields.joinToString(" · ", transform = safe), safe(row.channel), safe(row.category), match)
             }.toList()
     }
 
     internal fun details(row: CategorySample, extra: List<String>, safe: (String) -> String) = listOf(
-        dateTime.format(row.moment()), row.money, safe(row.book), row.parts(extra).joinToString(" · ", transform = safe),
+        dateTime.format(row.moment()), row.money, safe(row.book), row.displayFields(extra).joinToString(" · ", transform = safe),
         safe(row.channel),
     ).joinToString(" | ")
 }

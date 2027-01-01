@@ -217,6 +217,7 @@ object AppAdapterManager {
                         }
                     }
                     if (it.success) {
+                        billInfoModel.setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
                         billInfoModel.state = BillState.Synced
                         billInfoModel.syncError = ""
                     }
@@ -245,6 +246,8 @@ object AppAdapterManager {
                     if (current != source || current.groupId != -1L) return@withLock staleBill()
                     if (current.state == BillState.Wait2Edit) {
                         if (!BillAPI.queueForSync(source)) return@withLock staleBill()
+                        source.setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
+                        billInfoModel.flag = source.flag
                         source.state = BillState.Edited
                         billInfoModel.state = BillState.Edited
                     }

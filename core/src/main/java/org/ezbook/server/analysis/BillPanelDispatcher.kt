@@ -42,7 +42,7 @@ internal object BillPanelDispatcher {
     private val queue = Channel<BillInfoIntent>(Channel.UNLIMITED)
 
     fun enqueue(result: BillResultModel) {
-        queue.trySend(BillInfoIntent(result.billInfoModel, "JsAPI", result.parentInfoModel))
+        queue.trySend(BillInfoIntent(result.billInfoModel, "JsAPI", result.parentInfoModel, result.resolvedUncertain))
     }
 
     init {

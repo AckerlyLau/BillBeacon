@@ -268,7 +268,7 @@ object BillTool {
         bill: BillInfoModel, refundMatchId: Long, selectionFingerprint: String, reuseSelectedRefund: Boolean,
         onResult: (SaveResult) -> Unit, onComplete: (() -> Unit)?, automatic: Boolean,
     ) {
-        if (bill.id < 0) {
+        if (bill.id < 0 || (automatic && bill.isUncertain())) {
             try { onResult(SaveResult.Changed) } finally { onComplete?.invoke() }
             return
         }
@@ -317,6 +317,7 @@ object BillTool {
                 }
                 outcome = SaveResult.Saved
                 bill.id = savedId
+                bill.setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
                 messageId = if (bill.isChild()) R.string.auto_success else R.string.pending_sync_saved
                 // 若未开启手动同步，则根据延迟同步阈值决定同步策略
                 if (!PrefManager.manualSync && !bill.isChild()) {
@@ -355,6 +356,7 @@ object BillTool {
                             SaveResult.Saved -> {
                                 original.id = bill.id
                                 original.auto = bill.auto
+                                original.flag = bill.flag
                                 original.state = bill.state
                                 original.syncError = bill.syncError
                                 when {

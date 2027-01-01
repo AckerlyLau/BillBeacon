@@ -40,7 +40,8 @@ object BillMerger {
     /**
      * 合并账单数据
      *
-     * 职责：仅合并账户、商户等基础数据
+     * 更新父单，返回应保留的子单。存疑父单被消解时，原始存疑来源留在子单，
+     * 以便查看原文或撤销合并，而不是让父子都指向同一条确定通知。
      * 不负责：分类决策、备注生成（这些由 BillService 统一处理）
      */
     suspend fun mergeBillData(sourceBill: BillInfoModel, targetBill: BillInfoModel) =
@@ -50,7 +51,18 @@ object BillMerger {
         sourceBill: BillInfoModel,
         targetBill: BillInfoModel,
         knownAssets: List<AssetsModel>
-    ) {
+    ): BillInfoModel {
+        if (targetBill.isUncertain() || sourceBill.isUncertain()) {
+            val child = if (targetBill.isUncertain() && !sourceBill.isUncertain() && !isUserLocked(targetBill)) {
+                val original = targetBill.copy(id = sourceBill.id, groupId = sourceBill.groupId, state = sourceBill.state)
+                targetBill.adoptConfirmed(sourceBill)
+                original
+            } else sourceBill
+            supplementAccounts(child, targetBill, knownAssets)
+            targetBill.channel = mergeStringField(targetBill.channel, child.channel)
+            if (targetBill.isUncertain()) targetBill.auto = false
+            return child
+        }
         if (targetBill.appDataId == 0L) targetBill.appDataId = sourceBill.appDataId
         if (isUserLocked(targetBill)) {
             // 父账单已被用户保存/已同步：不覆盖用户字段，仅补全空字段，渠道等元数据照常合并
@@ -68,6 +80,87 @@ object BillMerger {
         }
         mergeChannelInfo(sourceBill, targetBill)
         mergeFeeInfo(sourceBill, targetBill)
+        return sourceBill
+    }
+
+    /** 父单身份和分组不变。金额与币种、原始账户与映射账户必须取同一份快照。 */
+    private fun BillInfoModel.adoptConfirmed(source: BillInfoModel) {
+        type = source.type
+        money = source.money
+        currency = source.currency
+        fee = source.fee
+        time = source.time
+        shopName = source.shopName
+        shopItem = source.shopItem
+        cateName = source.cateName
+        bookName = source.bookName
+        remark = source.remark
+        tags = source.tags
+        extendData = source.extendData
+        accountNameFrom = source.accountNameFrom
+        accountNameTo = source.accountNameTo
+        rawAccountNameFrom = source.rawAccountNameFrom
+        rawAccountNameTo = source.rawAccountNameTo
+        app = source.app
+        appDataId = source.appDataId
+        channel = source.channel
+        ruleName = source.ruleName
+        categoryTrace = source.categoryTrace
+        syncError = source.syncError
+        auto = source.auto
+        flag = flag or source.flag
+        setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
+    }
+
+    /** 存疑来源只补账户证据。单边入账对应转入卡，不能拿转账另一侧的卡覆盖它。 */
+    private fun supplementAccounts(source: BillInfoModel, target: BillInfoModel, knownAssets: List<AssetsModel>) {
+        val locked = isUserLocked(target)
+        val singleTransfer = source.type == BillType.Transfer && source.isUncertain() &&
+            !target.isUncertain() && (target.type == BillType.Income || target.type == BillType.Expend)
+        fun supplement(to: Boolean, name: String, raw: String) {
+            if (name.isBlank() && raw.isBlank()) return
+            val current = if (to) target.accountNameTo else target.accountNameFrom
+            val currentRaw = if (to) target.rawAccountNameTo else target.rawAccountNameFrom
+            val hasCard = cardTail.containsMatchIn(current) || cardTail.containsMatchIn(currentRaw)
+            val addsCard = cardTail.containsMatchIn(name) || cardTail.containsMatchIn(raw)
+            // 确定单的展示名称已有尾号，也要保留存疑转账带来的原始卡号。
+            val fillsRaw = singleTransfer && cardTail.containsMatchIn(raw) && !cardTail.containsMatchIn(currentRaw)
+            if (current.isNotBlank() && (hasCard || !addsCard) && !fillsRaw) return
+            val display = if ((locked || hasCard) && current.isNotBlank()) current else selectBetterAccount(name, current, knownAssets)
+            // 已有资产名或用户选择优先；即使展示名称不含尾号，也保留下一次去重所需的卡号。
+            val evidence = when {
+                cardTail.containsMatchIn(currentRaw) -> currentRaw
+                cardTail.containsMatchIn(raw) -> raw
+                cardTail.containsMatchIn(name) -> name
+                else -> currentRaw.ifBlank { raw }
+            }
+            if (to) {
+                target.accountNameTo = display
+                target.rawAccountNameTo = evidence
+            } else {
+                target.accountNameFrom = display
+                target.rawAccountNameFrom = evidence
+            }
+        }
+
+        fun BillInfoModel.twoSides() = type == BillType.Transfer || type == BillType.ExpendRepayment
+        fun BillInfoModel.income() = type == BillType.Income || type == BillType.IncomeRefund
+        val singleTo = !target.twoSides() && target.accountNameFrom.isBlank() && target.accountNameTo.isNotBlank()
+        when {
+            !source.twoSides() -> supplement(
+                singleTo || target.twoSides() && source.income(),
+                source.accountNameFrom.ifBlank { source.accountNameTo },
+                source.rawAccountNameFrom.ifBlank { source.rawAccountNameTo },
+            )
+            target.twoSides() -> {
+                supplement(false, source.accountNameFrom, source.rawAccountNameFrom)
+                supplement(true, source.accountNameTo, source.rawAccountNameTo)
+            }
+            else -> {
+                val (name, raw) = source.transferAccountFor(target.type)
+                supplement(singleTo, name, raw)
+            }
+        }
     }
 
     /** Edited 也是自动提交队列。只有人工确认过的草稿和已入账历史需要保护。 */

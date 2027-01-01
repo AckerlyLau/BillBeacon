@@ -298,7 +298,7 @@ class DryRunEvaluator(
             "#${recent[i].id} ${privacy.captureText(inputs[i + start].last(), 96)}"
         }
         val preview = RecognitionPreview(target?.let { first != null }, ignore, extracted,
-            recent.size, hits.size, risks.size, examples)
+            recent.size, hits.size, risks.size, examples, uncertain = spec.action == "uncertain")
         return ChangeImpact(hits.size, 0, emptyList(), 0, preview)
     }
 

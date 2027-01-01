@@ -86,6 +86,7 @@ internal class CaptureReads(private val db: AppDatabase, private val privacy: Ag
 
     private fun BillInfoModel.summary() = obj(
         "localBillId" to id, "appDataId" to appDataId.takeIf { it > 0 }, "state" to state.name,
+        "uncertain" to isUncertain().takeIf { it },
         "time" to time, "amount" to money, "currency" to currency, "type" to type.name,
         "book" to bookName, "category" to cateName, "account" to accountNameFrom, "toAccount" to accountNameTo,
         "shopName" to shopName, "shopItem" to shopItem, "remark" to remark, "syncError" to syncError,

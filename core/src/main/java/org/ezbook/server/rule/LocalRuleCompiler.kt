@@ -17,6 +17,7 @@ package org.ezbook.server.rule
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.RuleModel
 
 /** type 是采集来源，billType 是命中后生成的账单类型。 */
@@ -38,10 +39,13 @@ data class LocalRuleSpec(
     val currency: String = "",
     val time: String = "",
     val testData: String = "",
-)
+) {
+    val effectiveAutoRecord get() = action == "record" && autoRecord
+}
 
 /** 手工表单和助手只提供数据。正则、字段值均作为字符串字面量，执行体由这里唯一生成。 */
 object LocalRuleCompiler {
+    val actions = listOf("record", "uncertain", "ignore")
     private val gson = Gson()
     private val identifier = Regex("""[\p{L}_$][\p{L}\p{Nd}_$]*""")
     private val keywords = ("await break case catch class const continue debugger default delete do else enum " +
@@ -53,24 +57,32 @@ object LocalRuleCompiler {
 
     private fun form(rule: RuleModel) = runCatching { gson.fromJson(rule.struct, JsonObject::class.java) }.getOrNull()
 
-    fun isIgnore(rule: RuleModel): Boolean =
-        rule.creator == "user" && form(rule)?.text("action") == "ignore"
+    /** 旧表单未声明动作时按记账处理；云规则没有本地动作。 */
+    fun actionOf(rule: RuleModel): String =
+        if (rule.creator == "user") form(rule)?.text("action")?.takeIf { it in actions } ?: "record" else "record"
+
+    fun isIgnore(rule: RuleModel) = actionOf(rule) == "ignore"
+
+    fun isUncertain(rule: RuleModel) = actionOf(rule) == "uncertain"
 
     private fun JsonObject.text(key: String, default: String = "") =
         get(key)?.takeIf { it.isJsonPrimitive }?.asString ?: default
 
     fun fromForm(f: JsonObject) = LocalRuleSpec(
         name = f.text("name"), app = f.text("app"), type = f.text("rule_type", "NOTICE"),
-        action = f.text("action", "record"), regex = f.text("regex"), autoRecord = f.text("autoRecord").toBoolean(),
+        action = f.text("action", "record"), regex = f.text("regex"),
+        autoRecord = f.text("action", "record") == "record" && f.text("autoRecord").toBoolean(),
         billType = f.text("type", "Expend"), money = f.text("money"),
         shopName = f.text("shopName"), shopItem = f.text("shopItem"),
         accountNameFrom = f.text("accountNameFrom"), accountNameTo = f.text("accountNameTo"),
         fee = f.text("fee"), currency = f.text("currency"), time = f.text("time"), testData = f.text("testData"),
     )
 
-    fun fromRule(rule: RuleModel): LocalRuleSpec = fromForm(form(rule) ?: JsonObject()).copy(
-        name = rule.name, app = rule.app, type = rule.type, enabled = rule.enabled, autoRecord = rule.autoRecord,
-    )
+    fun fromRule(rule: RuleModel): LocalRuleSpec {
+        val spec = fromForm(form(rule) ?: JsonObject())
+        return spec.copy(name = rule.name, app = rule.app, type = rule.type, enabled = rule.enabled,
+            autoRecord = spec.action == "record" && rule.autoRecord)
+    }
 
     // 编辑器历史表单用 rule_type 表示采集来源，type 表示账单类型。开关值以 Room 列为准。
     fun toStruct(spec: LocalRuleSpec, systemRuleName: String): String = gson.toJson(mapOf(
@@ -79,7 +91,7 @@ object LocalRuleCompiler {
         "money" to spec.money, "shopName" to spec.shopName, "shopItem" to spec.shopItem,
         "accountNameFrom" to spec.accountNameFrom, "accountNameTo" to spec.accountNameTo,
         "fee" to spec.fee, "currency" to spec.currency, "time" to spec.time,
-        "testData" to spec.testData, "autoRecord" to spec.autoRecord.toString(),
+        "testData" to spec.testData, "autoRecord" to spec.effectiveAutoRecord.toString(),
     ))
 
     // 拦截无条件命中和嵌套无限重复；保留金额常用的可选小数组、非贪婪匹配。
@@ -105,7 +117,9 @@ object LocalRuleCompiler {
                 }
             };
         """.trimIndent()
-        require(spec.action == "record" && spec.money.isNotBlank())
+        val uncertain = spec.action == "uncertain"
+        require((spec.action == "record" || uncertain) && spec.money.isNotBlank())
+        if (uncertain) require(BillType.entries.any { it.name == spec.billType })
         return """
             let $systemRuleName = {
                 get(data) {
@@ -150,7 +164,7 @@ object LocalRuleCompiler {
                             fee: fee,
                             currency: currency,
                             timeText: time,
-                            channel: ${gson.toJson("${spec.app}:${spec.type}")}
+                            channel: ${gson.toJson("${spec.app}:${spec.type}")}${if (uncertain) ", uncertain: true" else ""}
                         };
                     }
                     return null;

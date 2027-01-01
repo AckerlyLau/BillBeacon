@@ -79,7 +79,8 @@ class RuleEditV3Page : ComposePage() {
                 if (e.error) ToastUtils.error(msg) else ToastUtils.info(msg)
             }
             is RuleEditEvent.Result -> BaseSheetDialog.create<BottomSheetDialogBuilder>(requireContext())
-                .setTitle(getString(R.string.js_execution_result)).setMessage(e.text)
+                .setTitle(getString(if (e.uncertain) R.string.rule_preview_uncertain else R.string.js_execution_result))
+                .setMessage(e.text)
                 .setPositiveButton(getString(R.string.ok)) { _, _ -> }.show()
             RuleEditEvent.Saved -> navigateUp()
         }

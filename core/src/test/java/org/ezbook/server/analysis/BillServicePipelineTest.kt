@@ -88,6 +88,52 @@ class BillServicePipelineTest : CoreTestBase() {
 
     private val now get() = System.currentTimeMillis()
 
+    @Test fun uncertainRuleCapturesDraftWithoutGuessingAndChecksTheMirrorAfterCommit() = runBlocking<Unit> {
+        set(Setting.AI_CATEGORY_RECOGNITION, "true")
+        db.bookNameDao().insertOrReplace(BookNameModel().apply { remoteId = "d"; name = "常用账本" })
+        val bank = "example.bank"
+        val spec = LocalRuleSpec(name = "卡片动账", app = bank, action = "uncertain",
+            regex = """尾号(\d{4})支出(\d+)""", money = "$2", accountNameFrom = "储蓄卡$1")
+        db.ruleDao().insert(RuleModel().apply {
+            app = bank; type = spec.type; name = spec.name; systemRuleName = "card_notice"
+            creator = "user"; enabled = true; autoRecord = true // 模拟旧设置批量开启自动记录
+            struct = LocalRuleCompiler.toStruct(spec, systemRuleName)
+            js = LocalRuleCompiler.compile(spec, systemRuleName)
+        })
+        val checked = mutableListOf<Long>()
+        val previous = BillService.reconcileUncertain
+        try {
+            BillService.reconcileUncertain = { id ->
+                checked.add(id)
+                org.ezbook.server.ledger.yimu.reconcileUncertainMirror(id, 0L)
+            }
+            BillService(db).use { service ->
+                suspend fun capture(amount: Int) = service.analyze(AnalysisParams(bank, "NOTICE", false,
+                    """{"text":"尾号4321支出$amount"}"""), app).data!!.billInfoModel
+                val draft = capture(38)
+                assertEquals(BillState.Wait2Edit, draft.state)
+                assertTrue(draft.isUncertain())
+                assertFalse(draft.auto)
+                assertEquals("储蓄卡4321", draft.accountNameFrom)
+                assertEquals("常用账本", draft.bookName)
+                assertEquals("其他", draft.cateName)
+                assertEquals("uncertain", draft.decisionTrace().method)
+                assertEquals(draft, db.billInfoDao().queryId(draft.id))
+
+                db.externalBillDao().insert(ExternalBillModel(source = "yimu_mcp", remoteId = "204",
+                    type = "transfer", money = 51.0, time = now, bookName = draft.bookName, reviewState = "reviewed"))
+                val resolved = capture(51)
+                assertEquals(listOf(draft.id, resolved.id), checked)
+                assertFalse(resolved.isUncertain())
+                assertEquals(BillState.Synced, resolved.state)
+                assertEquals(resolved, db.billInfoDao().queryId(resolved.id))
+                assertEquals(0, ai.requestCount)
+            }
+        } finally {
+            BillService.reconcileUncertain = previous
+        }
+    }
+
     @Test fun realQuickJsIgnorePrecedesBothRecordSourcesAndKeepsMatchedRawData() = runBlocking<Unit> {
         val pkg = "example.notifications"
         suspend fun add(key: String, spec: LocalRuleSpec, source: String) = RuleModel().apply {

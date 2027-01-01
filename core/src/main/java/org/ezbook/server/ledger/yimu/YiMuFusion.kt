@@ -9,9 +9,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.ezbook.server.analysis.CategoryTrace
+import org.ezbook.server.analysis.recordDecision
 import org.ezbook.server.analysis.toDedupCandidate
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.db.Db
+import org.ezbook.server.db.dao.BillContext
 import org.ezbook.server.db.dao.LedgerLink
 import org.ezbook.server.db.model.BillInfoModel
 import org.ezbook.server.db.model.ExternalBillModel
@@ -29,21 +31,33 @@ internal fun ExternalBillModel.asInput() =
         notBudget = isNotBudget, location = location, currency = currency,
     )
 
-internal data class FusionResult(val row: ExternalBillModel, val failed: Boolean = false)
+internal data class FusionResult(val row: ExternalBillModel, val failed: Boolean = false, val linked: Boolean = false)
 
-private suspend fun sourcesFor(remoteId: String, local: BillInfoModel, endpointChangedAt: Long): List<BillInfoModel> {
+internal suspend fun sourcesFor(local: BillInfoModel, linked: List<BillContext>): List<BillInfoModel> {
     val db = Db.get()
-    val linked = db.mcpWriteAuditDao().contexts(listOf(remoteId), endpointChangedAt).map { it.local }
     val children = mutableListOf<BillInfoModel>()
-    val parents = (listOf(local) + linked).distinctBy { it.id }.map { parent ->
+    val parents = (listOf(local) + linked.map { it.local }).distinctBy { it.id }.map { parent ->
         val group = db.billInfoDao().queryGroup(parent.id)
-        children.addAll(group)
+        // 已确认父单从存疑子单取得的有效卡号已在本地合并。不能再拿子单的猜测方向、备注和标签写回。
+        children.addAll(if (parent.isUncertain()) group else group.filterNot { it.isUncertain() })
         // 首笔识别结果原地变为父单，展示名已无法区分 AI 与规则。使用保留的原始来源重建分析上下文。
         if (group.isEmpty() || parent.appDataId <= 0) return@map parent
         val rule = db.dataDao().ruleById(parent.appDataId)
         if (rule.isNullOrBlank()) parent else parent.copy(ruleName = rule)
     }
     return parents + children
+}
+
+/** 方向和分类由一木确认。保留本地原始金额、币种快照、来源和其它标志。 */
+private fun BillInfoModel.confirmedBy(row: ExternalBillModel): BillInfoModel = alignTo(row).copy().apply {
+    setFlag(BillInfoModel.FLAG_UNCERTAIN, false)
+    bookName = row.bookName.ifBlank { bookName }
+    cateName = row.path()
+    if (rawAccountNameFrom.isBlank()) rawAccountNameFrom = accountNameFrom
+    if (rawAccountNameTo.isBlank()) rawAccountNameTo = accountNameTo
+    accountNameFrom = row.account.ifBlank { accountNameFrom }
+    accountNameTo = row.toAccount.ifBlank { accountNameTo }
+    recordDecision(CategoryTrace(result = cateName, yimuCategory = cateName))
 }
 
 private data class FusionSnapshot(
@@ -110,6 +124,7 @@ internal suspend fun reconcilePair(
     val id = remote.remoteId
     val closed = remote.reviewStatus?.closed == true
     val pending = remote.reviewStatus == ReviewState.DUPLICATE
+    val uncertain = local.isUncertain()
     if (local.isChild() || id.isBlank() || !remote.belongsToEndpoint(endpointChangedAt) ||
         pending && remote.duplicateLocalId() != local.id) changedBill()
 
@@ -118,11 +133,15 @@ internal suspend fun reconcilePair(
         val mirror = dao.find(remote.source, id)
         val prior = mirror?.takeIf { it.belongsToEndpoint(endpointChangedAt) }
         if (prior != null && prior.reviewState != remote.reviewState) changedBill()
-        val sources = sourcesFor(id, local, endpointChangedAt)
-        val links = db.mcpWriteAuditDao().ledgerLinks(sources.map { it.id }, listOf(id), endpointChangedAt).toSet()
+        val audit = db.mcpWriteAuditDao()
+        val linked = audit.contexts(listOf(id), endpointChangedAt)
+        val sources = sourcesFor(local, linked)
+        val links = audit.ledgerLinks(sources.map { it.id }, listOf(id), endpointChangedAt).toSet()
         val protected = remote.refundedAmount > 0 || (prior?.refundedAmount ?: 0.0) > 0 ||
             db.refundMatchDao().hasActiveLink(local.id, id, endpointChangedAt) ||
-            links.any { it.remoteBillId != id }
+            links.any { it.remoteBillId != id } ||
+            uncertain && (origin == "mirror" && prior != remote ||
+                !linked.acceptsDraft(local, sources, endpointChangedAt))
         return FusionSnapshot(mirror, sources, links, protected)
     }
 
@@ -131,6 +150,7 @@ internal suspend fun reconcilePair(
     val policy = YiMuFusionPolicy(remote, before.sources, YiMuMergeLevel.parse(mergeLevel), SettingUtils.bookName())
     val plan = when {
         before.protected || !policy.isCandidate(base, duplicateWindow()) || closed && !policy.compatibleSources() -> null
+        uncertain -> policy.plan(emptyList(), null)
         !closed -> policy.plan(db.assetsDao().load(), analyze, mode)
         // 已修正分类的自动合并单仍可用迟到的短信补全账户，不能重做分类或翻案。
         remote.reviewStatus == ReviewState.APPLIED && remote.reviewPayload().mergeAudit?.mergeMode == "auto" ->
@@ -151,7 +171,8 @@ internal suspend fun reconcilePair(
     }
 
     suspend fun queue(trace: CategoryTrace?, failed: Boolean): FusionResult {
-        if (closed) {
+        // 来源已被用户更改或与原单冲突时，保持原草稿；不把存疑出口升级成疑重待办。
+        if (uncertain || closed) {
             if (origin == "pre_insert") changedBill()
             return FusionResult(remote)
         }
@@ -209,9 +230,18 @@ internal suspend fun reconcilePair(
         val result = withContext(NonCancellable) {
             db.withTransaction {
                 if (!verify()) changedBill()
-                val saved = (confirmed ?: latest).recordFusion(remote, local, plan.classification)
+                // 后续存疑来源只新增关联，不改写已归档的决议或本机写入的归属。
+                val keepReview = uncertain && (closed || remote.billOrigin == ExternalBillOrigin.SELF_WRITTEN ||
+                    remote.reviewPayload().mergeAudit != null)
+                val saved = if (keepReview) remote else (confirmed ?: latest).recordFusion(remote, local, plan.classification)
                 val key = dao.upsert(saved)
                 linkBill(local.id, id, "link", endpointChangedAt)
+                if (uncertain) {
+                    check(bills.update(local.confirmedBy(saved)) == 1)
+                    for (child in before.sources.filter { it.groupId == local.id }) {
+                        check(bills.update(child.confirmedBy(saved)) == 1)
+                    }
+                }
                 bills.updateStatus(local.id, BillState.Synced)
                 YiMuSyncBatch.mirrorChanged(id)
                 saved.copy(id = key)
@@ -219,6 +249,6 @@ internal suspend fun reconcilePair(
         }
         BillExportSignal.notifyCommitted()
         if (remote.reviewStatus != ReviewState.PENDING) notifyReview(result)
-        FusionResult(result)
+        FusionResult(result, linked = true)
     }
 }

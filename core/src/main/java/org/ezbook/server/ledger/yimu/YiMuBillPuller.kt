@@ -2,6 +2,7 @@ package org.ezbook.server.ledger.yimu
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.ezbook.server.analysis.DuplicateDetector
 import org.ezbook.server.db.Db
 import org.ezbook.server.db.model.ExternalBillModel
 import org.ezbook.server.db.model.RefundMatchModel
@@ -9,6 +10,7 @@ import org.ezbook.server.ledger.mcp.invalidResponse
 import org.ezbook.server.log.ServerLog
 import org.ezbook.server.tools.localDate
 import org.ezbook.server.tools.roundAmount
+import org.ezbook.server.tools.runCatchingExceptCancel
 import java.util.concurrent.TimeUnit
 
 private const val OVERLAP_MS = 5 * 60_000L
@@ -100,8 +102,22 @@ class YiMuBillPuller(
         val fresh = if (firstPull) {
             // 不把接入前的存量当成新单。回看窗口内也要区分已见的旧 ID 与稍后才到的交易。
             for (row in ordered) pipeline.cacheHistory(row, queryStarted, row.time >= end - OVERLAP_MS, uriMatches)
+            // 整批镜像落地后再找距存疑单最近的原单，不触发历史回填、AI 或远端写入。
+            if (ordered.isNotEmpty()) {
+                val pulledIds = ordered.mapTo(mutableSetOf()) { it.remoteId }
+                val span = maxOf(duplicateWindow(), DuplicateDetector.SMS_WINDOW)
+                val drafts = Db.get().billInfoDao().pendingBetween(start - span, end + span + 1)
+                for (local in drafts) {
+                    if (local.isUncertain()) runCatchingExceptCancel {
+                        reconcileUncertainMirror(local.id, client.endpointChangedAt, pulledIds)
+                    }
+                }
+            }
             emptyList()
-        } else ordered.mapNotNull { pipeline.process(it, queryStarted, incremental, uriMatches) }
+        } else {
+            val targets = preferredUncertainTargets(ordered, queryStarted, client.endpointChangedAt)
+            ordered.mapNotNull { pipeline.process(it, queryStarted, incremental, uriMatches, targets) }
+        }
         if (window.complete) state.billsSynced(end)
         val windowDays = TimeUnit.MILLISECONDS.toDays((end - start - 1).coerceAtLeast(0)) + 1
         return PullResult(fresh, incoming.size).also {

@@ -105,15 +105,17 @@ internal fun BufferCard(
 private fun EntryStatus(entry: BufferEntry, duplicate: Boolean) {
     val colors = AnkioTheme.design.colors
     val merged = entry as? BufferEntry.Merged
+    val uncertain = entry is BufferEntry.Local && entry.bill.isUncertain()
     val failed = !duplicate && entry is BufferEntry.Local && entry.status == BufferStatus.FAILED && entry.bill.syncError.isNotBlank()
     val label = when {
+        uncertain -> R.string.uncertain_bill
         duplicate -> R.string.buffer_duplicate
         failed -> R.string.buffer_failed
         else -> entry.status.label
     }
     val color = when {
         failed -> colors.danger
-        entry.filter == BufferFilter.PENDING_REVIEW || entry.status == BufferStatus.REFUND || duplicate -> colors.warm
+        uncertain || entry.filter == BufferFilter.PENDING_REVIEW || entry.status == BufferStatus.REFUND || duplicate -> colors.warm
         entry.actionable -> colors.accent
         entry.status == BufferStatus.IGNORED -> colors.muted
         else -> colors.success

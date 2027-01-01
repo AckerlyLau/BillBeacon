@@ -1,0 +1,8 @@
+<!-- Copyright (C) 2027 BillBeacon Contributors | SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="rule_action_record">Record</string>
+    <string name="rule_action_uncertain">Uncertain</string>
+    <string name="rule_action_ignore">Ignore</string>
+    <string name="rule_uncertain_manual">Extract details without recording automatically. Review the bill yourself or wait for a match from another source.</string>
+    <string name="rule_preview_uncertain">Mark as uncertain · Auto record off</string>
+</resources>

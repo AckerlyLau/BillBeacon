@@ -17,12 +17,16 @@ import net.ankio.auto.testing.TestApp
 import net.ankio.auto.ui.screen.bill.LedgerTestServer
 import net.ankio.auto.utils.PrefManager
 import net.ankio.auto.utils.BillTool
+import org.ezbook.server.analysis.AnalysisParams
 import org.ezbook.server.analysis.BillMerger
 import org.ezbook.server.analysis.BillService
 import org.ezbook.server.constant.BillState
 import org.ezbook.server.constant.BillType
 import org.ezbook.server.db.model.BillInfoModel
+import org.ezbook.server.db.model.RuleModel
 import org.ezbook.server.intent.BillInfoIntent
+import org.ezbook.server.rule.LocalRuleCompiler
+import org.ezbook.server.rule.LocalRuleSpec
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -48,6 +52,7 @@ class BillDispatchTest : AppServerTestBase() {
 
     @After fun cleanup() {
         BillService.inProcessIntentHandler = null
+        BillService.reconcileUncertain = null
         overlay.onDestroy()
         InProcessBillOverlayHost.destroy()
     }
@@ -219,6 +224,81 @@ class BillDispatchTest : AppServerTestBase() {
         val intent = autoBill()
         overlay.onStartCommand(intent.toIntent(), 0, 1)
         assertSaved(intent, viaService = true)
+    }
+
+    private fun resolvedEvent(parent: BillInfoModel): BillInfoIntent {
+        val child = parent.copy(id = 0, groupId = parent.id, auto = false,
+            flag = BillInfoModel.FLAG_UNCERTAIN, state = BillState.Edited)
+        child.id = drive { db.billInfoDao().insert(child) }
+        return BillInfoIntent(child, "JsAPI", parent, resolvedUncertain = true)
+    }
+
+    @Test fun resolutionSurvivesIntentRoundTripAndServiceDispatch() {
+        startOverlay()
+        val parent = autoBill()
+        val event = resolvedEvent(parent.billInfoModel)
+        assertEquals(event, BillInfoIntent.parse(event.toIntent()))
+        val legacy = event.toIntent().apply { removeExtra("resolvedUncertain") }
+        assertFalse(requireNotNull(BillInfoIntent.parse(legacy)).resolvedUncertain)
+        overlay.onStartCommand(event.toIntent(), 0, 1)
+        assertSaved(parent, viaService = true)
+    }
+
+    @Test fun startingOverlayTransfersResolutionBeforeItsSnapshotReturns() {
+        PrefManager.noForegroundService = false
+        val parent = autoBill()
+        val event = resolvedEvent(parent.billInfoModel.copy(remark = "过期快照"))
+        val service = Robolectric.buildService(CoreService::class.java).get()
+        // 同一主线程轮次接管，旧进程宿主的 Room 回读尚未返回。
+        assertTrue(BillService.inProcessIntentHandler!!.invoke(event))
+        overlay.onCreate(service)
+        assertSaved(parent, viaService = true)
+        assertEquals(parent.billInfoModel.remark, drive { BillAPI.get(parent.billInfoModel.id) }?.remark)
+    }
+
+    @Test fun confirmedNoticeResolvesStoredDraftThroughTheInProcessPanelDispatcher() {
+        PrefManager.autoGroup = true
+        val draft = BillInfoModel(app = "sample.bank", money = 18.0, type = BillType.Expend,
+            time = System.currentTimeMillis(), flag = BillInfoModel.FLAG_UNCERTAIN)
+        val spec = LocalRuleSpec(name = "付款", app = "sample.pay", autoRecord = true, shopName = "早点铺",
+            regex = "消费([0-9]+)", money = "$1")
+        val result = drive {
+            draft.id = BillAPI.put(draft)
+            db.ruleDao().insert(RuleModel().apply {
+                creator = "user"
+                enabled = true
+                autoRecord = spec.autoRecord
+                app = spec.app
+                type = spec.type
+                name = spec.name
+                systemRuleName = "local_payment"
+                js = LocalRuleCompiler.compile(spec, systemRuleName)
+                struct = LocalRuleCompiler.toStruct(spec, systemRuleName)
+            })
+            BillService(db).use {
+                it.analyze(AnalysisParams(spec.app, spec.type, false, """{"text":"消费18"}"""), app).data!!
+            }
+        }
+        assertTrue(result.resolvedUncertain)
+        assertEquals(draft.id, result.parentInfoModel?.id)
+        assertTrue(result.billInfoModel.isUncertain())
+        assertSaved(BillInfoIntent(draft, "JsAPI"), viaService = false)
+        assertEquals("早点铺", drive { BillAPI.get(draft.id) }?.shopName)
+    }
+
+    @Test fun uncertainSupplementDoesNotRequeueAnAlreadyConfirmedParent() {
+        PrefManager.floatTimeoutOff = 0
+        PrefManager.floatTimeoutAction = "NO_ACCOUNT"
+        PrefManager.confirmDeleteBill = false
+        val original = autoBill().billInfoModel
+        val supplement = original.copy(id = 0, groupId = original.id, flag = BillInfoModel.FLAG_UNCERTAIN,
+            state = BillState.Edited, auto = false)
+        supplement.id = drive { db.billInfoDao().insert(supplement) }
+        val event = BillInfoIntent(supplement, "JsAPI", original)
+        assertTrue(BillService.inProcessIntentHandler!!.invoke(event))
+        dispatch(viaService = false)
+        assertEquals(original, drive { BillAPI.get(original.id) })
+        assertEquals(supplement, drive { BillAPI.get(supplement.id) })
     }
 
     @Test fun failedEditorAndDeleteSheetsReleaseTheQueueForAutomaticBills() {

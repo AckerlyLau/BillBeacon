@@ -29,6 +29,7 @@ import org.ezbook.server.ledger.yimu.YiMuSyncBatch
 import org.ezbook.server.ledger.yimu.belongsToEndpoint
 import org.ezbook.server.ledger.yimu.duplicateLocalId
 import org.ezbook.server.ledger.yimu.mergePendingDuplicates
+import org.ezbook.server.ledger.yimu.reconcileUncertainMirror
 import org.ezbook.server.ledger.yimu.reviewMergedSources
 import org.ezbook.server.ledger.yimu.reviewStatus
 import org.ezbook.server.log.ServerLog
@@ -46,6 +47,12 @@ object YiMuMcpAPI {
         val pipeline = YiMuReviewPipeline(client, config.reviewMode, config.mergeLevel, config.silentWrite)
         YiMuBillPuller(client, pipeline).pullAndReview(days)
     }
+
+    /** 只查当前连接的本地镜像。暂时找不到或已失效时，仍把存疑单留给用户确认。 */
+    suspend fun reconcileUncertain(config: YiMuMcpConfig, localId: Long): Boolean =
+        config.enabled && localId > 0 && runCatchingExceptCancel {
+            reconcileUncertainMirror(localId, config.endpointChangedAt)
+        }.getOrDefault(false)
 
     suspend fun reviewMerged(config: YiMuMcpConfig, localId: Long) {
         if (config.mergeLevel == YiMuMergeLevel.OFF.value) return

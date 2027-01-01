@@ -177,6 +177,14 @@
      * WebView 回调对象
      */
     window.webviewCallback = {
+        setBillTypes: function (labels) {
+            const options = document.getElementById('type').options;
+            for (const [value, label] of Object.entries(labels)) {
+                const existing = Array.from(options).find(o => o.value === value);
+                if (existing) existing.text = label;
+                else options.add(new Option(label, value));
+            }
+        },
         /**
          * 设置表单数据
          * @param formData
@@ -187,16 +195,23 @@
             $.each(formData, function (key, value) {
                 $form.find(`[name="${key}"]`).val(value || '');
             });
+            if (!$ruleType.val()) $ruleType.val('Expend');
             t.strEditor.setValue(formData.testData || '');
             t.regexEditor.setValue(formData.regex || '');
             t.strEditor.refresh();
             t.regexEditor.refresh();
 
-            // 更新账户显示和正则匹配
-            updateAccountDisplay();
-            if (formData.action === 'ignore') {
-                $ruleType.closest('.form-group').nextAll('.form-group').addBack().hide();
-            }
+            this.setAction(formData.action || $form.find('[name="action"]').val());
+        },
+        // 原生分段控制动作。只切换可见性，往返切换时保留已填写的提取模板。
+        setAction: function (action) {
+            $form.find('[name="action"]').val(action);
+            const extract = action !== 'ignore';
+            $ruleType.closest('.form-group').nextAll('.form-group').addBack().toggle(extract);
+            $('#money').prop('required', extract);
+            $('#autoRecord').prop('disabled', action !== 'record').closest('.form-group').toggle(action === 'record');
+            if (extract) updateAccountDisplay();
+            else hidePlaceholderPicker();
         }
     };
 
@@ -209,6 +224,7 @@
         $form.serializeArray().forEach(item => {
             data[item.name] = item.value;
         });
+        if (data.action !== 'record') data.autoRecord = 'false';
         return data;
     }
 
@@ -236,7 +252,7 @@
             }
         };
 
-        const config = configs[type] || configs['0'];
+        const config = configs[type] || (type?.startsWith('Income') ? configs.Income : configs.Expend);
         $account1Label.text(config.label1);
 
         if (config.showAccount2) {

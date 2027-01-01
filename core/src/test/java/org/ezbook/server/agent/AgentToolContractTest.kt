@@ -40,7 +40,7 @@ class AgentToolContractTest {
         assertEquals("boolean", rules.field("regex").string("type"))
         assertEquals("string", form.field("regex").string("type"))
         assertEquals(DataType.entries.map { it.name }, form.field("type").choices())
-        assertEquals(listOf("record", "ignore"), form.field("action").choices())
+        assertEquals(listOf("record", "uncertain", "ignore"), form.field("action").choices())
         val condition = rules.field("conditions").getAsJsonObject("items")
         assertFalse(condition.field("type").has("enum"))
         assertEquals("number", condition.field("minAmount").string("type"))

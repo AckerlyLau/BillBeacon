@@ -30,6 +30,7 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.PagedList
 import org.ezbook.server.db.model.CategoryRuleModel
 import org.ezbook.server.db.model.RuleModel
+import org.ezbook.server.rule.LocalRuleCompiler
 import org.ezbook.server.tools.runCatchingExceptCancel
 
 data class RuleApp(val pkg: String, val name: String, val count: Int, val installed: Boolean)
@@ -184,6 +185,7 @@ class DataRulesViewModel(
     }
 
     fun setAutoRecord(rule: RuleModel, on: Boolean) {
+        if (on && LocalRuleCompiler.actionOf(rule) != "record") return
         rule.autoRecord = on
         saveToggle(rule, if (on) R.string.auto_record_enabled_successfully else R.string.auto_record_disabled_successfully)
     }
