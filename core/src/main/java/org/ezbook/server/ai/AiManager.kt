@@ -58,9 +58,12 @@ class AiManager private constructor(private val foregroundTarget: AiTarget? = nu
         val stream = onChunk != null
         val secrets = AiRuntime.registeredSecrets() + target.key
         fun clean(value: String) = redactSensitiveFields(value, diagnostics = false, registered = secrets)
-        val payload = ModelRequest(target.model, clean(system), listOf(Turn("user", clean(user))), stream,
-            includeUsage = stream, image = image)
-            .encode(target.protocol)
+        // 旧识账接口还接收不带 data URL 前缀的 JPEG。
+        val data = image.substringAfter("base64,").trim()
+        val media = if (image.startsWith("data:image/")) image.substringBefore(';') else "data:image/jpeg"
+        val images = if (data.isEmpty()) emptyList() else listOf("$media;base64,$data")
+        val payload = ModelRequest(target.model, clean(system), listOf(Turn("user", clean(user), images = images)),
+            stream, includeUsage = stream).encode(target.protocol)
         val reply = ModelReply(thinking = false)
         AiWire.exchange(target, payload, reply, streaming = stream).collect { delta ->
             if (delta is ModelDelta.Text) onChunk?.invoke(delta.text)

@@ -22,7 +22,6 @@ import androidx.compose.runtime.mutableStateOf
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.api.LocalAppNavigator
 import net.ankio.auto.ui.screen.mapping.MappingScreen
@@ -42,16 +41,15 @@ class MappingPage : ComposePage() {
     override fun Content() {
         val navigator = LocalAppNavigator.current
         val initial = MappingTab.entries.getOrNull(arguments?.getInt(ARG_TAB) ?: 0) ?: MappingTab.Category
+        val category = remember { CategoryMapPage() }
         val pages = remember {
             mapOf(
-                MappingTab.Category to CategoryMapPage(),
+                MappingTab.Category to category,
                 MappingTab.Asset to AssetMapPage(),
                 MappingTab.CategoryRule to RuleManagePage().also { it.arguments = Bundle().apply { putInt(RuleManagePage.ARG_TAB, 1) } },
             )
         }
-        MappingScreen(tabs, initial, onBack = ::navigateUp, onAgent = { tab ->
-            appNav().navigate(R.id.aiAssistantChatPage, AiAssistantChatPage.args(tab))
-        }) { tab -> pages.getValue(tab).Render(navigator) }
+        MappingScreen(tabs, initial, onBack = ::navigateUp, onAgent = { category.openAssistant() }) { tab -> pages.getValue(tab).Render(navigator) }
     }
 
     companion object {

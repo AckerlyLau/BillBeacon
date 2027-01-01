@@ -72,12 +72,13 @@ class AgentLoop(
         question: String,
         history: List<ConversationPair> = emptyList(),
         summary: String = "",
+        images: List<String> = emptyList(),
     ): Flow<AgentEvent> = flow<AgentEvent> {
         val profile = client.profile
         var native = nativeTools()
         val adapter = tools.adapter()
         val privacy = adapter.privacy(profile.key)
-        val context = ConversationContext(client, privacy, history, summary, question)
+        val context = ConversationContext(client, privacy, history, summary, question, images.toList())
         var used = 0
         var step = 0
         var recovered = false

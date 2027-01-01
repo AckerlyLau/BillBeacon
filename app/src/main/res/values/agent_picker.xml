@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="picker_device">On this device</string>
+    <string name="picker_records">Bookkeeping records</string>
+    <string name="picker_scenes">Quick tasks</string>
+    <string name="picker_capacity">%1$d slots left · up to %2$d photos</string>
+    <string name="picker_limit">Remove a reference to add another.</string>
+    <string name="picker_photos">Photos</string>
+    <string name="picker_photo_name">Photo %1$d</string>
+    <string name="picker_sms">SMS inbox</string>
+    <string name="picker_notifications">Notifications</string>
+    <string name="picker_bills">Bills and buffer</string>
+    <string name="picker_photo_error">Could not open the selected photos. Try another selection.</string>
+    <string name="picker_file_error">Choose a UTF-8 text file up to 256 KB, such as TXT, LOG, CSV, JSON or MD.</string>
+    <string name="picker_unavailable">Could not open this item. Check system settings.</string>
+    <string name="picker_search">Search</string>
+    <string name="picker_sms_search">Search the latest 100 messages</string>
+    <string name="picker_sms_permission">Allow SMS access to pick messages from your inbox. You can grant access in app settings.</string>
+    <string name="picker_notice_permission">Allow notification access for BillBeacon in system settings to pick current and recent notifications.</string>
+    <string name="picker_settings">Open settings</string>
+    <string name="picker_empty">No matching records</string>
+    <string name="picker_load_error">Could not load records. Check access and retry.</string>
+    <string name="picker_more">Load more</string>
+    <string name="picker_add">Add references (%1$d/%2$d)</string>
+    <string name="picker_local">Local</string>
+    <string name="picker_waiting">To confirm</string>
+    <string name="picker_synced">Synced</string>
+    <string name="picker_yimu">YiMu</string>
+</resources>

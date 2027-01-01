@@ -19,8 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.agent.AgentSkill
+import net.ankio.auto.ui.screen.agent.entry
 import net.ankio.auto.ui.screen.datafilter.DataFilterScreen
 import net.ankio.auto.ui.screen.datafilter.DataFilterViewModel
 
@@ -34,7 +36,10 @@ class DataFilterPage : ComposePage() {
             viewModel = vm,
             onBack = ::navigateUp,
             onSaved = ::navigateUp,
-            onBlock = { openSkill(AgentSkill.BLOCK_FALSE_CAPTURE) },
+            onBlock = {
+                openEntry(AgentSkill.BLOCK_FALSE_CAPTURE.entry(requireContext(),
+                    getString(R.string.entry_ref_filters, vm.whitelist, vm.blacklist)))
+            },
         )
     }
 }

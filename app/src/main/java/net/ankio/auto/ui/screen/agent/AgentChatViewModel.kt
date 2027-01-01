@@ -1,6 +1,5 @@
 package net.ankio.auto.ui.screen.agent
 
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -19,14 +18,13 @@ import kotlinx.coroutines.withContext
 import net.ankio.auto.R
 import net.ankio.auto.adapter.AppAdapterManager
 import net.ankio.auto.ai.AgentSettings
-import net.ankio.auto.storage.LogPrivacy
+import net.ankio.auto.autoApp
 import net.ankio.auto.ui.screen.intro.ai.AiNotice
 import net.ankio.auto.utils.PrefManager
 import org.ezbook.server.agent.AgentContextManager
 import org.ezbook.server.agent.AgentEvent
 import org.ezbook.server.agent.AgentLoop
 import org.ezbook.server.agent.AgentToolRegistry
-import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
 import org.ezbook.server.constant.DefaultData
@@ -44,9 +42,12 @@ internal class AgentChatViewModel : ViewModel() {
     private val plans: PlanExecutionController = PlanExecutionController(viewModelScope, sessions) { ready }
 
     val turns get() = sessions.turns
-    val draft get() = sessions.draft
-    val iconDraft get() = sessions.iconDraft
-    var input by draft
+    val references get() = sessions.references
+
+    fun addReferences(refs: List<ContextRef>) = sessions.attach(refs)
+    fun removeReference(ref: ContextRef) = sessions.detach(ref)
+
+    var input by sessions.draft
     val active get() = sessions.active
     val analysis get() = sessions.analysis
     val loadingSession get() = sessions.loading
@@ -171,38 +172,26 @@ internal class AgentChatViewModel : ViewModel() {
         }
     }
 
-    /** 仅由明确点击触发。重开尚未确认的同一任务时保留选择，不重复请求模型。 */
-    suspend fun startIconTask(prompt: String): Boolean {
-        if (!canManageSessions) return false
+    /** 业务入口只准备新草稿。旋转和从配置页返回复用同一次入口。 */
+    suspend fun openContext(entryId: String, prompt: String, refs: List<ContextRef>): Boolean {
+        if (running || saving) return false
         refresh("")
-        if (!canManageSessions || !sessions.initialized) return false
+        if (running || saving || !sessions.initialized) return false
         closeHistory()
-        if (turns.firstOrNull()?.question == LogPrivacy.sessionText(prompt.trim())) {
-            val pending = turns.any { turn ->
-                val card = turn.ruleCard ?: return@any false
-                card.editable && card.plan.changes.any {
-                    it.type == ChangeType.UPDATE_CATEGORY_ICON || it.type == ChangeType.UPDATE_BOOK_ICON ||
-                        it.type == ChangeType.UPDATE_ASSET_ICON
-                }
-            }
-            if (pending || iconDraft.value.isNotBlank()) return true
-        }
-        if (!sessions.prepareIconTask()) return false
-        send(mutableStateOf(prompt))
-        return true
+        return sessions.openContext(entryId, prompt, refs)
     }
 
-    fun clear(editor: MutableState<String> = draft) {
+    fun clear() {
         if (!canClear) return
         stop()
-        editor.value = ""
+        input = ""
         sessions.clear()
     }
 
-    fun send(editor: MutableState<String> = draft) {
-        if (editor.value.isBlank() || !ready) return
-        val turn = sessions.beginTurn(editor.value)
-        editor.value = ""
+    fun send() {
+        if (!ready || (input.isBlank() && references.isEmpty())) return
+        val turn = sessions.beginTurn(input.ifBlank { autoApp.getString(R.string.agent_ref_default_prompt) })
+        input = ""
         generate(turn)
     }
 
@@ -212,6 +201,14 @@ internal class AgentChatViewModel : ViewModel() {
 
     fun retry(turn: ChatTurn) {
         if (!ready || !canRetry(turn)) return
+        if (turn.references.any { it.missingImage }) {
+            // 重启后没有原图，不把缺图请求悄悄发给模型，也不覆盖已有草稿。
+            if (input.isBlank() && references.isEmpty()) {
+                input = turn.question
+                addReferences(turn.references)
+            }
+            return
+        }
         turn.resetForRetry()
         sessions.queueSave()
         generate(turn)
@@ -232,8 +229,12 @@ internal class AgentChatViewModel : ViewModel() {
             try {
                 val loop = AgentLoop(AgentSettings.client(), AgentToolRegistry(ledger = AppAdapterManager::agentLedger), contextManager)
                 val events = if (turn == null) loop.compact(history, conversationSummary)
-                    else loop.run(if (analysis.isEmpty()) turn.question else "$analysis\n${turn.question}",
-                        history, conversationSummary)
+                    else {
+                        val question = turn.references.withQuestion(turn.question)
+                        val images = withContext(Dispatchers.Default) { turn.references.imageUrls() }
+                        loop.run(if (analysis.isEmpty()) question else "$analysis\n$question",
+                            history, conversationSummary, images)
+                    }
                 var previewStart: Int? = null
                 events.flowOn(Dispatchers.IO).collect { event ->
                     ensureActive()

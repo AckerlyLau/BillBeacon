@@ -31,7 +31,7 @@ import net.ankio.auto.http.api.CategoryRuleAPI
 import net.ankio.auto.http.api.RuleManageAPI
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.agent.AgentSkill
-import net.ankio.auto.ui.screen.mapping.MappingTab
+import net.ankio.auto.ui.screen.agent.rulesEntry
 import net.ankio.auto.ui.screen.rule.CategoryRulesViewModel
 import net.ankio.auto.ui.screen.rule.DataRulesViewModel
 import net.ankio.auto.ui.screen.rule.RuleApp
@@ -116,21 +116,16 @@ class RuleManagePage : ComposePage() {
         val tab = arguments?.getInt(ARG_TAB) ?: 0
         // ComposePage 进入 RESUMED 时只刷新当前路由，编辑返回也走同一入口。
         if (tab == 1) category = cvm else data = d
+        fun openRules(write: Boolean) =
+            openEntry(requireContext().rulesEntry(d.creator, d.selectedAppName, d.app, d.type, d.search, write))
         RuleManageScreen(d, cvm, onBack = ::navigateUp, fixedTab = tab,
             onEditRule = { appNav().navigate(R.id.RuleEditV3Page, Bundle().apply { putString("rule", Gson().toJson(it)) }) },
             onEditCategoryRule = { r ->
                 appNav().navigate(R.id.categoryRuleEditPage, r?.let { Bundle().apply { putString("data", Gson().toJson(it)); putLong("ruleId", it.id) } })
             },
-            onWriteRule = { openSkill(AgentSkill.WRITE_LOCAL_RULE) },
+            onWriteRule = { openRules(write = true) },
             onConsolidate = { openSkill(AgentSkill.CONSOLIDATE_CATEGORY_RULES) },
-            onAgent = { section ->
-                val args = if (section == 1) {
-                    AiAssistantChatPage.args(MappingTab.CategoryRule)
-                } else {
-                    AiAssistantChatPage.ruleArgs(d.creator, d.selectedAppName)
-                }
-                appNav().navigate(R.id.aiAssistantChatPage, args)
-            },
+            onAgent = { openRules(write = false) },
         )
     }
 }

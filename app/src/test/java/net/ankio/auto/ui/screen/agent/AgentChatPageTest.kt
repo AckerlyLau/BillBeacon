@@ -540,7 +540,8 @@ class AgentChatPageTest : AppServerTestBase() {
 
     @Test fun contextualPromptModelChipAndVoiceUnavailable() {
         open(MappingTab.Asset)
-        compose.field("agent:input").assertTextContains(app.getString(MappingTab.Asset.title), substring = true)
+        waitUntil { exists("agent:ref:0") }
+        compose.onNodeWithTag("agent:ref:0").assertTextContains(app.getString(AgentSkill.FIX_UNMAPPED_ASSETS.title), substring = true)
         compose.onNodeWithTag("agent:voice").performClick()
         assertEquals(app.getString(R.string.agent_voice_error), ShadowToast.getTextOfLatestToast())
         compose.onNodeWithTag("agent:model").performClick()
@@ -689,22 +690,30 @@ class AgentChatPageTest : AppServerTestBase() {
         fun checkPrompt(creator: String, segment: Int, appName: String, scope: String) {
             val args = AiAssistantChatPage.ruleArgs(creator, appName)
             compose.runOnIdle { page.value = AiAssistantChatPage().apply { arguments = args } }
-            val prompt = app.getString(R.string.agent_rule_prompt, app.getString(segment), scope)
-            compose.field("agent:input").assertTextContains(prompt).performTextReplacement("只检查通知")
+            waitUntil { exists("agent:ref:0") && vm.active.id != original.single().id }
+            val ref = vm.references.single()
+            assertTrue(app.getString(segment) in ref.title && scope in ref.title)
+            compose.field("agent:input").assertTextContains(app.getString(R.string.entry_prompt_tune))
+                .performTextReplacement("只检查通知")
             compose.field("agent:input").assertTextContains("只检查通知")
             compose.onNodeWithTag("agent:send").assertIsEnabled()
             compose.runOnIdle {
                 assertSame(vm, ViewModelProvider(page.value.requireActivity())["ai_tab", AgentChatViewModel::class.java])
-                assertEquals(draft, vm.input)
+                assertEquals("只检查通知", vm.input)
                 assertTrue(vm.turns.isEmpty())
             }
             tap(BackTopBarTags.BACK)
             compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
+            compose.field("agent:input").assertTextContains("只检查通知")
+            compose.runOnIdle { vm.selectSession(original.single()) }
+            waitUntil { vm.active.id == original.single().id && vm.canManageSessions }
             compose.field("agent:input").assertTextContains(draft)
+            assertTrue(vm.references.isEmpty())
         }
         checkPrompt(CLOUD_RULES, R.string.recognition_rules_cloud, "示例支付", "示例支付")
         checkPrompt(LOCAL_RULES, R.string.recognition_rules_local, "", app.getString(R.string.agent_rule_all_apps))
-        assertEquals(original, drive { AgentSessions.access { list() } })
+        assertEquals(original.single(), drive { AgentSessions.access { list().first() } })
+        assertEquals(3, drive { AgentSessions.access { list().distinctBy { it.id }.size } })
         assertEquals(0, license.requestCount)
     }
 
@@ -761,6 +770,7 @@ class AgentChatPageTest : AppServerTestBase() {
         val old = PrefManager.noteFormat
         val updated = "【商户名称】 · 【金额】"
         open(args = AiAssistantChatPage.skillArgs(AgentSkill.TUNE_REMARK_TEMPLATE))
+        waitUntil { exists("agent:ref:0") }
         tool("get_capture_config")
         tool("propose_rule_changes", """{"summary":"调整备注","operations":[
             {"type":"UPDATE_CAPTURE_CONFIG","key":"noteFormat","value":"$updated"}]}""")
@@ -799,7 +809,8 @@ class AgentChatPageTest : AppServerTestBase() {
         open(args = AiAssistantChatPage.consolidateArgs())
         val prompt = app.getString(R.string.agent_consolidate_prompt)
         for (name in listOf("list_catalog", "search_category_rules", "propose_rule_changes")) assertTrue(name in prompt)
-        compose.field("agent:input").assertTextContains(prompt)
+        waitUntil { exists("agent:ref:0") }
+        compose.field("agent:input").assertTextContains(app.getString(R.string.entry_prompt_cleanup))
         assertEquals(0, license.requestCount)
         tool("list_catalog")
         tool("search_category_rules", """{"enabledOnly":false}""")

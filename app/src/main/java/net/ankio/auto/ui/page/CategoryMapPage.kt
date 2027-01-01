@@ -22,8 +22,10 @@ import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BookSelectorDialog
 import net.ankio.auto.ui.dialog.CategorySelectorDialog
+import net.ankio.auto.ui.screen.agent.mappingEntry
 import net.ankio.auto.ui.screen.categorymap.CategoryMapScreen
 import net.ankio.auto.ui.screen.categorymap.CategoryMapViewModel
+import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.utils.BillTool
 
 /** 分类映射 —— nav_graph 宿主 */
@@ -35,11 +37,14 @@ class CategoryMapPage : ComposePage() {
         model?.list?.reload()
     }
 
+    internal fun openAssistant() =
+        openEntry(requireContext().mappingEntry(MappingTab.Category, model?.search.orEmpty()))
+
     @Composable
     override fun Content() {
         val vm = viewModel<CategoryMapViewModel>()
         model = vm
-        CategoryMapScreen(vm, onBack = ::navigateUp, onEdit = { item ->
+        CategoryMapScreen(vm, onBack = ::navigateUp, onAgent = ::openAssistant, onEdit = { item ->
             BaseSheetDialog.create<BookSelectorDialog>(requireActivity())
                 .setTitle(getString(R.string.map_pick_book, item.name))
                 .setShowSelect(true)

@@ -1,0 +1,23 @@
+<resources>
+    <string name="agent_ref_add">添加引用</string>
+    <string name="agent_ref_remove">移除引用 %1$s</string>
+    <string name="agent_ref_view">查看引用</string>
+    <string name="agent_ref_limit">最多添加 %1$d 项，请先移除一项</string>
+    <string name="agent_ref_default_prompt">请帮我分析所附内容，指出值得关注的地方。</string>
+    <string name="agent_ref_period_prompt">帮我分析这段时间的收支变化。</string>
+    <string name="agent_ref_ready">已添加 %1$d 项引用</string>
+    <string name="agent_ref_review">点按下方引用可预览，点 × 可移除。检查内容并补充要求后再发送。</string>
+    <string name="agent_ref_missing_image">历史记录只保留了图片信息。如需重新发送，请再次选择图片。</string>
+    <string name="agent_ref_image_notice">请在发送前检查图片中是否含有密码、验证码或其他隐私信息。</string>
+    <string name="agent_ref_reattach">重新选图后发送</string>
+    <string name="agent_ref_image">图片</string>
+    <string name="agent_ref_file">文本文件</string>
+    <string name="agent_ref_sms">短信</string>
+    <string name="agent_ref_notification">通知</string>
+    <string name="agent_ref_raw">待识别报文</string>
+    <string name="agent_ref_bill">账单记录</string>
+    <string name="agent_ref_analysis">收支分析</string>
+    <string name="agent_ref_scene">账务场景</string>
+    <string name="agent_ref_mirror">镜像</string>
+    <string name="agent_ref_limited">内容较长，仅发送下方节选。</string>
+</resources>

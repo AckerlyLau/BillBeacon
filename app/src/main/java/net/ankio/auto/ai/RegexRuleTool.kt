@@ -17,8 +17,10 @@ package net.ankio.auto.ai
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import net.ankio.auto.http.api.AiAPI
 import net.ankio.auto.storage.Logger
+import net.ankio.auto.storage.LogPrivacy
+import org.ezbook.server.agent.AgentPrivacy
+import org.ezbook.server.ai.AiManager
 
 /**
  * AI 正则规则生成工具
@@ -97,14 +99,14 @@ object RegexRuleTool {
 
         // 构建用户输入提示词
         val userInput = buildString {
-            append("## 账单数据\n$billData")
+            append("## 账单数据\n").append(AgentPrivacy.referenceText(LogPrivacy.sessionText(billData)))
             if (existingRegex.isNotBlank()) {
-                append("\n\n## 现有正则（需要优化）\n$existingRegex")
+                append("\n\n## 现有正则（需要优化）\n").append(LogPrivacy.sessionText(existingRegex))
             }
         }
 
         // 调用AI生成规则，链式处理结果
-        return AiAPI.request(SYSTEM_PROMPT, userInput)
+        return AiManager.assistant().request(SYSTEM_PROMPT, userInput)
             .getOrThrow()
             .replace("```json", "")
             .replace("```", "")

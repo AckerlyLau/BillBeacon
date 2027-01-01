@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="entry_prompt_write">Draft a local recognition rule and test it first.</string>
+    <string name="entry_prompt_sample">Should I record or ignore this? Draft a rule and test it.</string>
+    <string name="entry_prompt_tune">How can I reduce missed bills and false matches?</string>
+    <string name="entry_prompt_block">How can I filter out unwanted messages without missing bills?</string>
+    <string name="entry_prompt_remark">Improve my bill notes and show a before-and-after preview.</string>
+    <string name="entry_prompt_cleanup">Consolidate my category rules and preview the impact.</string>
+    <string name="entry_prompt_assets">Help me match unassigned account names.</string>
+    <string name="entry_prompt_migrate">Move bills to a new category and clean up old rules and mappings.</string>
+    <string name="entry_prompt_category_icons">Suggest icons for categories without one.</string>
+    <string name="entry_prompt_book_icons">Suggest icons for books without one.</string>
+    <string name="entry_prompt_asset_icons">Suggest icons for accounts without one.</string>
+    <string name="entry_prompt_triage">Which bills need attention and what should I do?</string>
+    <string name="entry_prompt_compare">How has spending changed since last month?</string>
+    <string name="entry_prompt_audit">Review this month’s bills for possible errors.</string>
+    <string name="entry_prompt_bill">Check this bill and suggest any adjustments.</string>
+    <string name="entry_prompt_duplicate">Are these the same transaction? Compare them and suggest which to keep.</string>
+    <string name="entry_prompt_refund">Check the refund status and next steps without resubmitting it.</string>
+    <string name="entry_ref_rules">%1$s · %2$s</string>
+    <string name="entry_ref_type">Source type: %1$s</string>
+    <string name="entry_ref_search">Search term: %1$s</string>
+    <string name="entry_ref_mapping">Review the category catalog for missing, outdated or conflicting mappings. Suggest changes and wait for my approval.</string>
+    <string name="entry_ref_sample">Captured data</string>
+    <string name="entry_ref_sample_task">Test a local recognition rule on this record. If it was captured in error, suggest a rule to ignore only similar messages.</string>
+    <string name="entry_ref_book">Selected book: %1$s</string>
+    <string name="entry_ref_icons">Only include items without an icon. Match built-in icons by name and purpose and let me approve each selection in batches.</string>
+    <string name="entry_ref_assets">All account types, including accounts outside the current filter.</string>
+    <string name="entry_ref_categories">Income and expense categories in the selected book, including subcategories.</string>
+    <string name="entry_ref_books">All books.</string>
+    <string name="entry_ref_filters">Current allowlist: %1$s\nCurrent blocklist: %2$s</string>
+    <string name="entry_ref_template">Current note template: %1$s</string>
+    <string name="entry_ref_period">Reporting period: %1$s to %2$s</string>
+    <string name="entry_ref_month">This month’s totals</string>
+    <string name="entry_ref_last_month">Last month’s totals</string>
+    <string name="entry_ref_buffer">Current filter: %1$s, last %2$d days. Check unsubmitted bills, failed submissions, pending reviews and possible duplicates. Do not resubmit unverified bills.</string>
+    <string name="entry_ref_status">Queue status: %1$s</string>
+    <string name="entry_ref_bill">Book: %1$s · Category: %2$s</string>
+    <string name="entry_ref_accounts">Account: %1$s</string>
+    <string name="entry_ref_detail">Merchant, item and note: %1$s</string>
+    <string name="entry_ref_suggest">Suggested changes: %1$s</string>
+    <string name="entry_ref_rule_scope">Check recognition rules and matching samples within the current filters. Cloud rules can only be enabled or disabled. Use local rules for edits or additions and test them before asking for approval.</string>
+    <string name="entry_ref_consolidate">Review all active and disabled category rules for duplicate, conflicting, shadowed or obsolete entries. Explain the impact, run a preview on past bills and ask for approval before applying reversible changes.</string>
+    <string name="entry_ref_tags">Tags: %1$s</string>
+    <string name="entry_ref_recommend">Suggested record to keep: %1$s. Verify both before making any changes.</string>
+    <string name="entry_prompt_history">Explain this past decision using both records. Do not resubmit them.</string>
+</resources>

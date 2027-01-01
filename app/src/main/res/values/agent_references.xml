@@ -1,0 +1,23 @@
+<resources>
+    <string name="agent_ref_add">Add references</string>
+    <string name="agent_ref_remove">Remove reference %1$s</string>
+    <string name="agent_ref_view">Preview reference</string>
+    <string name="agent_ref_limit">Remove an item before adding more. Limit %1$d.</string>
+    <string name="agent_ref_default_prompt">Analyze the attached material and highlight anything I should check.</string>
+    <string name="agent_ref_period_prompt">How did my income and spending change over this period?</string>
+    <string name="agent_ref_ready">References added · %1$d</string>
+    <string name="agent_ref_review">Tap a reference below to preview it or × to remove it. Review your message before sending.</string>
+    <string name="agent_ref_missing_image">Only the image details were saved. Select the image again to resend it.</string>
+    <string name="agent_ref_image_notice">Check the image for passwords, verification codes or other private information before sending.</string>
+    <string name="agent_ref_reattach">Choose images again</string>
+    <string name="agent_ref_image">Image</string>
+    <string name="agent_ref_file">Text file</string>
+    <string name="agent_ref_sms">Text message</string>
+    <string name="agent_ref_notification">Notification</string>
+    <string name="agent_ref_raw">Captured data</string>
+    <string name="agent_ref_bill">Bill</string>
+    <string name="agent_ref_analysis">Income and spending</string>
+    <string name="agent_ref_scene">Bookkeeping task</string>
+    <string name="agent_ref_mirror">Mirror</string>
+    <string name="agent_ref_limited">Only the excerpt shown below will be sent.</string>
+</resources>

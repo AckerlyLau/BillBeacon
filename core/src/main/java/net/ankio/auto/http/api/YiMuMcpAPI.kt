@@ -65,7 +65,8 @@ object YiMuMcpAPI {
 
     suspend fun autoMergeDuplicates(config: YiMuMcpConfig): AutoMergeSummary = mergePendingDuplicates(config)
 
-    suspend fun mirroredBills(start: Long, end: Long) = Db.get().externalBillDao().ledgerRange(start, end)
+    suspend fun mirroredBills(start: Long, end: Long, limit: Int = -1, offset: Int = 0) =
+        Db.get().externalBillDao().ledgerRange(start, end, limit, offset)
 
     suspend fun pendingReviews(endpointChangedAt: Long = 0L) =
         Db.get().externalBillDao().pending().filter { it.belongsToEndpoint(endpointChangedAt) }

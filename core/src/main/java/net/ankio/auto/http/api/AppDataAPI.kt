@@ -22,6 +22,12 @@ import org.ezbook.server.db.model.AppDataModel
 object AppDataAPI {
     suspend fun get(id: Long): AppDataModel? = coreCall(null) { Db.get().dataDao().byId(id) }
 
+    /** 助手只引用文字。分页和单条入口都不读取 OCR 截图列。 */
+    suspend fun referenceSamples(
+        id: Long? = null, type: String? = null, matched: Boolean? = null, keyword: String = "",
+        limit: Int = 1, offset: Int = 0,
+    ) = Db.get().dataDao().captureSamples(null, type, limit, offset, id, matched, keyword)
+
     suspend fun list(
         app: String, type: String, match: Boolean?, page: Int, limit: Int, search: String
     ): List<AppDataModel> = coreCall(emptyList()) {

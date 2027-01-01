@@ -5,10 +5,10 @@
 package org.ezbook.server.constant
 
 /** 持久化前缀是旧账单、备份和审计的一部分，与枚举名称无关。 */
-enum class IconDomain(val prefix: String) {
-    CATEGORY("builtin:cate_icon_"),
-    BOOK("builtin:book_icon_"),
-    ASSET("builtin:asset_icon_");
+enum class IconDomain(val prefix: String, val referenceKey: String) {
+    CATEGORY("builtin:cate_icon_", "category"),
+    BOOK("builtin:book_icon_", "book"),
+    ASSET("builtin:asset_icon_", "asset");
 
     val entriesList: List<BuiltinIcon>
         get() = when (this) {

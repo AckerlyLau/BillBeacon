@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="picker_device">从设备选取</string>
+    <string name="picker_records">账务记录</string>
+    <string name="picker_scenes">账务场景</string>
+    <string name="picker_capacity">还可添加 %1$d 项 · 图片 %2$d 张</string>
+    <string name="picker_limit">已达引用上限，请先移除一项。</string>
+    <string name="picker_photos">系统相册</string>
+    <string name="picker_photo_name">图片 %1$d</string>
+    <string name="picker_sms">本机短信</string>
+    <string name="picker_notifications">近期通知</string>
+    <string name="picker_bills">账单与缓冲区</string>
+    <string name="picker_photo_error">图片读取失败，请选择其他图片。</string>
+    <string name="picker_file_error">请选择 256 KB 以内的 UTF-8 文本文件，如 TXT、LOG、CSV、JSON 或 MD。</string>
+    <string name="picker_unavailable">无法打开，请检查系统设置。</string>
+    <string name="picker_search">搜索关键词</string>
+    <string name="picker_sms_search">搜索最近 100 条短信</string>
+    <string name="picker_sms_permission">允许读取短信后，才能在这里选取收件箱里的短信。可在应用设置中开启短信权限。</string>
+    <string name="picker_notice_permission">请在系统设置中允许烽火识账读取通知，才能选取当前及近期通知。</string>
+    <string name="picker_settings">打开设置</string>
+    <string name="picker_empty">没有符合条件的记录</string>
+    <string name="picker_load_error">暂时无法读取，请检查权限后重试。</string>
+    <string name="picker_more">加载更多</string>
+    <string name="picker_add">添加引用（%1$d/%2$d）</string>
+    <string name="picker_local">本地识别</string>
+    <string name="picker_waiting">待确认</string>
+    <string name="picker_synced">已同步</string>
+    <string name="picker_yimu">一木</string>
+</resources>

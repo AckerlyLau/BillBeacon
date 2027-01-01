@@ -117,3 +117,19 @@ enum class AgentSkill(
         val featured = entries.filter { it.quickTitle != null }
     }
 }
+
+/** 页面入口只预填一句可编辑的问题。长模板仍用于技能库和历史会话的重建。 */
+internal fun AgentSkill.shortPrompt(context: Context): String = context.getString(when (this) {
+    AgentSkill.WRITE_LOCAL_RULE -> R.string.entry_prompt_write
+    AgentSkill.BLOCK_FALSE_CAPTURE -> R.string.entry_prompt_block
+    AgentSkill.TUNE_REMARK_TEMPLATE -> R.string.entry_prompt_remark
+    AgentSkill.CONSOLIDATE_CATEGORY_RULES -> R.string.entry_prompt_cleanup
+    AgentSkill.FIX_UNMAPPED_ASSETS -> R.string.entry_prompt_assets
+    AgentSkill.MIGRATE_CLEANUP_CATEGORY -> R.string.entry_prompt_migrate
+    AgentSkill.ASSIGN_CATEGORY_ICONS -> R.string.entry_prompt_category_icons
+    AgentSkill.ASSIGN_BOOK_ICONS -> R.string.entry_prompt_book_icons
+    AgentSkill.ASSIGN_ASSET_ICONS -> R.string.entry_prompt_asset_icons
+    AgentSkill.TRIAGE_BUFFER_PENDING -> R.string.entry_prompt_triage
+    AgentSkill.COMPARE_MONTHLY_SPENDING -> R.string.entry_prompt_compare
+    AgentSkill.RECONCILE_AND_AUDIT -> R.string.entry_prompt_audit
+})

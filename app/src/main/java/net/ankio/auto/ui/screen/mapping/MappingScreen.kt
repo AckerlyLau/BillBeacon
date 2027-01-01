@@ -72,7 +72,7 @@ fun MappingScreen(
     LaunchedEffect(tabs, tab) { if (selected !in tabs) selected = tab }
     Column(Modifier.fillMaxSize()) {
         BackTopBar(stringResource(R.string.mapping_and_rules), onBack) {
-            if (onAgent != null) {
+            if (tab == MappingTab.Category && onAgent != null) {
                 CompactActionButton(R.string.agent_tune, ActionTone.SECONDARY, MappingTags.ASSISTANT) { onAgent(tab) }
             }
         }

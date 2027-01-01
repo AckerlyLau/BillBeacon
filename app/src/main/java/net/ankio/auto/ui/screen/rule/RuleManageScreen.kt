@@ -136,7 +136,8 @@ fun RuleManageScreen(
     val categoryOnly = fixedTab == 1
     val title = if (categoryOnly) R.string.tab_category_rules else R.string.title_rule
     ListPage(stringResource(title), onBack, actions = {
-        if (!LocalEmbeddedList.current && onAgent != null) {
+        val dedicated = if (categoryOnly) onConsolidate != null else data.creator == LOCAL_RULES && onWriteRule != null
+        if (!LocalEmbeddedList.current && !dedicated && onAgent != null) {
             CompactActionButton(R.string.agent_tune, ActionTone.SECONDARY, RuleTags.ASSISTANT) {
                 onAgent(if (categoryOnly) 1 else 0)
             }
@@ -215,12 +216,8 @@ private fun DataRulesTab(vm: DataRulesViewModel, onEdit: (RuleModel) -> Unit, on
                             title = stringResource(if (filtered) R.string.empty_rule_search_title else R.string.empty_rule_title),
                             modifier = Modifier.verticalScroll(rememberScrollState()),
                             hint = hint?.let { stringResource(it) },
-                            actionLabel = when {
-                                filtered -> stringResource(R.string.rule_clear_filters)
-                                !cloud && onWriteRule != null -> stringResource(R.string.skill_ai_write)
-                                else -> null
-                            },
-                            onAction = if (filtered) vm::clearFilters else onWriteRule,
+                            actionLabel = if (filtered) stringResource(R.string.rule_clear_filters) else null,
+                            onAction = if (filtered) vm::clearFilters else null,
                             icon = Icons.AutoMirrored.Outlined.Rule,
                             compact = cloud,
                         )

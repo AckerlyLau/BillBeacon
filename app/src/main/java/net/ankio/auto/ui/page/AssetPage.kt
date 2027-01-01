@@ -25,6 +25,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.entry
 import net.ankio.auto.ui.screen.asset.AssetRepository
 import net.ankio.auto.ui.screen.asset.AssetScreen
 import net.ankio.auto.ui.screen.asset.AssetViewModel
@@ -48,7 +49,7 @@ class AssetPage : ComposePage() {
         })
         val assign = rememberIconAssistantLauncher(IconDomain.ASSET, reload, { viewModel.reload() }) { skill ->
             val hint = viewModel.iconTaskHint
-            if (hint == null) skill.prompt(requireContext()) else {
+            if (hint == null) skill.entry(requireContext()) else {
                 ToastUtils.info(hint)
                 null
             }

@@ -141,8 +141,8 @@ object BillAPI {
 
     suspend fun uncommitted(): List<BillInfoModel> = coreCall(emptyList()) { dao.loadUncommitted() }
 
-    suspend fun bufferBills(sinceMillis: Long): Result<List<BillInfoModel>> =
-        readBills { dao.loadBuffer(sinceMillis) }
+    suspend fun bufferBills(sinceMillis: Long, limit: Int = -1, offset: Int = 0): Result<List<BillInfoModel>> =
+        readBills { dao.loadBuffer(sinceMillis, limit, offset) }
 
     /** 查询出错要交给缓冲区保留上一份快照，不能当作本地原单已被删除。 */
     suspend fun bufferSource(id: Long): BillInfoModel? = dao.queryId(id)

@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,7 +68,6 @@ private val bubble = RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)
 internal fun AgentChatScreen(
     vm: AgentChatViewModel,
     back: (() -> Unit)?,
-    editor: MutableState<String> = vm.draft,
     settings: () -> Unit,
 ) {
     if (vm.audits != null) {
@@ -87,14 +85,14 @@ internal fun AgentChatScreen(
     }
     if (skillsOpen) {
         SkillLibrary(back = { skillsOpen = false }) { skill ->
-            editor.value = skill.prompt(context)
+            vm.input = skill.prompt(context)
             skillsOpen = false
         }
         return
     }
     Box(Modifier.fillMaxSize()) {
-        AgentConversation(vm, editor, drawerOpen, ::openSkills) { compact ->
-            ChatHeader(vm, back, editor) {
+        AgentConversation(vm, drawerOpen, ::openSkills) { compact ->
+            ChatHeader(vm, back) {
                 focus.clearFocus()
                 drawerOpen = true
             }
@@ -110,7 +108,6 @@ internal fun AgentChatScreen(
 @Composable
 internal fun AgentConversation(
     vm: AgentChatViewModel,
-    editor: MutableState<String>,
     drawerOpen: Boolean = false,
     openSkills: (() -> Unit)? = null,
     quickSkill: AgentSkill? = null,
@@ -179,18 +176,25 @@ internal fun AgentConversation(
                     AgentMarkdownText(vm.analysis, d.type.body, color.text, Modifier.testTag("agent:period"))
                 }
             }
-            if (vm.turns.isEmpty() && openSkills != null) item {
+            if (vm.turns.isEmpty() && (openSkills != null || vm.references.isNotEmpty())) item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (vm.analysis.isEmpty()) AssistantHeading(stringResource(R.string.agent_welcome))
-                    ThemeText(stringResource(R.string.agent_privacy), d.type.rowSub, color.muted)
-                    if (vm.analysis.isEmpty()) {
+                    if (vm.references.isNotEmpty()) {
+                        AssistantHeading(stringResource(R.string.agent_ref_ready, vm.references.size))
+                        ThemeText(stringResource(R.string.agent_ref_review), d.type.body, color.muted)
+                        if (vm.references.any { it.jpeg != null }) {
+                            ThemeText(stringResource(R.string.agent_ref_image_notice), d.type.rowSub, color.warm)
+                        }
+                    } else if (openSkills != null && vm.analysis.isEmpty()) {
+                        AssistantHeading(stringResource(R.string.agent_welcome))
+                        ThemeText(stringResource(R.string.agent_privacy), d.type.rowSub, color.muted)
                         val context = LocalContext.current
-                        SkillShortcuts(ready, { editor.value = it.prompt(context) }, openSkills)
-                    } else {
+                        SkillShortcuts(ready, { vm.input = it.prompt(context) }, openSkills)
+                    }
+                    if (vm.analysis.isNotEmpty() || vm.references.any { it.kind == RefKind.ANALYSIS }) {
                         for (example in listOf(R.string.agent_period_details, R.string.agent_period_suggestions)) {
                             val prompt = stringResource(example)
                             ThemeText(prompt, d.type.rowTitle, color.accent, Modifier.fillMaxWidth().clip(agentCorner)
-                                .background(color.card).clickable(role = Role.Button) { editor.value = prompt }
+                                .background(color.card).clickable(role = Role.Button) { vm.input = prompt }
                                 .heightIn(min = 48.dp).padding(14.dp))
                         }
                     }
@@ -202,10 +206,15 @@ internal fun AgentConversation(
                     ThemeText(question, d.type.body, color.text, Modifier.align(Alignment.End)
                         .padding(start = 24.dp).background(color.accentSoft, bubble)
                         .padding(horizontal = 15.dp, vertical = 11.dp))
+                    ReferenceStrip(turn.references)
                     AgentTimeline(turn.trace, turn === working, if (turn === working) activeTool else null)
                     if (turn.text.isNotEmpty()) AgentMarkdownText(turn.text, assistant = true)
                     turn.error?.let { issue -> ThemeText(issue.text(), text.body2, color.danger) }
-                    if (vm.canRetry(turn)) {
+                    val missing = turn.references.any { it.missingImage }
+                    if (vm.canRetry(turn) && missing) {
+                        ThemeText(stringResource(R.string.agent_ref_missing_image), d.type.rowSub, color.muted)
+                    }
+                    if (vm.canRetry(turn) && (!missing || vm.input.isBlank() && vm.references.isEmpty())) {
                         Box(Modifier.testTag("agent:retry").clip(agentCorner)
                             .clickable(enabled = ready, role = Role.Button) { vm.retry(turn) }
                             .heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
@@ -217,7 +226,7 @@ internal fun AgentConversation(
                             ) {
                                 val tint = if (ready) color.accent else color.muted.copy(alpha = .65f)
                                 ThemeIcon(Icons.Filled.Refresh, null, Modifier.size(16.dp), tint)
-                                ThemeText(stringResource(R.string.agent_retry), d.type.rowSub, tint)
+                                ThemeText(stringResource(if (missing) R.string.agent_ref_reattach else R.string.agent_retry), d.type.rowSub, tint)
                             }
                         }
                     }
@@ -236,7 +245,7 @@ internal fun AgentConversation(
                 }
             }
         }
-        AgentComposer(vm, editor, ready)
+        AgentComposer(vm, ready)
     }
 }
 
@@ -297,12 +306,11 @@ internal fun AssistantMark() {
 private fun ChatHeader(
     vm: AgentChatViewModel,
     back: (() -> Unit)?,
-    editor: MutableState<String>,
     openDrawer: () -> Unit,
 ) {
     val sessionId = vm.active.id
-    var confirmClear by remember(sessionId, editor) { mutableStateOf(false) }
-    val hasContent = vm.turns.isNotEmpty() || editor.value.isNotEmpty() ||
+    var confirmClear by remember(sessionId) { mutableStateOf(false) }
+    val hasContent = vm.turns.isNotEmpty() || vm.input.isNotEmpty() || vm.references.isNotEmpty() ||
         vm.analysis.isNotEmpty() || vm.conversationSummary.isNotEmpty()
     val canClear = vm.canClear && hasContent
     if (confirmClear) {
@@ -311,7 +319,7 @@ private fun ChatHeader(
             message = stringResource(R.string.agent_clear_body),
             onConfirm = {
                 confirmClear = false
-                if (vm.active.id == sessionId && hasContent) vm.clear(editor)
+                if (vm.active.id == sessionId && hasContent) vm.clear()
             },
             onDismiss = { confirmClear = false },
             confirmText = stringResource(R.string.agent_clear_confirm),

@@ -16,23 +16,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
+import net.ankio.auto.ui.screen.agent.AgentEntry
 import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.screen.agent.IconAssistant
 import net.ankio.auto.ui.utils.ToastUtils
 import org.ezbook.server.constant.IconDomain
 
-/** 共用活动级会话。仅点击时提交任务，旋转或展开仅改变承载会话的界面。 */
+/** 共用活动级会话。点击仅准备新草稿，旋转或展开仅改变承载会话的界面。 */
 @Composable
 internal fun ComposePage.rememberIconAssistantLauncher(
     domain: IconDomain,
     reload: Int,
     refresh: () -> Unit,
-    prepare: suspend (AgentSkill) -> String?,
+    prepare: suspend (AgentSkill) -> AgentEntry?,
 ): () -> Unit {
     val skill = when (domain) {
         IconDomain.CATEGORY -> AgentSkill.ASSIGN_CATEGORY_ICONS
@@ -44,7 +46,7 @@ internal fun ComposePage.rememberIconAssistantLauncher(
     var opening by remember { mutableStateOf(false) }
     var showing by rememberSaveable { mutableStateOf(false) }
     var closed by remember { mutableIntStateOf(0) }
-    val makePrompt by rememberUpdatedState(prepare)
+    val prepareEntry by rememberUpdatedState(prepare)
     val onRefresh by rememberUpdatedState(refresh)
     LaunchedEffect(reload, closed) {
         // 允许用户在点应用后立即关闭。等事务结束再读图标。
@@ -60,7 +62,7 @@ internal fun ComposePage.rememberIconAssistantLauncher(
             closed++
         }, expand = {
             showing = false
-            appNav().navigate(R.id.aiAssistantChatPage, AiAssistantChatPage.iconTaskArgs())
+            appNav().navigate(R.id.aiAssistantChatPage)
         })
     }
     return remember(chat, skill, scope) {
@@ -71,8 +73,8 @@ internal fun ComposePage.rememberIconAssistantLauncher(
                 opening = true
                 scope.launch {
                     try {
-                        val prompt = makePrompt(skill) ?: return@launch
-                        showing = chat.startIconTask(prompt)
+                        val entry = prepareEntry(skill) ?: return@launch
+                        showing = chat.openContext(UUID.randomUUID().toString(), entry.prompt, entry.references)
                         if (!showing) ToastUtils.info(
                             if (chat.sessionError) R.string.agent_session_error else R.string.category_ai_icons_busy
                         )

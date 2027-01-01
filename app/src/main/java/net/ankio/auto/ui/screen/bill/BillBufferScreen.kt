@@ -85,7 +85,7 @@ interface BufferActions {
     fun test(entry: BufferEntry)
     fun create(entry: BufferEntry)
     fun mapping()
-    fun assistant()
+    fun assistant(entry: BufferEntry)
 }
 
 @Composable

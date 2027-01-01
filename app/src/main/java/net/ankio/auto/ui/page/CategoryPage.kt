@@ -33,6 +33,7 @@ import net.ankio.auto.ui.api.BaseSheetDialog
 import net.ankio.auto.ui.api.ComposePage
 import net.ankio.auto.ui.dialog.BookSelectorDialog
 import net.ankio.auto.ui.screen.agent.AgentSkill
+import net.ankio.auto.ui.screen.agent.entry
 import net.ankio.auto.ui.screen.category.CategoryMessage
 import net.ankio.auto.ui.screen.category.CategoryRepository
 import net.ankio.auto.ui.screen.category.CategoryScreen
@@ -97,7 +98,7 @@ class CategoryPage : ComposePage() {
             val missing = Repo.needsIcons(current.remoteId)
             when {
                 current !== viewModel.book -> null
-                missing -> autoApp.getString(R.string.category_ai_icons_book, current.name) + "\n" + skill.prompt(autoApp)
+                missing -> skill.entry(autoApp, getString(R.string.entry_ref_book, current.name))
                 else -> {
                     ToastUtils.info(R.string.category_ai_icons_empty)
                     null
@@ -106,7 +107,10 @@ class CategoryPage : ComposePage() {
         }
         CategoryScreen(
             viewModel, onBack = ::navigateUp,
-            onMigrate = { openSkill(AgentSkill.MIGRATE_CLEANUP_CATEGORY) },
+            onMigrate = {
+                openEntry(AgentSkill.MIGRATE_CLEANUP_CATEGORY.entry(requireContext(),
+                    getString(R.string.entry_ref_book, viewModel.book.name)))
+            },
             onAiIcons = assign,
             onSwitchBook = {
                 BaseSheetDialog.create<BookSelectorDialog>(requireContext()).setShowSelect(false)

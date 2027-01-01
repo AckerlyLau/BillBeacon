@@ -389,7 +389,8 @@ class RuleManageScreenTest {
             TestTheme {
                 MappingScreen(MappingTab.entries, MappingTab.Category, onBack = {}, onAgent = { calls += it }) { tab ->
                     if (tab == MappingTab.CategoryRule) {
-                        RuleManageScreen(data, category, {}, {}, {}, fixedTab = 1, onAgent = { error("Nested action") })
+                        RuleManageScreen(data, category, {}, {}, {}, fixedTab = 1, onAgent = { error("Nested action") },
+                            onConsolidate = { calls += tab })
                     }
                 }
             }
@@ -397,7 +398,8 @@ class RuleManageScreenTest {
         compose.onNodeWithTag(MappingTags.tab(MappingTab.CategoryRule)).performClick()
         compose.onNodeWithTag(RuleTags.BATCH).assertIsDisplayed()
         compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
-        compose.onNodeWithTag(MappingTags.ASSISTANT).assertIsDisplayed().performClick()
+        compose.onNodeWithTag(MappingTags.ASSISTANT).assertDoesNotExist()
+        compose.onNodeWithTag(RuleTags.CONSOLIDATE).assertIsDisplayed().performClick()
         assertEquals(listOf(MappingTab.CategoryRule), calls)
     }
 

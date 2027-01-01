@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.gson.Gson
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
+import net.ankio.auto.ui.screen.agent.entry
 import net.ankio.auto.ui.screen.book.BookRepository
 import net.ankio.auto.ui.screen.book.BookScreen
 import net.ankio.auto.ui.screen.book.BookViewModel
@@ -47,7 +48,7 @@ class BookPage : ComposePage() {
             initializer { BookViewModel(BookRepository.Default) { ToastUtils.info(it) } }
         })
         val assign = rememberIconAssistantLauncher(IconDomain.BOOK, reload, { viewModel.refresh() }) { skill ->
-            if (viewModel.needsIcons) skill.prompt(requireContext()) else {
+            if (viewModel.needsIcons) skill.entry(requireContext()) else {
                 ToastUtils.info(R.string.book_ai_icons_empty)
                 null
             }

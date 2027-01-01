@@ -29,11 +29,20 @@ import net.ankio.auto.BuildConfig
 import net.ankio.auto.autoApp
 import net.ankio.auto.http.api.JsAPI
 import net.ankio.auto.service.api.IService
+import net.ankio.auto.storage.LogPrivacy
 import net.ankio.auto.storage.Logger
 import net.ankio.auto.utils.PrefManager
+import org.ezbook.server.agent.AgentPrivacy
 import org.ezbook.server.constant.DataType
 
+/** 仅供用户主动挑选引用。系统通知对象、PendingIntent 和原始 extras 不进入缓存。 */
+internal class RecentNotification(
+    val key: Int, val time: Long, val app: String, val title: String, val body: String
+)
+
 class NotificationService : NotificationListenerService() {
+
+    private val recent = ArrayDeque<RecentNotification>()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return super.onStartCommand(intent, flags, startId)
@@ -43,26 +52,60 @@ class NotificationService : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         //获取用户通知
         runCatching {
-            val notification = sbn?.notification!!
-            val app = sbn.packageName
-            val title = runCatching {
-                notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-            }.getOrElse { "" }
-            val text = runCatching {
-                notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
-                    ?: notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()  // 如果没有大文本，则获取普通文本
-                    ?: ""  // 如果都没有，返回空字符串
-            }.getOrElse { "" }
-
-            checkNotification(app!!, title, text, sbn.key, notification.`when`)
+            if (sbn == null) return
+            val (title, text) = sbn.content()
+            runCatching { sbn.preview(title, text) }.getOrNull()?.let { row ->
+                synchronized(recent) {
+                    recent.removeAll { it.key == row.key && it.time == row.time }
+                    recent.addFirst(row)
+                    if (recent.size > RECENT_LIMIT) recent.removeLast()
+                }
+            }
+            checkNotification(sbn.packageName, title, text, sbn.key, sbn.notification.`when`)
         }.onFailure {
             Logger.e("Notification processing failed")
         }
     }
 
+    private fun StatusBarNotification.content(): Pair<String, String> {
+        fun field(key: String) = runCatching {
+            notification.extras.getCharSequence(key)?.toString().orEmpty()
+        }.getOrDefault("")
+        return field(Notification.EXTRA_TITLE) to field(Notification.EXTRA_BIG_TEXT).ifBlank {
+            field(Notification.EXTRA_TEXT)
+        }
+    }
+
+    private fun StatusBarNotification.preview(title: String, body: String): RecentNotification? {
+        if (packageName == BuildConfig.APPLICATION_ID || (title.isBlank() && body.isBlank())) return null
+        fun safe(text: String) = AgentPrivacy.referenceText(LogPrivacy.sessionText(text))
+        return RecentNotification(key.hashCode(), postTime, packageName, safe(title).take(160), safe(body).take(4096))
+    }
+
+    internal fun recentNotifications(): List<RecentNotification> {
+        val active = activeNotifications.orEmpty().mapNotNull {
+            val (title, body) = it.content()
+            it.preview(title, body)
+        }
+        return (active + synchronized(recent) { recent.toList() })
+            .distinctBy { it.key to it.time }
+            .sortedByDescending { it.time }
+    }
+
+    private fun detach() {
+        if (connected === this) connected = null
+        synchronized(recent) { recent.clear() }
+    }
+
+    override fun onDestroy() {
+        detach()
+        super.onDestroy()
+    }
+
     /** 系统绑定通知监听（如开机后）时按保活设置初始化核心 */
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = this
         CoreService.startFromBackground(this, "listener connected")
     }
 
@@ -70,6 +113,7 @@ class NotificationService : NotificationListenerService() {
      * 监听断开
      */
     override fun onListenerDisconnected() {
+        detach()
         // 通知侦听器断开连接 - 请求重新绑定本服务实现类
         super.onListenerDisconnected()
         runCatching { requestRebind(ComponentName(this, NotificationService::class.java)) }
@@ -90,22 +134,22 @@ class NotificationService : NotificationListenerService() {
         val apps = PrefManager.appWhiteList
 
         if (title.isEmpty() && text.isEmpty()) {
-            Logger.d("Notification skipped: pkg=$pkg, title and text empty")
+            Logger.d("Notification skipped: title and text empty")
             return
         }
 
         // 短信应用的通知与短信广播共享同一身份（按正文），避免同一条短信被识别两次
         if (!apps.contains(pkg)) {
-            Logger.d("Notification skipped: pkg=$pkg not in app whitelist")
+            Logger.d("Notification skipped: app not in whitelist")
             return
         }
         val content = "$title $text".trim()
         if (!AnalysisUtils.inWhitelist(content)) {
-            Logger.d("Notification skipped: pkg=$pkg, no keyword matched")
+            Logger.d("Notification skipped: no keyword matched")
             return
         }
         if (AnalysisUtils.inBlackList(content)) {
-            Logger.d("Notification skipped: pkg=$pkg, blacklist matched")
+            Logger.d("Notification skipped: blacklist matched")
             return
         }
 
@@ -135,6 +179,12 @@ class NotificationService : NotificationListenerService() {
     }
 
     companion object : IService {
+        private const val RECENT_LIMIT = 64
+        @Volatile private var connected: NotificationService? = null
+
+        internal fun pickerNotifications(): List<RecentNotification>? =
+            if (hasPermission()) connected?.recentNotifications() else null
+
         private val smsPackages = setOf(
             "com.android.mms", "com.google.android.apps.messaging", "com.samsung.android.messaging"
         )

@@ -96,6 +96,7 @@ internal fun BufferCard(
             }
         }
         if (row is BufferEntry.Local && refund?.needsVerification == true) {
+            if (!multi && !busy) CardActions { AskAssistant(row, actions) }
             RefundActions(refund, !multi && !busy) { verify(row, it) }
         } else if (!multi && !busy) EntryActions(row, actions, accept, reject, compare, correct)
     }
@@ -335,6 +336,12 @@ private fun submitLabel(bill: BillInfoModel) =
     if (bill.state == BillState.Wait2Edit) R.string.buffer_submit else R.string.yimu_ledger_retry
 
 @Composable
+private fun AskAssistant(row: BufferEntry, actions: BufferActions) {
+    CompactActionButton(stringResource(R.string.buffer_action_assistant), ActionTone.SECONDARY, "buffer:agent:${row.key}",
+        horizontalPadding = 8.dp) { actions.assistant(row) }
+}
+
+@Composable
 private fun EntryActions(
     row: BufferEntry, actions: BufferActions, accept: () -> Unit, reject: () -> Unit,
     compare: (BufferEntry.DuplicateReview) -> Unit, correct: (BufferEntry.CategoryReview) -> Unit,
@@ -343,6 +350,7 @@ private fun EntryActions(
     if (row is BufferEntry.CategoryReview && row.actionable) {
         CardActions {
             CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
+            AskAssistant(row, actions)
             CompactActionButton(R.string.review_correct_category, ActionTone.SECONDARY, "buffer:correct:$key") { correct(row) }
         }
         ReviewDecisions(key, accept, reject)
@@ -362,10 +370,11 @@ private fun EntryActions(
                 shortcut(R.string.btn_create_rule, "create") { actions.create(row) }
             }
             shortcut(R.string.title_mapping, "mapping", actions::mapping)
-            shortcut(R.string.buffer_action_assistant, "agent", actions::assistant)
+            AskAssistant(row, actions)
             return@CardActions
         }
         CompactActionButton(R.string.buffer_source, ActionTone.SECONDARY, "buffer:source:$key") { actions.source(row) }
+        AskAssistant(row, actions)
         when {
             row is BufferEntry.Local -> {
                 if (row.refund == null) CompactActionButton(R.string.edit, ActionTone.SECONDARY, "buffer:edit:$key") { actions.edit(row.bill) }

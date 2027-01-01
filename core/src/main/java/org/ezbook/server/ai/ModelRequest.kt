@@ -20,7 +20,13 @@ internal data class Turn(
     val role: String, val text: String,
     val calls: List<ToolRequest> = emptyList(), val results: List<String> = emptyList(), val reasoning: String = "",
     val reasoningBlocks: List<JsonObject> = emptyList(),
-)
+    val images: List<String> = emptyList(),
+) {
+    /** 图片只属于提问所在的消息，不能附到历史或 ReAct 工具结果生成的 user 消息上。 */
+    val userImages: List<String> get() = if (role == "user") images else emptyList()
+
+    override fun toString() = "Turn(role=$role, images=${images.size}, calls=${calls.size})"
+}
 
 /** 单轮识账和多轮助手都在此编码。单轮不注入助手提示词、工具或历史。 */
 internal class ModelRequest(
@@ -33,12 +39,7 @@ internal class ModelRequest(
     private val outputLimit: Int? = null,
     private val thinking: Boolean = false,
     private val includeUsage: Boolean = false,
-    image: String = "",
 ) {
-    private val data = image.substringAfter("base64,").trim()
-    private val media = if (image.startsWith("data:image/")) image.substringAfter("data:").substringBefore(';')
-        else "image/jpeg"
-
     fun encode(protocol: AiProtocol) = when (protocol) {
         AiProtocol.OPENAI_CHAT -> chat()
         AiProtocol.OPENAI_RESPONSES -> responses()
@@ -47,14 +48,15 @@ internal class ModelRequest(
     }
 
     private fun openAiContent(turn: Turn, responses: Boolean): Any {
-        if (data.isEmpty() || turn.role != "user") return turn.text
-        val url = "data:$media;base64,$data"
+        if (turn.userImages.isEmpty()) return turn.text
         return buildList {
             if (turn.text.isNotEmpty()) {
                 add(modelObject("type" to if (responses) "input_text" else "text", "text" to turn.text))
             }
-            add(if (responses) modelObject("type" to "input_image", "image_url" to url)
-                else modelObject("type" to "image_url", "image_url" to modelObject("url" to url)))
+            for (url in turn.userImages) {
+                add(if (responses) modelObject("type" to "input_image", "image_url" to url)
+                    else modelObject("type" to "image_url", "image_url" to modelObject("url" to url)))
+            }
         }
     }
 
@@ -84,7 +86,7 @@ internal class ModelRequest(
         val input = JsonArray()
         for (turn in turns) {
             turn.reasoningBlocks.forEach(input::add)
-            if (turn.text.isNotEmpty() || (turn.role == "user" && data.isNotEmpty())) {
+            if (turn.text.isNotEmpty() || turn.userImages.isNotEmpty()) {
                 input.add(modelObject("role" to turn.role, "content" to openAiContent(turn, responses = true)))
             }
             for (call in turn.calls) {
@@ -107,12 +109,16 @@ internal class ModelRequest(
             })
     }
 
+    private inline fun Turn.inlineImages(add: (String, String) -> Unit) {
+        for (url in userImages) add(url.substringBefore(';').removePrefix("data:"), url.substringAfter("base64,"))
+    }
+
     private fun gemini(): JsonObject {
         val contents = JsonArray()
         for (turn in turns) {
             val parts = JsonArray()
             if (turn.text.isNotEmpty()) parts.add(modelObject("text" to turn.text))
-            if (data.isNotEmpty() && turn.role == "user") {
+            turn.inlineImages { media, data ->
                 parts.add(modelObject("inline_data" to modelObject("mime_type" to media, "data" to data)))
             }
             for (call in turn.calls) parts.add(modelObject("functionCall" to modelObject(
@@ -148,7 +154,7 @@ internal class ModelRequest(
             val content = JsonArray()
             turn.reasoningBlocks.forEach(content::add)
             if (turn.text.isNotEmpty()) content.add(modelObject("type" to "text", "text" to turn.text))
-            if (data.isNotEmpty() && turn.role == "user") {
+            turn.inlineImages { media, data ->
                 content.add(modelObject("type" to "image", "source" to modelObject(
                     "type" to "base64", "media_type" to media, "data" to data)))
             }

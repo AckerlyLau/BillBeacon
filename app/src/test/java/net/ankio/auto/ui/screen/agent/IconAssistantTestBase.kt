@@ -27,6 +27,7 @@ import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
 import org.ezbook.server.ai.AiModelProfile
 import org.ezbook.server.ai.AiProtocol
+import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
 import org.robolectric.Shadows.shadowOf
@@ -54,6 +55,27 @@ abstract class IconAssistantTestBase : AppServerTestBase() {
     protected fun tap(tag: String) {
         await { exists(tag) }
         compose.onNodeWithTag(tag).performClick()
+    }
+
+    protected fun sendIcons(tag: String, skill: AgentSkill) {
+        val requests = license.requestCount
+        val previous = chat.active.id
+        tap(tag)
+        await { exists("agent:icons:sheet") && exists("agent:ref:0") && chat.ready }
+        assertNotEquals(previous, chat.active.id)
+        assertTrue(chat.turns.isEmpty())
+        assertEquals(RefKind.SCENE, chat.references.single().kind)
+        compose.field("agent:input").assertTextContains(skill.shortPrompt(app))
+        compose.onNodeWithTag("agent:ref:0").assertTextContains(app.getString(skill.title), substring = true)
+        assertEquals(requests, license.requestCount)
+        tap("agent:send")
+    }
+
+    internal fun restoreDraft(previous: SessionInfo, draft: String) {
+        await { chat.canManageSessions }
+        compose.runOnIdle { chat.selectSession(previous) }
+        await { chat.active.id == previous.id }
+        compose.field("agent:input").assertTextContains(draft)
     }
 
     protected fun <T : ViewModel> openPage(

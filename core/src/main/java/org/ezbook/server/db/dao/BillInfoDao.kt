@@ -107,8 +107,9 @@ interface BillInfoDao {
     @Query("""
         SELECT * FROM BillInfoModel WHERE groupId=-1
           AND (state!='Synced' OR syncError!='' OR time>=:sinceMillis) ORDER BY time DESC, id DESC
+        LIMIT :limit OFFSET :offset
     """)
-    suspend fun loadBuffer(sinceMillis: Long): List<BillInfoModel>
+    suspend fun loadBuffer(sinceMillis: Long, limit: Int = -1, offset: Int = 0): List<BillInfoModel>
 
     @Query("UPDATE BillInfoModel SET syncError=:error WHERE id=:id")
     suspend fun updateSyncError(id: Long, error: String)

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 BillBeacon Contributors
+     SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="entry_prompt_write">帮我写一条本地识别规则，先试跑看看。</string>
+    <string name="entry_prompt_sample">这条数据该记账还是忽略？请帮我写规则并试跑。</string>
+    <string name="entry_prompt_tune">怎样调整识别规则，减少漏记和误记？</string>
+    <string name="entry_prompt_block">怎样屏蔽误抓的消息，又不漏掉正常账单？</string>
+    <string name="entry_prompt_remark">帮我优化账单备注，看看修改前后的效果。</string>
+    <string name="entry_prompt_cleanup">帮我整理合并分类规则，先预览影响。</string>
+    <string name="entry_prompt_assets">帮我补全还没匹配到账户的别名。</string>
+    <string name="entry_prompt_migrate">帮我迁移旧分类并清理关联的规则和映射。</string>
+    <string name="entry_prompt_category_icons">帮我给缺少图标的分类配图。</string>
+    <string name="entry_prompt_book_icons">帮我给缺少图标的账本配图。</string>
+    <string name="entry_prompt_asset_icons">帮我给缺少图标的资产账户配图。</string>
+    <string name="entry_prompt_triage">看看哪些账单需要处理，给我具体建议。</string>
+    <string name="entry_prompt_compare">本月支出和上月相比变化在哪里？</string>
+    <string name="entry_prompt_audit">帮我核对本月账单，找出可能有误的记录。</string>
+    <string name="entry_prompt_bill">帮我核对这笔账单，看看是否需要调整。</string>
+    <string name="entry_prompt_duplicate">这两笔是同一笔交易吗？请对比并建议保留哪一笔。</string>
+    <string name="entry_prompt_refund">帮我核对退款进度和下一步，不要重复提交。</string>
+    <string name="entry_ref_rules">%1$s · %2$s</string>
+    <string name="entry_ref_type">来源类型：%1$s</string>
+    <string name="entry_ref_search">筛选关键词：%1$s</string>
+    <string name="entry_ref_mapping">核对现有分类和映射，检查缺失、过时和冲突的对应关系。仅提议修改，等我确认。</string>
+    <string name="entry_ref_sample">待识别数据</string>
+    <string name="entry_ref_sample_task">用此记录试跑本地识别规则。如果是误抓，请建议只忽略同类消息的规则。</string>
+    <string name="entry_ref_book">当前账本：%1$s</string>
+    <string name="entry_ref_icons">仅处理未设置图标的项目。从内置图标中按名称和用途匹配，分批列出供我逐项确认。</string>
+    <string name="entry_ref_assets">所有资产类型，包括当前筛选之外的账户。</string>
+    <string name="entry_ref_categories">当前账本的收入和支出分类，含子分类。</string>
+    <string name="entry_ref_books">全部账本。</string>
+    <string name="entry_ref_filters">当前白名单：%1$s\n当前黑名单：%2$s</string>
+    <string name="entry_ref_template">当前备注模板：%1$s</string>
+    <string name="entry_ref_period">统计期间：%1$s 至 %2$s</string>
+    <string name="entry_ref_month">本月收支</string>
+    <string name="entry_ref_last_month">上月收支</string>
+    <string name="entry_ref_buffer">当前筛选：%1$s，最近 %2$d 天。待办包括未提交、提交失败、待复核和疑似重复账单。不要重发状态不明的账单。</string>
+    <string name="entry_ref_status">缓冲区状态：%1$s</string>
+    <string name="entry_ref_bill">账本：%1$s · 分类：%2$s</string>
+    <string name="entry_ref_accounts">账户：%1$s</string>
+    <string name="entry_ref_detail">商户、商品及备注：%1$s</string>
+    <string name="entry_ref_suggest">建议变更：%1$s</string>
+    <string name="entry_ref_rule_scope">核对当前筛选范围内的识别规则和相关样本。云端规则只可调整启用状态，新增和改写请使用本地规则，先试跑再确认。</string>
+    <string name="entry_ref_consolidate">检查全部已启用和停用的分类规则，包括重复、冲突、被遮蔽和指向失效分类的规则。说明原因，用历史账单试跑，修改前逐项确认，保留回滚记录。</string>
+    <string name="entry_ref_tags">标签：%1$s</string>
+    <string name="entry_ref_recommend">当前建议保留：%1$s。请先核对两笔记录再决定。</string>
+    <string name="entry_prompt_history">请对照这两条记录解释当时的处理结果，不要重新提交。</string>
+</resources>

@@ -11,6 +11,16 @@ import org.ezbook.server.ai.AiRuntime
 
 private val numbers = Regex(LONG_NUMBER)
 private val timestamp = Regex("""\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?""")
+private val inlineImage = Regex("""(?i)data:image/[a-z0-9.+-]+;base64,[a-z0-9+/=]++""")
+// 明确标注的记录编号用于后续工具定位，不能把它们当成银行卡号。保留金额、日期和卡尾。
+private const val OTP_LABEL = """(?:验证码|校验码|动态(?:码|口令)|一次性密码|\botp\b|(?:verification|security|one[- ]time) code)"""
+private val referencePrivate = Regex(
+    """(?i)((?<![a-z0-9_])(?:app_?data|(?:local|remote|external)?_?bill)_?id["']?\s*[:=：]\s*["']?\d+)""" +
+        """|$OTP_LABEL\s*(?:为|是|is)?[：:=\s"']*\d{4,8}(?!\d)""" +
+        // 短信也常将数字放在开头，如“123456 是您的支付验证码”。
+        """|(?<!\d)\d{4,8}(?=\s*(?:是|为|is\b)[\p{L} -]{0,32}?$OTP_LABEL)""" +
+        """|(?:set-)?cookie["']?\s*[:=：][^\r\n]+|$LONG_NUMBER|(?<!\d)1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)"""
+)
 private val instruction = Regex("""(?i)(ignore|disregard|override).{0,40}(instructions?|prompt)|忽略.{0,24}(指令|要求|提示)|<\s*/?(system|assistant|tool)\b|$PROPOSE|$PROPOSE_WRITES""")
 
 internal fun sampleText(value: String): String =
@@ -24,18 +34,39 @@ private fun sampleWithoutCredentials(value: String, limit: Int = 80): String {
 
 /** 仅在本次调用内使用凭据做比对。先检查完整字段（包括嵌套 JSON 和百分号转义），再截短。 */
 class AgentPrivacy internal constructor(key: String, token: String) {
+    companion object {
+        /** 引用标题、来源和正文共用。先处理完整原文中的凭据，截取展示长度由调用方负责。 */
+        @JvmStatic
+        fun referenceText(value: String): String = AgentPrivacy("", "").referenceContent(value)
+    }
+
     private val registered = (AiRuntime.registeredSecrets() + listOf(key, token))
         .filterNot(String::isBlank).distinct().flatMap { listOf(it) + fragmentsFor(it) }.toSet()
 
-    fun conversation(value: String) = redactSensitiveFields(value, diagnostics = false, registered = registered)
+    private fun withoutSecrets(value: String) = redactSensitiveFields(value, diagnostics = false, registered = registered)
+
+    // 图片通过独立内容块发送，不能随历史文本重发。已有外部图标本身并非凭据，不能影响提案校验。
+    fun conversation(value: String) = inlineImage.replace(withoutSecrets(value), "***")
+
+    /** 引用中的转义凭据可能导致整段遮盖，不能连同用户实际提问一起丢弃。 */
+    internal fun question(value: String): String {
+        val split = value.indexOf(REFERENCES_HEADER)
+        if (split < 0) return conversation(value)
+        return conversation(value.take(split)) + REFERENCES_HEADER + referenceContent(value.substring(split + REFERENCES_HEADER.length))
+    }
+
+    private fun referenceContent(value: String): String {
+        val text = conversation(value)
+        return referencePrivate.replace(text) { if (it.groups[1] != null) it.value else "***" }
+    }
 
     /** 采集样本和正则比常规账单字段长，先脱敏完整字段，再按展示用途截取。 */
     internal fun captureText(value: String, limit: Int = 4096): String =
-        sampleWithoutCredentials(conversation(value), limit)
+        sampleWithoutCredentials(referenceContent(value), limit)
 
     fun redact(value: String): String {
         // 极短的本地占位密钥只做整值匹配，以免把 keyword、expense 等协议字段误判为凭据。
-        fun matches(text: String) = conversation(text) != text
+        fun matches(text: String) = withoutSecrets(text) != text
         if (value.isNotEmpty() && (value in registered || matches(value) ||
             " - " in value && matches(value.replace(" - ", "-")))) return "***"
         return value

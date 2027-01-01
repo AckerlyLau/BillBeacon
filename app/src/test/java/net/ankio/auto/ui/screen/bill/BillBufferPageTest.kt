@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.lifecycle.ViewModelProvider
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -33,6 +34,8 @@ import net.ankio.auto.ui.nav.AppNavigator
 import net.ankio.auto.ui.page.BillBufferPage
 import net.ankio.auto.ui.page.BillPage
 import net.ankio.auto.ui.page.DataPage
+import net.ankio.auto.ui.screen.agent.AgentChatViewModel
+import net.ankio.auto.ui.screen.agent.RefKind
 import net.ankio.auto.ui.screen.billeditor.BillEditorTags
 import net.ankio.auto.ui.screen.categoryselect.CategorySelectorTags
 import net.ankio.auto.ui.screen.common.BillRowTags
@@ -491,7 +494,7 @@ class BillBufferPageTest : AppServerTestBase() {
             override fun test(entry: BufferEntry) { clicks += "test:${entry.key}" }
             override fun create(entry: BufferEntry) { clicks += "create:${entry.key}" }
             override fun mapping() { clicks += "mapping" }
-            override fun assistant() { clicks += "agent" }
+            override fun assistant(entry: BufferEntry) { clicks += "agent:${entry.key}" }
         }
         val vm = BillBufferViewModel()
         compose.setContent {
@@ -536,7 +539,7 @@ class BillBufferPageTest : AppServerTestBase() {
                 assertEquals("$a vs $b", 6.dp.roundToPx(), gap.roundToPx())
             }
         }
-        assertEquals(listOf("source:$key", "test:$key", "create:$key", "mapping", "agent"), clicks)
+        assertEquals(listOf("source:$key", "test:$key", "create:$key", "mapping", "agent:$key"), clicks)
         assertEquals(saved, drive { BillAPI.get(saved.id) })
         assertTrue(server.tools.isEmpty())
     }
@@ -555,12 +558,37 @@ class BillBufferPageTest : AppServerTestBase() {
         click("buffer:mapping:$key")
         assertEquals(R.id.mappingPage, destination)
         click("buffer:agent:$key")
-        assertEquals(R.id.aiAssistantChatPage, destination)
+        await { destination == R.id.aiAssistantChatPage }
         click("buffer:source:$key")
         await { compose.onAllNodesWithText("Original notification").fetchSemanticsNodes().isNotEmpty() }
         node(BillEditorTags.SAVE).assertDoesNotExist()
         assertEquals(saved, drive { BillAPI.get(saved.id) })
         assertTrue(server.tools.isEmpty())
+    }
+
+    @Test fun duplicateCardOpensTwoIdentifiableDraftReferencesWithoutSubmittingAnything() {
+        val local = bill(BillState.Edited, source = 83561)
+        val duplicate = review("duplicate_suspected",
+            """{"localBillId":${local.id},"recommended":"local","appDataId":95402}""")
+        val buffer = BillBufferPage()
+        compose.setContent { buffer.Render(nav) }
+        click("buffer:agent:review:$duplicate")
+        await { destination == R.id.aiAssistantChatPage }
+        assertNull(payload)
+        val chat = compose.runOnIdle {
+            ViewModelProvider(buffer.requireActivity())["ai_tab", AgentChatViewModel::class.java]
+        }
+        assertEquals(app.getString(R.string.entry_prompt_duplicate), chat.input)
+        assertEquals(listOf(RefKind.BILL, RefKind.BILL), chat.references.map { it.kind })
+        val (remoteRef, localRef) = chat.references
+        assertTrue("remoteBillId=R1" in remoteRef.source && "externalBillId=$duplicate" in remoteRef.source)
+        assertTrue("appDataId=95402" in remoteRef.source && "Morning" in remoteRef.text)
+        assertTrue("localBillId=${local.id}" in localRef.source && "appDataId=83561" in localRef.source)
+        assertTrue("Cafe" in localRef.text)
+        assertTrue(chat.turns.isEmpty())
+        assertEquals(0, license.requestCount)
+        assertEquals(local, drive { BillAPI.get(local.id) })
+        assertEquals("duplicate_suspected", drive { db.externalBillDao().byId(duplicate)?.reviewState })
     }
 
     @Test fun bufferAndDataNavigationWorksInBothDirections() {

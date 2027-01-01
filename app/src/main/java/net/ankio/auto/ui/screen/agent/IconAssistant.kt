@@ -52,13 +52,13 @@ internal fun IconAssistant(vm: AgentChatViewModel, skill: AgentSkill, close: () 
     ThemeBottomSheet(onDismissRequest = close) { dismiss ->
         Box(Modifier.fillMaxWidth().fillMaxHeight(.82f).testTag("agent:icons:sheet")
             .clip(RoundedCornerShape(d.dimens.cardRadius))) {
-            AgentConversation(vm, vm.iconDraft, quickSkill = skill) {
+            AgentConversation(vm, quickSkill = skill) {
                 Row(
                     Modifier.fillMaxWidth().background(d.colors.tonal).padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        ThemeText(stringResource(skill.title), d.type.cardTitle, d.colors.text)
+                        ThemeText(stringResource(skill.title), d.type.cardTitle, d.colors.text, Modifier.testTag("agent:icons:title"))
                         if (vm.model.isNotBlank()) {
                             ThemeText(vm.model, d.type.caption, d.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

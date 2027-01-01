@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.4.3-50559E?style=flat-square" alt="BillBeacon v1.4.3"></a>
+  <a href="https://github.com/AckerlyLau/BillBeacon/releases"><img src="https://img.shields.io/badge/BillBeacon-v1.4.4-50559E?style=flat-square" alt="BillBeacon v1.4.4"></a>
   <img src="https://img.shields.io/badge/Android-15%2B-347D68?style=flat-square" alt="Android 15 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-47567A?style=flat-square" alt="arm64-v8a">
   <img src="https://img.shields.io/badge/No--Root-%E2%9C%93-347D68?style=flat-square" alt="无需 Root">
@@ -37,7 +37,7 @@
   <sub>自动合并午餐账单　·　AI 试跑规则　·　AI 对比餐费</sub>
 </p>
 
-**v1.4.3**　本地识别规则新增「存疑」出口，禁止自动记账并在收到其他渠道或一木确定账单时自动跨方向消解；修复相似账单地点污染，并改进 AI 档案保留密钥与官方默认地址支持。
+**v1.4.4**　统一 AI 业务入口为新开独立会话与可预览引用 Chip，新增 `+` 多源附件选择器（相册多图、文本文件、按需本机短信、纯内存近期通知及烽火账单/报文/场景），并把正则助手统一到 AI 助手模型槽位。
 
 ## 核心功能
 
@@ -401,11 +401,12 @@ Android 16 及以上可在同一页开启「实时更新胶囊」。收起时，
 
 ## 安装与升级
 
-当前版本 **v1.4.3**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.4.2 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.4.3 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
+当前版本 **v1.4.4**，应用 ID 为 `com.ackerly.billbeacon`。从 v1.0.0 至 v1.4.3 升级，请使用同签名、版本代码更高的安装包。v1.2.2 至 v1.4.4 沿用 Room **v26**。更早的数据库会按版本迁移，升级前建议先备份。
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **v1.4.3** | 本地识别规则新增「存疑」出口与跨渠道/一木自动消解；修复历史相似账单受地点污染问题；AI 档案改址保留密钥、留空自动走官方默认地址并细化报错提示。 |
+| **v1.4.4** | 统一 AI 业务入口为独立新会话与可预览引用 Chip，输入栏新增 `+` 多源附件选择器（四协议多图、SAF 文件、按需本机短信、纯内存通知、烽火报文与账单/场景），正则助手切换至 AI 助手模型槽位。 |
+| v1.4.3 | 本地识别规则新增「存疑」出口与跨渠道/一木自动消解；修复历史相似账单受地点污染问题；AI 档案改址保留密钥、留空自动走官方默认地址并细化报错提示。 |
 | v1.4.2 | AI 助手运行中新增 Agent Harness 风格思考与工具调用时间线，支持进行中实时展开、完成后折叠回看及失败重试状态标识。 |
 | v1.4.1 | AI 助手细化仅思考/截断诊断、失败轮次保留思考与真实报错，新增原地「重试」按钮，并完成偏好、编辑器与异步回调模块化清理。 |
 | v1.4.0 | 补充退款核实入口，保护一木手改内容和账单编辑草稿，修正规则试跑、批量同步与备份恢复。 |

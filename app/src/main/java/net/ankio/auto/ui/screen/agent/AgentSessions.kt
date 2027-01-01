@@ -35,6 +35,7 @@ internal data class Exchange(
     val writeCard: JsonObject? = null,
     val errorCode: String? = null,
     val trace: List<TraceStep> = emptyList(),
+    val references: List<ContextRef> = emptyList(),
 )
 
 private val safeErrorCode = Regex("^[a-z0-9_]{1,40}$")
@@ -46,6 +47,7 @@ internal fun ChatTurn.snapshot(): () -> Exchange {
     val question = question
     val answer = pair?.answer
     val trace = trace
+    val metadata = references.map(ContextRef::metadataOnly)
     val rule = ruleCard
     val writes = writeCard
     val body = if (rule != null || writes != null || (answer == null && text.isNotBlank())) text else null
@@ -54,7 +56,7 @@ internal fun ChatTurn.snapshot(): () -> Exchange {
         Exchange(question, answer, body = body,
             ruleCard = rule?.let { PlanSnapshots.encodeRuleJson(it.plan, it.selected, it.applied, it.undone, LogPrivacy::sessionText) },
             writeCard = writes?.let { PlanSnapshots.encodeWritesJson(it.plan, it.selected, it.states, LogPrivacy::sessionText) },
-            errorCode = code, trace = trace)
+            errorCode = code, trace = trace, references = metadata)
     }
 }
 
@@ -169,6 +171,9 @@ internal class AgentSessionStore(private val folder: File) {
                 trace.thinkingText().ifBlank { row.display("thinking").orEmpty() },
                 row.display("body"), row.card("plan"), row.card("writePlan"),
                 sanitizeErrorCode(row.display("error")), trace,
+                row.get("references")?.takeIf { it.isJsonArray }?.asJsonArray?.take(MAX_REFS)?.mapNotNull { ref ->
+                    if (ref.isJsonObject) ContextRef.read(ref.asJsonObject) else null
+                }.orEmpty(),
             )
         }
         val summary = json.display("summary").orEmpty()
@@ -184,6 +189,9 @@ internal class AgentSessionStore(private val folder: File) {
         for (message in session.messages) {
             transcript.add(JsonObject().apply {
                 putQuestion(message.question)
+                if (message.references.isNotEmpty()) add("references", JsonArray().apply {
+                    message.references.forEach { add(it.toJson()) }
+                })
                 message.answer?.let { addProperty("answer", LogPrivacy.sessionText(it)) }
                 if (message.trace.isNotEmpty()) add("trace", message.trace.encodeTrace())
                 else if (message.thinking.isNotBlank()) addProperty("thinking", LogPrivacy.sessionText(message.thinking))

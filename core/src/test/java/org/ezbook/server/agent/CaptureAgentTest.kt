@@ -102,13 +102,13 @@ class CaptureAgentTest : CoreTestBase() {
         sample("旁路支付", source = "com.example.other")
         sample("截图支付", channel = DataType.OCR)
         sample("未识别支付")
-        val id = sample("已支付8元 1234 5678 9012 3456 Bearer sample_credential", matched = true)
+        val id = sample("已支付8元 1234 5678 9012 3456，482915 是您的支付验证码。Bearer sample_credential", matched = true)
         val result = read(RAW_DATA, obj("app" to pkg, "type" to "NOTICE", "keyword" to "支付", "matched" to "true"))
         val row = result["items"].asJsonArray.single().asJsonObject
         assertEquals(id, row["id"].asLong)
         assertTrue("已支付8元" in row["data"].asString)
         assertEquals(result, read(RAW_DATA, obj("id" to id)))
-        assertFalse(listOf("sample_credential", "1234", "SIMULATED_IMAGE").any { it in result.toString() })
+        assertFalse(listOf("sample_credential", "1234", "482915", "SIMULATED_IMAGE").any { it in result.toString() })
         assertEquals(0, read(RAW_DATA, obj("id" to id, "matched" to false))["items"].asJsonArray.size())
         assertEquals("validation", read(RAW_DATA, obj("type" to "SMS"))["error"].asString)
         repeat(52) { sample("新消息$it") }

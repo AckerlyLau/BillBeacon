@@ -34,6 +34,9 @@ import net.ankio.auto.R
 import net.ankio.auto.ui.screen.common.CategoryIconByName
 import net.ankio.auto.ui.screen.common.ListPage
 import net.ankio.auto.ui.screen.common.PagedLazyColumn
+import net.ankio.auto.ui.screen.common.ActionTone
+import net.ankio.auto.ui.screen.common.CompactActionButton
+import net.ankio.auto.ui.screen.common.LocalEmbeddedList
 import net.ankio.auto.ui.screen.common.SearchField
 import net.ankio.theme.AnkioTheme
 import net.ankio.theme.compat.ThemeCard
@@ -47,10 +50,15 @@ fun CategoryMapScreen(
     viewModel: CategoryMapViewModel,
     onBack: () -> Unit,
     onEdit: (CategoryMapModel) -> Unit,
+    onAgent: (() -> Unit)? = null,
 ) {
     val colors = AnkioTheme.colorScheme
     val text = AnkioTheme.textStyles
-    ListPage(stringResource(R.string.title_category_map), onBack) {
+    ListPage(stringResource(R.string.title_category_map), onBack, actions = {
+        if (!LocalEmbeddedList.current && onAgent != null) {
+            CompactActionButton(R.string.agent_tune, ActionTone.SECONDARY, "category_map:agent", onClick = onAgent)
+        }
+    }) {
         SearchField(viewModel.search, viewModel::onSearch)
         PagedLazyColumn(viewModel.list) { rows ->
             items(rows, key = { it.id }) { item ->

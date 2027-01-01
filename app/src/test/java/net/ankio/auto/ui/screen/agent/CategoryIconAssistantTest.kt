@@ -24,6 +24,7 @@ import org.ezbook.server.agent.ChangeImpact
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.PlannedChange
 import org.ezbook.server.constant.BillType
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.db.model.BookNameModel
 import org.ezbook.server.db.model.CategoryModel
 import org.junit.Assert.*
@@ -81,7 +82,7 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         tool("list_category_icons", """{"book":"日常账本","missingOnly":true}""")
         tool("list_builtin_icons", """{"keyword":"coffee"}""")
         propose(coffee to "coffee", salary to "salary")
-        tap(CategoryTags.AI_ICONS)
+        sendIcons(CategoryTags.AI_ICONS, AgentSkill.ASSIGN_CATEGORY_ICONS)
         awaitPlan()
         compose.onNodeWithTag("agent:icons:sheet").assertIsDisplayed()
         compose.onNodeWithTag("agent:select:1").assertIsOn().assertTextContains(book.name)
@@ -95,17 +96,17 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         val saved = drive { AgentSessions.access { list().map { read(it) } } }
         assertEquals(listOf(task, previous.info.id), saved.map { it.info.id })
         assertEquals(previous, saved.last())
-        val prompt = saved.first().messages.single().question
-        assertTrue(book.name in prompt && AgentSkill.ASSIGN_CATEGORY_ICONS.prompt(app) in prompt)
+        val message = saved.first().messages.single()
+        assertEquals(AgentSkill.ASSIGN_CATEGORY_ICONS.shortPrompt(app), message.question)
+        val scene = message.references.single().text
+        assertTrue(book.name in scene)
+        assertEquals(IconDomain.CATEGORY, message.references.single().iconDomain)
         val body = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
         val messages = JsonParser.parseString(body).asJsonObject["messages"].asJsonArray
-        assertEquals(prompt, messages.last().asJsonObject["content"].asString)
-        assertEquals("底栏未发送的草稿", vm.input)
-        assertFalse("原提问" in body || vm.input in body)
+        assertEquals(message.references.withQuestion(message.question), messages.last().asJsonObject["content"].asString)
+        compose.runOnIdle { assertEquals("改用其他图标", vm.input) }
+        assertFalse("原提问" in body || "底栏未发送的草稿" in body || vm.input in body)
         assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
-        tap("agent:icons:close")
-        tap(CategoryTags.AI_ICONS)
-        awaitPlan()
         compose.onNodeWithTag("agent:select:2").assertIsOff()
         tap("agent:icons:expand")
         await { exists("agent:drawer") && !exists("agent:icons:sheet") }
@@ -128,7 +129,8 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         tap(BackTopBarTags.BACK)
         await { page.parents.singleOrNull()?.icon == "builtin:cate_icon_coffee" }
         tap(BackTopBarTags.BACK)
-        compose.field("agent:input").assertTextContains("底栏未发送的草稿")
+        compose.field("agent:input").assertTextContains("改用其他图标")
+        restoreDraft(previous.info, "底栏未发送的草稿")
     }
 
     @Test fun reopeningAnAppliedTaskWithMissingIconsStartsANewChat() {
@@ -136,14 +138,14 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         val second = category("午餐")
         open()
         propose(first to "coffee")
-        tap(CategoryTags.AI_ICONS)
+        sendIcons(CategoryTags.AI_ICONS, AgentSkill.ASSIGN_CATEGORY_ICONS)
         awaitPlan()
         val previous = chat.active
         compose.onNodeWithTag("agent:apply").performScrollTo().performClick()
         await { exists("agent:undo") && chat.canManageSessions }
         tap("agent:icons:close")
         propose(second to "meal")
-        tap(CategoryTags.AI_ICONS)
+        sendIcons(CategoryTags.AI_ICONS, AgentSkill.ASSIGN_CATEGORY_ICONS)
         awaitPlan()
         assertNotEquals(previous.id, chat.active.id)
         assertEquals(1, chat.turns.size)
@@ -161,7 +163,7 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         compose.onNodeWithTag(CategoryTags.parent(root)).performSemanticsAction(SemanticsActions.OnClick)
         await { page.children["餐饮"]?.singleOrNull()?.icon == "  " }
         propose(child to "meal")
-        tap(CategoryTags.AI_ICONS)
+        sendIcons(CategoryTags.AI_ICONS, AgentSkill.ASSIGN_CATEGORY_ICONS)
         awaitPlan()
         compose.onNodeWithTag("agent:select:1").assertTextContains("餐饮 - 午餐")
         compose.onNodeWithTag("agent:apply").performScrollTo().performClick()
@@ -184,21 +186,21 @@ class CategoryIconAssistantTest : IconAssistantTestBase() {
         val frame = """data: {"choices":[{"delta":{"content":"准备图标"}}]}""" + "\n\n"
         license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
             .setBody(frame + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
-        tap(CategoryTags.AI_ICONS)
+        sendIcons(CategoryTags.AI_ICONS, AgentSkill.ASSIGN_CATEGORY_ICONS)
         await { exists("agent:stop") && chat.turns.lastOrNull()?.text == "准备图标" }
         return chat.turns.single()
     }
 
     @Test fun closingDuringStreamingLeavesTheRequestRunningUntilStoppedInTheTab() {
         val turn = startStreaming("底栏草稿")
-        val hint = app.getString(R.string.category_ai_icons_book, book.name)
-        compose.onNodeWithText(hint + "\n" + app.getString(R.string.skill_assign_category_icons_note)).assertExists()
+        assertTrue(book.name in turn.references.single().text)
+        compose.onNodeWithText(AgentSkill.ASSIGN_CATEGORY_ICONS.shortPrompt(app)).assertExists()
         compose.onNodeWithText("list_category_icons", substring = true).assertDoesNotExist()
         tap("agent:icons:close")
         tap(BackTopBarTags.BACK)
         await { exists("agent:stop") && exists("home:tabs") }
         assertSame(turn, chat.turns.single())
-        compose.field("agent:input").assertTextContains("底栏草稿")
+        assertTrue(chat.input.isEmpty())
         tap("agent:stop")
         await { chat.ready }
         assertEquals(1, license.requestCount)

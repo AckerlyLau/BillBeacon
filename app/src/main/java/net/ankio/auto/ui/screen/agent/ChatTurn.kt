@@ -52,7 +52,14 @@ internal data class WriteCardState(
     )
 }
 
-internal class ChatTurn(val question: String) {
+internal class ChatTurn(val question: String, refs: List<ContextRef> = emptyList()) {
+    var references by mutableStateOf(refs)
+        private set
+
+    fun releaseImages() {
+        if (references.any { it.jpeg != null }) references = references.map(ContextRef::metadataOnly)
+    }
+
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
     var text by mutableStateOf("")
@@ -110,8 +117,11 @@ internal class ChatTurn(val question: String) {
         val answer = listOfNotNull(text, ruleCard?.plan?.summary,
             writeCard?.let { "已生成账单变更提案，执行状态请核对账本。" })
             .filter(String::isNotBlank).distinct().joinToString("\n")
-        if (error == null && answer.isNotBlank()) pair = ConversationPair(question, LogPrivacy.sessionText(answer))
+        if (error == null && answer.isNotBlank()) pair = ConversationPair(historyQuestion(), LogPrivacy.sessionText(answer))
     }
+
+    // 追问保留本轮的文字范围，不重新附加图片。
+    private fun historyQuestion() = references.withQuestion(question)
 
     fun resetForRetry() {
         text = ""
@@ -121,10 +131,11 @@ internal class ChatTurn(val question: String) {
     }
 
     suspend fun restore(message: Exchange) {
+        references = message.references
         text = message.body ?: message.answer.orEmpty()
         if (message.trace.isEmpty()) appendThinking(message.thinking)
         else steps.addAll(message.trace)
-        pair = message.answer?.let { ConversationPair(question, it) }
+        pair = message.answer?.let { ConversationPair(historyQuestion(), it) }
         errorCode = if (pair == null) message.errorCode else null
         error = if (pair == null) {
             message.errorCode?.let { AiNotice.from(it, R.string.agent_connection_error) }

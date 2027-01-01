@@ -40,9 +40,9 @@ interface ExternalBillDao {
 
     @Query("""
         SELECT * FROM external_bill WHERE source='yimu_mcp' AND time BETWEEN :start AND :end
-        ORDER BY time DESC, id DESC
+        ORDER BY time DESC, id DESC LIMIT :limit OFFSET :offset
     """)
-    suspend fun ledgerRange(start: Long, end: Long): List<ExternalBillModel>
+    suspend fun ledgerRange(start: Long, end: Long, limit: Int = -1, offset: Int = 0): List<ExternalBillModel>
 
     @Query("SELECT remoteId FROM external_bill WHERE source='yimu_mcp' AND remoteId IN (:ids) AND (:endpointChangedAt=0 OR syncedAt>:endpointChangedAt)")
     suspend fun cachedIds(ids: List<String>, endpointChangedAt: Long = 0L): List<String>

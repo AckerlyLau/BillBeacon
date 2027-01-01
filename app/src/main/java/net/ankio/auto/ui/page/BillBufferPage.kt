@@ -23,8 +23,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.launch
 import net.ankio.auto.R
 import net.ankio.auto.ui.api.ComposePage
-import net.ankio.auto.ui.screen.agent.AgentSkill
 import net.ankio.auto.ui.dialog.BillEditorDialog
+import net.ankio.auto.ui.screen.agent.AgentSkill
+import net.ankio.auto.ui.screen.agent.billEntry
+import net.ankio.auto.ui.screen.agent.bufferScope
+import net.ankio.auto.ui.screen.agent.entry
 import net.ankio.auto.ui.screen.bill.BillBufferScreen
 import net.ankio.auto.ui.screen.bill.BillBufferViewModel
 import net.ankio.auto.ui.screen.bill.BufferActions
@@ -61,12 +64,15 @@ class BillBufferPage : ComposePage(), BufferActions {
             }
         })
         model = vm
-        BillBufferScreen(vm, this, ::navigateUp, onTriage = { openSkill(AgentSkill.TRIAGE_BUFFER_PENDING) })
+        BillBufferScreen(vm, this, ::navigateUp, onTriage = {
+            val context = requireContext()
+            openEntry(AgentSkill.TRIAGE_BUFFER_PENDING.entry(context, context.bufferScope(vm.filter, vm.days)))
+        })
     }
 
     override fun data() = appNav().navigate(R.id.dataPage)
     override fun mapping() = appNav().navigate(R.id.mappingPage)
-    override fun assistant() = appNav().navigate(R.id.aiAssistantChatPage)
+    override fun assistant(entry: BufferEntry) = openEntry(requireContext().billEntry(entry))
 
     override fun edit(bill: BillInfoModel) = editPendingBill(bill) { model?.reload() }
 

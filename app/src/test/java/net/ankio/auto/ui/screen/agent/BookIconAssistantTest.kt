@@ -19,6 +19,7 @@ import org.ezbook.server.agent.BookIconPreview
 import org.ezbook.server.agent.ChangeImpact
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.PlannedChange
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.db.model.BookNameModel
 import org.junit.Assert.*
 import org.junit.Test
@@ -45,7 +46,7 @@ class BookIconAssistantTest : IconAssistantTestBase() {
 
     @Test
     @Config(qualifiers = "zh-rCN-w320dp-h640dp-night")
-    fun newTaskSkipsExistingIconsAndKeepsSelectionThroughReopenAndExpansion() {
+    fun newTaskSkipsExistingIconsAndKeepsSelectionThroughExpansion() {
         val previous = ChatSession(SessionInfo(title = "月度总结"), listOf(Exchange("上次的提问", "上次的分析")))
         drive { AgentSessions.access { save(previous) } }
         val family = book("家庭开支", "builtin:book_icon_family")
@@ -58,17 +59,17 @@ class BookIconAssistantTest : IconAssistantTestBase() {
         tool("list_book_icons", "{}")
         tool("list_builtin_book_icons", "{}")
         propose(food to "food", trip to "travel")
-        tap(BookTags.AI_ICONS)
+        sendIcons(BookTags.AI_ICONS, AgentSkill.ASSIGN_BOOK_ICONS)
         awaitPlan()
         compose.onNodeWithTag("agent:icons:sheet").assertIsDisplayed()
-        compose.onNodeWithText(app.getString(R.string.skill_assign_book_icons)).assertIsDisplayed()
-        compose.onNodeWithText(app.getString(R.string.skill_assign_book_icons_note)).assertIsDisplayed()
+        compose.onNodeWithTag("agent:icons:title").assertIsDisplayed().assertTextEquals(app.getString(R.string.skill_assign_book_icons))
+        assertEquals(IconDomain.BOOK, chat.turns.single().references.single().iconDomain)
         compose.onNodeWithTag("agent:select:1").assertIsOn().assertTextContains("美食探店")
             .assertTextContains(app.getString(R.string.agent_icon_unset))
             .assertTextContains(app.getString(R.string.book_label_food))
         val first = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
-        val prompt = AgentSkill.ASSIGN_BOOK_ICONS.prompt(app)
-        assertEquals(prompt, JsonParser.parseString(first).asJsonObject["messages"].asJsonArray.last()
+        val prompt = AgentSkill.ASSIGN_BOOK_ICONS.shortPrompt(app)
+        assertEquals(chat.turns.single().references.withQuestion(prompt), JsonParser.parseString(first).asJsonObject["messages"].asJsonArray.last()
             .asJsonObject["content"].asString)
         assertFalse("上次的提问" in first || "底栏的草稿" in first)
         val directory = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
@@ -77,10 +78,8 @@ class BookIconAssistantTest : IconAssistantTestBase() {
         assertEquals(listOf(assistant.active.id, previous.info.id), saved.map { it.info.id })
         assertEquals(previous, saved.last())
         assertEquals(prompt, saved.first().messages.single().question)
+        assertEquals(IconDomain.BOOK, saved.first().messages.single().references.single().iconDomain)
         compose.onNodeWithTag("agent:select:2").performScrollTo().performClick()
-        tap("agent:icons:close")
-        tap(BookTags.AI_ICONS)
-        awaitPlan()
         assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
         compose.onNodeWithTag("agent:select:2").assertIsOff()
         compose.field("agent:input").performTextInput("换个旅行图标")
@@ -100,15 +99,38 @@ class BookIconAssistantTest : IconAssistantTestBase() {
         assertEquals("  ", page.books.single { it.id == trip }.icon)
         assertEquals("builtin:book_icon_family", page.books.single { it.id == family }.icon)
         tap(BackTopBarTags.BACK)
-        compose.field("agent:input").assertTextContains("底栏的草稿")
+        compose.field("agent:input").assertTextContains("换个旅行图标")
+        restoreDraft(previous.info, "底栏的草稿")
         assertEquals(3, license.requestCount)
+    }
+
+    @Test fun expandingAnUnsentDraftKeepsTheEditedQuestionAndRemovableReference() {
+        book("旅行")
+        open()
+        tap(BookTags.AI_ICONS)
+        await { exists("agent:ref:0") }
+        val current = chat.active.id
+        val ref = chat.references.single()
+        compose.field("agent:input").performTextReplacement("换成暖色")
+        tap("agent:icons:expand")
+        await { exists("agent:drawer") && exists("agent:ref:0") }
+        assertEquals(current, chat.active.id)
+        assertSame(ref, chat.references.single())
+        compose.field("agent:input").assertTextContains("换成暖色")
+        tap("agent:ref:remove:0")
+        assertTrue(chat.references.isEmpty())
+        tap(BackTopBarTags.BACK)
+        tap(BookTags.AI_ICONS)
+        await { exists("agent:icons:sheet") && exists("agent:ref:0") }
+        assertNotEquals(current, chat.active.id)
+        assertEquals(0, license.requestCount)
     }
 
     @Test fun followUpInSheetThenCloseRefreshesAndNoMissingIconsDoesNotSend() {
         val trip = book("周末旅行")
         val page = open()
         propose(trip to "travel")
-        tap(BookTags.AI_ICONS)
+        sendIcons(BookTags.AI_ICONS, AgentSkill.ASSIGN_BOOK_ICONS)
         awaitPlan()
         compose.onNodeWithTag("agent:apply").performScrollTo().performClick()
         await { exists("agent:undo") && chat.ready }
@@ -131,7 +153,7 @@ class BookIconAssistantTest : IconAssistantTestBase() {
         val frame = """data: {"choices":[{"delta":{"content":"查询中"}}]}""" + "\n\n"
         license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
             .setBody(frame + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
-        tap(BookTags.AI_ICONS)
+        sendIcons(BookTags.AI_ICONS, AgentSkill.ASSIGN_BOOK_ICONS)
         await { chat.turns.singleOrNull()?.text == "查询中" && exists("agent:stop") }
         val turn = chat.turns.single()
         tap("agent:icons:expand")

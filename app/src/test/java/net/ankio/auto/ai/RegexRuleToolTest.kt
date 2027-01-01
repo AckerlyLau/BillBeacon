@@ -2,7 +2,10 @@ package net.ankio.auto.ai
 
 import net.ankio.auto.testing.AppServerTestBase
 import net.ankio.auto.testing.TestApp
+import net.ankio.auto.utils.PrefManager
 import okhttp3.mockwebserver.MockResponse
+import org.ezbook.server.ai.AiModelProfile
+import org.ezbook.server.ai.AiProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,11 +33,28 @@ class RegexRuleToolTest : AppServerTestBase() {
     @Test fun generatesRuleAndStripsMarkdownFence() {
         configure()
         ai("```json\n{\"name\":\"美团\",\"regex\":\"金额：(\\\\d+)\",\"money\":\"$1\"}\n```")
-        val r = drive { RegexRuleTool.generateRegexRule("金额：12元", existingRegex = "old.*") }!!
+        val r = drive { RegexRuleTool.generateRegexRule("金额：12元，482915 是您的支付验证码", existingRegex = "old.*") }!!
         assertEquals("美团", r.get("name").asString)
         assertEquals("$1", r.get("money").asString)
         val body = license.takeRequest().body.readUtf8()
+        assertTrue("482915" !in body)
         assertTrue(body, body.contains("金额：12元") && body.contains("现有正则") && body.contains("old.*"))
+    }
+
+    @Test fun usesAssistantProfileAndFallsBackToSharedModelWhenRequested() {
+        for (id in listOf("shared", "assistant")) {
+            PrefManager.saveAiProfile(AiModelProfile(id, id, AiProtocol.OPENAI_CHAT,
+                license.url("/$id/v1").toString(), "$id-model"), "")
+        }
+        for (id in listOf("assistant", "shared")) {
+            PrefManager.selectAgentAiProfile(if (id == "assistant") id else "")
+            ai("""{"name":"付款"}""")
+            assertEquals("付款", drive { RegexRuleTool.generateRegexRule("付款12元") }?.get("name")?.asString)
+            val request = license.takeRequest()
+            assertTrue(request.path.orEmpty().startsWith("/$id/v1/"))
+            assertTrue("$id-model" in request.body.readUtf8())
+            assertEquals("shared", PrefManager.activeAiProfileId)
+        }
     }
 
     @Test fun rejectedRequestPropagatesSafeReasonToRuleEditor() {

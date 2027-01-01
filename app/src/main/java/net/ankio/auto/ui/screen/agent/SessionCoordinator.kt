@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.ankio.auto.R
+import net.ankio.auto.autoApp
 import net.ankio.auto.storage.LogPrivacy
 
 /** 活动级的当前会话。切换要等正在写入的回执，所有快照始终绑定操作发起时的会话。 */
@@ -28,8 +30,13 @@ internal class SessionCoordinator(
 ) {
     val turns = mutableStateListOf<ChatTurn>()
     val draft = mutableStateOf("")
-    // 浮层与展开后的全屏共用追问草稿，不占用底栏输入框。
-    val iconDraft = mutableStateOf("")
+    var references by mutableStateOf<List<ContextRef>>(emptyList())
+        private set
+
+    // 草稿只留在活动内存。业务入口切会话时不让未发送的文件、图片或输入串到另一会话。
+    private class Draft(val input: String, val refs: List<ContextRef>)
+    private val drafts = linkedMapOf<String, Draft>()
+    private val entries = mutableSetOf<String>()
     var active by mutableStateOf(SessionInfo())
         private set
     var analysis by mutableStateOf("")
@@ -92,8 +99,15 @@ internal class SessionCoordinator(
 
     private fun display(session: ChatSession, restored: List<ChatTurn>, keepDraft: Boolean = false) {
         resetContext()
-        if (!keepDraft && session.info.id != active.id) draft.value = ""
-        iconDraft.value = ""
+        if (!keepDraft) {
+            val next = drafts.remove(session.info.id)
+            if (session.info.id != active.id && (draft.value.isNotEmpty() || references.isNotEmpty())) {
+                drafts[active.id] = Draft(draft.value, references)
+                if (drafts.size > 4) drafts.remove(drafts.keys.first())
+            }
+            draft.value = next?.input.orEmpty()
+            references = next?.refs.orEmpty()
+        }
         active = session.info
         turns.clear()
         turns.addAll(restored)
@@ -103,9 +117,36 @@ internal class SessionCoordinator(
         tokens = session.tokens
     }
 
+    fun attach(refs: List<ContextRef>) {
+        val previous = references
+        references = buildList {
+            addAll(previous)
+            var images = previous.count { it.kind == RefKind.IMAGE }
+            for (ref in refs) {
+                if (size >= MAX_REFS) break
+                if (ref.kind == RefKind.IMAGE) {
+                    if (ref.missingImage || images >= MAX_IMAGES) continue
+                    images++
+                }
+                add(ref)
+            }
+        }
+    }
+
+    fun detach(ref: ContextRef) {
+        references = references - ref
+    }
+
     fun beginTurn(question: String): ChatTurn {
         initialized = true
-        val turn = ChatTurn(LogPrivacy.sessionText(question.trim()))
+        val turn = ChatTurn(LogPrivacy.sessionText(question.trim()), references)
+        references = emptyList()
+        // 限制长对话中的图片内存，旧轮次保留可回看的标题与来源。
+        var retained = turn.references.count { it.jpeg != null }
+        for (previous in turns.asReversed()) {
+            retained += previous.references.count { it.jpeg != null }
+            if (retained > MAX_IMAGES * 2) previous.releaseImages()
+        }
         if (active.title.isBlank()) active = active.copy(title = safeTitle(turn.question))
         turns += turn
         queueSave()
@@ -167,11 +208,7 @@ internal class SessionCoordinator(
         }
     }
 
-    suspend fun newSession() {
-        val fresh = ChatSession()
-        AgentSessions.access { save(fresh) }
-        display(fresh, emptyList())
-    }
+    suspend fun newSession() = startDraft("", emptyList())
 
     suspend fun selectSession(row: SessionInfo) {
         if (row.id != active.id) restore(AgentSessions.access { select(row) })
@@ -192,6 +229,7 @@ internal class SessionCoordinator(
             if (current) remaining.firstOrNull()?.let(::read) else null
         }
         if (current) restore(next ?: ChatSession())
+        drafts.remove(row.id)
     }
 
     fun openAnalysis(request: AnalysisRequest, beforeSwitch: suspend () -> Unit) {
@@ -201,25 +239,35 @@ internal class SessionCoordinator(
             action {
                 beforeSwitch()
                 if (receiptPending) saveReceipt(active)
-                val context = request.context()
-                val session = AgentSessions.access {
-                    val previous = list().firstOrNull { it.period == request.key }?.let(::read)
-                    val target = previous ?: ChatSession(SessionInfo(title = request.title, period = request.key))
-                    target.copy(analysis = context).also(::save)
-                }
-                restore(session)
+                val ref = ContextRef.text(RefKind.ANALYSIS, request.title, request.context())
+                startDraft(autoApp.getString(R.string.agent_ref_period_prompt), listOf(ref),
+                    SessionInfo(title = request.title, period = request.key))
             }
         }
     }
 
-    suspend fun prepareIconTask(): Boolean {
-        if (!initialized || !idle) return false
-        if (receiptPending && !persist(active)) return false
-        if (turns.isNotEmpty() || analysis.isNotEmpty() || active.period.isNotEmpty()) {
-            // 首个问题与新会话一起保存，无需先发布空会话。
-            display(ChatSession(), emptyList(), keepDraft = true)
+    suspend fun openContext(entryId: String, prompt: String, refs: List<ContextRef>): Boolean {
+        if (entryId in entries) return true
+        action {
+            if (entryId in entries) return@action
+            if (receiptPending) saveReceipt(active)
+            startDraft(prompt, refs)
+            entries.add(entryId)
         }
-        return true
+        return entryId in entries
+    }
+
+    private suspend fun startDraft(prompt: String, refs: List<ContextRef>, info: SessionInfo = SessionInfo()) {
+        val fresh = ChatSession(info)
+        // 首次打开底栏时可能还没有会话文件。保留一个可切回的入口，未发送内容仍只在内存。
+        val previous = active.takeIf { turns.isEmpty() && (draft.value.isNotEmpty() || references.isNotEmpty()) }
+        AgentSessions.access {
+            if (previous != null && list().none { it.id == previous.id }) save(ChatSession(previous))
+            save(fresh)
+        }
+        display(fresh, emptyList())
+        draft.value = prompt
+        attach(refs)
     }
 
     fun clear() {

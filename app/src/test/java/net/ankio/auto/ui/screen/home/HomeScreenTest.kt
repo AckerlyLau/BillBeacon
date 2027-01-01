@@ -34,6 +34,9 @@ import net.ankio.auto.ui.page.RuleManagePage
 import net.ankio.auto.ui.screen.agent.AgentChatViewModel
 import net.ankio.auto.ui.screen.agent.AgentSessions
 import net.ankio.auto.ui.screen.agent.AgentSkill
+import net.ankio.auto.ui.screen.agent.ChatSession
+import net.ankio.auto.ui.screen.agent.RefKind
+import net.ankio.auto.ui.screen.agent.shortPrompt
 import net.ankio.auto.ui.screen.aisummary.AiSummaryTags
 import net.ankio.auto.ui.screen.assetmap.AssetMapTags
 import net.ankio.auto.ui.screen.category.CategoryTags
@@ -46,6 +49,7 @@ import net.ankio.auto.ui.screen.datafilter.DataFilterTags
 import net.ankio.auto.ui.screen.home.home.cards.month.MonthlyCardTags
 import net.ankio.auto.ui.screen.mapping.MappingTab
 import net.ankio.auto.ui.screen.mapping.MappingTags
+import net.ankio.auto.ui.screen.prefs.PrefsTags
 import net.ankio.auto.ui.screen.remark.RemarkFormatTags
 import net.ankio.auto.ui.screen.rule.LOCAL_RULES
 import net.ankio.auto.ui.screen.rule.RuleTags
@@ -107,7 +111,7 @@ class HomeScreenTest : AppServerTestBase() {
         check()
     }
 
-    @Test fun overviewTaskAndDetailOpenTheCorrectBottomTabAndReuseOnlyTheRequestedMonth() {
+    @Test fun overviewTaskAndDetailAlwaysStartIndependentDraftsForTheRequestedMonth() {
         PrefManager.featureAiAvailable = true
         PrefManager.aiMonthlySummary = true
         val month = YearMonth.now()
@@ -128,11 +132,14 @@ class HomeScreenTest : AppServerTestBase() {
         val tabs = compose.runOnIdle { nav.currentBackStackEntry!! }
         fun period(m: YearMonth, amount: String) {
             await {
-                compose.onAllNodes(hasTestTag("agent:period") and hasText(m.atDay(1).toString(), substring = true))
+                compose.onAllNodes(hasTestTag("agent:ref:0") and hasText(m.toString(), substring = true))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("agent:period").assertIsDisplayed().assertTextContains(m.atDay(1).toString(), true)
+            compose.field("agent:input").assertTextContains(app.getString(R.string.agent_ref_period_prompt))
+            compose.onNodeWithTag("agent:ref:0").assertIsDisplayed().performClick()
+            compose.onNodeWithText(m.atDay(1).toString(), substring = true)
                 .assertTextContains(m.atEndOfMonth().toString(), true).assertTextContains(amount, true)
+            compose.onNodeWithTag("agent:ref:close").performClick()
             compose.runOnIdle { assertSame(tabs, nav.currentBackStackEntry) }
             compose.onNodeWithTag("home:tabs").assertIsDisplayed()
             compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
@@ -165,9 +172,13 @@ class HomeScreenTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag("analysis:analyze").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("analysis:analyze").performClick()
         period(previous, "507.00")
-        compose.onNodeWithTag("agent:list").performScrollToNode(hasText("上月收入分析"))
-        compose.onNodeWithText("上月收入分析").assertIsDisplayed()
-        assertEquals(2, drive { AgentSessions.access { list().size } })
+        compose.onNodeWithText("上月收入分析").assertDoesNotExist()
+        val rows = drive { AgentSessions.access { list() } }
+        assertEquals(4, rows.distinctBy { it.id }.size)
+        assertEquals(2, rows.count { it.period == previous.toString() })
+        assertTrue(drive { AgentSessions.access { read(rows.first()).messages.isEmpty() } })
+        compose.onNodeWithTag("agent:ref:remove:0").performClick()
+        compose.onNodeWithTag("agent:ref:0").assertDoesNotExist()
         assertEquals(1, license.requestCount)
     }
 
@@ -181,7 +192,7 @@ class HomeScreenTest : AppServerTestBase() {
         assertNotNull(license.takeRequest(1, TimeUnit.SECONDS))
         select(HomeTabs.HOME)
         compose.onNodeWithTag(MonthlyCardTags.ANALYZE).performScrollTo().performClick()
-        await { compose.onAllNodesWithTag("agent:period").fetchSemanticsNodes().isNotEmpty() }
+        await { compose.onAllNodesWithTag("agent:ref:0").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("以前的通勤预算").assertDoesNotExist()
         assertEquals(1, license.requestCount)
         val prior = drive { AgentSessions.access { read(list().single { it.period.isEmpty() }) } }
@@ -217,7 +228,53 @@ class HomeScreenTest : AppServerTestBase() {
         compose.onNodeWithTag(SettingTags.PURCHASE).assertExists()
     }
 
+    private val chat get() = ViewModelProvider(view.context.findComponentActivity())["ai_tab", AgentChatViewModel::class.java]
+
+    private fun seedDraftSession() = ChatSession().also { session ->
+        drive { AgentSessions.access { save(session) } }
+    }.info
+
+    private fun awaitBusinessDraft() {
+        await { compose.onAllNodesWithTag("agent:ref:0").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle {
+            assertEquals(R.id.aiAssistantChatPage, nav.currentBackStackEntry!!.arguments!!.getInt("dest"))
+            assertTrue(chat.turns.isEmpty())
+        }
+    }
+
+    @Test fun returningFromConfigAndOpeningChatViaSettingsKeepTheEditedBusinessDraft() {
+        openTabs()
+        select(HomeTabs.AI)
+        compose.runOnIdle { navigator.navigate(R.id.assetMapPage) }
+        await { compose.onAllNodes(hasTestTag(AssetMapTags.AI) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(AssetMapTags.AI).performClick()
+        awaitBusinessDraft()
+        val current = chat.active
+        val original = chat.references.single()
+        compose.field("agent:input").performTextReplacement("只看现金账户")
+        compose.onNodeWithTag("agent:drawer").performClick()
+        compose.onNodeWithTag("agent:settings").performClick()
+        compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(R.string.setting_title_ai_config))
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        awaitBusinessDraft()
+        compose.field("agent:input").assertTextContains("只看现金账户")
+        assertSame(original, chat.references.single())
+        assertEquals(current, chat.active)
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.field("agent:input").assertTextContains("只看现金账户")
+        compose.runOnIdle { navigator.navigate(R.id.aiAssistantPreferencePage) }
+        compose.onNodeWithTag(PrefsTags.item("agentOpen")).performClick()
+        awaitBusinessDraft()
+        assertSame(original, chat.references.single())
+        assertEquals(current, chat.active)
+        compose.field("agent:input").assertTextContains("只看现金账户")
+        assertEquals(current.id, drive { AgentSessions.access { list().single().id } })
+        assertEquals(0, license.requestCount)
+    }
+
     @Test fun aiTabAndMappingChatKeepSeparateDraftsAndBackBehavior() {
+        val initial = seedDraftSession()
         openTabs()
         select(HomeTabs.AI)
         val title = app.getString(R.string.agent_title)
@@ -232,7 +289,9 @@ class HomeScreenTest : AppServerTestBase() {
         compose.field("agent:input").performTextInput("保留这个草稿")
         compose.runOnIdle { navigator.navigate(R.id.mappingPage, MappingPage.args(MappingTab.Category)) }
         compose.onNodeWithText(app.getString(R.string.agent_tune)).performClick()
-        compose.runOnIdle { assertEquals(R.id.aiAssistantChatPage, nav.currentBackStackEntry!!.arguments!!.getInt("dest")) }
+        awaitBusinessDraft()
+        assertNotEquals(initial.id, chat.active.id)
+        assertEquals(app.getString(MappingTab.Category.title), chat.references.single().title)
         compose.onNodeWithTag("home:tabs").assertDoesNotExist()
         compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(title)
         compose.onNodeWithTag("agent:drawer").assertIsDisplayed().assertHasClickAction()
@@ -249,11 +308,16 @@ class HomeScreenTest : AppServerTestBase() {
         compose.onNodeWithText(app.getString(R.string.agent_tune)).assertExists()
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
         compose.onNodeWithTag(BackTopBarTags.BACK).assertDoesNotExist()
+        assertTrue(chat.references.isEmpty())
+        await { chat.canManageSessions }
+        compose.runOnIdle { chat.selectSession(initial) }
+        await { chat.active.id == initial.id }
         compose.field("agent:input").assertTextContains("保留这个草稿")
         assertEquals(0, license.requestCount)
     }
 
     @Test fun selectedRecognitionRuleAppOpensAnEditableQuestionAndPreservesTheTabDraft() {
+        val initial = seedDraftSession()
         val pkg = "com.tencent.mm"
         drive { db.ruleDao().insert(rule(1, pkg, "system")) }
         openTabs()
@@ -264,13 +328,21 @@ class HomeScreenTest : AppServerTestBase() {
         await { compose.onAllNodesWithTag(RuleTags.app(pkg)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(RuleTags.app(pkg)).performClick()
         compose.onNodeWithTag(RuleTags.ASSISTANT).assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(R.id.aiAssistantChatPage, nav.currentBackStackEntry!!.arguments!!.getInt("dest")) }
-        compose.field("agent:input").assertTextContains(app.getString(R.string.agent_rule_prompt,
-            app.getString(R.string.recognition_rules_cloud), app.getString(R.string.rule_app_wechat)))
+        awaitBusinessDraft()
+        val target = chat.active.id
+        assertNotEquals(initial.id, target)
+        val ref = chat.references.single()
+        assertTrue(pkg in ref.text && app.getString(R.string.rule_app_wechat) in ref.title)
+        assertTrue(app.getString(R.string.recognition_rules_cloud) in ref.title)
+        compose.field("agent:input").assertTextContains(app.getString(R.string.entry_prompt_tune))
             .performTextReplacement("只看通知规则")
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
         compose.onNodeWithTag(RuleTags.ASSISTANT).assertIsDisplayed()
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        compose.field("agent:input").assertTextContains("只看通知规则")
+        assertEquals(target, chat.active.id)
+        compose.runOnIdle { chat.selectSession(initial) }
+        await { chat.active.id == initial.id }
         compose.field("agent:input").assertTextContains(draft)
         assertEquals(0, license.requestCount)
     }
@@ -281,28 +353,28 @@ class HomeScreenTest : AppServerTestBase() {
         val draft = "保留本周预算草稿"
         compose.field("agent:input").performTextInput(draft)
         val tab = MappingTab.CategoryRule
-        val question = app.getString(R.string.agent_mapping_prompt, app.getString(tab.title))
-        fun checkEntry(tag: String) {
-            compose.onAllNodesWithText(app.getString(R.string.agent_tune)).assertCountEquals(1)
-            compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
-            compose.field("agent:input").assertTextContains(question)
-            compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
-            compose.onNodeWithTag(tag).assertIsDisplayed()
+        fun checkEntry() {
+            compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
+            compose.onNodeWithTag(MappingTags.ASSISTANT).assertDoesNotExist()
+            val previous = chat.active.id
             compose.onNodeWithTag(RuleTags.CONSOLIDATE).assertIsDisplayed().performClick()
-            compose.field("agent:input").assertTextContains(app.getString(R.string.agent_consolidate_prompt))
+            awaitBusinessDraft()
+            assertNotEquals(previous, chat.active.id)
+            assertEquals(app.getString(R.string.entry_ref_consolidate), chat.references.single().text)
+            compose.field("agent:input").assertTextContains(app.getString(R.string.entry_prompt_cleanup))
                 .performTextReplacement("仅合并重复条件")
             compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
             compose.onNodeWithTag(RuleTags.CONSOLIDATE).assertIsDisplayed()
             compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
-            compose.field("agent:input").assertTextContains(draft)
+            compose.field("agent:input").assertTextContains("仅合并重复条件")
         }
         compose.runOnIdle { navigator.navigate(R.id.rulePage, Bundle().apply { putInt(RuleManagePage.ARG_TAB, 1) }) }
         compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(tab.title))
-        checkEntry(RuleTags.ASSISTANT)
+        checkEntry()
         compose.runOnIdle { navigator.navigate(R.id.mappingPage, MappingPage.args(tab)) }
         compose.onNodeWithTag(BackTopBarTags.TITLE).assertTextEquals(app.getString(R.string.mapping_and_rules))
         compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
-        checkEntry(MappingTags.ASSISTANT)
+        checkEntry()
         assertEquals(0, license.requestCount)
     }
 
@@ -310,17 +382,24 @@ class HomeScreenTest : AppServerTestBase() {
         await { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         val button = compose.onNodeWithTag(tag)
         if (!button.isDisplayed()) button.performScrollTo()
+        val previous = chat.active.id
         button.assertIsDisplayed().performClick()
-        compose.runOnIdle {
-            val entry = nav.currentBackStackEntry!!
-            assertEquals(R.id.aiAssistantChatPage, entry.arguments!!.getInt("dest"))
-            val args = requireNotNull(entry.savedStateHandle.get<Bundle>(NavRegistry.ARGS_KEY))
-            assertEquals(skill.id, args.getString("skill"))
-            assertEquals(sampleId, args.getLong("appDataId"))
-            assertEquals(if (sampleId > 0) setOf("skill", "appDataId") else setOf("skill"), args.keySet())
+        awaitBusinessDraft()
+        assertNotEquals(previous, chat.active.id)
+        val ref = chat.references.single()
+        val args = compose.runOnIdle { nav.currentBackStackEntry!!.savedStateHandle.get<Bundle>(NavRegistry.ARGS_KEY) }
+        assertTrue(args == null || args.keySet().all { it == "skill" || it == "appDataId" })
+        if (sampleId > 0) {
+            assertEquals(sampleId, requireNotNull(args).getLong("appDataId"))
+            assertEquals(RefKind.RAW, ref.kind)
+            assertEquals("appDataId=$sampleId", ref.source)
+            assertTrue("合成报文不进草稿" in ref.text)
+        } else {
+            assertEquals(RefKind.SCENE, ref.kind)
+            if (skill != AgentSkill.WRITE_LOCAL_RULE) assertEquals(app.getString(skill.title), ref.title)
         }
-        val prompt = skill.prompt(app, sampleId)
-        await { compose.onAllNodesWithTag("agent:input").fetchSemanticsNodes().isNotEmpty() }
+        val prompt = if (sampleId > 0) app.getString(R.string.entry_prompt_sample) else skill.shortPrompt(app)
+        assertFalse("合成报文不进草稿" in chat.input || "search_raw_data" in chat.input)
         compose.field("agent:input").assertTextContains(prompt).performTextReplacement("仅检查样例")
         compose.onNodeWithTag("agent:send").assertIsEnabled()
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
@@ -329,6 +408,7 @@ class HomeScreenTest : AppServerTestBase() {
 
     @Config(qualifiers = "zh-rCN-w320dp-h640dp")
     @Test fun rawDataAndLocalRuleEntriesKeepTheOriginalSessionAndTabDraft() {
+        val initial = seedDraftSession()
         val sample = drive {
             db.dataDao().insert(AppDataModel().apply {
                 app = "example.capture"
@@ -349,11 +429,15 @@ class HomeScreenTest : AppServerTestBase() {
         compose.runOnIdle { navigator.navigate(R.id.rulePage) }
         compose.onNodeWithTag(RuleTags.WRITE).assertDoesNotExist()
         compose.onNodeWithTag(RuleTags.chip("creator$LOCAL_RULES")).performClick()
-        openSkillEntry(EmptyStateTags.ACTION, AgentSkill.WRITE_LOCAL_RULE)
+        compose.onNodeWithTag(EmptyStateTags.ACTION).assertDoesNotExist()
+        compose.onNodeWithTag(RuleTags.ASSISTANT).assertDoesNotExist()
         openSkillEntry(RuleTags.WRITE, AgentSkill.WRITE_LOCAL_RULE)
         compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
+        assertEquals(original.size + 2, drive { AgentSessions.access { list().size } })
+        compose.runOnIdle { chat.selectSession(initial) }
+        await { chat.active.id == initial.id }
         compose.field("agent:input").assertTextContains("底栏独立草稿")
-        assertEquals(original, drive { AgentSessions.access { list() } })
+        assertTrue(chat.references.isEmpty())
     }
 
     @Test fun ignoreBadgeAppearsOnlyForLocalIgnoreRules() {
@@ -381,9 +465,20 @@ class HomeScreenTest : AppServerTestBase() {
         compose.field("agent:input").performTextInput("This stays in the tab")
         fun check(dest: Int, tag: String, skill: AgentSkill, args: Bundle? = null) {
             compose.runOnIdle { navigator.navigate(dest, args) }
+            val field = when (skill) {
+                AgentSkill.BLOCK_FALSE_CAPTURE -> DataFilterTags.BLACKLIST
+                AgentSkill.TUNE_REMARK_TEMPLATE -> RemarkFormatTags.TEMPLATE
+                else -> null
+            }
+            if (field != null) compose.field(field).performTextReplacement("Coffee draft")
             openSkillEntry(tag, skill)
+            if (field != null) {
+                assertTrue("Coffee draft" in chat.references.single().text)
+                compose.field(field).assertTextContains("Coffee draft")
+                assertFalse("Coffee draft" in listOf(PrefManager.noteFormat, PrefManager.dataFilterBlacklist))
+            }
             compose.onNodeWithTag(BackTopBarTags.BACK).performClick()
-            compose.field("agent:input").assertTextContains("This stays in the tab")
+            compose.field("agent:input").assertTextContains("仅检查样例")
         }
         check(R.id.dataFilterPage, DataFilterTags.AI, AgentSkill.BLOCK_FALSE_CAPTURE)
         check(R.id.remarkFormatPage, RemarkFormatTags.AI, AgentSkill.TUNE_REMARK_TEMPLATE)

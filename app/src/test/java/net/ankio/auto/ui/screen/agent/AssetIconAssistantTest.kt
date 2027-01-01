@@ -20,6 +20,7 @@ import org.ezbook.server.agent.ChangeImpact
 import org.ezbook.server.agent.ChangeType
 import org.ezbook.server.agent.PlannedChange
 import org.ezbook.server.constant.AssetsType
+import org.ezbook.server.constant.IconDomain
 import org.ezbook.server.db.model.AssetsModel
 import org.junit.Assert.*
 import org.junit.Test
@@ -65,16 +66,16 @@ class AssetIconAssistantTest : IconAssistantTestBase() {
         tool("list_asset_icons", "{}")
         tool("list_builtin_asset_icons", "{}")
         propose(credit to "credit_card", loan to "receivable")
-        tap(AssetTags.AI_ICONS)
+        sendIcons(AssetTags.AI_ICONS, AgentSkill.ASSIGN_ASSET_ICONS)
         awaitPlan()
         compose.onNodeWithTag("agent:icons:sheet").assertIsDisplayed()
-        compose.onNodeWithText(app.getString(R.string.skill_assign_asset_icons)).assertIsDisplayed()
+        compose.onNodeWithTag("agent:icons:title").assertIsDisplayed().assertTextEquals(app.getString(R.string.skill_assign_asset_icons))
         compose.onNodeWithTag("agent:select:1").assertIsOn().assertTextContains("通勤信用卡")
             .assertTextContains(app.getString(R.string.agent_icon_unset))
             .assertTextContains(app.getString(R.string.asset_label_credit_card))
-        val prompt = AgentSkill.ASSIGN_ASSET_ICONS.prompt(app)
+        val prompt = AgentSkill.ASSIGN_ASSET_ICONS.shortPrompt(app)
         val first = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
-        assertEquals(prompt, JsonParser.parseString(first).asJsonObject["messages"].asJsonArray.last()
+        assertEquals(chat.turns.single().references.withQuestion(prompt), JsonParser.parseString(first).asJsonObject["messages"].asJsonArray.last()
             .asJsonObject["content"].asString)
         assertFalse("此前的提问" in first || "底栏草稿" in first)
         val directory = requireNotNull(license.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
@@ -85,12 +86,10 @@ class AssetIconAssistantTest : IconAssistantTestBase() {
         assertEquals(listOf(assistant.active.id, previous.info.id), saved.map { it.info.id })
         assertEquals(previous, saved.last())
         assertEquals(prompt, saved.first().messages.single().question)
+        assertEquals(IconDomain.ASSET, saved.first().messages.single().references.single().iconDomain)
 
         compose.onNodeWithTag("agent:select:2").performScrollTo().performClick()
         val turn = chat.turns.single()
-        tap("agent:icons:close")
-        tap(AssetTags.AI_ICONS)
-        awaitPlan()
         compose.onNodeWithTag("agent:select:2").assertIsOff()
         assertTrue(drive { db.ruleChangeAuditDao().list().isEmpty() })
         assertEquals("", drive { db.assetsDao().getById(credit)?.icon })
@@ -113,7 +112,8 @@ class AssetIconAssistantTest : IconAssistantTestBase() {
         await { page.items.firstOrNull { it.id == credit }?.icon == "builtin:asset_icon_credit_card" }
         assertEquals("  ", page.items.single { it.id == loan }.icon)
         tap(BackTopBarTags.BACK)
-        compose.field("agent:input").assertTextContains("底栏草稿")
+        compose.field("agent:input").assertTextContains("借出账户还能换什么图标")
+        restoreDraft(previous.info, "底栏草稿")
         assertEquals(3, license.requestCount)
     }
 
@@ -126,7 +126,7 @@ class AssetIconAssistantTest : IconAssistantTestBase() {
         compose.runOnIdle { page.reload() }
         await { exists(AssetTags.row(cash)) }
         propose(cash to "cash")
-        tap(AssetTags.AI_ICONS)
+        sendIcons(AssetTags.AI_ICONS, AgentSkill.ASSIGN_ASSET_ICONS)
         awaitPlan()
         compose.onNodeWithTag("agent:apply").performScrollTo().performClick()
         await { exists("agent:undo") && chat.ready }
@@ -149,7 +149,7 @@ class AssetIconAssistantTest : IconAssistantTestBase() {
         val frame = """data: {"choices":[{"delta":{"content":"正在匹配"}}]}""" + "\n\n"
         license.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
             .setBody(frame + ":".repeat(8192)).setHeader("Content-Length", 1_048_576))
-        tap(AssetTags.AI_ICONS)
+        sendIcons(AssetTags.AI_ICONS, AgentSkill.ASSIGN_ASSET_ICONS)
         await { chat.turns.singleOrNull()?.text == "正在匹配" && exists("agent:stop") }
         val turn = chat.turns.single()
         tap("agent:icons:close")
